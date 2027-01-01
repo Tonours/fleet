@@ -175,9 +175,14 @@ const slides = (el: HTMLElement) => !!el.closest('pre') || (el.scrollWidth > el.
 
 const READABLE_BLOCK_SELECTOR = 'h1, h2, h3, h4, p, li, pre, blockquote, [data-part=web-link]';
 
+function scrollerOf(main: HTMLElement) {
+  return main.querySelector<HTMLElement>('[data-part=workspace] > section:not([hidden]) > [data-part=sheet]:not([hidden])') ?? main;
+}
+
 function remember(main: HTMLElement, focus?: HTMLElement): Position {
-  const edge = main.getBoundingClientRect().top;
-  const { top, bottom } = clearing(main);
+  const scroller = scrollerOf(main);
+  const edge = scroller.getBoundingClientRect().top;
+  const { top, bottom } = clearing(scroller);
   const bounds = focus?.getBoundingClientRect();
   // The inspector is sticky on wide screens. Its button cannot identify the
   // passage being read when the same inspector moves below the discussion.
@@ -194,22 +199,22 @@ function remember(main: HTMLElement, focus?: HTMLElement): Position {
             const box = block.getBoundingClientRect();
             return box.height > 0 && box.top >= top + 4 && box.bottom <= bottom - 4;
           });
-      if (anchor) return { top: main.scrollTop, focus, anchor, offset: anchor.getBoundingClientRect().top - edge };
+      if (anchor) return { top: scroller.scrollTop, focus, anchor, offset: anchor.getBoundingClientRect().top - edge };
     }
   }
-  const candidates = main.querySelectorAll<HTMLElement>(
-    '[data-part=workspace] > :not([hidden]) [data-anchor]',
+  const candidates = scroller.querySelectorAll<HTMLElement>(
+    scroller === main ? '[data-part=workspace] > :not([hidden]) [data-anchor]' : '[data-anchor]',
   );
   const focused = bounds && bounds.bottom > top && bounds.top < bottom;
   const tracking = trackingPlace(main);
   // The focus is often on the row of the list, which stays in sight on its own.
   if (tracking !== undefined && !(focused && focus?.closest('[data-part=review-tracking]'))) {
-    return { top: main.scrollTop, focus, tracking };
+    return { top: scroller.scrollTop, focus, tracking };
   }
   const anchor = focused
     ? focus
     : [...candidates].find((el) => el.getBoundingClientRect().bottom > top);
-  return { top: main.scrollTop, focus, anchor, offset: anchor && anchor.getBoundingClientRect().top - edge };
+  return { top: scroller.scrollTop, focus, anchor, offset: anchor && anchor.getBoundingClientRect().top - edge };
 }
 
 /** Without the conversation, what waits is alone on its page, over what stops the owner. */
@@ -234,22 +239,23 @@ function Alone({ place, opening, line }: { place: Place; opening: ReactNode; lin
 }
 
 function restore(main: HTMLElement, position?: Position) {
-  main.scrollTop = position?.top ?? 0;
+  const scroller = scrollerOf(main);
+  scroller.scrollTop = position?.top ?? 0;
   if (position?.tracking !== undefined) holdTracking(main, position.tracking);
   if (position?.anchor?.isConnected && position.offset !== undefined && position.top > 0) {
-    main.scrollTop +=
-      position.anchor.getBoundingClientRect().top - main.getBoundingClientRect().top - position.offset;
+    scroller.scrollTop +=
+      position.anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top - position.offset;
   }
   let element = position?.focus;
   const comment = position?.anchor;
   if (element?.matches('[data-part=pr-discussion], [data-part=pr-result]')) {
     element = element.closest('[data-pull]')?.querySelector<HTMLElement>('[data-part=changed-comment]') ?? element;
   }
-  if (element?.isConnected && comment?.isConnected && comment.closest('[data-part=pr-comment]')) {
-    const button = element.getBoundingClientRect();
+  if (comment?.isConnected && comment.closest('[data-part=pr-comment]')) {
     const text = comment.getBoundingClientRect();
-    if (!comment.matches('[data-part=pr-comment]') ||
-        Math.max(button.bottom, text.bottom) - Math.min(button.top, text.top) > main.clientHeight - 8) {
+    const button = takes(element) ? element.getBoundingClientRect() : null;
+    if (!button || !comment.matches('[data-part=pr-comment]') ||
+        Math.max(button.bottom, text.bottom) - Math.min(button.top, text.top) > scroller.clientHeight - 8) {
       if (comment.tabIndex < 0) comment.tabIndex = -1;
       element = comment;
     }
@@ -258,9 +264,9 @@ function restore(main: HTMLElement, position?: Position) {
     ? element
     : main.querySelector<HTMLElement>('section:not([hidden])[aria-label="Mes PR"] [data-part=missing-pull]') ?? main;
   target.focus({ preventScroll: true });
-  if (target !== main && !position?.left) {
+  if (target !== main && (!position?.left || target.matches('[data-part=changed-comment], [data-part=missing-pull]'))) {
     const rect = target.getBoundingClientRect();
-    const viewport = clearing(main);
+    const viewport = clearing(scroller);
     if (rect.top < viewport.top + 4 || rect.bottom > viewport.bottom - 4) {
       target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
@@ -269,8 +275,13 @@ function restore(main: HTMLElement, position?: Position) {
 
 /** The page of a work in a view, which can draw another one in its place meanwhile. The one of an agent keeps its lines by itself. */
 const pageOf = (space: Space) =>
-  [...document.querySelectorAll<HTMLElement>(space === 'factory' ? '#factory-pane .order-one' : `[data-part=workspace] > section:not([hidden])[aria-label="${spaces[space]}"]`)]
-    .find((page) => page.getClientRects().length);
+  [...document.querySelectorAll<HTMLElement>(
+    space === 'factory'
+      ? '#factory-pane .order-one'
+      : space === 'personal'
+        ? '[data-part=workspace] > section:not([hidden])[aria-label="Mes PR"] [data-part=sheet]:not([hidden]) .order-one, [data-part=workspace] > section:not([hidden])[aria-label="Mes PR"]'
+        : `[data-part=workspace] > section:not([hidden])[aria-label="${spaces[space]}"]`,
+  )].find((page) => page.getClientRects().length);
 
 /** What stands beside a work in its view and shows something else there: the list, its filter, the head, the way back to them. The row of the work itself is a part of it. */
 const isBeside = (el: Element) =>
@@ -395,8 +406,9 @@ export const Workspace = memo(function Workspace(props: Props) {
   } : undefined;
   useLayoutEffect(() => {
     if (result || !resultPosition.current) return;
-    if (main.current) restore(main.current, resultPosition.current);
+    const pos = resultPosition.current;
     resultPosition.current = undefined;
+    if (main.current && (pos.focus?.isConnected || pos.anchor?.isConnected)) restore(main.current, pos);
   }, [result, main]);
   const consult = d.reviewRequest ? (pr: Pull) => openResult({ ...pr, review: true }) : undefined;
   const readable = d.proofs || d.reviewRequest;
@@ -448,7 +460,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [recent, setRecent] = useState(false);
   const [personalReset, resetPersonal] = useState(0);
   const [reviewJump, setReviewJump] = useState<{ target?: string }>();
-  const [personalJump, setPersonalJump] = useState<{ pull: string; seq: number }>();
+  const [personalJump, setPersonalJump] = useState<{ pull: string; seq: number; here?: boolean }>();
   const [notice, setNotice] = useState(d.feed.reset);
   /** By view, and by work in hand. */
   const positions = useRef<Record<string, Position | undefined>>({});
@@ -773,13 +785,15 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [begun, sheets] = useState<Aim>();
   /** The sheet of an order takes the whole window. */
   const alone = !!sheeted && !(led?.starts && led.id === sheeted && begun !== led);
+  /** The sheet of a lone PR takes the whole window too. */
+  const personalSheet = space === 'personal' && !!d.personalDetail && !!tab;
   const flanked = roomy && space === 'factory' && !alone;
   const home = space === 'chief' || sheet || flanked;
   const low = useMedia('(height < 30rem)');
   const typing = useKeyboard();
   /** Where the card of a work that calls stands: in the foot of the right column, else of the only page, else in a row. The day shows them all: none calls there. */
   const talks = flanked || sheet || (space === 'chief' && (pages.columns || !pages.opened));
-  const seat: Seat = alone ? 'sheet'
+  const seat: Seat = alone || personalSheet ? 'sheet'
     : low && !sided ? (space === 'chief' && talks ? 'talk-row' : 'row')
     : space === 'chief' && pages.subjects.some(({ hidden }) => !hidden) ? 'page'
     : talks ? 'talk' : 'row';
@@ -819,7 +833,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   function handOver(to: Space, work: string, target?: string) {
     const reads = target && main.current?.querySelector(`[data-target="${CSS.escape(target)}"][aria-current=true]`);
     if (reads && positions.current[to]) positions.current[placeOf(to, work)] ??= { ...positions.current[to], target };
-    positions.current[to] = undefined;
+    if (to !== 'personal' || !d.personalDetail) positions.current[to] = undefined;
   }
 
   /** Goes to a view, for itself or for a work in hand. Inside Fleet the page that comes takes the focus by itself. */
@@ -1266,6 +1280,15 @@ export const Workspace = memo(function Workspace(props: Props) {
     return take(work, { to: 'pull', space }, subject ? capital(subject) : target.slice(space.length + 1));
   }
 
+  /** Opens a pull request from a row of « Mes PR » as a work on its sheet. */
+  function openPersonal(pr: { repo: string; number: number }) {
+    const target = pullKey('personal', pr);
+    const work = takePull('personal', target);
+    go('personal', false, true, work);
+    setPersonalJump((was) => ({ pull: identity(pr), seq: (was?.seq ?? 0) + 1, here: true }));
+    aim({ space: 'personal', target });
+  }
+
   /** The pull request that a view was led to last. */
   const soughtIn = (space: Space) => (space === 'reviews' ? reviewJump?.target : space === 'personal' && personalJump ? `personal:${personalJump.pull}` : undefined);
   /** Shows a pull request in its view, whatever was filtered there. */
@@ -1276,7 +1299,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     if (!target) return;
     const pr = board.prs?.groups?.flatMap(({ items }) => items).find((one) => pullKey(space, one) === target);
     if (pr && !isRecent(pr, clock.read().at)) setRecent(false);
-    setPersonalJump((was) => ({ pull: target.slice(space.length + 1), seq: (was?.seq ?? 0) + 1 }));
+    setPersonalJump((was) => ({ pull: target.slice(space.length + 1), seq: (was?.seq ?? 0) + 1, here: false }));
   }
 
   /**
@@ -1465,17 +1488,17 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (!isPersonalRow && !row.matches('summary')) row.tabIndex = -1;
       const target =
         isPersonalRow && !row.getClientRects().length
-          ? section?.querySelector<HTMLElement>(':not([hidden]) > [aria-label="Détail GitHub"] h2') ?? row
+          ? section?.querySelector<HTMLElement>('[data-part=sheet]:not([hidden]) h1') ?? row
           : row;
-      if (target !== row) target.tabIndex = -1;
+      if (target !== row && target.tabIndex < 0) target.tabIndex = -1;
       const { scrollTop } = main.current;
-      target.scrollIntoView({ block: 'center' });
+      if (!target.closest('[data-part=sheet]')) target.scrollIntoView({ block: 'center' });
       target.focus({ preventScroll: true });
       // The list holding this row stays in sight: only the list scrolls, not the review being read.
       if (row.matches('[data-part=reviews-desk] button[data-item]')) main.current.scrollTop = scrollTop;
     } else if (goal.target) {
       /** « Mes PR » says it in its place, over what was read of it too, and knows whether this reading is whole. */
-      if (!section?.querySelector('[data-part=missing-pull], [data-part=personal-desk] > [data-pull]:not([hidden])')) setAbsent('Pull request');
+      if (!section?.querySelector('[data-part=missing-pull], [data-part=sheet][data-pull]:not([hidden])')) setAbsent('Pull request');
       main.current.scrollTop = 0;
       focusTitle();
     } else if (space !== 'factory' && !sheet && !main.current.contains(document.activeElement)) focusTitle();
@@ -2006,6 +2029,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       // Read by the columns around it, so that what it shows can take the focus at once.
       data-factory={space === 'factory' || undefined}
       data-sheet={alone || undefined}
+      data-personal-sheet={personalSheet || undefined}
       data-day={sheet || undefined}
       onFocus={({ target }) => {
         aside.current = target.closest('#side-pane > aside, #list-pane');
@@ -2306,11 +2330,13 @@ export const Workspace = memo(function Workspace(props: Props) {
               jump={personalJump}
               held={keptTabs}
               tab={space === 'personal' ? tab : undefined}
-              chose={chose}
+              open={openPersonal}
+              chose={() => go('personal')}
               onReading={readPersonal}
               inspect={inspect}
               consult={consult}
               talkAbout={discussion}
+              onSent={moved.act}
             />
           )}
         </Tab>

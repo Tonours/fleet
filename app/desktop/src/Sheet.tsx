@@ -44,7 +44,7 @@ const stateIn = (step: Step, held: boolean): { look: Look; says: string } => {
 const fade = (row: HTMLElement) => row.toggleAttribute('data-more', row.scrollWidth - row.scrollLeft - row.clientWidth > 1);
 
 /** Writes the heights of what stays in place over the page where its styles read them: what `Tab` reaches always shows whole. */
-function usePinned(box: RefObject<HTMLElement | null>) {
+export function usePinned(box: RefObject<HTMLElement | null>) {
   const [pinned] = useState(() => {
     const parts = new Map<string, HTMLElement>();
     /** All of them are read before one is written: what is read after a writing lays the whole page out again. */
@@ -71,7 +71,7 @@ function usePinned(box: RefObject<HTMLElement | null>) {
   return pinned;
 }
 
-function PullLink({ pr: { number, url } }: { pr: NonNullable<OrderRow['pr']> }) {
+export function PullLink({ pr: { number, url } }: { pr: Pick<NonNullable<OrderRow['pr']>, 'number' | 'url'> }) {
   const { activate, failure } = useWebLink(url);
   return (
     <>
@@ -84,29 +84,30 @@ function PullLink({ pr: { number, url } }: { pr: NonNullable<OrderRow['pr']> }) 
   );
 }
 
-interface Entry {
-  id: Place;
+export interface StepEntry<T extends string = Place> {
+  id: T;
   name: string;
   count?: string;
   look: Look;
   says: string;
 }
-interface Contents {
+type Entry = StepEntry<Place>;
+export interface Contents<T extends string = Place> {
   /** The part that is read. At its top, the whole page is. */
-  readonly at?: Place;
+  readonly at?: T;
   /** The one that the owner asked for, until they go elsewhere on the page. */
-  readonly asked?: Place;
-  ask: (step: Place) => void;
+  readonly asked?: T;
+  ask: (step: T) => void;
   /** After a scroll, or once the page was `drawn` again. */
   track: (drawn?: boolean) => void;
 }
 
-/** The steps of an order: its state, and the contents of its page. A scroll draws nothing else again. */
-function Steps({ ref, row, box, all, go }: { ref: Ref<Contents>; row: Ref<HTMLElement>; box: RefObject<HTMLElement | null>; all: Entry[]; go: (step: Place) => void }) {
-  const [at, read] = useState<Place>(all[0].id);
-  const asked = useRef<{ step: Place; top: number; end: number }>(undefined);
+/** The steps of a work: its state, and the contents of its page. A scroll draws nothing else again. */
+export function Steps<T extends string = Place>({ ref, row, box, all, go }: { ref: Ref<Contents<T>>; row: Ref<HTMLElement>; box: RefObject<HTMLElement | null>; all: StepEntry<T>[]; go: (step: T) => void }) {
+  const [at, read] = useState<T>(all[0].id);
+  const asked = useRef<{ step: T; top: number; end: number }>(undefined);
   /** Where a step leads, on screen, and how far the page goes. The act stays there: the page moves under it. */
-  const placeOf = (step: Place) => {
+  const placeOf = (step: T) => {
     const el = box.current!;
     const part = el.querySelector(`[data-part=order-part][data-step=${step}]`);
     return { step, top: part ? part.getBoundingClientRect().top - el.getBoundingClientRect().top : -el.scrollTop, end: el.scrollHeight - el.clientHeight };
@@ -126,7 +127,7 @@ function Steps({ ref, row, box, all, go }: { ref: Ref<Contents>; row: Ref<HTMLEl
     /** What stands beside the first ones is not under them. */
     const passed = parts.filter(({ place }) => place.top < edge && place.left < parts[0].place.left + 8);
     const step = asked.current?.step ?? passed.at(-1)?.step ?? parts[0]?.step;
-    if (all.some(({ id }) => id === step)) read(step as Place);
+    if (all.some(({ id }) => id === step)) read(step as T);
   };
   useImperativeHandle(ref, () => ({
     get at() {

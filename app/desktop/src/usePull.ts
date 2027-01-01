@@ -7,7 +7,7 @@ export type Discussion = {
   partial: boolean;
   items: { text: string; author: string | null; at: string | null; url: string | null }[];
 };
-type Detail = {
+export type PullDetail = {
   body: string;
   author: string;
   branch: string;
@@ -25,6 +25,7 @@ type Detail = {
   partial: boolean;
   checks: Checks;
 };
+type Detail = PullDetail;
 type Page = {
   state: string;
   head?: string;

@@ -149,6 +149,8 @@ interface Props {
   past?: boolean;
   /** The side margin for level remarks, when the sheet stands beside its agent. */
   margin: HTMLElement | null;
+  /** Whether to fetch the optional preview deployment URL automatically (default true). */
+  autoDemo?: boolean;
   onStatus?: (status: ResultStatus) => void;
 }
 
@@ -167,6 +169,7 @@ export function ResultSection({
   corrects,
   past,
   margin,
+  autoDemo = true,
   onStatus,
 }: Props) {
   const narrow = useMedia(phone);
@@ -229,7 +232,7 @@ export function ResultSection({
 
   /** Fetch proofs on open, commit change, and existing snapshot polls without dropping an in-flight read. */
   useEffect(() => {
-    if (!scope.board.desktop.proofs || !pull || past || scope.disabled) return;
+    if (!active || !scope.board.desktop.proofs || !pull || past || scope.disabled) return;
     if (inFlightRef.current === readContext) return;
     const myEra = eraRef.current;
     const myContext = readContext;
@@ -280,11 +283,11 @@ export function ResultSection({
           reason: 'Impossible de lire les vérifications de cette version.',
         }));
       });
-  }, [readContext, scope.board.desktop.proofs, past, scope.disabled, poll]);
+  }, [active, readContext, scope.board.desktop.proofs, past, scope.disabled, poll]);
 
   /** Fetch optional preview deployment URL via `desktop-personal` (`demo: true`), strictly bound to `head`. */
   useEffect(() => {
-    if (!scope.board.desktop.personalDetail || !pull || !head || past || scope.disabled) return;
+    if (!autoDemo || !active || !scope.board.desktop.personalDetail || !pull || !head || past || scope.disabled) return;
     let alive = true;
     void exchange(scope, 'personal', {
       repo: pull.repo,
@@ -304,7 +307,7 @@ export function ResultSection({
     return () => {
       alive = false;
     };
-  }, [scope.board.desktop.personalDetail, pullKey, head, epoch, past, scope.disabled]);
+  }, [autoDemo, active, scope.board.desktop.personalDetail, pullKey, head, epoch, past, scope.disabled]);
 
   const liveDemo = demo && head && demo.head === head ? demo.url : null;
   const rawView = 'view' in read ? read.view : undefined;

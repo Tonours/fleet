@@ -1,0 +1,236 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { canMergePull, checkLabel, checkLook, githubStaleAt, groupOfPull, pullFoot, pullSteps } from '../src/lonePull.ts';
+
+function boardWith({ group = 'merge', fact = 'Ready to merge', githubStale = false, githubAt = '2026-07-16T06:10:00Z' } = {}) {
+  return {
+    at: '2026-07-16T06:12:00Z',
+    paused: false,
+    sources: [{ name: 'github', stale: githubStale, readAt: githubAt }],
+    needsYou: {
+      questions: { items: [], more: 0 },
+      proposals: { items: [], more: 0 },
+      unknown: { items: [], more: 0 },
+      blocked: { items: [], more: 0 },
+      trust: { items: [], more: 0 },
+    },
+    threads: { items: [], more: 0 },
+    prs: {
+      total: 1,
+      read: 1,
+      readAt: githubAt,
+      groups: [
+        {
+          key: group,
+          items: [
+            {
+              repo: 'atelier/portail',
+              number: 42,
+              title: 'Affiner les droits',
+              fact,
+              head: 'a'.repeat(40),
+              updatedAt: '2026-07-16T06:00:00Z',
+              forYou: group !== 'waiting' && group !== 'progress',
+            },
+          ],
+        },
+      ],
+      requests: [],
+    },
+  };
+}
+
+const pr = {
+  repo: 'atelier/portail',
+  number: 42,
+  title: 'Affiner les droits',
+  fact: 'Ready to merge',
+  head: 'a'.repeat(40),
+  updatedAt: '2026-07-16T06:00:00Z',
+  forYou: true,
+};
+
+test('merge guard allows merge only for merge group when present, online and without unsent corrections', () => {
+  assert.equal(canMergePull({ group: 'merge', omitted: false, offline: false, held: 0 }), true);
+  for (const group of ['feedback', 'blocked', 'announce', 'waiting', 'progress', undefined]) {
+    assert.equal(canMergePull({ group, omitted: false, offline: false, held: 0 }), false, String(group));
+  }
+  assert.equal(canMergePull({ group: 'merge', omitted: true, offline: false, held: 0 }), false);
+  assert.equal(canMergePull({ group: 'merge', omitted: false, offline: true, held: 0 }), false);
+  assert.equal(canMergePull({ group: 'merge', omitted: false, offline: false, held: 1 }), false);
+  assert.equal(canMergePull({ group: 'merge', omitted: false, offline: false, held: 0, detailPending: true }), false);
+  assert.equal(canMergePull({ group: 'merge', omitted: false, offline: false, held: 0, headChanged: true }), false);
+  assert.equal(canMergePull({ group: 'merge', omitted: false, offline: false, held: 0, problem: true }), false);
+});
+
+test('pullFoot gates merge behind reading a new commit when head changes while open', () => {
+  const board = boardWith({ group: 'merge', githubStale: false });
+  const foot = pullFoot({
+    pr,
+    group: 'merge',
+    board,
+    unread: 0,
+    held: 0,
+    omitted: false,
+    offline: false,
+    hasReviewRequest: false,
+    headChanged: true,
+  });
+  assert.equal(foot.canMerge, false);
+  assert.equal(foot.needsRead, true);
+  assert.equal(foot.word, 'Un nouveau commit est là');
+});
+
+test('pullSteps includes Résultat before Changement only when proofs are shown', () => {
+  const withResult = pullSteps({
+    group: 'merge',
+    unread: 1,
+    canMerge: true,
+    stale: false,
+    result: { shown: true, step: ['success', 'vérifié'] },
+  });
+  assert.deepEqual(
+    withResult.slice(0, 2).map(({ id, name, look, says }) => ({ id, name, look, says })),
+    [
+      { id: 'result', name: 'Résultat', look: 'success', says: 'vérifié' },
+      { id: 'building', name: 'Changement', look: 'read', says: 'fait' },
+    ],
+  );
+  const withFeedbackAndResult = pullSteps({
+    group: 'feedback',
+    unread: 0,
+    canMerge: false,
+    stale: true,
+    result: { shown: true, step: ['destructive', 'en échec'] },
+  });
+  assert.deepEqual(
+    withFeedbackAndResult.slice(0, 3).map(({ id, look }) => ({ id, look })),
+    [
+      { id: 'reviewing', look: 'muted' },
+      { id: 'result', look: 'muted' },
+      { id: 'building', look: 'muted' },
+    ],
+  );
+  const withoutResult = pullSteps({ group: 'merge', unread: 0, canMerge: true, stale: false, result: { shown: false } });
+  assert.equal(withoutResult.some((s) => s.id === 'result'), false);
+});
+
+test('githubStaleAt returns the GitHub read timestamp only when GitHub is stale and observed', () => {
+  assert.equal(githubStaleAt(boardWith({ githubStale: false })), undefined);
+  assert.equal(githubStaleAt(boardWith({ githubStale: true, githubAt: '2026-07-16T06:10:00Z' })), '2026-07-16T06:10:00Z');
+  assert.equal(githubStaleAt(boardWith({ githubStale: true, githubAt: null })), undefined);
+});
+
+test('groupOfPull matches case-insensitively on repository', () => {
+  const board = boardWith({ group: 'announce' });
+  assert.equal(groupOfPull({ repo: 'Atelier/Portail', number: 42 }, board), 'announce');
+  assert.equal(groupOfPull({ repo: 'atelier/other', number: 42 }, board), undefined);
+});
+
+test('pullFoot separates what is proved from what is not, and dates stale GitHub readings', () => {
+  const board = boardWith({ group: 'merge', githubStale: true });
+  const detail = {
+    body: 'Texte',
+    author: 'Alice',
+    branch: 'feat/roles',
+    baseBranch: 'main',
+    changed: 2,
+    comments: { partial: false, items: [] },
+    threads: [],
+    partial: false,
+    checks: {
+      partial: false,
+      summary: 'SUCCESS',
+      items: [
+        { name: 'build', status: 'SUCCESS', url: null },
+        { name: 'tests', status: 'SUCCESS', url: null },
+      ],
+    },
+  };
+  const foot = pullFoot({
+    pr,
+    group: 'merge',
+    board,
+    detail,
+    unread: 2,
+    held: 0,
+    omitted: false,
+    offline: false,
+    hasReviewRequest: false,
+  });
+  assert.equal(foot.canMerge, true);
+  assert.equal(foot.datedAt, '2026-07-16T06:10:00Z');
+  assert.deepEqual(foot.proved, ['Contrôles, 2 réussis']);
+  assert.deepEqual(
+    foot.left.map(({ says, to }) => [says, to]),
+    [['2 fichiers à lire', 'building']],
+  );
+});
+
+test('pullFoot warns on partial checks, failing checks, open threads and announce group without loosening merge', () => {
+  const board = boardWith({ group: 'announce', fact: 'Green · not announced' });
+  const detail = {
+    body: '',
+    author: 'Alice',
+    branch: 'feat/table',
+    baseBranch: 'main',
+    changed: 2,
+    comments: { partial: false, items: [] },
+    threads: [{ path: 'src/roles.ts', line: 27, resolved: false, outdated: false, discussion: { partial: false, items: [] } }],
+    partial: false,
+    checks: {
+      partial: true,
+      summary: null,
+      items: [
+        { name: 'build', status: 'SUCCESS', url: null },
+        { name: 'lint', status: 'FAILURE', url: null },
+      ],
+    },
+  };
+  const foot = pullFoot({
+    pr: { ...pr, fact: 'Green · not announced' },
+    group: 'announce',
+    board,
+    detail,
+    unread: 0,
+    held: 0,
+    omitted: false,
+    offline: false,
+    hasReviewRequest: true,
+  });
+  assert.equal(foot.canMerge, false);
+  assert.equal(foot.canAskReview, true);
+  assert.equal(foot.word, 'À faire relire');
+  assert.ok(foot.left.some(({ says, tone }) => says.includes('en échec') && tone === 'warning'));
+  assert.ok(foot.left.some(({ says, tone }) => says.includes('partiels') && tone === 'warning'));
+  assert.ok(foot.left.some(({ says, tone }) => says.includes('fil de review ouvert') && tone === 'attention'));
+  assert.ok(foot.proved.includes('Plus aucun fichier à lire'));
+});
+
+test('pullSteps puts Le retour first on feedback and tracks unread files and check tone', () => {
+  const steps = pullSteps({
+    group: 'feedback',
+    detail: {
+      body: 'Body',
+      author: 'Alice',
+      branch: 'fix',
+      baseBranch: 'main',
+      changed: 1,
+      comments: { partial: false, items: [] },
+      threads: [{ path: 'src/roles.ts', line: 27, resolved: false, outdated: false, discussion: { partial: false, items: [] } }],
+      partial: false,
+      checks: { partial: false, summary: 'SUCCESS', items: [{ name: 'build', status: 'SUCCESS', url: null }] },
+    },
+    unread: 1,
+    canMerge: false,
+    stale: false,
+  });
+  assert.equal(steps[0].id, 'reviewing');
+  assert.equal(steps[0].name, 'Le retour');
+  assert.equal(steps[0].look, 'attention');
+  assert.equal(steps.find((s) => s.id === 'building')?.count, '1 à lire');
+  assert.equal(steps.find((s) => s.id === 'checking')?.look, 'success');
+  assert.equal(checkLook('FAILURE'), 'destructive');
+  assert.equal(checkLook('IN_PROGRESS'), 'running');
+  assert.equal(checkLabel('TIMED_OUT'), 'Délai dépassé');
+});

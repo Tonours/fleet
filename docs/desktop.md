@@ -548,17 +548,18 @@ To write to a thread:
 
 **Mes PR** groups your open pull requests by next action: **À fusionner**, **Retours à traiter**, **CI ou conflits**, **À annoncer**, **En attente de review**, **En cours**. **Dernière heure** (`H`) keeps those GitHub updated in the hour before the snapshot, and those without a date. A filter field appears above six PRs.
 
-Select a PR to read it without leaving the window:
+Select a PR — from **Aujourd’hui**, the search, or **Mes PR** — to open it as a work on the same sheet as an order:
 
 | Section | Content and limits |
 | --- | --- |
-| **Description** | Text and revision |
-| **CI** | GitHub checks, up to 50, counted apart from Fleet checks |
-| **Commentaires** | The last 20 general comments and the first 20 review threads, with 5 comments each, cut at 750 characters |
-| **Fichiers** | Pages of 20 files, up to 3,000, each patch cut at 4,000 characters |
+| **Le retour** / **Relecture** | The last 20 general comments and the first 20 review threads, with 5 comments each, cut at 750 characters; **Confier à un agent** (up to 4,096 characters) or **Demander une relecture…** (1,200 bytes) when ready to announce |
+| **Résultat** | Shown when linked Fleet proofs exist for this commit: before/after captures, picture point corrections when a live mission agent listens, and full checks |
+| **Changement** | File-by-file reading (`L` to mark read), pages of 20 files up to 3,000, each patch cut at 4,000 characters |
+| **Contrôles** | GitHub checks, up to 50, counted apart from Fleet checks |
+| **Description** | Text, branch and revision |
 | **Démo** | The preview deployment of this exact commit: ready, pending, failed or inactive, with a link to copy |
 
-A partial reading says how much it received. Zero results or a green sample do not prove that everything passes. A push replaces the detail of the previous revision and keeps the section you were reading. PRs from your forks are readable too. **Mission liée** names the one mission that has this pull request. When several of its agents hold it, the state is the one that needs you first, so a failure is told before the work that goes on or is over.
+A partial reading says how much it received. Zero results or a green sample do not prove that everything passes. The foot lists what is proved and what is not, dates the reading when GitHub is silent, and offers **Fusionner** on GitHub only when the PR is in **À fusionner**, present in the reading, online, without unsent corrections, and on the commit the owner has read (a push while open replaces **Fusionner** with **Lire le nouveau commit** first). A push replaces the detail of the previous revision. PRs from your forks are readable too. **Mission liée** names the one mission that has this pull request. When several of its agents hold it, the state is the one that needs you first, so a failure is told before the work that goes on or is over.
 
 ## Reviews
 

@@ -932,6 +932,15 @@
     [data-part=split]:has([data-part=workspace][data-factory]) > #main-pane { display: none }
   }
   [data-part=split]:has([data-part=workspace][data-sheet]) > #main-pane { display: none }
+  /* A lone PR opened on its sheet fills #main-pane directly, with its own scroller. */
+  #main-pane:has([data-part=workspace][data-personal-sheet]) > main {
+    overflow: hidden;
+    padding-inline: 0;
+  }
+  #main-pane:has([data-part=workspace][data-personal-sheet]) [data-part=workspace],
+  #main-pane:has([data-part=workspace][data-personal-sheet]) section[aria-label="Mes PR"] {
+    height: 100%;
+  }
   @media (min-width: 75rem) {
     [data-part=split]:has([data-part=workspace][data-factory]:not([data-sheet])) {
       grid-template-columns: minmax(0, 1fr) clamp(24rem, 26vw, 34rem);

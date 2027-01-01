@@ -5,8 +5,9 @@ import { pullState, statusText } from './facts';
 import { PullTitle } from './Titles';
 import { PersonalDetail } from './PersonalDetail';
 import type { DiscussionAction } from './Conversation';
-import { ChevronDown, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { useMemo, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
@@ -20,7 +21,7 @@ import { Requests } from './ExistingRequests';
 import { host } from './phone';
 import { useSingleKeys } from './singleKeys';
 import { identity } from './requests';
-import { pullKey, type Discuss, type Reading, type Scope } from './desktop';
+import { pullKey, type Discuss, type Personal as PersonalPull, type Reading, type Scope } from './desktop';
 
 /** The second line of a row. */
 export const sentence = 'block text-sm text-muted-foreground';
@@ -57,13 +58,15 @@ type PersonalProps = Scope & {
   recent: boolean;
   setRecent: (recent: boolean) => void;
   resetFilter?: number;
-  /** Synchronously select a PR before layout focus runs (e.g. from the palette on compact screens). */
-  jump?: { pull: string; seq: number };
+  /** Synchronously select a PR before layout focus runs (e.g. from the palette or Aujourd'hui). */
+  jump?: { pull: string; seq: number; here?: boolean };
   /** What the owner has in hand: the page of each pull request stays as it was left. */
   held: Tabs;
   /** The one that this view shows. */
   tab?: string;
-  /** The owner chooses another pull request. */
+  /** Opens a pull request from a row of « Mes PR » as a work on its sheet. */
+  open?: (pr: PersonalPull) => void;
+  /** The owner leaves the open PR sheet for the list. */
   chose: () => void;
   onReading: (pull?: string) => void;
   inspect?: ReviewResult;
@@ -71,6 +74,7 @@ type PersonalProps = Scope & {
   consult?: ReviewResult;
   discuss?: Discuss;
   talkAbout?: DiscussionAction;
+  onSent?: () => void;
 };
 export function Personal({
   active,
@@ -81,19 +85,20 @@ export function Personal({
   jump,
   held,
   tab,
+  open: openPull,
   chose,
   onReading,
   inspect,
   consult,
   discuss,
   talkAbout,
+  onSent,
   ...scope
 }: PersonalProps) {
   const { board } = scope;
   const { prs } = board;
   const [picked, pick] = useState(jump?.pull ?? '');
   const [prQuery, setPrQuery] = useState('');
-  const [listOpen, setListOpen] = useState(false);
   const [lastReset, setLastReset] = useState(resetFilter);
   if (lastReset !== resetFilter) {
     setLastReset(resetFilter);
@@ -104,14 +109,7 @@ export function Personal({
     setLastJump(jump.seq);
     if (picked !== jump.pull) pick(jump.pull);
   }
-  const toggleRef = useRef<HTMLButtonElement>(null);
-  const collapsedByPick = useRef(false);
-  useLayoutEffect(() => {
-    if (!listOpen && collapsedByPick.current) {
-      collapsedByPick.current = false;
-      toggleRef.current?.focus({ preventScroll: true });
-    }
-  }, [listOpen]);
+  const listRef = useRef<HTMLDivElement>(null);
   const letters = useSingleKeys();
   const prWords = plain(prQuery).split(/\s+/).filter(Boolean);
   const { at } = usePoll(visible && recent);
@@ -142,8 +140,15 @@ export function Personal({
   // An incomplete poll cannot establish that the selected PR has left the list.
   const missing = !prs || (prs.read < prs.total && !chosen && (known || led));
   const removed = !missing && !chosen && (known || led);
-  const selected = missing ? (known ?? (led ? undefined : last)) : removed ? undefined : chosen ?? rows[0] ?? allRows[0];
+  const selected = !tab
+    ? undefined
+    : missing
+      ? (known ?? (led ? undefined : last))
+      : removed
+        ? undefined
+        : chosen;
   const selection = selected && identity(selected);
+  const sheetOpen = !!board.desktop.personalDetail && !!tab;
   const showing = board.desktop.personalDetail && selected ? pullKey('personal', selected) : undefined;
   useLayoutEffect(() => {
     if (active) onReading(showing);
@@ -151,7 +156,7 @@ export function Personal({
   const workOf = (one: (typeof drawn)[number]) => held.find(({ id }) => id === one.tab);
   /** A page goes with the tab that its owner closes, unless this view shows it by itself. */
   const left = drawn.filter((one) => !one.tab || workOf(one) || (visible && !tab && identity(one.pr) === selection));
-  const page =
+  let page =
     left.find((one) => identity(one.pr) === selection && one.tab === tab) ??
     left.find((one) => identity(one.pr) === selection && !(one.tab && tab));
   const kept = left.flatMap((one) => {
@@ -159,20 +164,23 @@ export function Personal({
     const owner = one.tab ? workOf(one)?.id : tab;
     return owner === one.tab && selected === one.pr ? one : { ...one, tab: owner, pr: selected! };
   });
-  if (selected && !page) kept.push({ key: Math.max(0, ...drawn.map(({ key }) => key)) + 1, tab, pr: selected });
+  if (selected && !page) {
+    page = { key: Math.max(0, ...drawn.map(({ key }) => key)) + 1, tab, pr: selected };
+    kept.push(page);
+  }
   if (kept.length !== drawn.length || kept.some((one, i) => one !== drawn[i])) draw(kept);
   useLayoutEffect(() => {
-    if (active && board.desktop.personalDetail && prs) {
+    if (active && board.desktop.personalDetail && prs && tab) {
       if (!removed) remember(selected);
       if (selection) pick(selection);
     }
-  }, [active, board.desktop.personalDetail, prs, selected, selection, removed]);
+  }, [active, board.desktop.personalDetail, prs, tab, selected, selection, removed]);
   const listed = inspect ? rows : [];
   const requests = consult && (
     <Requests scope={scope} active={active} listed={listed} consult={consult} />
   );
   const head = (
-    <div data-part="head" className={board.desktop.personalDetail ? undefined : '-mx-(--inset)'}>
+    <div data-part="head" className="-mx-(--inset)">
       <h1 className="mr-auto outline-none">Mes PR</h1>
       {prs && (
         <label className="flex cursor-pointer items-center gap-2 pointer-coarse:-my-0.5">
@@ -218,103 +226,109 @@ export function Personal({
     </>
   );
   if (board.desktop.personalDetail) {
-    const collapsible = totalListed > 6;
-    const showList = !collapsible || listOpen;
+    const backToList = () => {
+      const targetPull = selection ?? picked;
+      flushSync(chose);
+      const row = targetPull
+        ? listRef.current?.querySelector<HTMLElement>(`button[data-pull="${CSS.escape(targetPull)}"]`)
+        : undefined;
+      (row ?? listRef.current?.querySelector<HTMLElement>('h1'))?.focus({ preventScroll: true });
+    };
+    const up = jump?.here ? backToList : undefined;
     return (
-      <div
-        data-anchor
-        data-interactive="true"
-        data-part="personal-desk"
-        className="decision-desk min-[64rem]:grid min-[64rem]:grid-cols-[var(--list)_minmax(0,1fr)]"
-      >
-        <aside
-          aria-label="Liste des PR"
-          className="border-b border-border pb-6 min-[64rem]:sticky min-[64rem]:top-0 min-[64rem]:h-[100cqh] min-[64rem]:scroller min-[64rem]:border-r min-[64rem]:border-b-0 overscroll-contain"
+      <>
+        <div
+          ref={listRef}
+          hidden={sheetOpen}
+          data-anchor
+          data-interactive="true"
+          data-part="personal-desk"
         >
           {head}
-          <div className="px-(--inset) pt-6">
+          <div data-part="feed-column" className="max-w-(--measure) py-6">
             {reading}
-            {collapsible && (
-              <Button
-                ref={toggleRef}
-                variant="outline"
-                aria-expanded={listOpen}
-                className="mt-3 min-[64rem]:hidden"
-                onClick={() => setListOpen(!listOpen)}
-              >
-                {prQuery.trim() ? `PR filtrées · ${rows.length}/${totalListed}` : `Liste des PR · ${rows.length}`}
-                <ChevronDown className={listOpen ? 'size-4 rotate-180' : 'size-4'} />
-              </Button>
-            )}
-          </div>
-          <div className={showList ? 'mt-1 max-[64rem]:max-h-[42dvh] max-[64rem]:overflow-y-auto' : 'hidden min-[64rem]:block'}>
-            {groups
-              .filter((group) => group.items.length)
-              .map((group) => (
-                <section key={group.key}>
-                  <h2 className="mt-6 mb-1 flex items-baseline justify-between px-(--inset) text-xs font-semibold text-muted-foreground">
-                    <span>{actions[group.key] || group.key}</span>
-                    <span aria-hidden className="font-normal tabular-nums">
-                      {group.items.length}
-                    </span>
-                  </h2>
-                  {group.items.map((pr) => (
-                    <Button
-                      variant="ghost"
-                      size="row"
-                      data-item
-                      data-pull={identity(pr)}
-                      data-target={pullKey('personal', pr)}
-                      key={identity(pr)}
-                      onClick={(event) => {
-                        if (selection !== identity(pr)) {
-                          chose();
-                          event.currentTarget.closest('main')?.scrollTo(0, 0);
-                        }
-                        pick(identity(pr));
-                        if (collapsible && listOpen) {
-                          collapsedByPick.current = true;
-                          setListOpen(false);
-                        }
-                      }}
-                      aria-current={selected === pr ? 'true' : undefined}
-                      className="desk-row"
-                    >
-                      <span className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
-                        <span className="min-w-0">
-                          {pr.repo}
-                          {pr.forYou && ' · Pour toi'}
-                        </span>
-                        <span className="shrink-0 tabular-nums">#{pr.number}</span>
+            <div className="mt-2">
+              {groups
+                .filter((group) => group.items.length)
+                .map((group) => (
+                  <section key={group.key}>
+                    <h2 className="mt-6 mb-1 flex items-baseline justify-between text-xs font-semibold text-muted-foreground">
+                      <span>{actions[group.key] || group.key}</span>
+                      <span aria-hidden className="font-normal tabular-nums">
+                        {group.items.length}
                       </span>
-                      <PullTitle text={pr.title} />
-                      <span
-                        className={cn(
-                          sentence,
-                          'mt-1',
-                          /checks failed|contrôles en échec/i.test(pr.fact) && 'text-destructive font-medium',
-                        )}
+                    </h2>
+                    {group.items.map((pr) => (
+                      <Button
+                        variant="ghost"
+                        size="row"
+                        data-item
+                        data-pull={identity(pr)}
+                        data-target={pullKey('personal', pr)}
+                        key={identity(pr)}
+                        onClick={() => {
+                          pick(identity(pr));
+                          openPull?.(pr);
+                        }}
+                        aria-current={selected === pr ? 'true' : undefined}
+                        className="desk-row -mx-3 w-[calc(100%+1.5rem)] rounded-md"
                       >
-                        {pullState(pr.fact, board)} · {pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}
-                      </span>
-                    </Button>
-                  ))}
-                </section>
-              ))}
-            {prs && rows.length === 0 && <p className="px-(--inset) py-3">Aucune PR dans cette sélection.</p>}
+                        <span className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
+                          <span className="min-w-0">
+                            {pr.repo}
+                            {pr.forYou && ' · Pour toi'}
+                          </span>
+                          <span className="shrink-0 tabular-nums">#{pr.number}</span>
+                        </span>
+                        <PullTitle text={pr.title} />
+                        <span
+                          className={cn(
+                            sentence,
+                            'mt-1',
+                            /checks failed|contrôles en échec/i.test(pr.fact) && 'text-destructive font-medium',
+                          )}
+                        >
+                          {pullState(pr.fact, board)} · {pr.updatedAt ? dateLabel(pr.updatedAt, board.at) : 'Date inconnue'}
+                        </span>
+                      </Button>
+                    ))}
+                  </section>
+                ))}
+              {prs && rows.length === 0 && <p className="py-3">Aucune PR dans cette sélection.</p>}
+            </div>
+            {requests}
           </div>
-          {requests && <div className="px-(--inset)">{requests}</div>}
-        </aside>
-        {removed ? (
-          <p data-part="missing-pull" role="status" tabIndex={-1} className="mx-(--inset) my-6 self-start text-sm wrap-anywhere">
-            {known ? `${known.repo} #${known.number}` : picked.replace('#', ' #')} est absente du dernier relevé. Sélectionne une autre PR dans la liste.
-          </p>
-        ) : !selected && (missing && led ? (
-          <p data-part="missing-pull" role="status" tabIndex={-1} className="mx-(--inset) my-6 self-start text-sm wrap-anywhere">
-            {picked.replace('#', ' #')} sera lue au prochain relevé de GitHub.
-          </p>
+        </div>
+        {sheetOpen && removed && (
+          <section aria-label="PR introuvable" data-part="sheet" data-pull={picked} className="scroller h-full min-w-0 wrap-anywhere">
+            <div className="order-sheet max-w-(--measure)">
+              <p data-part="missing-pull" role="status" tabIndex={-1} className="my-6 text-sm wrap-anywhere">
+                {known ? `${known.repo} #${known.number}` : picked.replace('#', ' #')} est absente du dernier relevé. Sélectionne une autre PR dans la liste.
+              </p>
+              {up && (
+                <div>
+                  <Button variant="outline" onClick={up}>
+                    Retour à Mes PR
+                  </Button>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+        {sheetOpen && !selected && !removed && (missing && led ? (
+          <section aria-label="PR introuvable" data-part="sheet" className="scroller h-full min-w-0 wrap-anywhere">
+            <div className="order-sheet max-w-(--measure)">
+              <p data-part="missing-pull" role="status" tabIndex={-1} className="my-6 text-sm wrap-anywhere">
+                {picked.replace('#', ' #')} sera lue au prochain relevé de GitHub.
+              </p>
+            </div>
+          </section>
         ) : prs && (
-          <p className="px-(--inset) py-6">Aucune PR dans cette sélection.</p>
+          <section aria-label="PR introuvable" data-part="sheet" className="scroller h-full min-w-0 wrap-anywhere">
+            <div className="order-sheet max-w-(--measure)">
+              <p className="py-6 text-sm">Aucune PR dans cette sélection.</p>
+            </div>
+          </section>
         ))}
         {kept.map(({ key, pr }) => (
           <PersonalDetail
@@ -323,14 +337,17 @@ export function Personal({
             omitted={!!missing}
             outsideHour={!missing && recent && !isRecent(pr, at)}
             pr={pr}
-            hidden={key !== page?.key}
-            active={active && key === page?.key}
+            hidden={!sheetOpen || key !== page?.key}
+            active={active && sheetOpen && key === page?.key}
+            up={up}
             inspect={missing ? undefined : inspect}
+            consult={consult}
             discuss={discuss}
             talkAbout={talkAbout}
+            onSent={onSent}
           />
         ))}
-      </div>
+      </>
     );
   }
   return (

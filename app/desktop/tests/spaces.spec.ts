@@ -1,8 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { personal } from './personal';
-import { about, appWindow, draftChoices, journal, open, seedMessages } from './rig';
+import { about, appWindow, draftChoices, here, journal, open, seedMessages } from './rig';
 
-const here = (page: Page) => page.locator('nav [aria-current]');
 const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 
 /** Keys pressed in one task: the page draws nothing between them. */
@@ -131,6 +130,7 @@ test('a lost access takes its hidden content away with it', { tag: '@flow' }, as
   }, true);
   const detail = page.locator('[aria-label="Détail GitHub"]');
   await page.keyboard.press('p');
+  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
   await expect(detail).toBeVisible();
   await page.keyboard.press('1');
   await expect(here(page)).toContainText('Fleet');

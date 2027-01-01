@@ -23,7 +23,7 @@ import { beside, useMedia } from './media';
 import { behindModal } from './modal';
 import { moving } from './motion';
 import { useNewer } from './newer';
-import { Live, PullButton, Sigil, Since } from './OrderFlow';
+import { Live, PullButton, Sigil, Since, type Look } from './OrderFlow';
 import { Thread } from './OrderThread';
 import { host } from './phone';
 import { taken } from './PullFiles';
@@ -59,14 +59,27 @@ function doing(order: OrderRow, { act, mark, word, cause }: State, by: string, m
   return { mark, word: cause?.head ?? word };
 }
 
+interface LoneMargin {
+  mark: Look;
+  word: string;
+  /** Quiet words beside `by` in the head, e.g. « n’est dessus » beside « Personne ». */
+  sub?: string;
+  /** Accessible name of the right column when no order agent holds it. */
+  label?: string;
+  /** Extra notes shown in the right column when no agent thread is open. */
+  notes?: ReactNode;
+}
+
 interface Props {
   scope: Scope;
   /** Says whose talk it is, once the talk has the whole page of a phone. */
   title: string;
-  order: OrderRow;
+  order?: OrderRow;
   /** What happened in it, once that is read. */
   full?: FullOrder;
-  state: State;
+  state?: State;
+  /** State of a lone work without an order. */
+  lone?: LoneMargin;
   /** Its agent, when Fleet sees it. */
   member?: Member;
   /** Its pull request, whose corrections leave from the field. */
@@ -114,8 +127,8 @@ interface Props {
   children: ReactNode;
 }
 
-/** At the right of an order: who works on it, what they say, and what is left to its owner. */
-export function Margin({ scope, title, order, full, state, member, pull, seenHead, staleVersion, onReadLatest, held, by, skew, offline, shown, whole, talk, chief, onSent, folds, acts, told, field, head, foot, levels, handled, hold, toEnd, lead, objection, children }: Props) {
+/** At the right of a work: who works on it, what they say, and what is left to its owner. */
+export function Margin({ scope, title, order, full, state, lone, member, pull, seenHead, staleVersion, onReadLatest, held, by, skew, offline, shown, whole, talk, chief, onSent, folds, acts, told, field, head, foot, levels, handled, hold, toEnd, lead, objection, children }: Props) {
   const target = addressOf(scope, member);
   const identity = JSON.stringify(target);
   const notes = useMemo(() => createRef<HTMLDivElement>(), [identity]);
@@ -130,7 +143,7 @@ export function Margin({ scope, title, order, full, state, member, pull, seenHea
   );
   const still = useStill(notes);
   useLayoutEffect(() => (levelBox.current ? watchLevels(levelBox.current) : undefined), []);
-  const open = order.closedAt === null;
+  const open = order ? order.closedAt === null : true;
   const late = open && offline;
   /** There is something to read of it: what was said, or what happened. */
   const opens = !!target || !!full?.facts.length || whole;
@@ -147,13 +160,22 @@ export function Margin({ scope, title, order, full, state, member, pull, seenHea
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, []);
-  const { mark, word, gave } = late ? { mark: 'muted' as const, word: `${scope.lost ?? 'Hors connexion'}, état ${dated('de', scope.board.at, scope.board.at)}` } : doing(order, state, by, member);
+  const offlineWord = `${scope.lost ?? 'Hors connexion'}, état ${dated('de', scope.board.at, scope.board.at)}`;
+  const status: { mark: Look; word: string; gave?: 'rests' | 'goes on' } = order && state
+    ? late
+      ? { mark: 'muted', word: offlineWord }
+      : doing(order, state, by, member)
+    : late
+      ? { mark: 'muted', word: offlineWord }
+      : { mark: lone?.mark ?? 'resting', word: lone?.word ?? '' };
+  const { mark, word, gave } = status;
   return (
-    <aside aria-label="Son agent" className="order-margin">
+    <aside aria-label={lone?.label ?? 'Son agent'} className="order-margin">
       <header ref={head} className="order-who">
         <div>
           {whole && <b data-part="whose">{title}</b>}
           <b data-part="who">{by}</b>
+          {lone?.sub && <span className="text-muted-foreground">{lone.sub}</span>}
           {opens && (
             <Button
               variant="ghost"
@@ -168,13 +190,15 @@ export function Margin({ scope, title, order, full, state, member, pull, seenHea
             </Button>
           )}
         </div>
-        <p>
-          <Sigil tone={mark} />
-          <span>{order.suspended != null && open && !late ? `Suspendu : ${order.suspended}` : word}</span>
-          {/* The page itself says since when it is held. */}
-          {open && !late && gave !== 'goes on' && !(state.cause && blocks(state.cause)) && <Since at={sinceOf(order)} skew={skew} ago={!!gave} />}
-        </p>
-        {open && !late && (order.who === 'agent' || gave === 'goes on') && <Live member={member} skew={skew} />}
+        {word && (
+          <p>
+            <Sigil tone={mark} />
+            <span>{order && order.suspended != null && open && !late ? `Suspendu : ${order.suspended}` : word}</span>
+            {/* The page itself says since when it is held. */}
+            {order && state && open && !late && gave !== 'goes on' && !(state.cause && blocks(state.cause)) && <Since at={sinceOf(order)} skew={skew} ago={!!gave} />}
+          </p>
+        )}
+        {order && open && !late && (order.who === 'agent' || gave === 'goes on') && <Live member={member} skew={skew} />}
       </header>
       <div ref={setLevelBox} data-part="levels" />
       <Talk
@@ -194,6 +218,7 @@ export function Margin({ scope, title, order, full, state, member, pull, seenHea
         whole={whole}
         talk={talk}
         chief={chief}
+        extraNotes={lone?.notes}
         onSent={onSent}
         folds={folds}
         acts={acts}
@@ -223,13 +248,14 @@ export function Margin({ scope, title, order, full, state, member, pull, seenHea
 }
 
 /** The words of an agent and the field to it. It holds for one exact agent. A letter draws nothing else again. */
-function Talk({ scope, target, member, pull, seenHead, staleVersion, onReadLatest, held, full, name, late, shown, whole, talk, chief, onSent, folds, acts, told, notes, hold, toEnd, lead, field, foot, handled, objection, children }: {
+function Talk({ scope, target, member, pull, seenHead, staleVersion, onReadLatest, held, full, name, late, shown, whole, talk, chief, extraNotes, onSent, folds, acts, told, notes, hold, toEnd, lead, field, foot, handled, objection, children }: {
   scope: Scope;
   target: AgentTarget | null;
   name: string;
   /** Its words are those of an earlier hour. */
   late: boolean;
   notes: RefObject<HTMLDivElement | null>;
+  extraNotes?: ReactNode;
 } & Pick<Props, 'member' | 'pull' | 'seenHead' | 'staleVersion' | 'onReadLatest' | 'held' | 'full' | 'shown' | 'whole' | 'talk' | 'chief' | 'onSent' | 'folds' | 'acts' | 'told' | 'hold' | 'toEnd' | 'lead' | 'field' | 'foot' | 'handled' | 'objection' | 'children'>) {
   const now = scope.board.at;
   const finished = !member || isFinished(member);
@@ -351,6 +377,7 @@ function Talk({ scope, target, member, pull, seenHead, staleVersion, onReadLates
           {!whole && since.map((entry) => <Said key={entry.key} entry={entry} now={now} />)}
           {!whole && <div ref={handled} className="empty:hidden" />}
           {!whole && objection}
+          {!whole && extraNotes}
           {target ? (
             <Notice dialogue={dialogue} some={whole ? entries.length > 0 : !!last || since.length > 0} reads={reads} live={live} stopped={stopped} focus={focus} />
           ) : (
@@ -528,21 +555,29 @@ function useLands(merged: boolean) {
 }
 
 /** The part of the page that each thing leads to. */
-const parts: Record<Left['to'], string> = { result: 'Résultat', building: 'Changement', checking: 'Contrôles', reviewing: 'Relecture' };
-/** What a merge goes without, each of them to the part that tells it. */
-const Names = ({ all, go }: { all: Left[]; go: (to: Place) => void }) =>
-  all.map(({ says, to, tone }) => (
+const parts: Record<string, string> = {
+  result: 'Résultat',
+  building: 'Changement',
+  checking: 'Contrôles',
+  reviewing: 'Relecture',
+  description: 'Description',
+  demo: 'Démo',
+};
+/** What a merge or a PR goes without, each of them to the part that tells it. */
+function Names<T extends string>({ all, go }: { all: readonly { says: string; to: T; tone?: 'attention' | 'warning' }[]; go: (to: T) => void }) {
+  return all.map(({ says, to, tone }) => (
     <Button
       key={says}
       variant="link"
       data-tone={tone}
-      aria-label={`${says}, dans ${parts[to]}`}
+      aria-label={`${says}, dans ${parts[to] ?? to}`}
       className={cn('justify-self-start border-0 p-0 text-left text-[0.78125rem]/4.5 text-pretty decoration-(--under) phone:min-h-11', tone ? 'text-foreground' : 'font-normal text-(--say)')}
       onClick={() => go(to)}
     >
       <span>{says}</span>
     </Button>
   ));
+}
 
 /**
  * What is left to the owner of an order: what it stands on, what nothing proves of it, and its `button`. Where the page is
@@ -573,11 +608,9 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
   inCard?: boolean;
 }) {
   const id = useId();
-  const pen = useRef<HTMLButtonElement>(null);
   const closed = order.closedAt !== null;
   const merged = order.phase === 'delivered';
   const own = useLands(merged);
-  const falls = useFalls(button?.key ?? (merged ? 'merged' : undefined));
   const ownWait = inCard && acts.about === 'retry' ? undefined : acts.wait;
   const ownProblem = inCard && acts.about === 'retry' ? undefined : acts.problem;
   const named = !!(act || button) || closed;
@@ -624,39 +657,28 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
     </div>
   );
   return (
-    <section
-      ref={own}
-      data-part="act"
-      data-step="ready"
-      tabIndex={-1}
-      aria-label={named ? title : 'La suite'}
-      onClickCapture={(e) => !pen.current?.contains(e.target as Node) && falls(e) && e.stopPropagation()}
+    <ActBox
+      own={own}
+      ariaLabel={named ? title : 'La suite'}
+      id={id}
+      heading={
+        named
+          ? folds
+            ? <><StatusMark tone={dates ? 'muted' : mark} /><span>{title}</span></>
+            : <><Ring at={flowOf(order).at} tone={dates ? 'muted' : mark} says seen />{title}</>
+          : undefined
+      }
+      short={short || undefined}
+      shortPrefix={!merged && !settles ? `${word}. ` : undefined}
+      button={button}
+      folds={folds}
+      open={open}
+      unfold={unfold}
+      write={!merged ? write : undefined}
+      writeLabel="Écrire à son agent, et lire tout l’échange"
+      guardDouble={merges || settles}
+      fallKey={button?.key ?? (merged ? 'merged' : undefined)}
     >
-      {named && (
-        <h2>
-          {folds ? (
-            <button type="button" aria-expanded={open} aria-controls={id} onClick={() => unfold(!open)}>
-              {short ? (
-                <span data-part="short">
-                  {!merged && !settles && <span className="sr-only">{word}. </span>}
-                  {short}
-                </span>
-              ) : (
-                <>
-                  <StatusMark tone={dates ? 'muted' : mark} />
-                  <span>{title}</span>
-                </>
-              )}
-              <ChevronDown aria-hidden className={cn('ml-auto size-4', open && 'rotate-180')} />
-            </button>
-          ) : (
-            <>
-              <Ring at={flowOf(order).at} tone={dates ? 'muted' : mark} says seen />
-              {title}
-            </>
-          )}
-        </h2>
-      )}
       {shows && points}
       <WaitingLine wait={ownWait} problem={ownProblem}>{!shows && points}</WaitingLine>
       {merged && (
@@ -664,23 +686,92 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
           Fermer l’onglet
         </Button>
       )}
+    </ActBox>
+  );
+}
+
+/** Shared foot chrome for `Act` (orders) and `LoneAct` (lone PRs). */
+function ActBox({
+  own,
+  ariaLabel,
+  id,
+  heading,
+  short,
+  shortPrefix,
+  button,
+  folds,
+  open,
+  unfold,
+  write,
+  writeLabel,
+  guardDouble,
+  fallKey,
+  children,
+}: {
+  own?: RefObject<HTMLElement | null>;
+  ariaLabel: string;
+  id: string;
+  heading?: ReactNode;
+  short?: string;
+  shortPrefix?: string;
+  button?: ReactElement;
+  folds: boolean;
+  open: boolean;
+  unfold: (open: boolean) => void;
+  write?: () => void;
+  writeLabel: string;
+  guardDouble?: boolean;
+  fallKey: unknown;
+  children: ReactNode;
+}) {
+  const pen = useRef<HTMLButtonElement>(null);
+  const falls = useFalls(fallKey);
+  return (
+    <section
+      ref={own}
+      data-part="act"
+      data-step="ready"
+      tabIndex={-1}
+      aria-label={ariaLabel}
+      onClickCapture={(e) => !pen.current?.contains(e.target as Node) && falls(e) && e.stopPropagation()}
+    >
+      {heading && (
+        <h2>
+          {folds ? (
+            <button type="button" aria-expanded={open} aria-controls={id} onClick={() => unfold(!open)}>
+              {short ? (
+                <span data-part="short">
+                  {shortPrefix && <span className="sr-only">{shortPrefix}</span>}
+                  {short}
+                </span>
+              ) : (
+                heading
+              )}
+              <ChevronDown aria-hidden className={cn('ml-auto size-4', open && 'rotate-180')} />
+            </button>
+          ) : (
+            heading
+          )}
+        </h2>
+      )}
+      {children}
       {button && (
         <div
           key={button.key}
           ref={leaves}
           data-part="does"
           data-folds={folds || undefined}
-          data-writes={(folds && !merged && !!write) || undefined}
-          onClickCapture={(e) => (merges || settles) && e.detail > 1 && !pen.current?.contains(e.target as Node) && e.stopPropagation()}
+          data-writes={(folds && !!write) || undefined}
+          onClickCapture={(e) => guardDouble && e.detail > 1 && !pen.current?.contains(e.target as Node) && e.stopPropagation()}
           onKeyDownCapture={(e) => {
-            if ((merges || settles) && e.repeat && /^(Enter| )$/.test(e.key) && !pen.current?.contains(e.target as Node)) {
+            if (guardDouble && e.repeat && /^(Enter| )$/.test(e.key) && !pen.current?.contains(e.target as Node)) {
               e.preventDefault();
               e.stopPropagation();
             }
           }}
         >
-          {folds && !merged && write && (
-            <Button ref={pen} variant="outline" size="icon" aria-label="Écrire à son agent, et lire tout l’échange" onClick={write}>
+          {folds && write && (
+            <Button ref={pen} variant="outline" size="icon" aria-label={writeLabel} onClick={write}>
               <MessageSquare aria-hidden className="size-4" />
             </Button>
           )}
@@ -688,5 +779,64 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
         </div>
       )}
     </section>
+  );
+}
+
+/** Foot section of a lone PR sheet, reusing `ActBox` and `Names`. */
+export function LoneAct({
+  title,
+  mark,
+  proved,
+  left,
+  extra,
+  actions,
+  button,
+  guardDouble,
+  folds,
+  open,
+  unfold,
+  go,
+  write,
+}: {
+  title: string;
+  mark: State['mark'];
+  proved: string[];
+  left: readonly { says: string; brief: string; to: string; tone?: 'attention' | 'warning' }[];
+  extra?: ReactNode;
+  actions?: ReactNode;
+  button?: ReactElement;
+  guardDouble?: boolean;
+  folds: boolean;
+  open: boolean;
+  unfold: (open: boolean) => void;
+  go: (to: string) => void;
+  write?: () => void;
+}) {
+  const id = useId();
+  const brief = folds && !open;
+  const first = left.filter(({ tone }) => tone);
+  const rest = left.filter(({ tone }) => !tone);
+  return (
+    <ActBox
+      ariaLabel={title}
+      id={id}
+      heading={<><StatusMark tone={mark} /><span>{title}</span></>}
+      button={button}
+      folds={folds}
+      open={open}
+      unfold={unfold}
+      write={write}
+      writeLabel="Écrire au sujet de cette PR"
+      guardDouble={guardDouble}
+      fallKey={button?.key ?? title}
+    >
+      <div id={id} data-part="points" data-brief={brief || undefined}>
+        {brief ? left.length > 0 && <p>{left.map((item) => item.brief).join(', ')}</p> : <Names all={first} go={go} />}
+        {!brief && proved.map((says) => <p key={says}>{says}</p>)}
+        {!brief && <Names all={rest} go={go} />}
+        {!brief && extra}
+      </div>
+      {actions && <div className={cn(brief && 'phone:hidden [@media(width<60rem)_and_(height<30rem)]:hidden')}>{actions}</div>}
+    </ActBox>
   );
 }

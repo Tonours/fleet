@@ -21,6 +21,7 @@ import type { Onward } from './Margin';
 import { NewWork, useLaunch } from './NewWork';
 import { asideOf } from './Objection';
 import { withAside } from './settle';
+import { githubStaleAt } from './lonePull';
 import { Marks, PullButton, Since } from './OrderFlow';
 import { Sheet } from './Sheet';
 import { useOrder, type Orders } from './useOrders';
@@ -190,8 +191,16 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
   const asideMap = asideOf(scope).use();
   const listing = its ?? (older && read ? withAside(read.order, asideMap) : undefined);
   const row = listing && detailed(listing, read?.order);
-  /** The hour of its line, once the reading that gives it is not the last one. */
-  const late = older ? (recalled ? read?.at : undefined) : offline || orders.failure ? page?.at : undefined;
+  /** The hour of its line, once the reading that gives it is not the last one or GitHub is silent on its PR. */
+  const late = older
+    ? recalled
+      ? read?.at
+      : undefined
+    : offline || orders.failure
+      ? page?.at
+      : row?.pr
+        ? githubStaleAt(scope.board)
+        : undefined;
   /** Until the one that has just started is read, the page around its sentence stays. */
   const whole = !!(row || gone || (awaited && !came?.starts));
   useLayoutEffect(() => {

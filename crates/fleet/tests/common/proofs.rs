@@ -2401,6 +2401,8 @@ fn check_log_allows_order_and_requested_colleague_private_prs() {
 fn check_log_retries_without_escape_flag_on_older_gh() {
     run(async {
         let (f, _l, _e, api) = setup().await;
+        let recorder = fleet::health::Recorder::new(Rc::new(|_| {}), Rc::new(|| 0));
+        f.storage.set_health_recorder(recorder).unwrap();
         let get = |q| api.call("desktop-personal", None, Some(q));
 
         let mut pr = read(&f);
@@ -2422,6 +2424,11 @@ fn check_log_retries_without_escape_flag_on_older_gh() {
             ])
         );
         assert_eq!(calls(&f, "actions/jobs/401/logs"), 2);
+        let (metrics, _) = f
+            .storage
+            .metrics("1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.001Z")
+            .unwrap();
+        assert_eq!(metrics["health"]["command"]["gh"]["failed"], 0, "{metrics}");
 
         fs::remove_file(f.bin.join("old_gh")).unwrap();
         fs::write(f.bin.join("expired_log"), "").unwrap();

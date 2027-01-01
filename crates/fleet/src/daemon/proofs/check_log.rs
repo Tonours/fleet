@@ -74,6 +74,7 @@ struct StepWindow {
     start_ms: Option<i64>,
     end_ms: Option<i64>,
     next_name: Option<String>,
+    skip_headers: usize,
     ambiguous: bool,
 }
 
@@ -163,18 +164,23 @@ struct LogCollector {
     raw_line_overflow: bool,
     first_line: bool,
     current_ts: Option<i64>,
+    skip_headers: usize,
+    step_started: bool,
     stopped_at_step_end: bool,
     step_lines: LineBuffer,
 }
 
 impl LogCollector {
     fn new(window: Option<StepWindow>) -> Self {
+        let skip_headers = window.as_ref().map_or(0, |w| w.skip_headers);
         Self {
             window,
             raw_line: Vec::new(),
             raw_line_overflow: false,
             first_line: true,
             current_ts: None,
+            skip_headers,
+            step_started: false,
             stopped_at_step_end: false,
             step_lines: LineBuffer::default(),
         }
@@ -246,7 +252,27 @@ impl LogCollector {
             self.stopped_at_step_end = true;
             return;
         }
-        if self.step_lines.has_error() && starts_next_step(&clean, window.next_name.as_deref()) {
+        let in_first_second = window
+            .start_ms
+            .is_some_and(|start| ts <= start.saturating_add(999));
+        let in_last_second = window
+            .end_ms
+            .is_some_and(|end| ts >= end.saturating_sub(999));
+        if in_first_second && !self.step_started && clean.starts_with("##[group]Run ") {
+            if self.skip_headers > 0 {
+                self.skip_headers -= 1;
+            } else {
+                self.step_lines = LineBuffer::default();
+                self.step_started = true;
+            }
+            self.step_lines.push(clean, line_cut);
+            return;
+        }
+        if in_last_second
+            && (is_cleanup_marker(&clean)
+                || (self.step_lines.has_error()
+                    && starts_next_step(&clean, window.next_name.as_deref())))
+        {
             self.stopped_at_step_end = true;
             return;
         }
@@ -262,10 +288,13 @@ impl LogCollector {
     }
 }
 
+fn is_cleanup_marker(clean: &str) -> bool {
+    clean == "Post job cleanup." || clean == "Cleaning up orphan processes"
+}
+
 fn starts_next_step(clean: &str, next_name: Option<&str>) -> bool {
     clean.starts_with("##[group]Run ")
-        || clean == "Post job cleanup."
-        || clean == "Cleaning up orphan processes"
+        || is_cleanup_marker(clean)
         || next_name.is_some_and(|next| clean.strip_prefix("##[group]") == Some(next))
 }
 
@@ -477,11 +506,22 @@ fn extract_steps(job: &Value) -> (Option<String>, Vec<String>, Option<StepWindow
                 }
         })
     });
+    let skip_headers = start_ms.map_or(0, |start| {
+        steps[..idx]
+            .iter()
+            .filter(|step| {
+                step["started_at"].as_str().and_then(parse_ms) == Some(start)
+                    && step["name"].as_str() != Some("Set up job")
+                    && step["conclusion"].as_str() != Some("skipped")
+            })
+            .count()
+    });
     let window = if start_ms.is_some() || end_ms.is_some() {
         Some(StepWindow {
             start_ms,
             end_ms,
             next_name,
+            skip_headers,
             ambiguous: prev_overlap || next_overlap,
         })
     } else {
@@ -698,17 +738,17 @@ async fn stream_bounded_log(
     if !ok {
         let err_text = String::from_utf8_lossy(&err_bytes).into_owned();
         let unknown_flag = err_text.to_ascii_lowercase().contains("unknown flag");
-        if !unknown_flag {
-            let _ = gh::checked(Err(err_text), |_| {});
+        if unknown_flag {
+            if let Some(span) = span {
+                span.finish(crate::health::Outcome::Ok);
+            }
+            return StreamResult::UnknownFlag;
         }
+        let _ = gh::checked(Err(err_text), |_| {});
         if let Some(span) = span {
             span.finish(crate::health::Outcome::Failed);
         }
-        return if unknown_flag {
-            StreamResult::UnknownFlag
-        } else {
-            StreamResult::Unavailable
-        };
+        return StreamResult::Unavailable;
     }
     if let Some(span) = span {
         span.finish(crate::health::Outcome::Ok);
@@ -940,11 +980,13 @@ mod tests {
             start_ms: parse_ms("2026-12-15T10:00:10Z"),
             end_ms: parse_step_end_ms("2026-12-15T10:00:10Z"),
             next_name: Some("Post Checkout".into()),
+            skip_headers: 0,
             ambiguous: false,
         };
         let mut collector = LogCollector::new(Some(window));
         collector.push_chunk(
             concat!(
+                "2026-12-15T10:00:10.050Z ##[group]Run tests\n",
                 "2026-12-15T10:00:10.100Z failing step line\n",
                 "2026-12-15T10:00:10.150Z ##[error]step boom\n",
                 "2026-12-15T10:00:10.200Z ##[group]Run actions/upload-artifact@v4\n",
@@ -956,7 +998,11 @@ mod tests {
         let excerpt = collector.finalize();
         assert_eq!(
             excerpt.lines,
-            vec!["failing step line", "##[error]step boom"]
+            vec![
+                "##[group]Run tests",
+                "failing step line",
+                "##[error]step boom"
+            ]
         );
         assert!(!excerpt.truncated);
     }
@@ -981,6 +1027,7 @@ mod tests {
                 start_ms: parse_ms("2026-12-15T10:00:10Z"),
                 end_ms: parse_step_end_ms("2026-12-15T10:00:20Z"),
                 next_name: None,
+                skip_headers: 0,
                 ambiguous: false,
             }),
         )
@@ -999,5 +1046,178 @@ mod tests {
         let args = vec!["-c".into(), "sleep 10".into()];
         let result = stream_bounded_log("/bin/sh", &args, None, None, 150, 64 * 1024, None).await;
         assert_eq!(result, StreamResult::Unavailable);
+    }
+
+    fn collect_for_job(job: &Value, log: &str) -> Excerpt {
+        let (_, _, window) = extract_steps(job);
+        let mut collector = LogCollector::new(window);
+        collector.push_chunk(log.as_bytes());
+        collector.finalize()
+    }
+
+    #[test]
+    fn background_step_keeps_real_error_twenty_minutes_after_tolerated_error() {
+        let job = json!({
+            "steps": [
+                {
+                    "name": "Test the other half of the interface",
+                    "number": 4,
+                    "conclusion": "failure",
+                    "started_at": "2026-12-15T04:11:36Z",
+                    "completed_at": "2026-12-15T04:31:42Z"
+                },
+                {
+                    "name": "Fetch the daemon",
+                    "number": 5,
+                    "conclusion": "success",
+                    "started_at": "2026-12-15T04:12:00Z",
+                    "completed_at": "2026-12-15T04:12:30Z"
+                },
+                {
+                    "name": "Upload report",
+                    "number": 6,
+                    "conclusion": "success",
+                    "started_at": "2026-12-15T04:31:42Z",
+                    "completed_at": "2026-12-15T04:31:45Z"
+                }
+            ]
+        });
+        let log = concat!(
+            "2026-12-15T04:11:36.100Z ##[group]Run npx playwright test\n",
+            "2026-12-15T04:12:26.000Z ##[error]No files were found with the provided path\n",
+            "2026-12-15T04:12:53.000Z ##[group]Run cargo test --locked\n",
+            "2026-12-15T04:31:41.000Z Timed out waiting 1200s for the test suite to run\n",
+            "2026-12-15T04:31:42.100Z ##[error]Process completed with exit code 1.\n",
+            "2026-12-15T04:31:42.500Z ##[group]Run actions/upload-artifact@v4\n",
+            "2026-12-15T04:31:43.000Z uploaded\n",
+        );
+        let excerpt = collect_for_job(&job, log);
+        assert_eq!(
+            excerpt.lines.last().map(String::as_str),
+            Some("##[error]Process completed with exit code 1.")
+        );
+        assert!(
+            excerpt
+                .lines
+                .iter()
+                .any(|line| line.contains("Timed out waiting 1200s"))
+        );
+        assert!(!excerpt.truncated);
+    }
+
+    #[test]
+    fn case_a_and_n2_reset_buffer_on_failed_steps_own_header_in_first_second() {
+        let job = json!({
+            "steps": [
+                {
+                    "name": "Set up job",
+                    "number": 1,
+                    "conclusion": "success",
+                    "started_at": "2026-12-15T10:00:08Z",
+                    "completed_at": "2026-12-15T10:00:10Z"
+                },
+                {
+                    "name": "Skipped check",
+                    "number": 2,
+                    "conclusion": "skipped",
+                    "started_at": "2026-12-15T10:00:10Z",
+                    "completed_at": "2026-12-15T10:00:10Z"
+                },
+                {
+                    "name": "Continue on error",
+                    "number": 3,
+                    "conclusion": "success",
+                    "started_at": "2026-12-15T10:00:10Z",
+                    "completed_at": "2026-12-15T10:00:10Z"
+                },
+                {
+                    "name": "Require the lint and every shard",
+                    "number": 4,
+                    "conclusion": "failure",
+                    "started_at": "2026-12-15T10:00:10Z",
+                    "completed_at": "2026-12-15T10:00:12Z"
+                }
+            ]
+        });
+        let log = concat!(
+            "2026-12-15T10:00:10.010Z Current runner version: 2.320.0\n",
+            "2026-12-15T10:00:10.050Z ##[group]Run tolerated-tool\n",
+            "2026-12-15T10:00:10.080Z ##[error]tolerated error\n",
+            "2026-12-15T10:00:10.200Z ##[group]Run test \"success\" = \"failure\"\n",
+            "2026-12-15T10:00:11.000Z shard 2 failed\n",
+            "2026-12-15T10:00:12.100Z ##[error]Process completed with exit code 1.\n",
+        );
+        let excerpt = collect_for_job(&job, log);
+        assert_eq!(
+            excerpt.lines,
+            vec![
+                "##[group]Run test \"success\" = \"failure\"",
+                "shard 2 failed",
+                "##[error]Process completed with exit code 1.",
+            ]
+        );
+        assert!(!excerpt.truncated);
+    }
+
+    #[test]
+    fn case_b_composite_group_after_error_mid_step_does_not_end_step() {
+        let job = json!({
+            "steps": [
+                {
+                    "name": "Install toolchain",
+                    "number": 2,
+                    "conclusion": "failure",
+                    "started_at": "2026-12-15T10:00:10Z",
+                    "completed_at": "2026-12-15T10:00:25Z"
+                }
+            ]
+        });
+        let log = concat!(
+            "2026-12-15T10:00:10.100Z ##[group]Run dtolnay/rust-toolchain@stable\n",
+            "2026-12-15T10:00:12.000Z ##[error]first annotation\n",
+            "2026-12-15T10:00:13.000Z ##[group]Run rustup component add clippy\n",
+            "2026-12-15T10:00:24.000Z clippy failed on src/lib.rs\n",
+            "2026-12-15T10:00:25.100Z ##[error]real composite failure\n",
+        );
+        let excerpt = collect_for_job(&job, log);
+        assert_eq!(
+            excerpt.lines.last().map(String::as_str),
+            Some("##[error]real composite failure")
+        );
+        assert!(!excerpt.truncated);
+    }
+
+    #[test]
+    fn cleanup_markers_in_last_second_end_step_without_error() {
+        let job = json!({
+            "steps": [
+                {
+                    "name": "Run tests",
+                    "number": 2,
+                    "conclusion": "cancelled",
+                    "started_at": "2026-12-15T10:00:10Z",
+                    "completed_at": "2026-12-15T10:00:20Z"
+                }
+            ]
+        });
+        for marker in ["Post job cleanup.", "Cleaning up orphan processes"] {
+            let log = format!(
+                concat!(
+                    "2026-12-15T10:00:10.100Z ##[group]Run cargo test\n",
+                    "2026-12-15T10:00:19.000Z running test_alpha\n",
+                    "2026-12-15T10:00:20.200Z {marker}\n",
+                    "2026-12-15T10:00:20.300Z Terminate orphan process: pid 99\n",
+                    "2026-12-15T10:00:20.400Z ##[error]No files were found\n",
+                ),
+                marker = marker
+            );
+            let excerpt = collect_for_job(&job, &log);
+            assert_eq!(
+                excerpt.lines,
+                vec!["##[group]Run cargo test", "running test_alpha"],
+                "marker={marker}"
+            );
+            assert!(!excerpt.truncated, "marker={marker}");
+        }
     }
 }

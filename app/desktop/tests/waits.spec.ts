@@ -551,9 +551,9 @@ for (const [how, leave] of [
   test(`A question that one closes with ${how} leaves its wait to its page`, { tag: '@flow' }, async ({ page }) => {
     const { held } = await asked(page);
     await page.clock.runFor(4000);
-    const says = behind(page).locator('[data-part=waiting-line]');
-    await expect(says, 'the page behind it does not repeat it').toHaveText('');
-    await expect(behind(page).locator('[data-part=does]')).toHaveText('Relancer');
+    const says = behind(page).locator('[data-part=waiting-line]:not(:empty)');
+    await expect(says, 'the page behind it does not repeat it').toHaveCount(0);
+    await expect(behind(page).locator('[data-part=does]')).toHaveCount(0);
     await leave(page);
     await expect(says, 'nor does it wait for the next second').toHaveText(/^4 s ?Fleet n’a pas encore répondu\. Tu peux aller ailleurs\.$/);
     await closed(page);
@@ -570,15 +570,16 @@ for (const [how, leave] of [
 test('What is done in a question changes its page once, when the list has it', { tag: '@flow' }, async ({ page }) => {
   const { held } = await asked(page);
   await page.clock.runFor(4000);
-  const said = await behind(page).locator('[data-part=act]').evaluateHandle((stands) => {
-    const all = [stands.textContent];
-    new MutationObserver(() => all.at(-1) !== stands.textContent && all.push(stands.textContent)).observe(stands, { subtree: true, childList: true, characterData: true });
+  const said = await behind(page).evaluateHandle((stands) => {
+    const act = () => stands.querySelector('[data-part=act] [data-part=does]')?.textContent ?? '';
+    const all = [act()];
+    new MutationObserver(() => all.at(-1) !== act() && all.push(act())).observe(stands, { subtree: true, childList: true, characterData: true });
     return all;
   });
   held.pass();
   await closed(page);
   await expect(button(page, 'Reprendre')).toBeEnabled();
-  expect((await said.jsonValue()).map((words) => words!.match(/Relancer$|Suspen[^.]*…$|Reprendre$/)?.[0])).toEqual(['Relancer', 'Reprendre']);
+  expect(await said.jsonValue()).toEqual(['', 'Reprendre']);
 });
 
 test('A list that comes late after a question is waited for on the page', { tag: '@flow' }, async ({ page }) => {
@@ -588,7 +589,7 @@ test('A list that comes late after a question is waited for on the page', { tag:
   chat.factory.failure = 'timeout';
   held.release(done);
   await closed(page);
-  await expect(button(page, 'Relancer')).toBeDisabled();
+  await expect(button(page, 'Relancer la relecture')).toBeDisabled();
   await page.clock.runFor(300);
   await expect(button(page, 'Suspension…')).toBeVisible();
   await offers(page, 'Abandonner', false);
@@ -744,8 +745,8 @@ test('An act that is refused under an open menu is offered again there in the up
   const held = holdRequest('order');
   await sends.click();
   await expect.poll(held.waiting).toBe(true);
-  /** Its question leaves with a frame of the window, and its menu comes with another. */
-  await page.clock.runFor(50);
+  await page.keyboard.press('Escape');
+  await closed(page);
   const again = await other(page, 'Suspendre…');
   await page.clock.runFor(50);
   await expect(again).toBeDisabled();
@@ -2125,7 +2126,7 @@ test.describe('a phone', () => {
         const rig = await onSheet(page);
         await stop(page);
         const press = async () => (await asks(page, 'Suspendre', 'Demain')).tap();
-        return { ...{ rig, by: 'order', stands: behind(page), place: behind(page).locator('[data-part=does]'), press }, refused: 'Pas parti : Fleet l’a refusé. Ta raison est gardée.', says: `${short} Tu peux aller ailleurs.` };
+        return { ...{ rig, by: 'order', stands: behind(page), place: behind(page).locator('button', { hasText: 'Relancer la relecture' }), press }, refused: 'Pas parti : Fleet l’a refusé. Ta raison est gardée.', says: `${short} Tu peux aller ailleurs.` };
       },
     ],
     [

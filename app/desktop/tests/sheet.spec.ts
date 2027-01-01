@@ -86,18 +86,20 @@ test('Before a version, a sheet says who starts it and since when, then what its
 test('A plan that waits for its owner says where it stopped', { tag: '@flow' }, async ({ page }) => {
   const paused = starting({ who: 'owner', action: 'Fleet is paused: `fleet resume` starts its agent' });
   const { chat } = await read(page, paused);
-  const stops = async (step: number, at: number, words: string[]) => {
-    await expect(steps(page).first()).toHaveAccessibleName(`Plan, étape ${step} sur 2, à toi`);
+  const stops = async (step: number, state: string, at: number, words: string[]) => {
+    await expect(steps(page).filter({ hasText: /^Plan/ })).toHaveAccessibleName(`Plan, étape ${step} sur 2, ${state}`);
     await expect(plan(page)).toHaveText(words);
-    await expect(plan(page).nth(at).locator('.text-attention')).toHaveCount(1);
-    await expect(part(page, 'Plan').locator('.text-attention'), 'and nowhere else').toHaveCount(1);
+    /** What holds it says so first, over the plan. */
+    const marks = state === 'à toi' ? 1 : 0;
+    await expect(plan(page).nth(at).locator('.text-attention')).toHaveCount(marks);
+    await expect(part(page, 'Plan').locator('.text-attention'), 'and nowhere else').toHaveCount(marks);
   };
-  await stops(1, 0, ['Lancer Claude', writes]);
+  await stops(1, 'arrêté ici', 0, ['Lancer Claude', writes]);
   chat.factory.orders = [{ ...paused, movedAt: now + 1, thread: 'failed', action: 'its thread failed: `fleet thread resolve t0`, `fleet order abandon redirection --reason <text>`, then start it again' }];
   await expect(agent(page)).toContainText('Agent perdu');
-  await stops(1, 0, ['Lancer Claude', writes]);
+  await stops(1, 'arrêté ici', 0, ['Lancer Claude', writes]);
   chat.factory.orders = [{ ...paused, movedAt: now + 2, thread: 'blocked', action: 'answer its question: `fleet context --question q1`' }];
-  await stops(2, 1, ['Claude lancé', writes]);
+  await stops(2, 'à toi', 1, ['Claude lancé', writes]);
 });
 
 test('What another agent read, or what waits for its owner, stands in two columns, and a first version in one', { tag: '@flow' }, async ({ page }) => {

@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { day, now, type Subject } from './beside';
 import { draftFile, type DraftBehavior } from './draftChange';
 import { unfit } from './phone';
-import { poll, visit } from './rig';
+import { choose, menu, poll, visit } from './rig';
 import { agent, lineOf, mending, part, planning, pr, read, ready, sheet, starting, worker } from './sheet';
 
 const baseSha = 'a'.repeat(40);
@@ -324,6 +324,20 @@ test('standalone agent page offers Brouillon only when the agent has a worktree'
   // Open discussion agent (branch: null) -> no draft offer.
   await visit(page, 'Aujourd’hui');
   await page.getByRole('button', { name: /Discussion libre/ }).click();
+  await expect(page.getByRole('region', { name: 'Conversation de l’agent' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Voir le brouillon' })).toHaveCount(0);
+
+  // Open resolved agent with kept worktree -> offers and reads Brouillon.
+  await (await menu(page)).getByRole('menuitem', { name: 'Tous les sujets' }).click();
+  await page.getByRole('button', { name: /Mila/ }).click();
+  const keptRegion = page.getByRole('region', { name: 'Conversation de l’agent' });
+  await expect(keptRegion.getByRole('button', { name: 'Voir le brouillon' })).toBeVisible();
+  await keptRegion.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect(keptRegion.locator('[data-part=draft-change]')).toContainText('export const kept = 1;');
+
+  // Open resolved agent whose worktree was cleaned up (kept: false) -> no draft offer.
+  await (await menu(page)).getByRole('menuitem', { name: 'Tous les sujets' }).click();
+  await page.getByRole('button', { name: /Sami/ }).click();
   await expect(page.getByRole('region', { name: 'Conversation de l’agent' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Voir le brouillon' })).toHaveCount(0);
 });
@@ -974,32 +988,71 @@ test('older daemon without desktop.agentChange shows nothing on a standalone age
   await expect(page.getByRole('button', { name: 'Voir le brouillon' })).toHaveCount(0);
 });
 
-test('order whose agent is placed on another machine (no local member) still reads Brouillon', { tag: '@flow' }, async ({ page }) => {
-  const remoteOrder = building({
-    id: 'ord-remote',
-    slug: 'agent-distant',
-    title: 'Correction sur une autre machine',
-    threadId: 't-remote-99',
-    thread: 'working',
-  });
-  const { chat } = await openOrderDraft(page, remoteOrder, {
-    subjects: [],
-    behavior: {
-      uncommitted: true,
-      files: [
-        draftFile('src/remote/patch.ts', {
-          additions: 2,
-          deletions: 0,
-          patch: '@@ -0,0 +1,2 @@\n+export const onRemote = true;\n+export const machine = "distant";',
-        }),
-      ],
+test('window connected to another machine reads Brouillon there and ignores late replies after switching machines', { tag: '@flow' }, async ({ page }) => {
+  let releaseLocal!: () => void;
+  let callIndex = 0;
+
+  await openOrderDraft(page, building(), {
+    prepare(chat) {
+      const original = chat.handle;
+      chat.handle = (q) => {
+        if (q['agent-change']) {
+          callIndex += 1;
+          if (callIndex === 1) {
+            return new Promise((resolve) => {
+              releaseLocal = () =>
+                resolve({
+                  version: 1,
+                  state: 'ok',
+                  at: new Date(now).toISOString(),
+                  base: baseSha,
+                  head: headSha,
+                  uncommitted: true,
+                  page: 1,
+                  total: 1,
+                  more: false,
+                  partial: false,
+                  files: [draftFile('src/stale-local.ts', { patch: '@@ -0,0 +1 @@\n+const STALE_LOCAL = true;' })],
+                } as unknown as ReturnType<typeof original>);
+            }) as ReturnType<typeof original>;
+          }
+          return {
+            version: 1,
+            state: 'ok',
+            at: new Date(now).toISOString(),
+            base: baseSha,
+            head: headSha,
+            uncommitted: true,
+            page: 1,
+            total: 1,
+            more: false,
+            partial: false,
+            files: [draftFile('src/remote-host.ts', { patch: '@@ -0,0 +1 @@\n+export const onMacbookWork = true;' })],
+          } as unknown as ReturnType<typeof original>;
+        }
+        return original(q);
+      };
     },
   });
 
+  // Start reading on local, then switch the window to macbook-work before local replies.
   const code = sheet(page).locator('[data-part=order-part][data-step=building]');
   await code.getByRole('button', { name: 'Voir le brouillon' }).click();
-  await expect(code.locator('[data-part=draft-change]')).toContainText('onRemote = true');
-  expect(chat.draftChange.calls[0]).toMatchObject({ thread: 't-remote-99', page: 1 });
+  await expect.poll(() => callIndex).toBe(1);
+
+  await choose(page, 'macbook-work');
+  await expect(page.getByRole('button', { name: /Machine : macbook-work/ })).toBeVisible();
+  releaseLocal();
+  await expect(page.getByText('STALE_LOCAL')).toHaveCount(0);
+
+  // Open the order on macbook-work and read Brouillon from that connected machine.
+  await visit(page, 'Usine');
+  await lineOf(page, 'redirection').click();
+  await sheet(page).waitFor();
+  await code.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect(code.locator('[data-part=draft-change]')).toContainText('onMacbookWork = true');
+  await expect(code.locator('[data-part=draft-change]')).not.toContainText('STALE_LOCAL');
+  expect(callIndex).toBe(2);
 });
 
 test('no file text leaks into localStorage, sessionStorage, URL or console logs', { tag: '@component' }, async ({ page }) => {

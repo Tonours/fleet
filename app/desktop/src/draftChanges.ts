@@ -63,7 +63,7 @@ const isNonNegInt = (value: unknown): value is number =>
 
 /**
  * Whether an order sheet offers « Voir le brouillon » and in which mode.
- * Requires `desktop.agentChange` and a started agent thread id (local or placed on another machine).
+ * Requires `desktop.agentChange` and a started agent thread on the connected machine.
  */
 export function orderDraftOffer(
   desktop: Pick<Desktop, 'agentChange'>,

@@ -366,7 +366,6 @@ mod tests {
         let full = crossed(&raw);
         assert_eq!(full["branch"], "fleet/t1-fix-auth");
         assert_eq!(full["kept"], true);
-        // Discussion threads and older daemons omit both fields.
         raw.as_object_mut().unwrap().remove("branch");
         raw.as_object_mut().unwrap().remove("kept");
         let old = crossed(&raw);

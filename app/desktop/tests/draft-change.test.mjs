@@ -44,7 +44,7 @@ const sampleFile = (over = {}) => ({
   ...over,
 });
 
-test('orderDraftOffer requires agentChange capability and distinguishes pre-push, mending, remote and closed orders', () => {
+test('orderDraftOffer requires agentChange capability and distinguishes pre-push, mending, question, restart and closed orders', () => {
   const prePush = {
     closedAt: null,
     phase: 'building',
@@ -57,12 +57,6 @@ test('orderDraftOffer requires agentChange capability and distinguishes pre-push
   assert.equal(orderDraftOffer({ agentChange: false }, prePush), null);
   assert.equal(orderDraftOffer({}, prePush), null);
   assert.deepEqual(orderDraftOffer({ agentChange: true }, prePush), { thread: 't-local', mode: 'primary' });
-
-  // Placed on another machine: no local member, but order.threadId is set.
-  assert.deepEqual(orderDraftOffer({ agentChange: true }, { ...prePush, threadId: 't-remote' }, undefined), {
-    thread: 't-remote',
-    mode: 'primary',
-  });
 
   // Agent still starting has no draft offer yet.
   assert.equal(

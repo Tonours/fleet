@@ -53,6 +53,7 @@ export function seenPull(member: Member, board: Reading): SeenPull | null {
 
 /** What the owner folded and unfolded, by PR, until the app closes. */
 const folds = new Map<string, ReadonlyMap<string, boolean>>();
+const noFiles: ReturnType<typeof usePull>['files'] = [];
 /** A reading older than this says when it was made. */
 const fresh = 5 * 60_000;
 
@@ -128,7 +129,12 @@ function KnownPull({
   source?: ReturnType<typeof usePull>;
 }) {
   const ownPull = usePull(scope, { ...pull, head: known.head }, behind || !!source);
-  const { page, files, busy, stale, problem, valid, unread, load } = source ?? ownPull;
+  const raw = source ?? ownPull;
+  /** Never inherit a page or files read for a different commit than `known.head`. */
+  const sameHead = raw.page?.head === known.head;
+  const page = sameHead ? raw.page : undefined;
+  const files = sameHead ? raw.files : noFiles;
+  const { busy, stale, problem, valid, unread, load } = raw;
 
   const asked = useRef<string>(undefined);
   const askedAt = useRef(0);

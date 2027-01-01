@@ -63,13 +63,17 @@ export function groupOfPull(pr: Pick<Personal, 'repo' | 'number'>, board: Snapsh
   return board.prs?.groups?.find((g) => g.items.some((item) => pullKey('personal', item) === key))?.key;
 }
 
-/** Exact merge guard: only a PR the daemon placed in `merge`, present in the reading, online, with no unsent corrections, no read error, and on the commit the owner has read. */
+/** Full 40-character commit SHA required before offering a merge. */
+export const isFullHead = (head?: string | null) => !!head && /^[0-9a-f]{40}$/i.test(head);
+
+/** Exact merge guard: only a PR the daemon placed in `merge`, with a full head whose detail was read, present in the reading, online, with no unsent corrections, no read error, and on the commit the owner has read. */
 export const canMergePull = ({
   group,
   omitted,
   offline,
   held,
-  detailPending = false,
+  validHead = true,
+  detailRead = true,
   headChanged = false,
   problem = false,
 }: {
@@ -77,10 +81,11 @@ export const canMergePull = ({
   omitted: boolean;
   offline: boolean;
   held: number;
-  detailPending?: boolean;
+  validHead?: boolean;
+  detailRead?: boolean;
   headChanged?: boolean;
   problem?: boolean;
-}) => group === 'merge' && !omitted && !offline && held === 0 && !detailPending && !headChanged && !problem;
+}) => group === 'merge' && !omitted && !offline && held === 0 && validHead && detailRead && !headChanged && !problem;
 
 const groupMeta: Record<string, { word: string; mark: Tone }> = {
   merge: { word: 'Prêt à fusionner', mark: 'attention' },
@@ -95,7 +100,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : 
 
 /** What is proved, what is not, and what the foot of a lone PR offers. */
 export function pullFoot({
-  pr, group, board, detail, unread, held, omitted, offline, hasReviewRequest, detailPending = false, headChanged = false, problem = false,
+  pr, group, board, detail, unread, held, omitted, offline, hasReviewRequest, detailRead = true, headChanged = false, problem = false,
 }: {
   pr: Personal;
   group?: string;
@@ -106,12 +111,13 @@ export function pullFoot({
   omitted: boolean;
   offline: boolean;
   hasReviewRequest: boolean;
-  detailPending?: boolean;
+  detailRead?: boolean;
   headChanged?: boolean;
   problem?: boolean;
 }) {
-  const canMerge = canMergePull({ group, omitted, offline, held, detailPending, headChanged, problem });
-  const needsRead = group === 'merge' && !omitted && !offline && held === 0 && !detailPending && !problem && headChanged;
+  const validHead = isFullHead(pr.head);
+  const canMerge = canMergePull({ group, omitted, offline, held, validHead, detailRead, headChanged, problem });
+  const needsRead = group === 'merge' && !omitted && !offline && held === 0 && validHead && detailRead && !problem && headChanged;
   const canAskReview = group === 'announce' && hasReviewRequest && !omitted && !offline;
   const datedAt = githubStaleAt(board) ?? (offline || omitted ? board.at : undefined);
   const proved: string[] = [];

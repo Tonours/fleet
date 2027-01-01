@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canMergePull, checkLabel, checkLook, githubStaleAt, groupOfPull, pullFoot, pullSteps } from '../src/lonePull.ts';
+import { canMergePull, checkLabel, checkLook, githubStaleAt, groupOfPull, isFullHead, pullFoot, pullSteps } from '../src/lonePull.ts';
 
 function boardWith({ group = 'merge', fact = 'Ready to merge', githubStale = false, githubAt = '2026-07-16T06:10:00Z' } = {}) {
   return {
@@ -58,9 +58,44 @@ test('merge guard allows merge only for merge group when present, online and wit
   assert.equal(canMergePull({ group: 'merge', omitted: true, offline: false, held: 0 }), false);
   assert.equal(canMergePull({ group: 'merge', omitted: false, offline: true, held: 0 }), false);
   assert.equal(canMergePull({ group: 'merge', omitted: false, offline: false, held: 1 }), false);
-  assert.equal(canMergePull({ group: 'merge', omitted: false, offline: false, held: 0, detailPending: true }), false);
+  assert.equal(canMergePull({ group: 'merge', omitted: false, offline: false, held: 0, validHead: false }), false);
+  assert.equal(canMergePull({ group: 'merge', omitted: false, offline: false, held: 0, detailRead: false }), false);
   assert.equal(canMergePull({ group: 'merge', omitted: false, offline: false, held: 0, headChanged: true }), false);
   assert.equal(canMergePull({ group: 'merge', omitted: false, offline: false, held: 0, problem: true }), false);
+  assert.equal(isFullHead(null), false);
+  assert.equal(isFullHead('abc1234'), false);
+  assert.equal(isFullHead('a'.repeat(40)), true);
+});
+
+test('pullFoot refuses merge and needsRead when detail was not read or head is missing/short', () => {
+  const staleBoard = boardWith({ group: 'merge', githubStale: true });
+  const unreadFoot = pullFoot({
+    pr,
+    group: 'merge',
+    board: staleBoard,
+    detailRead: false,
+    headChanged: true,
+    held: 0,
+    omitted: false,
+    offline: false,
+    hasReviewRequest: false,
+  });
+  assert.equal(unreadFoot.canMerge, false);
+  assert.equal(unreadFoot.needsRead, false);
+
+  for (const badHead of [null, 'abc1234']) {
+    const badFoot = pullFoot({
+      pr: { ...pr, head: badHead },
+      group: 'merge',
+      board: boardWith({ group: 'merge', githubStale: false }),
+      detailRead: true,
+      held: 0,
+      omitted: false,
+      offline: false,
+      hasReviewRequest: false,
+    });
+    assert.equal(badFoot.canMerge, false, String(badHead));
+  }
 });
 
 test('pullFoot gates merge behind reading a new commit when head changes while open', () => {

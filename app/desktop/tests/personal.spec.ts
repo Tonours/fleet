@@ -373,22 +373,17 @@ test('Files of the commit before never join the next one', { tag: '@flow' }, asy
     },
     true,
   );
-  const firstDetail = rig.holdRequest('personal');
   await openFirst(page);
-  await expect.poll(firstDetail.calls).toBe(1);
-  firstDetail.release(personalPage({ head }, Date.now()));
-  const before = rig.holdRequest('personal');
-  await expect.poll(before.calls).toBe(1);
-  const late = personalPage({ head, files: 1 }, Date.now());
+  await expect(page.locator('[data-row="icon.png"]')).toBeVisible();
   const after = rig.holdRequest('personal');
   head = 'b'.repeat(40);
   await rig.refresh();
   await expect.poll(after.calls).toBe(1);
+  await expect(page.getByRole('button', { name: 'Copier la révision ' + head })).toBeVisible();
+  await expect(page.locator('[data-row="icon.png"]')).toHaveCount(0);
   const next = personalPage({ head }, Date.now());
   if (!('detail' in next)) throw new Error('Missing PR fixture');
   after.release({ ...next, detail: { ...next.detail, changed: 0 } });
-  await expect(page.getByRole('button', { name: 'Copier la révision ' + head })).toBeVisible();
-  before.release(late);
   await rig.refresh();
   await expect(page.getByText(/icon\.png/)).toHaveCount(0);
 });

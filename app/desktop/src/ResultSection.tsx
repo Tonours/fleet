@@ -199,6 +199,8 @@ export function ResultSection({
   const mountedRef = useRef(true);
   const eraRef = useRef(0);
   const inFlightRef = useRef<string | null>(null);
+  const fetchedProofRef = useRef<string | null>(null);
+  const fetchedDemoRef = useRef<string | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -228,15 +230,18 @@ export function ResultSection({
   useEffect(() => {
     eraRef.current++;
     inFlightRef.current = null;
+    fetchedProofRef.current = null;
   }, [readContext, scope.board.desktop.proofs, past, scope.disabled]);
 
-  /** Fetch proofs on open, commit change, and existing snapshot polls without dropping an in-flight read. */
+  /** Fetch proofs on open, commit change, and existing snapshot polls without dropping an in-flight read or re-fetching on active toggles. */
+  const proofSlot = `${readContext}@${poll.at}`;
   useEffect(() => {
     if (!active || !scope.board.desktop.proofs || !pull || past || scope.disabled) return;
-    if (inFlightRef.current === readContext) return;
+    if (inFlightRef.current === readContext || fetchedProofRef.current === proofSlot) return;
     const myEra = eraRef.current;
     const myContext = readContext;
     inFlightRef.current = myContext;
+    fetchedProofRef.current = proofSlot;
     const contextChanged = prevContext.current !== readContext;
     prevContext.current = readContext;
 
@@ -283,11 +288,14 @@ export function ResultSection({
           reason: 'Impossible de lire les vérifications de cette version.',
         }));
       });
-  }, [active, readContext, scope.board.desktop.proofs, past, scope.disabled, poll]);
+  }, [active, readContext, proofSlot, scope.board.desktop.proofs, past, scope.disabled, poll]);
 
-  /** Fetch optional preview deployment URL via `desktop-personal` (`demo: true`), strictly bound to `head`. */
+  /** Fetch optional preview deployment URL via `desktop-personal` (`demo: true`), strictly bound to `head` and once per version. */
+  const demoSlot = `${pullKey}@${head ?? ''}#${epoch}`;
   useEffect(() => {
     if (!autoDemo || !active || !scope.board.desktop.personalDetail || !pull || !head || past || scope.disabled) return;
+    if (fetchedDemoRef.current === demoSlot) return;
+    fetchedDemoRef.current = demoSlot;
     let alive = true;
     void exchange(scope, 'personal', {
       repo: pull.repo,
@@ -302,12 +310,15 @@ export function ResultSection({
         else setDemo(null);
       })
       .catch(() => {
-        if (alive) setDemo(null);
+        if (alive) {
+          fetchedDemoRef.current = null;
+          setDemo(null);
+        }
       });
     return () => {
       alive = false;
     };
-  }, [autoDemo, active, scope.board.desktop.personalDetail, pullKey, head, epoch, past, scope.disabled]);
+  }, [autoDemo, active, demoSlot, scope.board.desktop.personalDetail, pullKey, head, epoch, past, scope.disabled]);
 
   const liveDemo = demo && head && demo.head === head ? demo.url : null;
   const rawView = 'view' in read ? read.view : undefined;

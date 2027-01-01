@@ -124,9 +124,14 @@ export function Steps<T extends string = Place>({ ref, row, box, all, go }: { re
     }
     const edge = el.getBoundingClientRect().top + 130;
     const parts = [...el.querySelectorAll<HTMLElement>('[data-part=order-part][data-step]')].map((part) => ({ step: part.dataset.step, place: part.getBoundingClientRect() }));
-    /** What stands beside the first ones is not under them. */
-    const passed = parts.filter(({ place }) => place.top < edge && place.left < parts[0].place.left + 8);
-    const step = asked.current?.step ?? passed.at(-1)?.step ?? parts[0]?.step;
+    if (!parts.length) return;
+    /** What stands beside the first column is not under it; order by visual top when CSS moves a section. */
+    const leftEdge = Math.min(...parts.map(({ place }) => place.left));
+    const passed = parts
+      .filter(({ place }) => place.top < edge && place.left < leftEdge + 8)
+      .sort((a, b) => a.place.top - b.place.top);
+    const firstVisual = [...parts].sort((a, b) => a.place.top - b.place.top)[0];
+    const step = asked.current?.step ?? passed.at(-1)?.step ?? firstVisual?.step;
     if (all.some(({ id }) => id === step)) read(step as T);
   };
   useImperativeHandle(ref, () => ({

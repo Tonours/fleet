@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
 import { personal, personalPage } from './personal';
-import { open, visit } from './rig';
-import { act as orderAct, read, ready } from './sheet';
+import { goBack, pocket } from './phone';
+import { open, poll, visit } from './rig';
+import { act as orderAct, contested, links, read, ready, sheet as orderSheet } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -385,6 +386,502 @@ test('Lone PR omits Résultat when proofs are unlinked', { tag: '@flow' }, async
   await expect(pullAct(page).getByRole('link', { name: /Fusionner #42/ })).toBeVisible();
   await expect(pullStep(page, 'Résultat')).toHaveCount(0);
   await expect(pullSheet(page).locator('[data-part=order-part][data-step=result]')).toHaveCount(0);
+});
+
+const A = 'a'.repeat(40);
+const B = 'b'.repeat(40);
+const handoffBox = (page: Page) => pullSheet(page).getByRole('textbox', { name: 'Ce que l’agent doit faire' });
+
+function commitAwarePull(
+  req: { head: string; files?: number; demo?: boolean },
+  { openThread = false } = {},
+) {
+  const base = personalPage(req, now) as Record<string, unknown>;
+  if (req.files) {
+    return {
+      ...base,
+      files: [
+        {
+          path: `fichier-de-${req.head[0]}.ts`,
+          status: 'modified',
+          partial: false,
+          patch: `@@ -1,2 +1,3 @@\n un\n+ligne de ${req.head[0]}\n deux`,
+        },
+      ],
+    };
+  }
+  if ('detail' in base && base.detail && typeof base.detail === 'object') {
+    const detail = base.detail as Record<string, unknown>;
+    const threads = Array.isArray(detail.threads)
+      ? detail.threads.map((t, i) => (openThread && i === 0 ? { ...(t as object), resolved: false } : t))
+      : [];
+    return {
+      ...base,
+      detail: {
+        ...detail,
+        body: `Corps de ${req.head[0]}`,
+        changed: 1,
+        checks: { partial: false, summary: 'SUCCESS', items: [{ name: 'build', status: 'SUCCESS', url: null }] },
+        threads,
+      },
+    };
+  }
+  return base;
+}
+
+function attachCommitPull(chat: { handle: (req: Record<string, unknown>) => unknown }, opts?: { openThread?: boolean }) {
+  const original = chat.handle.bind(chat);
+  chat.handle = (req: Record<string, unknown>) => {
+    if ('personal' in req) return commitAwarePull(req.personal as { head: string; files?: number; demo?: boolean }, opts);
+    return original(req);
+  };
+}
+
+function setLiveAgent(board: Reading, missionIndex = 0, memberIndex = 0) {
+  board.desktop.agentSend = true;
+  board.desktop.agentDialogue = true;
+  Object.assign(board.desktop.missions[missionIndex].members[memberIndex], {
+    state: 'working',
+    stage: 'active',
+    pane: { agent: 'codex', state: 'waiting', harness: 'codex' },
+    generation: 'g1',
+    privateRoot: '/tmp/agent-root',
+    pr: { number: 42, url: 'https://github.com/atelier/portail/pull/42', state: 'OPEN' },
+  });
+}
+
+test('H1 [A1, E4] · old commit files and read status never show under a new commit while loading or after failure', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  let head = A;
+  const rig = await open(
+    page,
+    (b) => {
+      loneBoard(b, { group: 'merge', fact: 'Ready to merge' });
+      b.prs!.groups![0].items[0].head = head;
+    },
+    true,
+    true,
+    { now },
+  );
+  attachCommitPull(rig.chat);
+  await visit(page, 'Mes PR');
+  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await expect(pullSheet(page).getByText('fichier-de-a.ts').first()).toBeVisible();
+  await pullSheet(page).getByRole('button', { name: /Marquer lu/ }).first().click();
+  await expect(pullAct(page)).toContainText('Plus aucun fichier à lire');
+
+  const held = rig.holdRequest('personal');
+  head = B;
+  await rig.refresh();
+  await expect(pullSheet(page).getByRole('button', { name: 'Copier la révision ' + B })).toBeVisible();
+  await expect.poll(held.calls).toBeGreaterThan(0);
+  await expect(pullSheet(page).getByText('fichier-de-a.ts')).toHaveCount(0);
+  await expect(pullAct(page)).not.toContainText('Plus aucun fichier à lire');
+
+  held.release('timeout');
+  await expect(pullSheet(page).getByText(/Lecture GitHub incomplète/)).toBeVisible();
+  await expect(pullSheet(page).getByText('fichier-de-a.ts')).toHaveCount(0);
+  await expect(pullAct(page)).not.toContainText('Plus aucun fichier à lire');
+});
+
+test('H1 [C4] · a push removes old diff lines immediately so no correction can leave for an old line under the new commit', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  let head = A;
+  const rig = await open(
+    page,
+    (b) => {
+      loneBoard(b, { group: 'feedback', fact: 'Changes requested' });
+      b.prs!.groups![0].items[0].head = head;
+      setLiveAgent(b);
+    },
+    true,
+    true,
+    { now },
+  );
+  attachCommitPull(rig.chat);
+  await visit(page, 'Mes PR');
+  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await expect(pullSheet(page).locator('[data-line]').filter({ hasText: 'ligne de a' })).toHaveCount(1);
+
+  const held = rig.holdRequest('personal');
+  head = B;
+  await poll(page);
+  await expect.poll(held.calls).toBeGreaterThan(0);
+  await expect(pullSheet(page).locator('[data-line]').filter({ hasText: 'ligne de a' })).toHaveCount(0);
+});
+
+test('H2 [F1, C1] · a push under silent GitHub never claims files read or offers merge on an unread commit', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  let head = A;
+  let stale = false;
+  const rig = await open(
+    page,
+    (b) => {
+      loneBoard(b, { group: 'merge', fact: 'Ready to merge', githubStale: stale });
+      b.prs!.groups![0].items[0].head = head;
+    },
+    true,
+    true,
+    { now },
+  );
+  attachCommitPull(rig.chat);
+  await visit(page, 'Mes PR');
+  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await pullSheet(page).getByRole('button', { name: /Marquer lu/ }).first().click();
+  await expect(pullAct(page)).toContainText('Plus aucun fichier à lire');
+  await expect(pullAct(page).getByRole('link', { name: /Fusionner #42/ })).toBeVisible();
+
+  /** Same commit A, GitHub silent: detail was already read for A so dated merge still works. */
+  stale = true;
+  await poll(page);
+  await expect(pullAct(page)).toContainText('Prêt, d’après l’état de 08:10');
+  await expect(pullAct(page).getByRole('link', { name: /Fusionner #42/ })).toBeVisible();
+
+  /** New commit B while GitHub silent: detail was never read for B, so no merge and no old read claim. */
+  head = B;
+  await poll(page);
+  await expect(pullAct(page)).not.toContainText('Plus aucun fichier à lire');
+  await expect(pullAct(page).getByRole('link', { name: /Fusionner/ })).toHaveCount(0);
+  await expect(pullAct(page).getByRole('button', { name: 'Lire le nouveau commit' })).toHaveCount(0);
+});
+
+for (const [label, from, to] of [
+  ['blocked with an open thread', 'blocked', 'blocked'],
+  ['feedback to progress', 'feedback', 'progress'],
+  ['feedback stays', 'feedback', 'feedback'],
+] as const)
+  test(`H3 [B1] · handoff textarea keeps element, focus and typed letters through a push: ${label}`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    let head = A;
+    let group: string = from;
+    let fact = from === 'blocked' ? 'Checks failed' : 'Changes requested';
+    const rig = await open(
+      page,
+      (b) => {
+        loneBoard(b, { group, fact });
+        b.prs!.groups![0].items[0].head = head;
+      },
+      true,
+      true,
+      { now },
+    );
+    attachCommitPull(rig.chat, { openThread: from === 'blocked' });
+    await visit(page, 'Mes PR');
+    await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+    await expect(pullSheet(page).getByText('fichier-de-a.ts').first()).toBeVisible();
+
+    await handoffBox(page).click();
+    await page.keyboard.type('Corrige le ');
+    await expect(handoffBox(page)).toBeFocused();
+
+    head = B;
+    group = to;
+    if (to === 'progress') fact = 'Checks running';
+    await poll(page);
+    await expect(pullSheet(page).getByText('fichier-de-b.ts').first()).toBeVisible();
+    await expect(handoffBox(page)).toBeFocused();
+
+    await page.keyboard.type('plan');
+    await expect(handoffBox(page)).toHaveValue('Corrige le plan');
+  });
+
+test('H4 [A2] · words added after a waiting handoff are not wiped when Chief takes the earlier text', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const rig = await open(
+    page,
+    (b) => loneBoard(b, { group: 'feedback', fact: 'Changes requested' }),
+    true,
+    true,
+    { now, today: true, prepare: () => {}, read: false },
+  );
+  attachCommitPull(rig.chat);
+  const held = rig.holdRequest('conversation');
+  await page.reload();
+  await visit(page, 'Mes PR');
+  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await handoffBox(page).fill('Première demande');
+  await pullSheet(page).getByRole('button', { name: /Confier à Fleet/ }).click();
+  await page.locator('[data-part=tabs] [data-tab]').filter({ hasText: 'Affiner' }).click();
+  await expect(handoffBox(page)).toHaveValue('Première demande');
+  await handoffBox(page).fill('Première demande, et la suite que j’ajoute');
+  held.pass();
+  await visit(page, 'Fleet');
+  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toHaveValue('Première demande');
+  await page.locator('[data-part=tabs] [data-tab]').filter({ hasText: 'Affiner' }).click();
+  await expect(handoffBox(page)).toHaveValue('Première demande, et la suite que j’ajoute');
+});
+
+for (const badHead of [null, 'abc1234'] as const)
+  test(`M1 [A3] · never offers merge with a missing or short head: ${badHead}`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    const rig = await open(
+      page,
+      (b) => {
+        loneBoard(b, { group: 'merge', fact: 'Ready to merge' });
+        b.prs!.groups![0].items[0].head = badHead;
+      },
+      true,
+      true,
+      { now },
+    );
+    attachCommitPull(rig.chat);
+    await visit(page, 'Mes PR');
+    await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+    await expect(pullSheet(page)).toContainText('Lecture détaillée indisponible');
+    await expect(pullAct(page).getByRole('link', { name: /Fusionner/ })).toHaveCount(0);
+  });
+
+test('M2 [A6] · draft written before an agent takes the PR stays reachable and moves to the agent field without auto-sending', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  let hasAgent = false;
+  let sentToAgent = 0;
+  const rig = await open(
+    page,
+    (b) => {
+      loneBoard(b, { group: 'feedback', fact: 'Changes requested' });
+      if (hasAgent) setLiveAgent(b);
+    },
+    true,
+    true,
+    { now },
+  );
+  const original = rig.chat.handle.bind(rig.chat);
+  rig.chat.handle = (req: Record<string, unknown>) => {
+    if ('agent-message' in req) sentToAgent++;
+    if ('personal' in req) return commitAwarePull(req.personal as { head: string; files?: number; demo?: boolean });
+    return original(req);
+  };
+  await visit(page, 'Mes PR');
+  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await handoffBox(page).fill('Un long brouillon');
+
+  hasAgent = true;
+  await poll(page);
+  await expect(pullSheet(page).getByRole('button', { name: 'Échange' })).toBeVisible();
+  await expect(handoffBox(page)).toHaveValue('Un long brouillon');
+  await pullSheet(page).getByRole('button', { name: /Reprendre pour Codex/ }).click();
+  await expect(pullSheet(page).getByRole('textbox', { name: /Message direct à Codex/ })).toHaveValue('Un long brouillon');
+  expect(sentToAgent).toBe(0);
+});
+
+test('M3 [A5] · clearing the last character keeps the handoff field visible while focused', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  let group = 'feedback';
+  let fact = 'Changes requested';
+  const rig = await open(
+    page,
+    (b) => loneBoard(b, { group, fact }),
+    true,
+    true,
+    { now },
+  );
+  attachCommitPull(rig.chat);
+  await visit(page, 'Mes PR');
+  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await handoffBox(page).fill('ab');
+  group = 'waiting';
+  fact = 'Waiting for review';
+  await poll(page);
+  await expect(pullAct(page)).toContainText('En attente');
+  await handoffBox(page).focus();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Backspace');
+  await expect(handoffBox(page)).toBeVisible();
+  await expect(handoffBox(page)).toBeFocused();
+});
+
+test('M4 [A7] · multiple missions holding a PR name them instead of Personne n’est dessus', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const rig = await open(
+    page,
+    (b) => {
+      loneBoard(b, { group: 'feedback', fact: 'Changes requested' });
+      const second = structuredClone(b.desktop.missions[0]);
+      second.id = 'm2';
+      second.name = 'Autre mission';
+      second.members = second.members.slice(0, 1);
+      second.members[0].id = 'm2-agent';
+      b.desktop.missions = [b.desktop.missions[0], second];
+      setLiveAgent(b, 0);
+      setLiveAgent(b, 1);
+    },
+    true,
+    true,
+    { now },
+  );
+  attachCommitPull(rig.chat);
+  await visit(page, 'Mes PR');
+  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  const header = pullSheet(page).locator('.order-who');
+  await expect(header).not.toContainText('Personne');
+  await expect(header).not.toContainText('n’est dessus');
+  await expect(header).toContainText('Autre mission');
+});
+
+test('M5 [D2] · opening and closing Échange on a phone does not re-fetch proofs or demo on an order', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let demoCalls = 0;
+  let proofCalls = 0;
+  await read(page, ready(), {
+    adjust(b) {
+      b.desktop.proofs = true;
+    },
+    prepare(chat) {
+      queueMicrotask(() => {
+        const original = chat.handle.bind(chat);
+        chat.handle = ((q: Record<string, unknown>) => {
+          if (q.personal && (q.personal as { demo?: boolean }).demo) demoCalls++;
+          if (q.proof) proofCalls++;
+          return original(q);
+        }) as typeof chat.handle;
+      });
+    },
+  });
+  await expect.poll(() => proofCalls).toBe(1);
+  await expect.poll(() => demoCalls).toBe(1);
+  for (let i = 0; i < 3; i++) {
+    await orderSheet(page).getByRole('button', { name: 'Échange', exact: true }).click();
+    await orderSheet(page).getByRole('button', { name: /^Fermer/ }).first().click();
+  }
+  expect(proofCalls).toBe(1);
+  expect(demoCalls).toBe(1);
+});
+
+test('L1 [B2, E2] · absent PR returns to Mes PR on Escape and phone Back when opened from list, and offers a real way out from Aujourd’hui', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await pocket(page);
+  await page.clock.install({ time: now });
+  let gone = false;
+  const rig = await open(
+    page,
+    (b) => {
+      loneBoard(b, { group: 'merge', fact: 'Ready to merge' });
+      if (gone) {
+        b.prs!.groups = [];
+        b.prs!.read = 0;
+        b.prs!.total = 0;
+      }
+    },
+    true,
+    true,
+    { now, today: true },
+  );
+  attachCommitPull(rig.chat);
+
+  await visit(page, 'Mes PR');
+  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await expect(pullSheet(page)).toBeVisible();
+  gone = true;
+  await poll(page);
+  const missing = page.locator('[data-part=missing-pull]');
+  await expect(missing).toBeVisible();
+  await expect(missing).toBeFocused();
+  await goBack(page);
+  await expect(page.locator('[data-part=personal-desk]')).toBeVisible();
+
+  gone = false;
+  await poll(page);
+  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  gone = true;
+  await poll(page);
+  await expect(missing).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-part=personal-desk]')).toBeVisible();
+
+  gone = false;
+  await poll(page);
+  await visit(page, 'Aujourd’hui');
+  await dayPage(page).getByRole('button', { name: /Affiner les droits/ }).first().click();
+  gone = true;
+  await poll(page);
+  await expect(missing).toBeVisible();
+  await expect(missing).not.toContainText('Sélectionne une autre PR dans la liste');
+  await expect(page.getByRole('button', { name: 'Ouvrir Mes PR' })).toBeVisible();
+});
+
+test('L2 [C3] · Attend GitHub persists across another detail or demo read on the same commit', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const rig = await open(
+    page,
+    (b) => loneBoard(b, { group: 'merge', fact: 'Ready to merge' }),
+    true,
+    true,
+    { now },
+  );
+  attachCommitPull(rig.chat);
+  await links(page);
+  await visit(page, 'Mes PR');
+  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await expect(pullAct(page).getByRole('link', { name: /Fusionner #42/ })).toBeVisible();
+  await page.clock.fastForward(400);
+  await pullAct(page).getByRole('link', { name: /Fusionner #42/ }).click();
+  await page.clock.fastForward(400);
+  await expect(pullAct(page)).toContainText('Attend GitHub');
+
+  const held = rig.holdRequest('personal');
+  await pullSheet(page).getByRole('button', { name: 'Chercher une démo' }).click();
+  await expect.poll(held.calls).toBe(1);
+  await expect(pullAct(page)).toContainText('Attend GitHub');
+  held.pass();
+  await expect(pullAct(page)).toContainText('Attend GitHub');
+});
+
+test('L3 [D1] · a contested order under silent GitHub keeps Prêt, sauf une objection and adds the dated hour', { tag: '@flow' }, async ({ page }) => {
+  await read(page, contested(), {
+    adjust(b) {
+      b.sources = [{ name: 'github', stale: true, readAt: new Date(Date.parse(b.at) - 120_000).toISOString() }];
+    },
+  });
+  await expect(orderAct(page)).toContainText(/Prêt, sauf une objection, d’après l’état de \d\d:\d\d/);
+});
+
+test('L4 & L5 · margin reaches right edge at 1440 px, absent page has no grey column, and 390×844 handoff button stays clear of foot', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  let gone = false;
+  const rig = await open(
+    page,
+    (b) => {
+      loneBoard(b, { group: 'feedback', fact: 'Changes requested' });
+      if (gone) {
+        b.prs!.groups = [];
+        b.prs!.read = 0;
+        b.prs!.total = 0;
+      }
+    },
+    true,
+    true,
+    { now },
+  );
+  attachCommitPull(rig.chat, { openThread: true });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await visit(page, 'Mes PR');
+  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await expect(pullSheet(page)).toBeVisible();
+  /** Sheet fills the full 1440 px viewport (no 10 px white gutter on <main>) and paints its scrollbar track with the margin ground. */
+  await expect.poll(() => pullSheet(page).evaluate((el) => Math.round(el.getBoundingClientRect().right))).toBe(1440);
+  await expect.poll(() => pullSheet(page).evaluate((el) => getComputedStyle(el).backgroundImage)).toContain('linear-gradient');
+
+  /** At 390×844, writing a long text keeps Confier à Fleet uncovered by the sticky foot. */
+  await page.setViewportSize({ width: 390, height: 844 });
+  const field = handoffBox(page);
+  await field.click();
+  await field.fill(Array.from({ length: 18 }, (_, i) => `Ligne ${i + 1}`).join('\n'));
+  const send = pullSheet(page).getByRole('button', { name: /Confier à Fleet/ });
+  const foot = pullSheet(page).locator('.order-foot');
+  await expect.poll(async () => {
+    const s = await send.boundingBox();
+    const f = await foot.boundingBox();
+    return s && f ? s.y + s.height <= f.y + 1 : false;
+  }).toBe(true);
+
+  /** Absent page has no grey right-margin gradient. */
+  await page.setViewportSize({ width: 1440, height: 900 });
+  gone = true;
+  await poll(page);
+  const absent = page.locator('section[aria-label="PR introuvable"]');
+  await expect(absent).toBeVisible();
+  await expect.poll(() => absent.evaluate((el) => getComputedStyle(el).backgroundImage)).toBe('none');
 });
 
 for (const [label, viewport] of [

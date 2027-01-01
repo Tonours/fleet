@@ -15,7 +15,10 @@ import { Input } from '#components/ui/input';
 import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
 import { dateLabel } from './board';
+import { useBack } from './back';
+import { composing } from './dialogue';
 import type { Tabs } from './inHand';
+import { behindModal } from './modal';
 import type { ReviewResult } from './proofs';
 import { Requests } from './ExistingRequests';
 import { host } from './phone';
@@ -225,16 +228,25 @@ export function Personal({
       )}
     </>
   );
+  const missingRef = useRef<HTMLParagraphElement>(null);
+  const backToList = () => {
+    const targetPull = selection ?? picked;
+    flushSync(chose);
+    const row = targetPull
+      ? listRef.current?.querySelector<HTMLElement>(`button[data-pull="${CSS.escape(targetPull)}"]`)
+      : undefined;
+    (row ?? listRef.current?.querySelector<HTMLElement>('h1'))?.focus({ preventScroll: true });
+  };
+  const up = jump?.here ? backToList : undefined;
+  useBack(active && !!board.desktop.personalDetail && sheetOpen && removed && !!up, () => up!(), 'sheet');
+  useLayoutEffect(() => {
+    if (!active || !board.desktop.personalDetail || !sheetOpen || !removed) return;
+    const focused = document.activeElement;
+    if (focused === document.body || !focused?.getClientRects().length) {
+      missingRef.current?.focus({ preventScroll: true });
+    }
+  }, [active, board.desktop.personalDetail, sheetOpen, removed]);
   if (board.desktop.personalDetail) {
-    const backToList = () => {
-      const targetPull = selection ?? picked;
-      flushSync(chose);
-      const row = targetPull
-        ? listRef.current?.querySelector<HTMLElement>(`button[data-pull="${CSS.escape(targetPull)}"]`)
-        : undefined;
-      (row ?? listRef.current?.querySelector<HTMLElement>('h1'))?.focus({ preventScroll: true });
-    };
-    const up = jump?.here ? backToList : undefined;
     return (
       <>
         <div
@@ -300,18 +312,27 @@ export function Personal({
           </div>
         </div>
         {sheetOpen && removed && (
-          <section aria-label="PR introuvable" data-part="sheet" data-pull={picked} className="scroller h-full min-w-0 wrap-anywhere">
+          <section
+            aria-label="PR introuvable"
+            data-part="sheet"
+            data-pull={picked}
+            className="scroller h-full min-w-0 wrap-anywhere"
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent) || behindModal(e.nativeEvent) || !up) return;
+              e.preventDefault();
+              up();
+            }}
+          >
             <div className="order-sheet max-w-(--measure)">
-              <p data-part="missing-pull" role="status" tabIndex={-1} className="my-6 text-sm wrap-anywhere">
-                {known ? `${known.repo} #${known.number}` : picked.replace('#', ' #')} est absente du dernier relevé. Sélectionne une autre PR dans la liste.
+              <p ref={missingRef} data-part="missing-pull" role="status" tabIndex={-1} className="my-6 text-sm wrap-anywhere outline-none">
+                {known ? `${known.repo} #${known.number}` : picked.replace('#', ' #')} est absente du dernier relevé.
+                {up ? ' Retourne à Mes PR pour choisir une autre PR.' : ''}
               </p>
-              {up && (
-                <div>
-                  <Button variant="outline" onClick={up}>
-                    Retour à Mes PR
-                  </Button>
-                </div>
-              )}
+              <div>
+                <Button variant="outline" onClick={up ?? backToList}>
+                  {up ? 'Retour à Mes PR' : 'Ouvrir Mes PR'}
+                </Button>
+              </div>
             </div>
           </section>
         )}

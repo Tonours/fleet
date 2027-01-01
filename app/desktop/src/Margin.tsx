@@ -123,6 +123,9 @@ interface Props {
   lead: (row: string) => void;
   /** Shared reading place of the talk across phone rotations between sheet and margin scrollers. */
   talkAt: RefObject<{ end: boolean; row?: string; top?: number }>;
+  /** Optional draft handed into the agent's message field without sending it. */
+  reference?: ChatReference;
+  onReferenced?: () => void;
   /** The objection card shown beside the agent's words when one is contested. */
   objection?: ReactNode;
   /** What is left to its owner. */
@@ -130,7 +133,7 @@ interface Props {
 }
 
 /** At the right of a work: who works on it, what they say, and what is left to its owner. */
-export function Margin({ scope, title, order, full, state, lone, member, pull, seenHead, staleVersion, onReadLatest, held, by, skew, offline, shown, whole, talk, chief, onSent, folds, acts, told, field, head, foot, levels, handled, hold, toEnd, lead, talkAt, objection, children }: Props) {
+export function Margin({ scope, title, order, full, state, lone, member, pull, seenHead, staleVersion, onReadLatest, held, by, skew, offline, shown, whole, talk, chief, onSent, folds, acts, told, field, head, foot, levels, handled, hold, toEnd, lead, talkAt, reference, onReferenced, objection, children }: Props) {
   const target = addressOf(scope, member);
   const identity = JSON.stringify(target);
   const notes = useMemo(() => createRef<HTMLDivElement>(), [identity]);
@@ -255,6 +258,8 @@ export function Margin({ scope, title, order, full, state, lone, member, pull, s
           lead(row);
         }}
         talkAt={talkAt}
+        reference={reference}
+        onReferenced={onReferenced}
         field={field}
         foot={foot}
         handled={handled}
@@ -267,7 +272,7 @@ export function Margin({ scope, title, order, full, state, lone, member, pull, s
 }
 
 /** The words of an agent and the field to it. It holds for one exact agent. A letter draws nothing else again. */
-function Talk({ scope, target, member, pull, seenHead, staleVersion, onReadLatest, held, full, name, late, shown, whole, talk, chief, extraNotes, onSent, folds, acts, told, notes, hold, toEnd, toAt, lead, talkAt, field, foot, handled, objection, children }: {
+function Talk({ scope, target, member, pull, seenHead, staleVersion, onReadLatest, held, full, name, late, shown, whole, talk, chief, extraNotes, onSent, folds, acts, told, notes, hold, toEnd, toAt, lead, talkAt, reference, onReferenced, field, foot, handled, objection, children }: {
   scope: Scope;
   target: AgentTarget | null;
   name: string;
@@ -276,14 +281,14 @@ function Talk({ scope, target, member, pull, seenHead, staleVersion, onReadLates
   notes: RefObject<HTMLDivElement | null>;
   extraNotes?: ReactNode;
   toAt: (row?: string, top?: number) => void;
-} & Pick<Props, 'member' | 'pull' | 'seenHead' | 'staleVersion' | 'onReadLatest' | 'held' | 'full' | 'shown' | 'whole' | 'talk' | 'chief' | 'onSent' | 'folds' | 'acts' | 'told' | 'hold' | 'toEnd' | 'lead' | 'talkAt' | 'field' | 'foot' | 'handled' | 'objection' | 'children'>) {
+} & Pick<Props, 'member' | 'pull' | 'seenHead' | 'staleVersion' | 'onReadLatest' | 'held' | 'full' | 'shown' | 'whole' | 'talk' | 'chief' | 'onSent' | 'folds' | 'acts' | 'told' | 'hold' | 'toEnd' | 'lead' | 'talkAt' | 'reference' | 'onReferenced' | 'field' | 'foot' | 'handled' | 'objection' | 'children'>) {
   const now = scope.board.at;
   const finished = !member || isFinished(member);
   const stopped = scope.disabled || scope.board.paused ? `${scope.lost ?? 'Fleet en pause'} · Discussion suspendue.` : undefined;
   const reads = shown && !stopped && !!target;
   const live = shown && !!target && !finished;
   const dialogue = useAgentDialogue({
-    scope, target, pull, seenHead, staleVersion, name, moved: member ? movement(member) : '', shown, reads, often: !finished, onSent, onReferenced() {},
+    scope, target, pull, seenHead, staleVersion, name, moved: member ? movement(member) : '', shown, reads, often: !finished, onSent, reference, onReferenced: onReferenced ?? (() => {}),
   });
   const { entries, kept, take, pending, call, written, ready, waits } = dialogue;
   const lines = whole ? threadOf(dialogue, full) : [];
@@ -646,7 +651,7 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
   const off = settles && contradicted(order);
   const settleTitle = off ? 'Contraire à ta demande' : everyOtherGiven(order) ? `Prêt, sauf ${lower(word)}` : word;
   const dates = late && (merges || settles) && `, d’après l’état ${dated('de', late, at)}`;
-  const title = dates ? (merges && !dismissed ? 'Prêt' : off ? 'Contraire à ta demande' : word) + dates : settles ? settleTitle : word;
+  const title = dates ? (merges && !dismissed ? 'Prêt' : settles ? settleTitle : word) + dates : settles ? settleTitle : word;
   const left = leftOf(order, files);
   const first = left.filter(({ tone }) => tone);
   const checkingContested = objectionModeOf(order) === 'checking';

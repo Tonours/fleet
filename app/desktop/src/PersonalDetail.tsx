@@ -33,7 +33,7 @@ import { PullLink, Steps, usePinned, type Contents } from './Sheet';
 import { useStill } from './still';
 import { usePull, type Discussion } from './usePull';
 import { Withdrawn } from './Withdrawn';
-import { limited } from './writing';
+import { limited, type ChatReference } from './writing';
 
 const command = /Mac|iP/.test(navigator.userAgent) ? '⌘' : 'Ctrl';
 const problems = {
@@ -87,40 +87,76 @@ function CheckList({ items, label, muted }: { items: Checks['items']; label: str
 }
 
 /** Lets the owner write what an agent should do on their PR (4,096 chars, persisted draft) or handle it themselves. */
-function Handoff({ scope, pr, url, talkAbout }: { scope: Scope; pr: Personal; url: string; talkAbout?: DiscussionAction }) {
+function Handoff({
+  scope,
+  pr,
+  url,
+  talkAbout,
+  agentName,
+  onHandToAgent,
+  onFocusChange,
+}: {
+  scope: Scope;
+  pr: Personal;
+  url: string;
+  talkAbout?: DiscussionAction;
+  agentName?: string;
+  onHandToAgent?: (text: string, taken: () => void) => void;
+  onFocusChange: (focused: boolean) => void;
+}) {
   const kept = draftAt<string>(`${cachePrefix(scope)}pull:${identity(pr)}:hand:draft`);
   const text = kept.use() ?? '';
   const trimmed = text.trim();
   const limit = limited(text, { characters: 4096 });
   const offline = scope.disabled;
   const paused = scope.board.paused;
-  const off = offline || paused || !talkAbout || !trimmed || !!limit.past;
+  const toAgent = !!onHandToAgent && !!agentName;
+  const off = toAgent
+    ? !trimmed || !!limit.past
+    : offline || paused || !talkAbout || !trimmed || !!limit.past;
   const submit = () => {
-    if (off || !talkAbout) return;
+    if (off) return;
+    const sent = trimmed;
+    const clearIfUnchanged = () => {
+      if ((kept.get() ?? '').trim() === sent) kept.set(null);
+    };
+    if (toAgent) {
+      onHandToAgent(sent, clearIfUnchanged);
+      return;
+    }
+    if (!talkAbout) return;
     talkAbout.open({
       label: `la PR #${pr.number} · ${pr.repo}`,
       canonical: `pr:${pr.repo}#${pr.number}`,
-      wrote: trimmed,
-      taken: () => kept.set(null),
+      wrote: sent,
+      taken: clearIfUnchanged,
     });
   };
   return (
-    <ul aria-label="Façons de répondre" className="order-ways mt-2">
-      {talkAbout && (
+    <ul
+      aria-label="Façons de répondre"
+      className="order-ways mt-2"
+      onFocus={() => onFocusChange(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onFocusChange(false);
+      }}
+    >
+      {(talkAbout || toAgent) && (
         <li>
           <form
             className="order-way"
+            data-handoff=""
             onSubmit={(e) => { e.preventDefault(); submit(); }}
             onKeyDown={(e) => { if (!launches(e.nativeEvent) || e.repeat || composing(e.nativeEvent)) return; e.preventDefault(); submit(); }}
           >
-            <h3>Confier à un agent</h3>
+            <h3>{toAgent ? 'Brouillon préparé avant l’agent' : 'Confier à un agent'}</h3>
             <div>
               <Textarea
                 rows={2}
                 className="[--rows:14] phone:[--rows:9]"
                 aria-label="Ce que l’agent doit faire"
                 placeholder="Ce que l’agent doit faire sur ta branche…"
-                readOnly={offline || paused}
+                readOnly={!toAgent && (offline || paused)}
                 limit={limit}
                 value={text}
                 onChange={(e) => kept.set(e.currentTarget.value || null)}
@@ -128,12 +164,13 @@ function Handoff({ scope, pr, url, talkAbout }: { scope: Scope; pr: Personal; ur
               {kept.refused() && <Unkept />}
             </div>
             <p>
-              {offline ? `${scope.lost ?? 'Hors connexion'} : ta demande reste ici.`
+              {toAgent ? `Un agent suit maintenant cette PR. Tu peux mettre ce texte dans le message à ${agentName} sans l’envoyer.`
+                : offline ? `${scope.lost ?? 'Hors connexion'} : ta demande reste ici.`
                 : paused ? 'Fleet est en pause : ta demande reste ici.'
                 : 'Il reprend ta branche, tu relis sa version.'}
             </p>
             <Button type="button" variant="default" disabled={off} onClick={firstClick(submit)}>
-              {limit.past ? 'Demande trop longue' : 'Confier à Fleet'}
+              {limit.past ? 'Demande trop longue' : toAgent ? `Reprendre pour ${agentName}` : 'Confier à Fleet'}
               <kbd aria-hidden className="inline-flex items-center gap-1 font-sans font-normal opacity-70 phone:hidden">
                 {command}
                 <CornerDownLeft className="size-3" />
@@ -142,11 +179,13 @@ function Handoff({ scope, pr, url, talkAbout }: { scope: Scope; pr: Personal; ur
           </form>
         </li>
       )}
-      <li className="order-way">
-        <h3>Le faire toi-même</h3>
-        <p>Ce travail reste ici, et se met à jour à ton prochain envoi.</p>
-        <PullButton pr={{ number: pr.number, url }} merge={false} variant="outline" />
-      </li>
+      {!toAgent && (
+        <li className="order-way">
+          <h3>Le faire toi-même</h3>
+          <p>Ce travail reste ici, et se met à jour à ton prochain envoi.</p>
+          <PullButton pr={{ number: pr.number, url }} merge={false} variant="outline" />
+        </li>
+      )}
     </ul>
   );
 }
@@ -191,9 +230,11 @@ export const PersonalDetail = memo(
     const [slot, hold] = useState<HTMLElement | null>(null);
     const [levels, level] = useState<HTMLElement | null>(null);
     const [handled, under] = useState<HTMLElement | null>(null);
-    const [unread, count] = useState<number>();
+    const [unreadState, setUnreadState] = useState<{ head?: string; left?: number }>({});
     const [resultStatus, setResultStatus] = useState<ResultStatus>({ shown: false });
     const [commentHead, setCommentHead] = useState<string>();
+    const [handFocused, setHandFocused] = useState(false);
+    const [agentRef, setAgentRef] = useState<ChatReference>();
     const [seenHead, setSeenHead] = useState<string | undefined>(pr.head ?? undefined);
     const wasHidden = useRef(hidden);
     useLayoutEffect(() => {
@@ -205,6 +246,8 @@ export const PersonalDetail = memo(
     const now = scope.board.at;
     const pull = usePull(scope, pr, omitted);
     const { page, detail, fileTime, demo, busy, stale, valid, unread: detailUnread } = pull;
+    const unread = detail && unreadState.head === pr.head ? unreadState.left : undefined;
+    const count = useCallback((left?: number) => setUnreadState({ head: pr.head ?? undefined, left }), [pr.head]);
     const problem = pull.problem && problems[pull.problem];
     const blocked = busy || stale || !!problem;
     useLayoutEffect(() => {
@@ -229,12 +272,22 @@ export const PersonalDetail = memo(
 
     const holds = (m: Member) => { const mp = memberPull(m); return !!mp && identity(mp) === identity(pr); };
     const matches = scope.board.desktop.missions.filter((mission) => mission.members.some(holds));
+    const holderCount = matches.length;
     const linkedMission = matches.length === 1 ? matches[0] : undefined;
     const linked = linkedMission && foremost(linkedMission.members.filter(holds), scope.board);
-    const member = linkedMission?.members.find((m) => holds(m) && !isFinished(m)) ?? linkedMission?.members.find(holds);
+    const member = linkedMission
+      ? (linkedMission.members.find((m) => holds(m) && !isFinished(m)) ?? linkedMission.members.find(holds))
+      : undefined;
     const target = addressOf(scope, member);
-    const corrects = !!member && !isFinished(member) && hears(member) && !!target && !!scope.board.desktop.agentSend;
-    const by = member?.pane?.harness ? providerLabel(member.pane.harness) : member ? shortName(member.id, scope.board) : 'Personne';
+    const liveAgent = !!member && !isFinished(member) && !!target;
+    const corrects = liveAgent && hears(member) && !!scope.board.desktop.agentSend;
+    const holderNames = matches.map((m) => shortName(m.name, scope.board));
+    const by = member
+      ? (member.pane?.harness ? providerLabel(member.pane.harness) : shortName(member.id, scope.board))
+      : holderCount > 0
+        ? holderNames.join(', ')
+        : 'Personne';
+    const marginSub = holderCount === 0 ? 'n’est dessus' : undefined;
 
     const seenPullObj = useMemo<SeenPull>(
       () => ({
@@ -248,7 +301,8 @@ export const PersonalDetail = memo(
     );
 
     const headChanged = !!pr.head && !!seenHead && pr.head !== seenHead;
-    const detailPending = valid && !!scope.board.desktop.personalDetail && !stale && (busy || !detail || page?.head !== pr.head);
+    /** Merge is offered only once `detail` has been read for this exact `pr.head`, whatever freshness. */
+    const detailRead = valid && (!scope.board.desktop.personalDetail || (!!detail && page?.head === pr.head)) && !pull.problem;
     const foot = pullFoot({
       pr,
       group,
@@ -259,7 +313,7 @@ export const PersonalDetail = memo(
       omitted,
       offline: scope.disabled,
       hasReviewRequest: !!consult,
-      detailPending,
+      detailRead,
       headChanged,
       problem: !!pull.problem,
     });
@@ -298,6 +352,12 @@ export const PersonalDetail = memo(
     const partialDiscussion = detail?.partial || detail?.comments.partial || threads.some((t) => t.discussion.partial);
     const hasFeedback = group === 'feedback' || openThreads > 0;
     const firstComment = threads.find((t) => t.resolved === false)?.discussion.items[0] ?? detail?.comments.items[0];
+    useLayoutEffect(() => {
+      const focusedEl = document.activeElement;
+      if (focusedEl instanceof HTMLElement && focusedEl.matches('[data-part=changed-comment]') && box.current?.contains(focusedEl)) {
+        focusedEl.scrollIntoView({ block: 'nearest' });
+      }
+    }, [detail, fileTime, hasFeedback, commentHead]);
 
     /** Where the page was read when its talk took its place, and where the talk stood across rotations. */
     const left = useRef(0);
@@ -447,7 +507,28 @@ export const PersonalDetail = memo(
         {!detail && !busy && !detailUnread && group !== 'announce' && (
           <p className="m-0 text-sm text-muted-foreground">Commentaires non lus.</p>
         )}
-        {!target && (hasFeedback || group === 'blocked' || !!handDraft) && <Handoff scope={scope} pr={pr} url={prUrl} talkAbout={talkAbout} />}
+        {((!target && (hasFeedback || group === 'blocked')) || !!handDraft || handFocused) && (
+          <Handoff
+            scope={scope}
+            pr={pr}
+            url={prUrl}
+            talkAbout={talkAbout}
+            agentName={liveAgent ? by : undefined}
+            onHandToAgent={liveAgent ? (wrote, taken) => {
+              flushSync(() => {
+                setAgentRef({
+                  label: `la PR #${pr.number} · ${pr.repo}`,
+                  canonical: `pr:${pr.repo}#${pr.number}`,
+                  wrote,
+                  taken,
+                });
+                if (folds) open(true);
+              });
+              onToField(field.current);
+            } : undefined}
+            onFocusChange={setHandFocused}
+          />
+        )}
       </Part>
     );
 
@@ -457,15 +538,13 @@ export const PersonalDetail = memo(
       <Button key={`read:${pr.head ?? ''}`} variant="default" onClick={acknowledgeHead}>Lire le nouveau commit</Button>
     ) : foot.canAskReview && openReviewRequest ? (
       <Button key="ask-review" variant="default" onClick={openReviewRequest}>Demander une relecture…</Button>
-    ) : group !== 'merge' ? (
+    ) : group !== 'merge' || !detailRead ? (
       <PullButton key="open" pr={{ number: pr.number, url: prUrl }} merge={false} variant="outline" />
-    ) : detailPending ? (
-      <PullButton key={`pending:${pr.head ?? ''}`} pr={{ number: pr.number, url: prUrl }} merge={false} variant="outline" />
     ) : undefined;
 
     const marginNotes = (
       <>
-        {!member && hasFeedback && firstComment && (
+        {holderCount === 0 && hasFeedback && firstComment && (
           <div className="rounded-lg border border-border bg-popover p-3 text-sm text-foreground under:hidden">
             <p className="m-0"><strong className="font-semibold">{firstComment.author ?? 'Relecteur'}.</strong> {firstComment.text}</p>
             {firstComment.at && <span className="mt-1 block text-xs text-muted-foreground">GitHub, {dateLabel(firstComment.at, now)}</span>}
@@ -477,6 +556,22 @@ export const PersonalDetail = memo(
             <p className="mt-1 text-xs text-muted-foreground">
               <span title={wholeName(linkedMission.name, scope.board)}>{shortName(linkedMission.name, scope.board)}</span> · {linked.text}
             </p>
+          </div>
+        )}
+        {matches.length > 1 && (
+          <div className="text-sm">
+            <h3 className="m-0 font-semibold text-foreground">Missions liées</h3>
+            <ul className="mt-1 grid gap-1 p-0 text-xs text-muted-foreground">
+              {matches.map((mission) => {
+                const top = foremost(mission.members.filter(holds), scope.board);
+                return (
+                  <li key={mission.id} className="list-none">
+                    <span title={wholeName(mission.name, scope.board)}>{shortName(mission.name, scope.board)}</span>
+                    {top && ` · ${top.text}`}
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         )}
       </>
@@ -573,9 +668,8 @@ export const PersonalDetail = memo(
 
             {valid && <Steps ref={contents} row={pinned.steps} box={box} all={steps} go={go} />}
 
-            <div className="order-body" data-wide={!!detail || resultStatus.shown || undefined}>
-              <div>
-                {hasFeedback && reviewBlock}
+            <div className="order-body lone-body" data-wide={!!detail || resultStatus.shown || undefined} data-feedback={hasFeedback || undefined}>
+              <div className="lone-main">
                 <ResultSection
                   scope={scope}
                   pull={valid ? seenPullObj : null}
@@ -631,7 +725,7 @@ export const PersonalDetail = memo(
                   </div>
                 </Part>
               </div>
-              <div>
+              <div className="lone-side">
                 <Part step="checking" name="Contrôles" says={detail ? ciCounts || sample : undefined}>
                   {detail ? (
                     <>
@@ -649,8 +743,8 @@ export const PersonalDetail = memo(
                     </>
                   ) : !busy && !detailUnread && <p className="m-0 text-sm text-muted-foreground">Contrôles non lus.</p>}
                 </Part>
-                {!hasFeedback && reviewBlock}
               </div>
+              <div className="lone-review">{reviewBlock}</div>
             </div>
             {valid && <Withdrawn scope={scope} pull={seenPullObj} shown={active} />}
           </div>
@@ -658,7 +752,7 @@ export const PersonalDetail = memo(
           <Margin
             scope={scope}
             title={pr.title}
-            lone={{ mark: foot.mark, word: pullState(pr.fact, scope.board), sub: member ? undefined : 'n’est dessus', label: 'État de la PR', notes: marginNotes }}
+            lone={{ mark: foot.mark, word: pullState(pr.fact, scope.board), sub: marginSub, label: 'État de la PR', notes: marginNotes }}
             member={member}
             pull={seenPullObj}
             seenHead={pr.head ?? undefined}
@@ -683,6 +777,11 @@ export const PersonalDetail = memo(
             toEnd={(asks) => !sided && still.toEnd(asks)}
             lead={(row) => !sided && still.lead(row)}
             talkAt={talkAt}
+            reference={agentRef}
+            onReferenced={() => {
+              agentRef?.taken?.();
+              setAgentRef(undefined);
+            }}
           >
             <LoneAct
               title={footTitle}

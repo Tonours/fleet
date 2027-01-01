@@ -408,7 +408,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     if (result || !resultPosition.current) return;
     const pos = resultPosition.current;
     resultPosition.current = undefined;
-    if (main.current && (pos.focus?.isConnected || pos.anchor?.isConnected)) restore(main.current, pos);
+    if (main.current && pos.focus?.isConnected) restore(main.current, pos);
   }, [result, main]);
   const consult = d.reviewRequest ? (pr: Pull) => openResult({ ...pr, review: true }) : undefined;
   const readable = d.proofs || d.reviewRequest;

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { afternoon, day, every, name, portal, search, subjects } from './beside';
 import { order } from './factory';
+import { personal, personalPage } from './personal';
 import { entries } from './queue';
 import { confirm, find, here, invitation, menu, open, result, seedMessages, visit } from './rig';
 import { finger, goBack, pocket, small } from './phone';
@@ -1275,5 +1276,113 @@ test.describe('predictive back gesture', () => {
     await page.waitForTimeout(300);
     expect(rig.calls.filter((c) => c.stop).length).toBe(stopsBefore);
     expect(rig.chat.turns[1].state).toBe('pending');
+  });
+
+  test('evening sheet (« Ce soir ») handles back gesture with an order over it and returning to Aujourd’hui', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const exporter = order('export', 'building', now, { title: 'Exporter les factures', threadId: 't-export' });
+    await day(page, {
+      today: true,
+      asks: [],
+      subjects: [{ ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'En cours.' }],
+      prepare(chat) {
+        Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: [exporter] });
+      },
+    });
+
+    await page.locator('[data-part=day-links]').getByRole('button', { name: 'Ce soir' }).tap();
+    const evening = page.locator('[data-part=evening]');
+    await expect(evening).toBeVisible();
+
+    // Open an order from Ce soir.
+    await evening.locator('[data-work]').filter({ hasText: 'Exporter les factures' }).getByRole('button').first().tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
+
+    // Swipe back from the order over Ce soir: front slides, cancel keeps order, commit returns cleanly to Ce soir.
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 280 });
+    await expect(page.locator('[data-layer=front]')).toBeAttached();
+    await backEvent(page, { phase: 'cancel' });
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'progress', progress: 0.55, edge: 1, y: 280 });
+    await commitBack(page);
+    await expect(evening).toBeVisible();
+
+    // Swipe back from Ce soir -> warm Aujourd'hui shows behind it; cancel keeps Ce soir, commit returns to Aujourd'hui.
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 280 });
+    await expect(page.locator('[data-layer=front]')).toHaveAttribute('data-part', 'evening');
+    await expect(page.locator('[data-layer=under]')).toHaveAttribute('data-part', 'day');
+    await backEvent(page, { phase: 'cancel' });
+    await expect(evening).toBeVisible();
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'progress', progress: 0.55, edge: 1, y: 280 });
+    await commitBack(page);
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+  });
+
+  test('lone PR sheet opened from « Mes PR » slides back cleanly to Mes PR and then to Aujourd’hui', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const rig = await open(
+      page,
+      (board) => {
+        personal(board);
+        board.prs!.groups = [
+          {
+            key: 'feedback',
+            items: [
+              {
+                repo: 'atelier/portail',
+                number: 42,
+                title: 'Affiner les droits',
+                fact: 'Changes requested',
+                head: 'a'.repeat(40),
+                updatedAt: new Date(now - 120_000).toISOString(),
+                forYou: true,
+              },
+            ],
+          },
+        ];
+      },
+      true,
+      true,
+      { now, today: true },
+    );
+    const original = rig.chat.handle.bind(rig.chat);
+    rig.chat.handle = (req: Record<string, unknown>) =>
+      'personal' in req ? personalPage(req.personal as { head: string; files?: number }, now) : original(req);
+
+    await visit(page, 'Mes PR');
+    const desk = page.locator('#main-pane [data-part=personal-desk]');
+    await expect(desk).toBeVisible();
+    await desk.getByRole('button', { name: /Affiner les droits/ }).tap();
+    const pullSheet = page.getByRole('region', { name: 'Détail GitHub' });
+    await expect(pullSheet).toBeVisible();
+    await expect(pullSheet.getByRole('heading', { level: 1, name: 'Affiner les droits' })).toBeVisible();
+
+    // Drag halfway on the lone PR sheet and cancel: stays on the PR sheet.
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 280 });
+    expect(await page.locator('[data-layer=front]').evaluate((el) => el.id)).toBe('main-pane');
+    await backEvent(page, { phase: 'cancel' });
+    await expect(pullSheet).toBeVisible();
+
+    // Commit gesture returns from the lone PR sheet to Mes PR without leaving exit artifacts.
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'progress', progress: 0.55, edge: 1, y: 280 });
+    await commitBack(page);
+    await expect(desk).toBeVisible();
+    await expect(page.locator('[data-back-leave]')).toHaveCount(0);
+
+    // Swipe back from Mes PR -> warm Aujourd'hui shows behind it -> commit returns to Aujourd'hui.
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 280 });
+    expect(await page.locator('[data-layer=front]').evaluate((el) => el.id)).toBe('main-pane');
+    expect(await page.locator('[data-layer=under]').evaluate((el) => el.id)).toBe('day-pane');
+    await commitBack(page);
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
   });
 });

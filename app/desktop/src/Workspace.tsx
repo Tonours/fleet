@@ -2174,7 +2174,10 @@ export const Workspace = memo(function Workspace(props: Props) {
               begin(id, name);
               if (!left && !closed) acts.current.openOrder({ id, starts: true }, name);
             }}
-            chose={chose}
+            chose={() => {
+              /** Once they have left it, what was drawn there last moves nobody. */
+              if (shown.current === 'factory') chose();
+            }}
             onward={{
               next: upNext && {
                 key: upNext.key,

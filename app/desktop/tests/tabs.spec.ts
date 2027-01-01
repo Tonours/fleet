@@ -237,6 +237,54 @@ test('A launch read in the background leaves the active agent tab alone', { tag:
   await expect(field).toBeFocused();
 });
 
+/** The page that one left is drawn again once the browser has the time: what it reads meanwhile moves nobody. */
+test('A launch read before the page that was left is drawn again leaves the work where one writes', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => {
+    const post = MessagePort.prototype.postMessage;
+    const held: (() => void)[] = [];
+    let holds = false;
+    MessagePort.prototype.postMessage = function (...args: unknown[]) {
+      const goes = () => Reflect.apply(post, this, args);
+      if (holds) held.push(goes);
+      else goes();
+    };
+    addEventListener('test:hold', () => (holds = true));
+    addEventListener('test:free', () => {
+      holds = false;
+      for (const goes of held.splice(0)) goes();
+    });
+  });
+  const { chat } = await start(page, [], { subjects: [{ ...search }], prepare: ({ factory }) => void (factory.expects = true) });
+  await row(page, 'Filtres de recherche').click();
+  await expect(name(page)).toHaveText('Nora');
+  let read = () => {};
+  const held = new Promise<void>((done) => (read = done));
+  let answered = 0;
+  const { handle } = chat.factory;
+  chat.factory.handle = async (q) => {
+    await held;
+    answered += 1;
+    return handle(q);
+  };
+  await page.keyboard.press('n');
+  await page.getByRole('textbox', { name: 'Demande' }).fill('Trier la liste de portail');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.getByText('Lecture de l’ordre…')).toBeVisible();
+  await page.evaluate(() => void dispatchEvent(new Event('test:hold')));
+  await place(page, 'Filtres de recherche').evaluate((tab: HTMLElement) => tab.click());
+  await expect(lit(page)).toContainText('Filtres de recherche');
+  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await field.evaluate((box: HTMLElement) => box.focus());
+  read();
+  await expect.poll(() => answered).toBeGreaterThan(0);
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 200)));
+  await page.evaluate(() => void dispatchEvent(new Event('test:free')));
+  await expect(page.locator('[data-part=factory] [data-order]')).toHaveCount(1);
+  await expect(lit(page)).toContainText('Filtres de recherche');
+  await expect(field).toBeFocused();
+});
+
 test.describe('bar', () => {
   test('A work that one opens stays in hand, where it was opened', { tag: '@flow' }, async ({ page }) => {
     await start(page, several());
@@ -2804,6 +2852,8 @@ test.describe('move', () => {
     expect(onClose).toContainEqual(expect.objectContaining({ duration: 120, keys: expect.arrayContaining([expect.arrayContaining(['opacity'])]) }));
     expect(onClose).toContainEqual(expect.objectContaining({ duration: 180, keys: expect.arrayContaining([expect.arrayContaining(['translate'])]) }));
 
+    /** One taken back while its neighbour has not moved yet has nothing to make room for. */
+    await bar(page).evaluate((nav) => Promise.all(nav.getAnimations({ subtree: true }).filter((a) => a.effect?.getTiming().duration === 180).map((a) => a.finished)));
     // Taking it back while staying on Thème sombre: restored tab fades in (180 ms), neighbour glides (180 ms).
     const undoBtn = page.getByRole('button', { name: 'Annuler' });
     await expect(undoBtn).toBeVisible();

@@ -3,6 +3,7 @@
  * Every number and label comes strictly from what the daemon gives in the board, orders, and return readings.
  */
 import type { Decided } from './dialogue';
+import type { OrderRow } from './factory';
 import { capital } from './names.ts';
 import { inWords, some, sorted } from './waiting.ts';
 import { titleOf, worksOf, type Day, type Kept, type Mine } from './works.ts';
@@ -78,4 +79,47 @@ export function settledLine(decided: Decided | null | undefined): string | null 
   if (items.length) return `Le Chief a tranché ${some(items.length, 'question')} pour toi.`;
   if (proposals) return `Le Chief a trié ${sorted(decided)} pour toi.`;
   return null;
+}
+
+/** Whether a waiting work will stop overnight without the owner's input (questions, blocks, blocking objections). */
+export const willHalt = (work: Pick<Mine, 'gesture' | 'act'>) =>
+  work.gesture === 'answer' || work.gesture === 'free' || isObjection(work);
+
+/** Headline of « Ce soir »: counts the exact halting works that still need input before leaving. */
+export function eveningTitle(stops: number, outage: boolean, whole = true): string {
+  if (outage) {
+    return stops
+      ? `Une panne et ${worksOf(stops)} s’arrêteront cette nuit sans toi`
+      : 'La commande de Fleet est à l’arrêt';
+  }
+  if (!stops) return `Rien ne s’arrêtera cette nuit sans toi${whole ? '' : ' dans ce relevé'}`;
+  if (stops === 1) return 'Un travail s’arrêtera cette nuit sans toi';
+  return capital(`${inWords(stops)} travaux s’arrêteront cette nuit sans toi`);
+}
+
+/** The act offered beside a halting work on « Ce soir ». */
+export function eveningAct(work: Pick<Mine, 'gesture' | 'act'>, retryable: boolean): { kind: 'retry' | 'open'; label: string } {
+  if (retryable) return { kind: 'retry', label: 'Relancer' };
+  if (isObjection(work)) return { kind: 'open', label: 'Trancher' };
+  if (work.gesture === 'answer') return { kind: 'open', label: 'Répondre' };
+  return { kind: 'open', label: 'Débloquer' };
+}
+
+const sameLocalDay = (ms: number, ref: Date) => {
+  const d = new Date(ms);
+  return d.getFullYear() === ref.getFullYear() && d.getMonth() === ref.getMonth() && d.getDate() === ref.getDate();
+};
+
+/** Orders closed on the local calendar day of `now`, plus whether older pages may hold more from today. */
+export function doneToday<T extends Pick<OrderRow, 'closedAt'>>(
+  closed: readonly T[],
+  now: string,
+  hasMore: boolean,
+): { rows: T[]; more: boolean } {
+  const ref = new Date(now);
+  if (!Number.isFinite(ref.getTime())) return { rows: [], more: false };
+  const rows = closed.filter((row) => row.closedAt !== null && sameLocalDay(row.closedAt, ref));
+  const last = closed.at(-1);
+  const more = hasMore && (closed.length === 0 || (last?.closedAt != null && sameLocalDay(last.closedAt, ref)));
+  return { rows, more };
 }

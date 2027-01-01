@@ -1537,6 +1537,27 @@
       }
     }
   }
+  [data-part=evening] {
+    .evening-way {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: start;
+      gap: 0.5rem 1.25rem;
+      padding-block: 0.625rem;
+      &[data-left] { opacity: 0.55 }
+      > [data-variant], > div > [data-variant] { min-width: min(100%, 8rem) }
+    }
+    .evening-way + .evening-way { border-top: 1px solid var(--border) }
+    @media (pointer: coarse) {
+      .evening-way :is(> [data-variant], > div > [data-variant]) { min-height: 2.75rem }
+    }
+    @container day (width < 30rem) {
+      .evening-way {
+        grid-template-columns: minmax(0, 1fr);
+        > [data-variant], > div > [data-variant] { width: 100%; min-height: 2.75rem }
+      }
+    }
+  }
   /* The gesture stands over its rows. */
   @container day (width < 34rem) {
     [data-part=lead] > div > button { width: 100% }

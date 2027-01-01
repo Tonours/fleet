@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { byProject, returnTitle, settledLine } from '../src/leave.ts';
+import { byProject, doneToday, eveningAct, eveningTitle, returnTitle, settledLine, willHalt } from '../src/leave.ts';
 
 const work = (overrides = {}) => ({
   key: 'w1',
@@ -83,4 +83,47 @@ test('settledLine describes only what decided actually holds', () => {
     settledLine({ proposals: 3, items: [] }),
     'Le Chief a trié trois propositions pour toi.',
   );
+});
+
+test('willHalt selects questions, blocks, and blocking objections, never ready merges or reviews', () => {
+  assert.equal(willHalt(work({ gesture: 'answer', act: 'Répondre' })), true);
+  assert.equal(willHalt(work({ gesture: 'free', act: 'Voir ce qui bloque' })), true);
+  assert.equal(willHalt(work({ gesture: 'merge', act: 'Lire et trancher' })), true);
+  assert.equal(willHalt(work({ gesture: 'merge', act: 'Lire et fusionner' })), false);
+  assert.equal(willHalt(work({ gesture: 'read', act: 'Relire la PR' })), false);
+});
+
+test('eveningTitle counts halting works and handles outage and incomplete readings truthfully', () => {
+  assert.equal(eveningTitle(0, false), 'Rien ne s’arrêtera cette nuit sans toi');
+  assert.equal(eveningTitle(0, false, false), 'Rien ne s’arrêtera cette nuit sans toi dans ce relevé');
+  assert.equal(eveningTitle(1, false), 'Un travail s’arrêtera cette nuit sans toi');
+  assert.equal(eveningTitle(2, false), 'Deux travaux s’arrêteront cette nuit sans toi');
+  assert.equal(eveningTitle(0, true), 'La commande de Fleet est à l’arrêt');
+  assert.equal(eveningTitle(2, true), 'Une panne et deux travaux s’arrêteront cette nuit sans toi');
+});
+
+test('eveningAct picks direct retry only when retryable, otherwise opens with truthful verb', () => {
+  assert.deepEqual(eveningAct(work({ gesture: 'free' }), true), { kind: 'retry', label: 'Relancer' });
+  assert.deepEqual(eveningAct(work({ gesture: 'free' }), false), { kind: 'open', label: 'Débloquer' });
+  assert.deepEqual(eveningAct(work({ gesture: 'merge', act: 'Lire et trancher' }), false), { kind: 'open', label: 'Trancher' });
+  assert.deepEqual(eveningAct(work({ gesture: 'answer', act: 'Répondre' }), false), { kind: 'open', label: 'Répondre' });
+});
+
+test('doneToday keeps only orders closed on the local calendar day and flags possible truncation', () => {
+  const ref = new Date(2026, 0, 14, 18, 40, 0).toISOString();
+  const today1 = { id: 'o1', closedAt: new Date(2026, 0, 14, 16, 20, 0).getTime() };
+  const today2 = { id: 'o2', closedAt: new Date(2026, 0, 14, 11, 8, 0).getTime() };
+  const yesterday = { id: 'o3', closedAt: new Date(2026, 0, 13, 22, 0, 0).getTime() };
+
+  const exact = doneToday([today1, today2, yesterday], ref, true);
+  assert.deepEqual(exact.rows.map((r) => r.id), ['o1', 'o2']);
+  assert.equal(exact.more, false);
+
+  const partial = doneToday([today1, today2], ref, true);
+  assert.deepEqual(partial.rows.map((r) => r.id), ['o1', 'o2']);
+  assert.equal(partial.more, true);
+
+  const empty = doneToday([yesterday], ref, false);
+  assert.deepEqual(empty.rows, []);
+  assert.equal(empty.more, false);
 });

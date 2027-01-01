@@ -13,11 +13,13 @@ import { hears, isFinished, pullAt, type Member, type Scope } from './desktop';
 import { composing } from './dialogue';
 import { costIn, costOf, isGiven, isStarting, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
 import { useActs } from './FactoryLine';
-import { briefly, cautionOf, flowOf, heardOf, leftOf, markSays, objections, rereads, sameVersion, type Mark, type Place, type State, type Step, type StepPhase } from './flow';
+import { asks, briefly, cautionOf, flowOf, heardOf, leftOf, markSays, objections, rereads, sameVersion, type Mark, type Place, type State, type Step, type StepPhase } from './flow';
 import { blocks } from './holds';
-import { Choose, heldBy, Holding, Silent } from './Holding';
+import { agentOf, Choose, heldBy, Holding, Silent } from './Holding';
 import { Act, actOf, addressOf, adrift, Margin, type Onward } from './Margin';
 import { beside, folded, useMedia } from './media';
+import { fixDraftAt, Objection } from './Objection';
+import { fixWent, objectionModeOf, objectionStamp } from './settle';
 import { Change, Checks, Course, Plan, planAt, Reviews, Sigil, standOf, type Look } from './OrderFlow';
 import { moving, rise } from './motion';
 import { onToField } from './phone';
@@ -263,6 +265,8 @@ interface Props {
   offline: boolean;
   /** The hour of the reading that its line is of, when it is not the last one. */
   late?: string;
+  /** Reading its full details failed. */
+  lost?: boolean;
   /** The space is on screen. */
   shown: boolean;
   /** It shows as it was read last, and can be over: nothing can be done of it until it is read again. */
@@ -290,7 +294,7 @@ interface Props {
 }
 
 /** One order on one page: at the left what it is worth, at the right who works on it and what is left to its owner. */
-export function Sheet({ scope, order, full, listing, state, member, by, now, skew, offline, late, shown, recalled, answer, blocked, work, start, up, onward, aim, arrived, talk, acted, onSent, children }: Props) {
+export function Sheet({ scope, order, full, listing, state, member, by, now, skew, offline, late, lost, shown, recalled, answer, blocked, work, start, up, onward, aim, arrived, talk, acted, onSent, children }: Props) {
   const box = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -348,6 +352,82 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const started = !!pr || tally.versions > 0;
   const starts = isStarting(order);
   const objected = objections(version.order);
+  const objectionMode = objectionModeOf(version.order);
+  const sameObjection = version.full && objectionStamp(version.full) === objectionStamp(version.order) ? version.full : undefined;
+  const fixTarget = agentOf(scope, member);
+  const fixTo = fixTarget ? JSON.stringify(fixTarget) : undefined;
+  const fix = fixDraftAt(scope, order.id).use();
+  const fixSent = !!fix?.sent && fixWent(fix, objectionStamp(order), fixTo);
+  const [objectionSeen, seeObjection] = useState(false);
+  useLayoutEffect(() => {
+    if (objectionMode !== 'settle' || whole) {
+      seeObjection(false);
+      return;
+    }
+    const root = box.current;
+    const card = root?.querySelector<HTMLElement>('[data-part=objection]');
+    if (!root || !card) {
+      seeObjection(false);
+      return;
+    }
+    const stickyTop = (root: HTMLElement) => {
+      const bar = root.querySelector<HTMLElement>(sided ? '.order-who' : '.order-steps');
+      return bar && getComputedStyle(bar).position === 'sticky' ? bar.getBoundingClientRect().bottom : root.getBoundingClientRect().top;
+    };
+    const check = () => {
+      const r = root.getBoundingClientRect();
+      const focus = card.querySelector<HTMLElement>('.order-choices') ?? card;
+      const c = focus.getBoundingClientRect();
+      const top = Math.max(r.top, stickyTop(root));
+      const bottom = Math.min(r.bottom, root.querySelector<HTMLElement>('.order-foot')?.getBoundingClientRect().top ?? r.bottom);
+      const visible = Math.min(c.bottom, bottom) - Math.max(c.top, top);
+      seeObjection(visible >= Math.min(c.height * 0.6, Math.max(24, (bottom - top) * 0.5)));
+    };
+    check();
+    root.addEventListener('scroll', check, { passive: true });
+    const sizes = new ResizeObserver(check);
+    sizes.observe(root);
+    sizes.observe(card);
+    return () => {
+      root.removeEventListener('scroll', check);
+      sizes.disconnect();
+    };
+  }, [objectionMode, whole, sided, told]);
+  const toObjection = () => {
+    if (whole) flushSync(() => open(false));
+    if (told) flushSync(() => tell(false));
+    const root = box.current;
+    const card = root?.querySelector<HTMLElement>('[data-part=objection]');
+    if (!root || !card) return;
+    /** Focus leaves `.order-foot` first so `--end` restores its full foot height before scrolling. */
+    card.focus({ preventScroll: true });
+    const choices = card.querySelector<HTMLElement>('.order-choices') ?? card;
+    const r = root.getBoundingClientRect();
+    const bar = root.querySelector<HTMLElement>(sided ? '.order-who' : '.order-steps');
+    const topBar = Math.max(r.top, bar && getComputedStyle(bar).position === 'sticky' ? bar.getBoundingClientRect().bottom : r.top);
+    const footTop = root.querySelector<HTMLElement>('.order-foot')?.getBoundingClientRect().top ?? r.bottom;
+    const pad = 8;
+    const cr = card.getBoundingClientRect();
+    const ch = choices.getBoundingClientRect();
+    if (cr.height + pad * 2 <= footTop - topBar) {
+      if (cr.top < topBar + pad) root.scrollTop += cr.top - (topBar + pad);
+      else if (cr.bottom > footTop - pad) root.scrollTop += cr.bottom - (footTop - pad);
+    } else {
+      root.scrollTop += ch.bottom - (footTop - pad);
+    }
+    still.hold();
+  };
+  const afterAside = () => {
+    const target =
+      box.current?.querySelector<HTMLElement>('[data-part=act] [data-part=does] [role=link], [data-part=act] [data-part=does] button:not([aria-label^="Écrire"])') ??
+      box.current?.querySelector<HTMLElement>('[data-part=objection] [data-part=reopen]') ??
+      box.current?.querySelector<HTMLElement>('[data-part=act]');
+    target?.focus({ preventScroll: true });
+  };
+  const onObjectionLeave = () => {
+    for (const one of [box.current?.querySelector<HTMLElement>('[data-part=act]'), box.current?.querySelector<HTMLElement>('.order-notes'), heading.current])
+      if (document.activeElement === document.body) one?.focus({ preventScroll: true });
+  };
   /** What others say of the change has its own column once there is some of it, or once its owner needs it. */
   const wide = started && (version.order.who === 'owner' || review.mark !== 'next' || tally.logic + tally.threat > 0 || checks.mark === 'bad');
   const pull = version.seen;
@@ -512,7 +592,11 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
         Pour fusionner sans attendre, retire {held > 1 ? 'tes corrections' : 'ta correction'}.
       </p>
     ) : (
-      actOf({ order, state, acts, recalled, answer, blocked, next: onward.next })
+      actOf({
+        order, state, acts, recalled, answer, blocked,
+        objection: objectionMode === 'settle' ? { seen: objectionSeen, go: toObjection, fixSent } : undefined,
+        next: onward.next,
+      })
     );
   /** Whom the owner can write to, when this window can hold a talk with them. */
   const target = addressOf(scope, member);
@@ -644,7 +728,12 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
             </div>
             <div>
               <Checks step={checks} order={version.order} caution={cautionOf(version.order)} />
-              <Reviews step={review} order={version.order} full={decides && version.full && !sameVersion(version.full, version.order) ? undefined : version.full} />
+              <Reviews
+                step={review}
+                order={version.order}
+                full={objectionMode ? sameObjection : decides && version.full && !sameVersion(version.full, version.order) ? undefined : version.full}
+                inCard={!!objectionMode}
+              />
             </div>
             <Course flow={flow} order={version.order} started={started} />
           </div>
@@ -681,6 +770,29 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           hold={(comes, keep) => !sided && still.hold(comes, keep)}
           toEnd={(asks) => !sided && still.toEnd(asks)}
           lead={(row) => !sided && still.lead(row)}
+          objection={
+            objectionMode && (
+              <Objection
+                scope={scope}
+                order={version.order}
+                full={sameObjection}
+                lost={lost}
+                mode={objectionMode}
+                member={member}
+                by={by}
+                acts={acts}
+                offline={offline}
+                recalled={recalled}
+                waits={waits}
+                newer={newer}
+                toLatest={toLatest}
+                ahead={ahead}
+                afterAside={afterAside}
+                onLeave={onObjectionLeave}
+                onSent={onSent}
+              />
+            )
+          }
         >
           {chooses && <Choose box={box} go={() => go('ways')} write={write} />}
           {apart && (
@@ -700,6 +812,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
               unfold={tell}
               go={goNow}
               write={write}
+              inCard={objectionMode === 'settle' && !whole}
             />
           )}
         </Margin>

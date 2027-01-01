@@ -1088,3 +1088,22 @@ test('No key takes away the page of an agent while its corrections leave', { tag
   await expect(name(page)).toHaveText('Iris');
   held.pass();
 });
+
+test('A shown undo with nothing to undo takes no key', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await name(page).focus();
+  const press = () =>
+    page.evaluate(() => {
+      const event = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true });
+      document.activeElement!.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+  expect(await press(), 'nothing to undo leaves the key alone').toBe(false);
+  await corrects(page, line(page, 43), 'Compte-les.');
+  await withdraws(page, 1);
+  await expect(undo(page)).toBeVisible();
+  expect(await press(), 'an offered undo takes the key').toBe(true);
+  await expect(boxes(page)).toHaveCount(1);
+  await name(page).focus();
+  expect(await press(), 'once taken back, the key is free again').toBe(false);
+});

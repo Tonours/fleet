@@ -188,6 +188,7 @@ export function livePictureFor(
 /**
  * Whether a point correction was placed on another commit, scenario, title, width, or picture digest
  * than the live picture now seen for it.
+ * A neutral capture has no width until it is decoded: that alone moves nothing.
  */
 export function pointMoved(one: PointCorrection, head: string, live?: LivePicture | null) {
   if (head && one.head !== head) return true;
@@ -196,7 +197,7 @@ export function pointMoved(one: PointCorrection, head: string, live?: LivePictur
   if (live.head && one.head !== live.head) return true;
   if (one.point.scenario !== live.scenario) return true;
   if ((one.point.title ?? '') !== (live.title ?? '')) return true;
-  if (one.point.width !== live.width) return true;
+  if (live.width && one.point.width !== live.width) return true;
   if (live.digest && one.point.digest !== live.digest) return true;
   if (!live.digest && one.point.digest) return true;
   return false;

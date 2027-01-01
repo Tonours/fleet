@@ -72,6 +72,7 @@ import { Factory, type Aim } from './FactorySpace';
 import { seedNewWork } from './NewWork';
 import { Drafts } from './OrderDraft';
 import { isOrder, line, ordersOf, outageOf, waitingIn } from './factory';
+import { useWithAside } from './Objection';
 import { useOrders } from './useOrders';
 import { Queue } from './QueueDialog';
 import { ResultDialog } from './ResultDialog';
@@ -426,7 +427,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   // Another source or journal replaces this whole workspace, dialogs included.
   const connection = props.disabled ? null : JSON.stringify(board.daemon ?? null);
   const daemonKey = board.daemon ? JSON.stringify(board.daemon) : null;
-  const factory = useOrders(props, orders ? connection : null);
+  const rawFactory = useOrders(props, orders ? connection : null);
+  const factory = useWithAside(props, rawFactory);
   /** The order that a link of a reply led to. */
   const [led, setLed] = useState<Aim>();
   /** The ones that its owner launched: no reading has the last ones yet. */
@@ -761,9 +763,9 @@ export const Workspace = memo(function Workspace(props: Props) {
       return !!to && hasAgentDraft(props, to);
     },
   });
-  const undo = useUndo();
   const [listed, list] = useState(false);
   if (!thumb && listed) list(false);
+  const undo = useUndo(listed);
   const keptTabs = shut ? [...inHand.tabs, shut] : inHand.tabs;
   const lit = day ? 'day' : (inHand.on?.id ?? 'apart');
   const sheeted = space === 'factory' && factory.page ? inHand.on?.order : undefined;
@@ -1511,11 +1513,6 @@ export const Workspace = memo(function Workspace(props: Props) {
    */
   const key = useEffectEvent((e: KeyboardEvent) => {
     if (composing(e) || !(e.target instanceof HTMLElement)) return;
-    const undoKey = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z';
-    if (undoKey && (listed || !behindModal(e)) && !e.target.matches('input:not([type=checkbox], [type=radio]), textarea') && !e.target.isContentEditable) {
-      if (undo.latest() && undo.take()) e.preventDefault();
-      return;
-    }
     if (behindModal(e)) return;
     /** On a Mac the same keys write signs, `{` and `«` among them: a field keeps them. */
     const figure = mac() && e.target.matches('input, textarea') ? undefined : placeOfKey(e);

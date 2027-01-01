@@ -207,6 +207,7 @@ test('pointMoved compares commit, scenario, title, width, and digest, and flags 
   assert.equal(pointMoved(one, headA, { ...same, title: 'Autre titre' }), true);
   assert.equal(pointMoved(one, headA, { ...same, width: 'desk' }), true);
   assert.equal(pointMoved(one, headA, { ...same, digest: 'bbb' }), true);
+  assert.equal(pointMoved(one, headA, { ...same, width: undefined }), false, 'not decoded yet');
   assert.equal(pointMoved(one, headA, null), true);
   assert.equal(pointMoved(one, headA, undefined), false);
 

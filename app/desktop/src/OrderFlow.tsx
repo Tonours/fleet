@@ -62,6 +62,9 @@ export function PullButton({ pr, merge, variant = 'outline', short, className }:
         variant={variant}
         role="link"
         className={cn('whitespace-nowrap', short && 'py-0.25', className)}
+        onKeyDown={(e) => {
+          if (e.repeat && /^(Enter| )$/.test(e.key)) e.preventDefault();
+        }}
         onClick={() => {
           const now = Date.now();
           ask({ since: waits ? asked!.since : now, last: now });
@@ -367,7 +370,7 @@ export function Checks({ step, order, caution }: Shown & { caution?: string }) {
 }
 
 /** From the version that a review read to the one now proposed. Two dots compare them as they are, also after a rebase. */
-function Changed({ head, pr }: { head?: string; pr?: OrderRow['pr'] }) {
+export function Changed({ head, pr }: { head?: string; pr?: OrderRow['pr'] }) {
   if (!head || !pr?.head) return null;
   if (head === pr.head) return <p className="m-0">Le code n’a pas changé depuis la version {shortRevision(head, [])}.</p>;
   return (
@@ -381,11 +384,13 @@ function Changed({ head, pr }: { head?: string; pr?: OrderRow['pr'] }) {
 }
 
 /** The words of the agent as it wrote them, read as no page. Any space shows as one, and what would not show is named. */
-function Answer({ text }: { text: string }) {
-  const name = 'Ce que répond son agent, sans vérification';
+export function Answer({ text, by }: { text: string; by?: string }) {
+  const who = by && by !== 'Son agent' ? by : 'son agent';
+  const name = by ? `Réponse de ${who}, non vérifiée` : 'Ce que répond son agent, sans vérification';
+  const Heading = by ? 'h4' : 'h3';
   return (
     <section aria-label={name} className="order-found">
-      <h3>{name}</h3>
+      <Heading>{name}</Heading>
       <p className="border-l-2 border-border pl-4 whitespace-pre-wrap">
         <Exactly text={text.replace(/[\t\p{Zs}]/gu, ' ')} />
       </p>
@@ -397,7 +402,7 @@ function Answer({ text }: { text: string }) {
  * What a review found. With its `pr`, only what its owner has to settle: what it calls grave, or all that it says when
  * it refuses, calls nothing so and came whole. Its `rest` is said after.
  */
-function Found({ axis, round: n, head, findings, questions, notReviewed, omitted, refused, pr, rest }: Review & { refused: boolean; pr?: OrderRow['pr']; rest?: boolean }) {
+export function Found({ axis, round: n, head, findings, questions, notReviewed, omitted, refused, pr, rest, inCard }: Review & { refused: boolean; pr?: OrderRow['pr']; rest?: boolean; inCard?: boolean }) {
   const found = [...(findings ?? []), ...(questions ?? [])];
   const grave = found.filter(({ severity }) => severity === 'high');
   const blocks = grave.length || omitted ? grave : found;
@@ -405,14 +410,18 @@ function Found({ axis, round: n, head, findings, questions, notReviewed, omitted
   const unread = notReviewed ?? [];
   if (!all.length && !unread.length && !pr) return null;
   const more = rest ? ', le reste' : '';
+  const heading = inCard
+    ? `Relecture ${axis === 'threat' ? 'de sécurité' : axis === 'logic' ? 'de la logique' : axes[axis] ?? axis}`
+    : axes[axis] ?? axis;
+  const Heading = inCard ? 'h4' : 'h3';
   return (
     <section aria-label={(axes[axis] ?? axis) + more} className="order-found">
-      <h3>
-        {axes[axis] ?? axis}
+      <Heading>
+        {heading}
         {n ? `, tour ${n}` : ''}
         {pr && head && `, sur la version ${shortRevision(head, [pr.head])}`}
         {more}
-      </h3>
+      </Heading>
       {pr && !grave.length && !omitted && <p>Le relecteur refuse cette version sans dire ce qui est grave.</p>}
       {all.length > 0 && (
         <ul>
@@ -451,7 +460,7 @@ function reviewSays(piece: Piece, round?: number | null) {
 }
 
 /** What another model says of the version. What was reviewed, its version and what its agent answered are of one reading, the `full` one. */
-export function Reviews({ step, order, full }: Shown & { full?: FullOrder }) {
+export function Reviews({ step, order, full, inCard }: Shown & { full?: FullOrder; inCard?: boolean }) {
   const { mark, pieces } = step;
   const reviews = full?.reviews ?? [];
   const contested = reviews.filter(({ axis }) => full?.evidence.some((piece) => piece.name === `review.${axis}` && isContested(piece)));
@@ -485,9 +494,9 @@ export function Reviews({ step, order, full }: Shown & { full?: FullOrder }) {
           Le Chief a levé {lifted > 1 ? `${lifted} objections graves` : 'une objection grave'} à ta place, en répondant à son agent.
         </StatusLabel>
       )}
-      {contested.map((one) => <Found key={one.axis} {...one} notReviewed={null} refused pr={full?.pr} />)}
-      {[...new Set(contested.map(({ head }) => head))].map((head) => <Changed key={head} head={head} pr={full?.pr} />)}
-      {contested.length > 0 && full?.answer && <Answer text={full.answer} />}
+      {!inCard && contested.map((one) => <Found key={one.axis} {...one} notReviewed={null} refused pr={full?.pr} />)}
+      {!inCard && [...new Set(contested.map(({ head }) => head))].map((head) => <Changed key={head} head={head} pr={full?.pr} />)}
+      {!inCard && contested.length > 0 && full?.answer && <Answer text={full.answer} />}
       {rest}
     </Part>
   );

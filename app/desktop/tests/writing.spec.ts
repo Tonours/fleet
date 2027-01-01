@@ -167,9 +167,9 @@ const places: Record<string, Place> = {
       await visit(page, 'Fleet');
       await find(page, 'Toutes les demandes');
       await page.locator('[data-reference]').first().click();
-      await page.getByRole('button', { name: 'Refuser…' }).click();
-      const question = page.getByRole('alertdialog');
-      const reason = question.getByLabel('Raison');
+      const question = page.getByRole('region', { name: 'Proposition' });
+      await question.getByRole('radio', { name: /Refuser/ }).check();
+      const reason = question.getByRole('combobox', { name: 'Raison' });
       if (!(await reason.inputValue())) await reason.selectOption({ index: 1 });
       return question;
     },
@@ -614,7 +614,7 @@ for (const [name, one] of Object.entries(places))
 test('A refusal that was left keeps its reason', { tag: '@flow' }, async ({ page }) => {
   const one = places['why a proposal is refused'];
   await start(page, one);
-  const reason = (await one.reach(page)).getByLabel('Raison');
+  const reason = (await one.reach(page)).getByRole('combobox', { name: 'Raison' });
   await reason.selectOption({ index: 2 });
   const chosen = await reason.inputValue();
   await page.reload();
@@ -1186,8 +1186,9 @@ for (const [how, what] of [
     await expect(question.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
     await question.getByRole('button', { name: 'Suspendre' }).click();
     const resume = act(page).getByRole('button', { name: 'Reprendre' });
-    /** It rests until the list is read again, and a key does not wait for it. */
     await expect(resume).toBeEnabled();
+    /** A question that leaves by itself takes what is pressed for 300 ms. */
+    await page.waitForTimeout(300);
     await resume.press('Enter');
     await expect(resume).toHaveCount(0);
     await (await other(page, 'Suspendre…')).click();

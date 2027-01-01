@@ -367,6 +367,7 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
       )}
       {exact?.proposal ? (
         <ProposalDetail
+          key={exact.proposal.id}
           scope={scope}
           proposal={exact.proposal}
           at={exact.at}

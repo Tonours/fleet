@@ -1545,6 +1545,7 @@ mod tests {
                 .env("GIT_AUTHOR_EMAIL", "a@x")
                 .env("GIT_COMMITTER_NAME", "a")
                 .env("GIT_COMMITTER_EMAIL", "a@x")
+                .env("GIT_LFS_SKIP_SMUDGE", "1")
                 .args(args)
                 .output()
                 .unwrap();

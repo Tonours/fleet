@@ -8440,6 +8440,69 @@ fn a_wake_for_failed_checks_stays_while_one_of_them_is_still_to_fix() {
     });
 }
 
+/// Its agent asked before the wake for a failed check was typed.
+#[test]
+fn a_wake_for_a_failed_check_waits_for_the_answer_to_a_question() {
+    run(async {
+        for escalated in [false, true] {
+            let made = handed_to_macos().await;
+            let env = &made.line.env;
+            let storage = &env.storage;
+            let failed = needs(&made.line, &["macos"], &[("macos", 15, "FAILURE")]);
+            made.line.answer(&[failed]);
+            made.orders.sweep().await.expect("sweep");
+            let thread = made.line.thread().id;
+            let at = storage.order_facts(&made.line.id).expect("facts").len();
+            let key = format!("{thread}:order:{}:{at}", made.line.id);
+            let lacks = NewWake {
+                head: None,
+                key: key.clone(),
+                rule: WakeRuleName::JobDone,
+                event: "checks.required: macos failed".into(),
+                cause: None,
+                question_id: None,
+                session_id: made.line.thread().session_id,
+            };
+            storage.record_wakes(&thread, &[lacks]).expect("recorded");
+            storage
+                .set_thread_state(&thread, ThreadState::Blocked, &ThreadFields::default())
+                .expect("blocked");
+            db(env)
+                .execute(
+                    "INSERT INTO questions (id, chain, digest, text, options, status, created_at, from_thread) VALUES ('q7', ?, 'd', 'Go?', '[]', 'open', '2026-01-01T00:00:00.000Z', ?)",
+                    [format!("thread:{thread}").as_str(), thread.as_str()],
+                )
+                .expect("question");
+            if escalated {
+                let handed = "2026-01-01T00:05:00.000Z";
+                let handed = storage.escalate_question("q7", "Go?", None, handed);
+                assert!(handed.expect("handed over"));
+            }
+            let started = || {
+                let wake = storage.wake(&key).expect("wake").expect("it is kept");
+                wake.started_at.is_some()
+            };
+            for _ in 0..20 {
+                env.threads.sweep().await.expect("sweep");
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert!(!started(), "escalated {escalated}: it waits");
+
+            db(env)
+                .execute("UPDATE questions SET status = 'answered', delivered_at = '2026-01-01T00:06:00.000Z' WHERE id = 'q7'", [])
+                .expect("answered");
+            for _ in 0..500 {
+                env.threads.sweep().await.expect("sweep");
+                if started() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert!(started(), "escalated {escalated}: it goes on");
+        }
+    });
+}
+
 #[test]
 fn a_question_for_the_owner_goes_before_a_wait_for_github() {
     run(async {

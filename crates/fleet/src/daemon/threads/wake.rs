@@ -139,6 +139,10 @@ impl Threads {
                     self.storage.drop_wake(&wake.key)?;
                     continue;
                 }
+                // As `rests` has it, an agent that asked is left alone until the answer.
+                if self.storage.open_thread_question(id)?.is_some() {
+                    continue;
+                }
             }
             // Orders drive their own PR checks and reviews via `orders/drive.rs`:
             // PR review comments, passed checks, and failed checks (including optional

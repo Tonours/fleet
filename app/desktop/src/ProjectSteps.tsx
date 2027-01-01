@@ -6,7 +6,7 @@ import { MenuChoice, ToolMenu } from '#components/tool-menu';
 import { Button, firstClick, type Wait } from '#components/ui/button';
 import { Input, verbatim } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
-import { unsent } from './board';
+import { inSentence, unsent } from './board';
 import type { Scope } from './desktop';
 import { cachePrefix, composing, exchange, launches } from './dialogue';
 import { draftAt, Unkept } from './draft';
@@ -202,6 +202,8 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
   const [error, fail] = useState<string>();
   const [sent, tell] = useState<string>();
   const [pending, wait] = useState<{ id?: string; wait: Wait }>();
+  /** Why the steps, or what puts this proposal aside, were not saved. */
+  const [missed, miss] = useState<{ id?: string; text: string }>();
   const [review, compare] = useState(false);
   const [opened, open] = useState<Part[]>([]);
   const [undo, offer] = useState<Removal>();
@@ -263,6 +265,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
     compare(false);
     tell(undefined);
     fail(undefined);
+    miss(undefined);
   };
   const restore = () => {
     if (!undo) return;
@@ -289,6 +292,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
     if (pending) return;
     fail(undefined);
     tell(undefined);
+    miss(undefined);
     const before = kept.get();
     const whole = lesson ? { ...line.workflow, dismissed: [...line.workflow.dismissed, lesson.id] } : workflow();
     try {
@@ -308,8 +312,10 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
       compare(false);
       if (reply.refused) {
         settle(reply);
-        fail(refusal(reply.refused) + '.');
-        tell(undefined);
+        const text = refusal(reply.refused) + '.';
+        /** With a draft of the steps as they were, that is said over the page, with what to do. */
+        if (kept.get() && reply.revision !== line.revision) fail(text);
+        else miss({ id: lesson?.id, text });
       } else {
         const later = kept.get();
         if (!lesson && before === later) kept.set(null);
@@ -318,7 +324,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
         tell(lesson ? 'Proposition écartée. Elle ne reviendra pas.' : 'Enregistré. Les prochains travaux suivront ces étapes.');
       }
     } catch (error) {
-      fail(unsent(error) ?? whyNot(error) + '. Ton brouillon reste ici.');
+      miss({ id: lesson?.id, text: unsent(error) ?? `Pas enregistré : ${inSentence(whyNot(error))}. ${lesson ? 'Rien n’a changé.' : 'Tes changements restent ici.'}` });
     } finally {
       wait(undefined);
     }
@@ -366,14 +372,18 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
   );
   const only = (step: Part) => ({ was: rows[step](was, recipe), now: rows[step](now, recipe) });
   const stale = moved && count && !reviewing;
+  const lessons = read.lessons.filter((one) => changes(was, taught(was, one), recipe.wakes).length);
+  const sends = !!(count || read.problem);
+  /** What it was about can have left the page since. */
+  const astray = missed && !(missed.id ? !reviewing && lessons.some(({ id }) => id === missed.id) : sends) ? missed.text : undefined;
   const warning = stale
     ? [
-        error === lineChanged + '.' ? 'Rien n’est enregistré.' : error,
+        error === lineChanged + '.' ? 'Rien n’est enregistré.' : (error ?? astray),
         'Ces étapes ont changé depuis ton brouillon. Relis la comparaison avec la version actuelle.',
       ]
         .filter(Boolean)
         .join(' ')
-    : error;
+    : (error ?? astray);
   const evidence = recipe.evidence.some(({ name }) => name === 'base.current') ? recipe.evidence : [...recipe.evidence, { name: 'base.current', when: null }];
   const n = Math.max(1, count);
   const drop = () => {
@@ -382,9 +392,9 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
     offer(undefined);
     fail(undefined);
     tell(undefined);
+    miss(undefined);
   };
   const added = (lesson: Lesson) => !changes(now, taught(now, lesson), recipe.wakes).length;
-  const lessons = read.lessons.filter((one) => changes(was, taught(was, one), recipe.wakes).length);
   return (
     <>
       <form
@@ -526,13 +536,13 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
               Étape retirée
             </Notice>
           )}
-          {!!(count || read.problem) && (
+          {sends && (
             <>
               <Button
                 variant="default"
                 disabled={invalid || !!pending || (reviewing && offline)}
                 wait={!pending?.id ? pending?.wait : undefined}
-                waiting={!!pending && !pending.id && 'Enregistrement…'}
+                during="Enregistrement…"
                 onClick={firstClick(() => {
                   if (reviewing) return save(read);
                   open([]);
@@ -552,7 +562,13 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
               </Button>
 
               {refused && <Unkept className="half:sr-only" />}
-              {pending && !pending.id && <WaitingLine wait={pending.wait} />}
+              {!pending?.id && !missed?.id && (
+                <WaitingLine
+                  wait={pending?.wait}
+                  problem={missed?.text}
+                  className={reviewing ? 'upright:min-h-10 upright:empty:flex upright:empty:invisible' : undefined}
+                />
+              )}
             </>
           )}
         </div>
@@ -571,7 +587,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
                       <div className="fact">{seenIn(one)}</div>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      {added(one) ? (
+                      {added(one) && pending?.id !== one.id ? (
                         <Button variant="outline" onClick={() => form.current?.focus()}>
                           Revoir
                         </Button>
@@ -591,7 +607,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
                         </>
                       )}
                     </div>
-                    {pending?.id === one.id && <WaitingLine wait={pending.wait} />}
+                    {(pending ?? missed)?.id === one.id && <WaitingLine wait={pending?.wait} problem={missed?.text} />}
                   </li>
                 ))}
               </ul>

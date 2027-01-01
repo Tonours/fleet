@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { chromium, expect, test, type Locator, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
 import { beside, cause, day, every, morning, name, now, portal, rule, search, type Ask } from './beside';
 import { changed, checks, many, opens, pulls } from './pull';
-import { faint, focusMark, headline, inSight, poll, request, seedMessages, shapes, tinted, unmarked, visit } from './rig';
+import { large, pocket } from './phone';
+import { faint, find, focusMark, headline, inSight, poll, request, seedMessages, shapes, tinted, unmarked, visit } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
-test.beforeEach(({ page }) => page.clock.install({ time: now }));
+test.beforeEach(({ page }, info) => {
+  if (!info.tags.includes('@diff-layout')) return page.clock.install({ time: now });
+});
 
 const sizes = { one: { width: 390, height: 844 }, two: { width: 1512, height: 944 }, three: { width: 2560, height: 1440 } };
 
@@ -925,7 +928,7 @@ test('The changes of a file keep the arrows that scroll them: no column changes,
   }
 });
 
-test('L marks the file being read and goes on to the next, and two presses in a row count two', { tag: '@flow' }, async ({ page }) => {
+test('L marks the file being read and goes on to the next, and two presses in a row count two', { tag: ['@flow', '@diff'] }, async ({ page }) => {
   await start(page);
   const inInk = count(page).locator('.text-foreground');
   await expect(count(page)).toHaveText('3 fichiers à lire');
@@ -1239,6 +1242,178 @@ test('Nothing is marked that did not show: L leads there first, and a file start
 
 /** Sixty new lines, higher than the page. */
 const long = (words: string) => ['@@ -0,0 +1,60 @@', ...Array.from({ length: 60 }, (_, i) => `+${words} ${i}`)].join('\n');
+
+const longComment = '/* RepereDuDiff ' + 'des mots dans le code '.repeat(16) + '*/';
+const uneven = () => {
+  const pull = pulls();
+  const patch = (n: number, line: (i: number) => string) =>
+    [`@@ -0,0 +1,${n} @@`, ...Array.from({ length: n }, (_, i) => '+' + line(i))].join('\n');
+  pull.first.files = [
+    changed('a.ts', { patch: patch(120, (i) => `const avant = ${i};`) }),
+    changed('b.ts'),
+    changed('c.ts', { patch: patch(160, (i) => i ? `// ligne ${i}` : longComment) }),
+  ];
+  return pull;
+};
+
+async function diffPositions(page: Page, skipped?: boolean) {
+  const lines = section(page).locator('.lines');
+  await expect(lines).toHaveCount(3);
+  const invisible = () => lines.evaluateAll((blocks) =>
+    [blocks[0], blocks[2]].map((block) => !block.querySelector('code')!.checkVisibility({ contentVisibilityAuto: true })),
+  );
+  const scroll = words(page);
+  const geometry = () => scroll.evaluate((pane) => ({
+    height: pane.scrollHeight,
+    blocks: [...pane.querySelectorAll('.lines')].map((block) => {
+      const { top, height } = block.getBoundingClientRect();
+      return [top - pane.getBoundingClientRect().top + pane.scrollTop, height];
+    }),
+  }));
+  await scroll.evaluate((pane) => { pane.scrollTop = 0; });
+  if (skipped) await expect.poll(invisible).toEqual([false, true]);
+  else if (skipped === false) expect(await invisible()).toEqual([false, false]);
+  const before = await geometry();
+  for (const index of [2, 0]) {
+    const positions = await scroll.evaluate(async (pane, index) => {
+      const block = pane.querySelectorAll('.lines')[index];
+      const { top: row, height } = block.getBoundingClientRect();
+      pane.scrollTop += row - pane.getBoundingClientRect().top - 100 + (index === 2 ? height / 2 : 0);
+      const top = pane.scrollTop;
+      const frames = [];
+      const paints = [];
+      for (let i = 0; i < 4; i++) {
+        await new Promise((done) => requestAnimationFrame(done));
+        frames.push(pane.scrollTop - top);
+        paints.push(block.querySelector('code')!.checkVisibility({ contentVisibilityAuto: true }));
+      }
+      return { frames, paints };
+    }, index);
+    expect(positions.frames).toEqual([0, 0, 0, 0]);
+    if (skipped) expect(positions.paints).toEqual([true, true, true, true]);
+    if (skipped) await expect.poll(invisible).toEqual(index === 2 ? [true, false] : [false, true]);
+    expect(await geometry()).toEqual(before);
+  }
+}
+
+for (const size of ['two', 'one'] as const) {
+  test(`Uneven changes keep their places while scrolling in a ${size}-column window`, { tag: ['@flow', '@diff', '@diff-layout'] }, async ({ page, browserName }) => {
+    await start(page, size, uneven());
+    if (size === 'one') await opens(page, 'Iris');
+    await expect(rows(page)).toHaveCount(3);
+    await unfoldAll(page);
+    const skipped = browserName === 'chromium' ? true : undefined;
+    await diffPositions(page, skipped);
+    const last = code(page, 'c.ts');
+    const number = last.locator('[data-part=number]').first();
+    const show = () => last.evaluate((pre) => pre.parentElement!.scrollIntoView({ block: 'start' }));
+    await show();
+    await expect(last).toHaveAttribute('data-after');
+    const left = (await number.boundingBox())!.x;
+    await last.evaluate((pre) => { pre.scrollLeft = pre.scrollWidth; });
+    await expect(last).not.toHaveAttribute('data-after');
+    expect((await number.boundingBox())!.x).toBe(left);
+    await diffPositions(page, skipped);
+    await show();
+    await expect.poll(() => last.evaluate((pre) => pre.scrollLeft)).toBeGreaterThan(0);
+    await expect(last).not.toHaveAttribute('data-after');
+    if (size === 'two') {
+      await words(page).evaluate((pane) => { pane.scrollTop = 0; });
+      await page.setViewportSize({ ...sizes.two, width: sizes.three.width });
+      await diffPositions(page);
+    }
+  });
+}
+
+test('Offscreen diffs resize with the text at the same width', { tag: ['@flow', '@diff', '@diff-layout'] }, async ({ page, browserName }) => {
+  await start(page, 'two', uneven());
+  await expect(rows(page)).toHaveCount(3);
+  await unfoldAll(page);
+  const last = code(page, 'c.ts');
+  if (browserName === 'chromium') {
+    await expect.poll(() => last.evaluate((pre) => pre.checkVisibility({ contentVisibilityAuto: true }))).toBe(false);
+  }
+  const box = () => last.evaluate((pre) => {
+    const { width, height } = pre.parentElement!.getBoundingClientRect();
+    return { width, height };
+  });
+  const before = await box();
+  await page.evaluate(() => { document.documentElement.style.fontSize = '20px'; });
+  await expect.poll(async () => (await box()).height).toBeGreaterThan(before.height * 1.2);
+  expect((await box()).width).toBe(before.width);
+  await diffPositions(page, browserName === 'chromium' ? true : undefined);
+});
+
+test('Uneven changes keep their places on a phone, and a tap reads one file at a time', { tag: ['@flow', '@diff'] }, async ({ browser, browserName }) => {
+  const context = await browser.newContext({ ...large, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();
+    await pocket(page);
+    await day(page, uneven());
+    await find(page, 'Iris');
+    await expect(rows(page)).toHaveCount(3);
+    await unfoldAll(page);
+    await diffPositions(page, browserName === 'chromium' ? true : undefined);
+    await section(page).getByRole('button', { name: 'Marquer lu, a.ts' }).tap();
+    await expect(code(page, 'a.ts')).toHaveCount(0);
+    await expect(code(page, 'b.ts')).toBeInViewport();
+    await section(page).getByRole('button', { name: 'Marquer lu, b.ts' }).tap();
+    await expect(code(page, 'c.ts')).toBeInViewport();
+    await section(page).getByRole('button', { name: 'Marquer lu, c.ts' }).tap();
+    expect(await unfolded(page)).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test('Browser search finds and selects a skipped diff comment', { tag: '@flow' }, async ({ page }) => {
+  await start(page, 'two', uneven());
+  await expect(rows(page)).toHaveCount(3);
+  await unfoldAll(page);
+  const comment = code(page, 'c.ts').locator('[data-code=note]').first();
+  await expect.poll(() => comment.evaluate((line) => line.checkVisibility({ contentVisibilityAuto: true }))).toBe(false);
+  const selected = await page.evaluate(() => {
+    const host = window as unknown as { find(text: string): boolean };
+    if (!host.find('RepereDuDiff')) return;
+    const selection = getSelection()!;
+    return [selection.toString(), selection.anchorNode?.parentElement?.closest('pre')?.ariaLabel];
+  });
+  expect(selected).toEqual(['RepereDuDiff', 'Changements de c.ts']);
+});
+
+test('Offscreen diff text is in the Chromium screen-reader tree', { tag: '@flow' }, async () => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM_PATH,
+    args: ['--force-renderer-accessibility=screen-reader'],
+  });
+  try {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    await start(page, 'two', uneven());
+    await expect(rows(page)).toHaveCount(3);
+    await unfoldAll(page);
+    const comment = code(page, 'c.ts').locator('[data-code=note]').first();
+    await expect(comment).not.toBeInViewport();
+    const cdp = await page.context().newCDPSession(page);
+    const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+    expect(nodes.some(({ name, ignored }) => !ignored && String(name?.value).includes('RepereDuDiff'))).toBe(true);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('Uneven changes still scroll and advance without content visibility support', { tag: ['@flow', '@diff'] }, async ({ page, browserName }) => {
+  await page.addInitScript(() => {
+    const supports = CSS.supports.bind(CSS) as (...what: string[]) => boolean;
+    CSS.supports = (...what: string[]) => !what[0].includes('content-visibility') && supports(...what);
+  });
+  await start(page, 'two', uneven());
+  await expect(rows(page)).toHaveCount(3);
+  await unfoldAll(page);
+  await diffPositions(page, browserName === 'chromium' ? false : undefined);
+  await section(page).getByRole('button', { name: 'Marquer lu, a.ts' }).click();
+  await expect(code(page, 'b.ts')).toBeFocused();
+});
+
 /** Three files unfolded under a long text: the first one and the last one are higher than the page. */
 async function longOnes(page: Page, last = changed('c.ts', { patch: long('ligne') })) {
   const pull = pulls({ subjects: [{ ...portal, said: Array.from({ length: 60 }, (_, i) => `Point ${i}.`).join('\n\n') }, search] });
@@ -1258,7 +1433,7 @@ async function replaces(page: Page, pull: ReturnType<typeof pulls>, by: 'base' |
   await expect(code(page, path)).toContainText('autre');
 }
 
-test('L marks the file whose last line shows, before the next one that shows whole', { tag: '@flow' }, async ({ page }) => {
+test('L marks the file whose last line shows, before the next one that shows whole', { tag: ['@flow', '@diff'] }, async ({ page }) => {
   await longOnes(page);
   await name(page).focus();
   const left = async () => {

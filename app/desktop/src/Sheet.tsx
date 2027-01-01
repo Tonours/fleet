@@ -13,7 +13,7 @@ import { hears, isFinished, pullAt, type Member, type Scope } from './desktop';
 import { composing } from './dialogue';
 import { costIn, costOf, isGiven, isStarting, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
 import { useActs } from './FactoryLine';
-import { briefly, cautionOf, flowOf, heardOf, leftOf, markSays, objections, rereads, type Mark, type Place, type State, type Step, type StepPhase } from './flow';
+import { briefly, cautionOf, flowOf, heardOf, leftOf, markSays, objections, rereads, sameVersion, type Mark, type Place, type State, type Step, type StepPhase } from './flow';
 import { blocks } from './holds';
 import { Choose, heldBy, Holding, Silent } from './Holding';
 import { Act, actOf, addressOf, adrift, Margin, type Onward } from './Margin';
@@ -235,6 +235,8 @@ const moves = (one?: string, other?: string) => !!one && !!other && one !== othe
 function isNext({ order, seen }: Version, now: Version) {
   const { pr, tally } = order;
   const files = now.seen?.known?.head;
+  /** Its files were read first: the order only catches up with them. */
+  if (moves(pr?.head, now.order.pr?.head) && now.order.pr?.head === seen?.known?.head && !moves(seen?.known?.head, files)) return false;
   return (
     (tally.versions > 0 && now.order.tally.versions > tally.versions) ||
     moves(pr?.head, now.order.pr?.head) ||
@@ -319,6 +321,9 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const [read, turn] = useState(latest);
   /** Another version came while its owner reads this one: the page stays, until they ask for it. Its agent and its act go on. */
   const waits = shown && isNext(read, latest);
+  /** The commit that Fleet had checked when its owner went on to files that came after. */
+  const [checked, passes] = useState<string>();
+  const ahead = !!checked && checked === order.pr?.head && moves(checked, seen?.known?.head);
   if (!waits && (read.order !== order || read.full !== full || read.seen !== seen)) turn(latest);
   const version = waits ? read : latest;
   const acts = useActs({ scope, order, listed: listing, offline, recalled, shown, seen: version.order, acted });
@@ -411,6 +416,8 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     flushSync(() => {
       if (!sided) open(false);
       turn(latest);
+      const files = seen?.known?.head;
+      passes(moves(read.seen?.known?.head, files) && files !== order.pr?.head ? order.pr?.head : undefined);
     });
     still.toTop();
     heading.current!.focus({ preventScroll: true });
@@ -475,6 +482,10 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
       <Button key="version" variant="default" onClick={toLatest}>
         {newer ? `Lire la version ${newer}` : 'Lire le nouveau commit'}
       </Button>
+    ) : ahead && decides && !acts.waits ? (
+      <p key="ahead" className="fact">
+        Fleet n’a pas encore contrôlé ce commit. {state.act} revient quand ce sera fait.
+      </p>
     ) : merging && held > 0 ? (
       <p key="held" className="fact">
         Pour fusionner sans attendre, retire {held > 1 ? 'tes corrections' : 'ta correction'}.
@@ -505,7 +516,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   /** Its own reading says what its merge did not wait for, or that nothing was noted. Until it comes, what is not given does. */
   const lacked = full?.phase === 'delivered' ? full.missingAtMerge : order.evidence.filter((piece) => !isGiven(piece)).map(({ name }) => name);
   const missing = (order.phase === 'delivered' && lacked) || [];
-  const arrivedAt = version.full?.tally.versions === tally.versions ? version.full.facts.filter(({ kind }) => kind === 'submit').at(-1)?.at : undefined;
+  const arrivedAt = version.full && sameVersion(version.full, version.order) ? version.full.facts.filter(({ kind }) => kind === 'submit').at(-1)?.at : undefined;
   const last = full?.facts.at(-1);
   /** Since when it is held, or since when it goes on again, takes the place of its version. */
   const stands = cause && blocks(cause)
@@ -597,7 +608,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
             </div>
             <div>
               <Checks step={checks} order={version.order} caution={cautionOf(version.order)} />
-              <Reviews step={review} order={version.order} full={version.full} />
+              <Reviews step={review} order={version.order} full={decides && version.full && !sameVersion(version.full, version.order) ? undefined : version.full} />
             </div>
             <Course flow={flow} order={version.order} started={started} />
           </div>

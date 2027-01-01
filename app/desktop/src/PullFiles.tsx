@@ -55,6 +55,124 @@ export const taken = (at: Element) =>
   !!at.closest('input, textarea, select, [role=combobox], [role=listbox], [role=menu], [contenteditable=true]') ||
   (!!at.closest('[data-part=ask-decision]') && !at.matches('h2, h3') && !at.closest(named));
 
+type DiffPosition = (view: DOMRectReadOnly) => (() => void) | undefined;
+const diffPanes = new WeakMap<Element, { positions: Set<DiffPosition>; scroll: () => void }>();
+
+/** Read the positions of all diffs in a pane before changing any of them. */
+function followsDiffs(pane: Element, position: DiffPosition) {
+  let watching = diffPanes.get(pane);
+  if (!watching) {
+    const positions = new Set<DiffPosition>();
+    const scroll = () => {
+      const view = pane.getBoundingClientRect();
+      const writes = [...positions].map((read) => read(view));
+      for (const apply of writes) apply?.();
+    };
+    watching = { positions, scroll };
+    diffPanes.set(pane, watching);
+    pane.addEventListener('scroll', scroll, { passive: true });
+  }
+  const { positions, scroll } = watching;
+  positions.add(position);
+  return () => {
+    positions.delete(position);
+    if (positions.size) return;
+    pane.removeEventListener('scroll', scroll);
+    diffPanes.delete(pane);
+  };
+}
+
+let diffText: { measures: Set<() => void>; remove: () => void } | undefined;
+
+/** A rem can change with the width fixed. Re-read the code and its scrollbar at that size. */
+function followsDiffText(measure: () => void) {
+  if (!diffText) {
+    const measures = new Set<() => void>();
+    const again = () => { for (const read of measures) read(); };
+    const probe = document.createElement('span');
+    probe.ariaHidden = 'true';
+    probe.style.cssText = 'position:fixed;width:0;height:1rem;visibility:hidden';
+    document.body.append(probe);
+    let height = 0;
+    const sizes = new ResizeObserver(([{ contentRect }]) => {
+      if (height && contentRect.height !== height) again();
+      height = contentRect.height;
+    });
+    sizes.observe(probe);
+    document.fonts.addEventListener('loadingdone', again);
+    diffText = { measures, remove: () => {
+      document.fonts.removeEventListener('loadingdone', again);
+      sizes.disconnect();
+      probe.remove();
+    } };
+  }
+  const { measures, remove } = diffText;
+  measures.add(measure);
+  return () => {
+    measures.delete(measure);
+    if (measures.size) return;
+    remove();
+    diffText = undefined;
+  };
+}
+
+/** Keeps the horizontal fade and the measured height of each unfolded diff. */
+function watchDiff(lines: HTMLPreElement) {
+  const block = lines.parentElement!;
+  const pane = lines.closest('.scroller');
+  const skips = CSS.supports('content-visibility', 'auto') && CSS.supports('contain-intrinsic-block-size', '1px');
+  let measured: DOMRectReadOnly | undefined;
+  let keep = 0;
+  let visibility = '';
+  const read = () => lines.toggleAttribute('data-after', lines.scrollWidth - lines.clientWidth - lines.scrollLeft > 1);
+  const sizes = new ResizeObserver((changed) => {
+    const box = changed.find(({ target }) => target === block)?.contentRect;
+    if (box?.height && measured && box.width !== measured.width) return measure();
+    read();
+    if (!box?.height || box.height === measured?.height) return;
+    measured = box;
+    cancelAnimationFrame(keep);
+    /** Let every block's observer read before any block starts skipping. */
+    keep = requestAnimationFrame(() => {
+      keep = 0;
+      block.style.containIntrinsicBlockSize = `${box.height}px`;
+      block.style.contentVisibility = visibility;
+    });
+    if (pane) show(pane.getBoundingClientRect());
+  });
+  const measure = () => {
+    cancelAnimationFrame(keep);
+    keep = 0;
+    measured = undefined;
+    block.style.contentVisibility = '';
+    sizes.unobserve(block);
+    sizes.observe(block);
+  };
+  /** Keep visible lines drawn for the next paint and for a key that reads their position before then. */
+  const show: DiffPosition = (view) => {
+    if (!measured) return;
+    const { top, bottom } = block.getBoundingClientRect();
+    visibility = bottom <= view.top || top >= view.bottom ? 'auto' : '';
+    if (!keep && block.style.contentVisibility !== visibility) return () => { block.style.contentVisibility = visibility; };
+  };
+  const stopText = skips ? followsDiffText(measure) : undefined;
+  const stopScroll = skips && pane ? followsDiffs(pane, show) : undefined;
+  sizes.observe(skips ? block : lines);
+  sizes.observe(lines.firstElementChild!);
+  lines.addEventListener('scroll', read, { passive: true });
+  return () => {
+    sizes.disconnect();
+    lines.removeEventListener('scroll', read);
+    if (skips) {
+      cancelAnimationFrame(keep);
+      stopText?.();
+      stopScroll?.();
+      block.style.contentVisibility = '';
+      block.style.containIntrinsicBlockSize = '';
+    }
+  };
+}
+
 /** Says where the lines go on past the right edge, so that they fade there. */
 function goesOn(lines: HTMLElement | null) {
   if (!lines) return;
@@ -165,6 +283,21 @@ const Lines = memo(function Lines({ path, patch, head, desk, corrects, margin }:
       : [drawn(path, corrects, lines[i], i, here), ...here.map((one) => <Remark key={one.id} desk={desk} one={one} />)];
   });
 });
+
+/** The changes of a file that is unfolded, with what is asked on its lines. */
+function Diff({ path, patch, ...corrects }: { path: string; patch: string } & Corrects) {
+  const ref = useRef<HTMLPreElement>(null);
+  useLayoutEffect(() => watchDiff(ref.current!), [patch]);
+  return (
+    <div className="lines">
+      <pre ref={ref} role="group" tabIndex={0} aria-label={'Changements de ' + path}>
+        <code>
+          <Lines path={path} patch={patch} {...corrects} />
+        </code>
+      </pre>
+    </div>
+  );
+}
 
 /** What stands in a margin over the boxes, the words of the agent, and under them, the foot of the page. */
 const around = (margin: HTMLElement) =>
@@ -581,15 +714,7 @@ export function FileChanges({
         }
         state={group.made ? !inside && <State left={false}>écrit par un outil</State> : <State left={!done}>{done ? 'lu' : 'à lire'}</State>}
       >
-        {patch && (
-          <div className="lines">
-            <pre ref={goesOn} role="group" tabIndex={0} aria-label={'Changements de ' + path}>
-              <code>
-                <Lines path={path} patch={patch} head={head} desk={desk} corrects={corrects} margin={margin} />
-              </code>
-            </pre>
-          </div>
-        )}
+        {patch && <Diff path={path} patch={patch} head={head} desk={desk} corrects={corrects} margin={margin} />}
         {!isWhole(file) && (
           <p className={cn('m-0 px-(--inset) py-2', !patch && 'border-t')}>
             <Rest file={file} url={url} />

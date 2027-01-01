@@ -1114,7 +1114,11 @@ for (const change of ['pause', 'offline', 'late', 'decision'] as const) {
     });
     const height = (await priority.boundingBox())!.height;
     await afterWorkspaceResize(page);
-    await row.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    /** The app knows where one reads once the browser has told it: what comes sooner is taken for what was there. */
+    await row.evaluate((el) => new Promise<void>((told) => {
+      el.closest('main')!.addEventListener('scroll', () => told(), { once: true });
+      el.scrollIntoView({ block: 'start' });
+    }));
     const y = (await row.boundingBox())!.y;
     changed = true;
     rig.state.offline = change === 'offline';

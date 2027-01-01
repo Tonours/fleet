@@ -110,7 +110,7 @@ export function ListSection({ title, part, words, reading, wait, can, first, unc
   }, []);
   /** The detail stands in the place of the list: Escape gives it back first, wherever the keyboard is on the page. */
   const leave = useEffectEvent((e: KeyboardEvent) => {
-    if (e.key !== 'Escape' || behindModal(e) || covered() || !(e.target instanceof Element)) return;
+    if (e.key !== 'Escape' || behindModal(e) || covered() || !(e.target instanceof Element) || name.current?.closest('[inert]')) return;
     if (e.target.closest('input, textarea, select, details[open], [data-part=priority]')) return;
     e.preventDefault();
     back();

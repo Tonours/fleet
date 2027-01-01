@@ -153,7 +153,7 @@ export function ToolMenu({
             finalFocus={() => !chosen.current && !elsewhere() && (hung?.on ?? true)}
             className={cn('picker-list', hung ? 'hung w-65' : 'rises w-60')}
           >
-            <Back close={() => root.current?.close()} />
+            <Back close={() => root.current?.close()} gesture={{ kind: hung ? 'menu' : 'sheet', el: () => popup.current }} />
             {!hung && <Grip close={() => root.current?.close()} />}
             <Lines open={open}>
               <Choose value={(tool) => (chosen.current = tool)}>{children}</Choose>

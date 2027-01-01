@@ -154,8 +154,14 @@ export function intervention(causes: string[]) {
     .join(' ');
 }
 
-export function reviewGaps(desktop: Reading['desktop'], hasNext: boolean): string[] {
+export const reviewRequestLimit = 50;
+
+export const reviewRequestsCapped = (board: Reading) =>
+  (board.prs?.requests?.length ?? 0) >= reviewRequestLimit;
+
+export function reviewGaps(desktop: Reading['desktop'], hasNext: boolean, capped = false): string[] {
   return [
+    capped && 'Liste limitée aux 50 plus anciennes',
     hasNext && 'Historique partiel',
     desktop.watchError && 'Observations indisponibles',
     desktop.watchMore > 0 && desktop.watchMore + ' observations hors du relevé',
@@ -165,4 +171,8 @@ export function reviewGaps(desktop: Reading['desktop'], hasNext: boolean): strin
 
 /** Whether the current snapshot cannot prove that a missing review left GitHub. */
 export const reviewPartial = (board: Reading) =>
-  !board.prs?.requests || board.desktop.requestsMore > 0 || board.desktop.watchMore > 0 || !!board.desktop.watchError;
+  !board.prs?.requests ||
+  reviewRequestsCapped(board) ||
+  board.desktop.requestsMore > 0 ||
+  board.desktop.watchMore > 0 ||
+  !!board.desktop.watchError;

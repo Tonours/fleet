@@ -100,7 +100,7 @@ import { PullsDialog } from './Moved';
 import { QueuedMessages, useChiefQueue } from './ChiefQueue';
 import { useReturn } from './Return';
 import { FollowedReviews, Reviews, useReviewArchive } from './Reviews';
-import { followedReviews } from './reviewState';
+import { followedReviews, reviewPartial, reviewRequestsCapped } from './reviewState';
 import { Pages, usePages, type List } from './Pages';
 import { watchdog } from './Titles';
 import { Undo, useUndo } from './undo';
@@ -808,7 +808,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     unknown,
     followed,
     requestsUnavailable: !board.prs?.requests,
-    requestsPartial: d.requestsMore > 0,
+    requestsPartial: reviewPartial(board),
     orders: reading ? 'reading' : orders && !factory.page ? 'failed' : undefined,
     late: props.disabled ? seen(hour) : undefined,
     stale: orders && factory.failure && factory.page ? seen(factory.page.at) : undefined,
@@ -2343,6 +2343,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       offline={!connection}
       reading={reading}
       whole={greeting.complete && (!orders || (!!factory.page && !factory.failure))}
+      atLeast={reviewRequestsCapped(board) || d.requestsMore > 0}
       visit={visit.count}
       unfolded={unfolded}
       heading={day ? dayTitle : undefined}

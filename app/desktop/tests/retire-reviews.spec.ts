@@ -379,3 +379,162 @@ for (const mode of ['scrolled-mouse', 'scrolled-touch', 'unscrolled-mouse', 'uns
     await page.mouse.click(at.x, at.y);
     await expect(here(page)).toContainText(`#${targetNum}`);
   });
+
+test('M1 · a full page of 50 review requests announces au moins and the 50-request limit', { tag: '@flow' }, async ({ page }) => {
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions = { items: [], more: 0 };
+      b.desktop.missions = [];
+      b.desktop.agents = [];
+      b.prs!.groups = [];
+      b.prs!.requests = Array.from({ length: 50 }, (_, i) => ({
+        repo: 'atelier/docs',
+        number: i + 1,
+        title: `Demande ${i + 1}`,
+        author: 'Camille',
+      }));
+    },
+    true,
+    true,
+  );
+  const day = page.locator('[data-part=day]');
+  await expect(day.locator('h1')).toContainText(/^Au moins /);
+  const fold = day.locator('[data-part=followed-reviews]');
+  await expect(fold.locator('summary')).toContainText('limité à 50 demandes');
+  await fold.locator('summary').click();
+  await expect(fold).toContainText('Liste limitée aux 50 plus anciennes');
+});
+
+test('M3 · GitHub review outage surfaces first in closed fold even with quiet reviews', { tag: '@flow' }, async ({ page }) => {
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions = { items: [], more: 0 };
+      b.prs!.requests = null;
+      b.desktop.history = {
+        version: 1,
+        epoch: 'demo',
+        reset: false,
+        total: 1,
+        next: null,
+        items: [attempt('q1', 'atelier/portail', 41, 'a'.repeat(40), '2026-12-12T09:05:00Z')],
+      };
+    },
+    true,
+    true,
+  );
+  const fold = page.locator('[data-part=followed-reviews]');
+  await expect(fold.locator('summary')).toContainText(/demandes GitHub indisponibles.*1 PR suivie/);
+});
+
+test('L2 · tab and missing review sheet agree when only observations are partial', { tag: '@flow' }, async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'fleet:in-hand:local',
+      JSON.stringify([
+        {
+          id: 'pr:personal:atelier/docs#99',
+          pr: 'personal:atelier/docs#99',
+          name: 'PR partielle',
+          page: { to: 'pull', space: 'reviews' },
+        },
+      ]),
+    );
+  });
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions = { items: [], more: 0 };
+      b.prs!.requests = [];
+      b.desktop.requestsMore = 0;
+      b.desktop.watchMore = 3;
+    },
+    true,
+    true,
+  );
+  const tab = page.locator('[data-tab="pr:personal:atelier/docs#99"]');
+  await expect(tab).toBeVisible();
+  await expect(tab).not.toContainText('Introuvable');
+  await tab.click();
+  await expect(page.locator('[data-part=missing-pull]')).toContainText('extrait partiel');
+});
+
+test('L5 · fold avoids duplicate repo/number and uses singular count', { tag: '@flow' }, async ({ page }) => {
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions = { items: [], more: 0 };
+      b.prs!.requests = [];
+      b.desktop.watch = [];
+      b.desktop.history = {
+        version: 1,
+        epoch: 'demo',
+        reset: false,
+        total: 1,
+        next: null,
+        items: [attempt('q1', 'atelier/portail', 41, 'a'.repeat(40), '2026-12-12T09:05:00Z')],
+      };
+    },
+    true,
+    true,
+  );
+  const fold = page.locator('[data-part=followed-reviews]');
+  await fold.locator('summary').click();
+  await expect(fold).toContainText('1 enregistrement conservé');
+  await expect(fold).not.toContainText('1 enregistrements');
+  const rowText = await fold.locator('button[data-pull="atelier/portail#41"]').innerText();
+  expect((rowText.match(/atelier\/portail/g) ?? []).length).toBe(1);
+  expect((rowText.match(/#41/g) ?? []).length).toBe(1);
+});
+
+test('L4 · fold caps quiet reviews at 25 with a button for the rest', { tag: '@flow' }, async ({ page }) => {
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions = { items: [], more: 0 };
+      b.prs!.requests = [];
+      b.desktop.watch = [];
+      b.desktop.history = {
+        version: 1,
+        epoch: 'demo',
+        reset: false,
+        total: 30,
+        next: null,
+        items: Array.from({ length: 30 }, (_, i) =>
+          attempt('q' + i, 'atelier/portail', 100 + i, 'a'.repeat(40), `2026-12-12T09:${String(i % 60).padStart(2, '0')}:00Z`),
+        ),
+      };
+    },
+    true,
+    true,
+  );
+  const fold = page.locator('[data-part=followed-reviews]');
+  await fold.locator('summary').click();
+  await expect(fold.locator('button[data-pull]')).toHaveCount(25);
+  await fold.getByRole('button', { name: 'Voir les 5 autres' }).click();
+  await expect(fold.locator('button[data-pull]')).toHaveCount(30);
+});
+
+test('L6 · missing review sheet keeps inset and 44px link target on phone', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let present = true;
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions = { items: [], more: 0 };
+      b.prs!.requests = present ? [{ repo: 'atelier/docs', number: 99, title: 'PR disparue', author: 'Camille' }] : [];
+    },
+    true,
+    true,
+  );
+  await page.locator('[data-part=day]').getByRole('button', { name: /PR disparue/ }).click();
+  await expect(page.getByRole('region', { name: 'Détail de la review' })).toBeVisible();
+  present = false;
+  await poll(page);
+  const msg = page.locator('[data-part=missing-pull]');
+  await expect(msg).toBeVisible();
+  expect((await msg.boundingBox())!.x).toBeGreaterThanOrEqual(12);
+  const link = page.getByRole('link', { name: /#99/ });
+  expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+});

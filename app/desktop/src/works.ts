@@ -464,14 +464,15 @@ export const worksOf = (n: number) => (n === 1 ? 'un travail' : `${inWords(n)} t
  * « Neuf travaux t’attendent, dont trois questions ». Its numbers are the ones of the rows under it. An act to allow is
  * answered too, and is no question. A reading that lacks a part of the day only says so of itself.
  */
-export function titleOf({ waits, outage }: Pick<Day, 'waits' | 'outage'>, whole = true): string {
+export function titleOf({ waits, outage }: Pick<Day, 'waits' | 'outage'>, whole = true, atLeast = false): string {
   const n = waits.length;
   const questions = waits.filter(({ gesture, leads }) => gesture === 'answer' && !(leads.to === 'request' && leads.item.check)).length;
-  if (outage) return n ? `Une panne et ${worksOf(n)} t’attendent` : 'Une panne t’attend';
+  const prefix = atLeast ? 'au moins ' : '';
+  if (outage) return n ? `Une panne et ${prefix}${worksOf(n)} t’attendent` : 'Une panne t’attend';
   if (!n) return `Rien ne t’attend${whole ? '' : ' dans ce relevé'}`;
   const wait = n > 1 ? 't’attendent' : 't’attend';
-  if (questions === n) return capital(`${some(n, 'question')} ${wait}`);
-  return capital(`${worksOf(n)} ${wait}${questions ? `, dont ${some(questions, 'question')}` : ''}`);
+  if (questions === n) return capital(`${prefix}${some(n, 'question')} ${wait}`);
+  return capital(`${prefix}${worksOf(n)} ${wait}${questions ? `, dont ${some(questions, 'question')}` : ''}`);
 }
 
 /** « Sept autres avancent sans toi », when some do. */

@@ -29,6 +29,7 @@ import {
   reviewFailure,
   reviewGaps,
   reviewPartial,
+  reviewRequestsCapped,
   unavailable,
   unknownOrder,
   type ReviewAssessment,
@@ -173,7 +174,7 @@ export function useReviewArchive(
     () => grouped(board, archive.flatMap((page) => page.items)).map(assess),
     [board, archive],
   );
-  const gaps = useMemo(() => reviewGaps(d, !!next), [d, next]);
+  const gaps = useMemo(() => reviewGaps(d, !!next, reviewRequestsCapped(board)), [board, d, next]);
 
   useLayoutEffect(() => {
     loaded.current = items.map(({ group }) => ({
@@ -256,6 +257,7 @@ export function FollowedReviews({
   const d = board.desktop;
   const { items, archive, next, gaps, busy, error, load } = data;
   const requestsUnavailable = !board.prs?.requests;
+  const capped = reviewRequestsCapped(board);
   const followed = useMemo(
     () =>
       items
@@ -265,6 +267,7 @@ export function FollowedReviews({
   );
   const alertedCount = followed.filter((item) => item.causes.length > 0).length;
   const [expanded, setExpanded] = useState(() => unfolded.current.includes('followed-reviews'));
+  const [showAll, setShowAll] = useState(false);
   const foldHand = useHand(`${expanded}:${archive.length}`);
   const [drawn, setDrawn] = useState(followed);
   const scroller = typeof document !== 'undefined' ? document.querySelector<HTMLElement>('#day-pane [data-part=day]') : null;
@@ -282,11 +285,17 @@ export function FollowedReviews({
     : 0;
   if (!followed.length && !requestsUnavailable && !gaps.length && !next && !error && !archive.length) return null;
 
+  const foldCap = 25;
+  const wholeFold = showAll || visibleItems.length <= foldCap + 1;
+  const shownRows = wholeFold ? visibleItems : visibleItems.slice(0, foldCap);
+  const hiddenRows = visibleItems.length - shownRows.length;
+
   const hintParts = [
     requestsUnavailable && 'demandes GitHub indisponibles',
     alertedCount > 0 && `${alertedCount} alerte${alertedCount > 1 ? 's' : ''}`,
+    capped && 'limité à 50 demandes',
     followed.length > 0 && `${followed.length} PR suivie${followed.length > 1 ? 's' : ''}`,
-    !requestsUnavailable && !followed.length && gaps.length > 0 && 'relevé incomplet',
+    !requestsUnavailable && !capped && !followed.length && gaps.length > 0 && 'relevé incomplet',
   ].filter(Boolean);
   const hint = hintParts.length
     ? hintParts.join(' · ')
@@ -320,9 +329,9 @@ export function FollowedReviews({
             Relevé incomplet · {gaps.join(' · ')}
           </p>
         )}
-        {visibleItems.length > 0 && (
+        {shownRows.length > 0 && (
           <div className="divide-y divide-border" {...foldHand.list}>
-            {visibleItems.map((item) => {
+            {shownRows.map((item) => {
               const rowKey = pullKey('reviews', item.group);
               return (
                 <Button
@@ -335,27 +344,43 @@ export function FollowedReviews({
                   className="-mx-2 block w-[calc(100%+1rem)] rounded-md px-2 py-2.5 text-left"
                   onClick={() => open(item.group)}
                 >
-                  <span className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
-                    <span className="min-w-0">{item.group.repo}</span>
-                    <span className="shrink-0 tabular-nums">#{item.group.number}</span>
-                  </span>
-                  <span className="block text-sm/5 font-semibold text-foreground">
-                    {item.group.requested?.title ? (
-                      <PullTitle text={item.group.requested.title} />
-                    ) : (
-                      item.group.pull
-                    )}
-                  </span>
+                  {item.group.requested?.title ? (
+                    <>
+                      <span className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
+                        <span className="min-w-0">{item.group.repo}</span>
+                        <span className="shrink-0 tabular-nums">#{item.group.number}</span>
+                      </span>
+                      <span className="block text-sm/5 font-semibold text-foreground">
+                        <PullTitle text={item.group.requested.title} />
+                      </span>
+                    </>
+                  ) : (
+                    <span className="flex items-baseline justify-between gap-2 text-sm/5">
+                      <span className="min-w-0 font-semibold text-foreground">{item.group.repo}</span>
+                      <span className="shrink-0 tabular-nums text-xs text-muted-foreground">#{item.group.number}</span>
+                    </span>
+                  )}
                   <span className="mt-1 block whitespace-normal text-xs">
                     <Summary item={item} />
                   </span>
                 </Button>
               );
             })}
+            {hiddenRows > 0 && (
+              <Button
+                variant="link"
+                className="border-0 px-0 py-2 text-sm font-normal no-underline"
+                onClick={() => setShowAll(true)}
+              >
+                Voir les {hiddenRows} autres
+              </Button>
+            )}
           </div>
         )}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-muted-foreground">
-          <p className="m-0">{d.history.total} enregistrements conservés</p>
+          <p className="m-0">
+            {d.history.total} enregistrement{d.history.total > 1 ? 's' : ''} conservé{d.history.total > 1 ? 's' : ''}
+          </p>
           {pendingCount > 0 && (
             <Button variant="link" className="h-auto border-0 px-0 py-1 text-xs no-underline" onClick={foldHand.release}>
               {pendingCount} relecture{pendingCount > 1 ? 's' : ''} de plus
@@ -565,17 +590,17 @@ export function Reviews({
           data-target={picked}
           className="scroller h-full min-w-0 wrap-anywhere"
         >
-          <div className="order-sheet max-w-(--measure)">
-            <p ref={missingRef} data-part="missing-pull" role="status" tabIndex={-1} className="my-6 text-sm wrap-anywhere outline-none">
+          <div className="mx-auto max-w-(--measure) px-(--inset) py-6">
+            <p ref={missingRef} data-part="missing-pull" role="status" tabIndex={-1} className="mt-0 mb-6 text-sm wrap-anywhere outline-none">
               {labelText} {missingReason}
             </p>
             <div className="flex flex-wrap items-center gap-2">
-              {parsed && <PullLink repo={parsed.repo} number={parsed.number} />}
-              <Button variant="outline" onClick={toDay}>
+              {parsed && <PullLink repo={parsed.repo} number={parsed.number} className="phone:inline-flex phone:min-h-11 phone:items-center" />}
+              <Button variant="outline" className="phone:min-h-11" onClick={toDay}>
                 Retour à Aujourd’hui
               </Button>
               {drop && (
-                <Button variant="ghost" onClick={drop}>
+                <Button variant="ghost" className="phone:min-h-11" onClick={drop}>
                   Fermer l’onglet
                 </Button>
               )}

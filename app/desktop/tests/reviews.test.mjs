@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { sourceFreshness } from '../src/board.ts';
 import { fresh, told } from '../src/inHand.ts';
 import {
   assess,
@@ -9,16 +10,25 @@ import {
   reviewFailure,
   reviewGaps,
   reviewPartial,
+  reviewRequestLimit,
+  reviewRequestsCapped,
   unavailable,
   unknownOrder,
 } from '../src/reviewState.ts';
-import { dayOf } from '../src/works.ts';
+import { dayOf, titleOf } from '../src/works.ts';
 
 function boardOf(overrides = {}) {
   return {
     at: '2026-12-12T09:12:00Z',
     sources: [{ name: 'GitHub', readAt: '2026-12-12T09:10:00Z', stale: false }],
-    needsYou: { questions: { items: [], more: 0 }, blocked: { items: [], more: 0 }, trust: { items: [], more: 0 }, unknown: { items: [], more: 0 } },
+    needsYou: {
+      questions: { items: [], more: 0 },
+      blocked: { items: [], more: 0 },
+      trust: { items: [], more: 0 },
+      unknown: { items: [], more: 0 },
+      proposals: { items: [], more: 0 },
+      effects: { items: [], more: 0 },
+    },
     threads: { items: [], more: 0 },
     prs: { total: 0, read: 0, readAt: '2026-12-12T09:10:00Z', groups: [], requests: [] },
     desktop: {
@@ -110,9 +120,44 @@ test('grouped and assess surface alerts, unknown revision order, and followed re
 
   const day = dayOf({ board, agents: [], waits: [], orders: [] });
   assert.ok(day.waits.some((w) => w.key === 'pull:reviews:atelier/docs#42' && w.gesture === 'read'));
-  assert.ok(day.waits.some((w) => w.key === 'pull:reviews:atelier/portail#19' && w.gesture === 'read' && w.mark === 'destructive'));
-  assert.ok(day.waits.some((w) => w.key === 'pull:reviews:atelier/portail#21' && w.gesture === 'read' && w.mark === 'warning'));
+  assert.ok(!day.waits.some((w) => w.key === 'pull:reviews:atelier/portail#19'));
+  assert.ok(!day.waits.some((w) => w.key === 'pull:reviews:atelier/portail#21'));
   assert.ok(!day.waits.some((w) => w.key === 'pull:reviews:atelier/portail#20'));
+
+  const requestedAlert = boardOf({
+    ...board,
+    prs: {
+      ...board.prs,
+      requests: [
+        { repo: 'atelier/docs', number: 42, title: 'Corriger les exemples', author: 'Camille' },
+        { repo: 'atelier/portail', number: 19, title: 'PR demandée en échec', author: 'Nora' },
+      ],
+    },
+  });
+  const dayWithAlert = dayOf({ board: requestedAlert, agents: [], waits: [], orders: [] });
+  assert.ok(dayWithAlert.waits.some((w) => w.key === 'pull:reviews:atelier/portail#19' && w.mark === 'destructive'));
+});
+
+test('M1 + L2 · 50-request cap and partial observations mark reviewPartial, titleOf and freshness', () => {
+  const requests = Array.from({ length: reviewRequestLimit }, (_, i) => ({
+    repo: 'atelier/docs',
+    number: i + 1,
+    title: `Demande ${i + 1}`,
+    author: 'Camille',
+  }));
+  const capped = boardOf({ prs: { total: 0, read: 0, readAt: '2026-12-12T09:10:00Z', groups: [], requests } });
+  assert.equal(reviewRequestsCapped(capped), true);
+  assert.equal(reviewPartial(capped), true);
+  assert.deepEqual(reviewGaps(capped.desktop, false, true), ['Liste limitée aux 50 plus anciennes']);
+  const freshness = sourceFreshness(capped, { now: Date.parse('2026-12-12T09:12:00Z'), reading: false, error: null });
+  assert.ok(freshness.partialReasons.some((line) => line.includes('50 plus anciennes')));
+
+  const day = dayOf({ board: capped, agents: [], waits: [], orders: [] });
+  assert.match(titleOf(day, true, true), /^Au moins /);
+  assert.match(titleOf({ waits: day.waits.slice(0, 1), outage: null }, true, true), /^Au moins un travail t’attend$/);
+
+  const watchPartial = boardOf({ desktop: { ...boardOf().desktop, watchMore: 2 } });
+  assert.equal(reviewPartial(watchPartial), true);
 });
 
 test('reviewPartial and told never report a review as lost when requestsMore > 0', () => {

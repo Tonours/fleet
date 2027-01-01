@@ -288,6 +288,11 @@ test(
       expect.stringMatching(/^Chercher · anneau pâle 1\.\d+$/),
       'Chercher · sans anneau',
     ]);
+    // A strip that scrolls sideways leaves no room above a button as tall as itself.
+    const strip =
+      '#spaces { display: flex !important; height: 2rem; padding: 0 1rem; overflow-x: auto } #spaces > nav { display: none !important }' +
+      '#spaces > button { height: 2rem !important; min-height: 0 !important; margin: 0 !important; outline-offset: 0.125rem !important }';
+    expect(await fault(strip, unmarked)).toEqual(['Chercher · anneau coupé', 'Chercher · anneau coupé']);
     expect(await fault(`${search} { outline-offset: 2rem !important }`, unmarked)).toEqual([
       'Chercher · anneau coupé',
       'Chercher · anneau coupé',

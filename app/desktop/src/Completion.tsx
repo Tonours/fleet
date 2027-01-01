@@ -75,7 +75,7 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
   const at = Math.min(picked, offers.length - 1);
   /** The name is whole: Enter sends it, as it would without the list. */
   const whole = !moved && !offers[at]?.run && offers[at]?.name.toLowerCase() === query;
-  useBack(open, () => name && leave(name.from));
+  useBack(open, () => name && leave(name.from), true);
 
   /** The name is typed over what they wrote of it, so that they can undo it. A keyboard that composes it stops there. */
   function take(offer: Offer) {
@@ -148,15 +148,16 @@ function List({ id, field, acts, names, at, take }: {
     { title: 'Skills', offers: names, from: acts.length },
   ].filter(({ offers }) => offers.length);
   const list = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
-  }, [at, names]);
   /** Over a large box it would be out of the window: it stands over the line that is written, or under it with more room. */
   const puts = () => {
     const el = list.current!;
     const box = el.parentElement!;
     el.removeAttribute('style');
-    if (!box.hasAttribute('data-larger')) return;
+    if (!box.hasAttribute('data-larger')) {
+      const above = Math.floor(box.getBoundingClientRect().top - 12);
+      if (above > 0) el.style.maxHeight = `min(20rem, ${Math.max(88, above)}px)`;
+      return;
+    }
     const from = field.current!.getBoundingClientRect().top - box.getBoundingClientRect().top;
     const { top, bottom } = lineOf(field.current!);
     const [over, under] = [from + top, box.clientHeight - from - bottom];
@@ -165,6 +166,15 @@ function List({ id, field, acts, names, at, take }: {
     el.style.maxHeight = `min(var(--available-height), ${Math.max(over, under) - 16}px)`;
   };
   useLayoutEffect(puts);
+  useLayoutEffect(() => {
+    const box = list.current;
+    const item = box?.querySelector<HTMLElement>('[aria-selected=true]');
+    if (!box || !item) return;
+    const boxRect = box.getBoundingClientRect();
+    const itemRect = item.getBoundingClientRect();
+    if (itemRect.top < boxRect.top) box.scrollTop -= boxRect.top - itemRect.top;
+    else if (itemRect.bottom > boxRect.bottom) box.scrollTop += itemRect.bottom - boxRect.bottom;
+  }, [at, names]);
   useEffect(() => {
     const text = field.current!;
     const sizes = new ResizeObserver(puts);

@@ -34,6 +34,7 @@ import { Markdown } from './Markdown';
 import { columns, phone, useMedia } from './media';
 import { shortName, wholeName } from './names';
 import { OptionImages } from './OptionPreview';
+import { assemble } from './pasted';
 import { PullSection, seenPull } from './PullSection';
 import { watchdog } from './question';
 import { lastSaid, parted, worked, type Entry } from './session';
@@ -395,7 +396,7 @@ function Exchange({
   const act = useRef<HTMLButtonElement>(null);
   const focus = () => heading.current?.focus({ preventScroll: true });
   /** What a click brings into the field. While it cannot be clicked, what waits there. */
-  const drafted = stopped === gone && !dialogue.leaves ? kept : dialogue.written;
+  const drafted = stopped === gone && !dialogue.leaves ? kept : assemble(dialogue.written, dialogue.pastes);
   return (
     <>
       <div className="text-base">

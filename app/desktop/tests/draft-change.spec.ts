@@ -278,6 +278,22 @@ test('PR shortcuts (L, J, K, C, B, Ctrl+Enter) never act on the published PR fro
   await expect(result.getByRole('button', { name: 'Après' })).toHaveAttribute('aria-pressed', 'true');
   await expect(sheet(page).locator('[data-part=remark]')).toHaveCount(1);
   expect(sentToAgent).toBe(0);
+
+  // After closing the draft (focus back on "Voir le brouillon"), B, L and Ctrl+Enter work again on the sheet.
+  await draft.getByRole('button', { name: 'Fermer le brouillon' }).click();
+  const reopen = draft.getByRole('button', { name: 'Voir le brouillon' });
+  await expect(reopen).toBeFocused();
+
+  await page.keyboard.press('b');
+  await expect(result.getByRole('button', { name: 'Avant' })).toHaveAttribute('aria-pressed', 'true');
+
+  await page.keyboard.press('l');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('fleet:files-read'))).not.toBeNull();
+
+  await reopen.focus();
+  await expect(reopen).toBeFocused();
+  await page.keyboard.press('Control+Enter');
+  await expect.poll(() => sentToAgent).toBeGreaterThanOrEqual(1);
 });
 
 test('ready order waiting to merge does not offer Brouillon', { tag: '@component' }, async ({ page }) => {

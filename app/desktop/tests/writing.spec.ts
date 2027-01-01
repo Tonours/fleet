@@ -1287,6 +1287,22 @@ const writing = (field: Locator) => field.evaluate((el: HTMLTextAreaElement) => 
   };
 });
 
+/**
+ * The field that grows lowers the opening, which gives the conversation that room a frame later: where it is read
+ * from moves with both. They have settled once each one is as high as the room it was given.
+ */
+const roomy = (page: Page) =>
+  expect
+    .poll(() =>
+      page.evaluate(() =>
+        ['composer', 'opening'].map((part) => {
+          const el = [...document.querySelectorAll<HTMLElement>(`[data-part=split] [data-part=${part}]`)].find((el) => el.getClientRects().length)!;
+          return el.offsetHeight - parseFloat(el.closest<HTMLElement>('[data-part=split]')!.style.getPropertyValue(`--${part}`));
+        }),
+      ),
+    )
+    .toEqual([0, 0]);
+
 const expand = (box: Locator) => box.getByRole('button', { name: 'Agrandir le champ' });
 const reduce = (box: Locator) => box.getByRole('button', { name: 'Réduire le champ' });
 
@@ -1338,8 +1354,9 @@ test('a large message covers the pinned question, keeps the reply and gives Esca
   const question = page.locator('[data-part=opening] [data-part=ask-decision]').first();
   await expect(question).toBeVisible();
   await field.fill('La ligne\n'.repeat(40));
-  await expect.poll(async () => (await writing(field)).talk).toBeGreaterThan(0);
+  await roomy(page);
   const { talk } = await writing(field);
+  expect(talk).toBeGreaterThan(0);
   await expand(box).click();
   await expect(question).toBeHidden();
   await expect(box.locator('[data-part=answers]')).toContainText(/Le Chief.*Garder le tri \?/);

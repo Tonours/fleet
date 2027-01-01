@@ -71,6 +71,16 @@ async function corrects(page: Page, on: Locator, words: string, n = 1) {
   await page.keyboard.type(words);
 }
 
+/**
+ * The first letter of a correction counts it, and React draws the pages that are hidden again after the one that shows.
+ * A background task runs once that work is over. The clock of the test does not hold it.
+ */
+const rests = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { scheduler: { postTask(act: () => void, how: { priority: 'background' }): Promise<void> } }).scheduler
+      .postTask(() => {}, { priority: 'background' }),
+  );
+
 test('A press on a line opens its box under it, to write there at once, and nothing above it moves', { tag: '@flow' }, async ({ page }) => {
   await start(page);
   const before = await place(line(page, 9));
@@ -187,6 +197,7 @@ test('A letter redraws its box alone, and the page stays where it is', { tag: '@
   await corrects(page, line(page, 45), 'Une phrase');
   await line(page, 9).click();
   await page.keyboard.type('Une');
+  await rests(page);
   await box(page, 2).evaluate((card) => {
     const seen: string[] = [];
     Object.assign(window, { seen });

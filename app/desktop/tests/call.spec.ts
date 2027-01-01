@@ -440,6 +440,10 @@ test('As it comes it takes the free place that a card already there would keep',
   await wait('csv');
   const free = async (height: number) => {
     await page.setViewportSize({ width: 1440, height });
+    /** In a window that has just got lower the card still stands where it did, and covers nothing yet. It looks as the frame is drawn. */
+    await page.evaluate(async () => {
+      for (let i = 0; i < 10; i++) await new Promise(requestAnimationFrame);
+    });
     await expect.poll(() => covered(page)).toEqual([]);
     return (await call(page).getAttribute('data-free')) !== null;
   };

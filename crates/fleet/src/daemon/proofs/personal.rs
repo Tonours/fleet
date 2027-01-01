@@ -1,4 +1,6 @@
-//! On-demand reads for the owner's PRs, including work with no mission binding.
+//! On-demand reads for the owner's PRs and open colleague PRs where the owner is
+//! directly requested as reviewer. No writes, no background polling, no model use.
+use super::github::{ReadPull, ReadablePull};
 use super::*;
 
 #[derive(Deserialize)]
@@ -13,12 +15,32 @@ struct Read {
     base: Option<String>,
 }
 
+const MAX_BODY_CHARS: usize = 65_536;
+
+const PERSONAL_READ: &str = "query PersonalHead($owner:String!,$name:String!,$number:Int!) {
+  viewer { login }
+  repository(owner:$owner,name:$name) {
+    id nameWithOwner visibility pullRequest(number:$number) {
+      id isDraft number state headRefOid baseRefOid headRefName
+      headRepository { nameWithOwner } author { login }
+      reviewRequests(first:50) {
+        pageInfo { hasNextPage }
+        nodes { requestedReviewer { __typename ... on User { login } } }
+      }
+    }
+  }
+}";
+
 const DETAIL: &str = "query Personal($owner:String!,$name:String!,$number:Int!) {
   viewer { login }
   repository(owner:$owner,name:$name) {
     id nameWithOwner visibility pullRequest(number:$number) {
       id isDraft number state body headRefOid baseRefOid headRefName baseRefName changedFiles
       headRepository { nameWithOwner } author { login }
+      reviewRequests(first:50) {
+        pageInfo { hasNextPage }
+        nodes { requestedReviewer { __typename ... on User { login } } }
+      }
       comments(last:20) { pageInfo { hasPreviousPage } nodes { author { login } createdAt body url } }
       reviewThreads(first:20) {
         pageInfo { hasNextPage }
@@ -53,6 +75,16 @@ const DEMO: &str = "query Preview($owner:String!,$name:String!,$number:Int!) {
     }
   }
 }";
+
+fn https_url(v: &Value) -> Value {
+    match v
+        .as_str()
+        .filter(|u| u.starts_with("https://") && bounded(u, 2048))
+    {
+        Some(url) => Value::String(url.to_owned()),
+        None => Value::Null,
+    }
+}
 
 fn preview<'a>(pr: &'a Value, head: &str) -> (Option<&'a str>, Option<&'static str>) {
     let commit = &pr["commits"]["nodes"][0]["commit"];
@@ -102,11 +134,13 @@ fn checks(pr: &Value, head: &str) -> Value {
             } else {
                 (&node["context"], &node["state"], &node["targetUrl"])
             };
-            if !name.is_string() || !status.is_string() {
+            if !name.as_str().is_some_and(|s| bounded(s, 1024))
+                || !status.as_str().is_some_and(|s| bounded(s, 128))
+            {
                 partial = true;
                 continue;
             }
-            items.push(json!({"name":name,"status":status,"url":url}));
+            items.push(json!({"name":name,"status":status,"url":https_url(url)}));
         }
     } else {
         partial = true;
@@ -125,17 +159,21 @@ fn comments(connection: &Value, flag: &str) -> Value {
         };
         let text: String = body.chars().take(750).collect();
         partial |= text != body;
-        rows.push(json!({"author":row["author"]["login"],"at":row["createdAt"],"text":text,"url":row["url"]}));
+        rows.push(json!({"author":row["author"]["login"],"at":row["createdAt"],"text":text,"url":https_url(&row["url"])}));
     }
     json!({"items":rows,"partial":partial || !connection["nodes"].is_array()})
 }
 
-fn detail(pr: &Value, remote: &Remote) -> Value {
+fn detail(pr: &Value, remote: &ReadablePull) -> Option<Value> {
+    let raw_body = remote.body.as_deref()?;
+    let body: String = raw_body.chars().take(MAX_BODY_CHARS).collect();
     let reviews = &pr["reviewThreads"];
     let mut threads = Vec::new();
-    let mut partial = reviews["pageInfo"]["hasNextPage"] != false || !reviews["nodes"].is_array();
+    let mut partial = body != raw_body
+        || reviews["pageInfo"]["hasNextPage"] != false
+        || !reviews["nodes"].is_array();
     for thread in reviews["nodes"].as_array().into_iter().flatten() {
-        if !thread["path"].is_string() {
+        if !thread["path"].as_str().is_some_and(|s| bounded(s, 1024)) {
             partial = true;
             continue;
         }
@@ -146,22 +184,24 @@ fn detail(pr: &Value, remote: &Remote) -> Value {
             "outdated":thread["isOutdated"],"discussion":discussion}),
         );
     }
-    json!({"body":remote.body,"author":remote.viewer,"branch":remote.branch,"baseBranch":pr["baseRefName"],
+    Some(
+        json!({"body":body,"author":remote.author,"branch":remote.branch,"baseBranch":pr["baseRefName"],
         "changed":pr["changedFiles"],"checks":checks(pr,&remote.head),"comments":comments(&pr["comments"],"hasPreviousPage"),
-        "threads":threads,"partial":partial})
+        "threads":threads,"partial":partial}),
+    )
 }
 
 fn files(rows: &[Value]) -> Option<Vec<Value>> {
     rows.iter()
         .take(20)
         .map(|row| {
+            let path = row["filename"].as_str().filter(|s| bounded(s, 1024))?;
+            let status = row["status"].as_str().filter(|s| bounded(s, 64))?;
             let patch = row["patch"]
                 .as_str()
                 .map(|p| p.chars().take(4000).collect::<String>());
-            Some(
-                json!({"path":row["filename"].as_str()?,"status":row["status"].as_str()?,
-            "partial":patch.is_none() || patch.as_deref()!=row["patch"].as_str(),"patch":patch}),
-            )
+            Some(json!({"path":path,"status":status,
+            "partial":patch.is_none() || patch.as_deref()!=row["patch"].as_str(),"patch":patch}))
         })
         .collect()
 }
@@ -185,19 +225,41 @@ impl Proofs {
             repo: r.repo,
             number: r.number,
         };
+        if r.demo == Some(true) {
+            // Demo lookup stays strictly owner-only through `viewer_pull`.
+            let Some((remote, pr)) = self.viewer_pull(&k, DEMO, None).await else {
+                return Ok(state("unavailable"));
+            };
+            if r.head != remote.head || r.base.as_ref().is_some_and(|b| b != &remote.base) {
+                return Ok(state("changed"));
+            }
+            let (url, availability) = preview(&pr, &remote.head);
+            let mut out = state("ok");
+            out["demo"] = json!(url);
+            out["availability"] = json!(availability);
+            out["at"] = json!(iso_string(now_ms()));
+            out["head"] = json!(remote.head);
+            out["base"] = json!(remote.base);
+            return Ok(out);
+        }
         let read = if r.files.is_some() {
-            self.viewer_pull(&k, github::READ, None).await
-        } else if r.demo == Some(true) {
-            self.viewer_pull(&k, DEMO, None).await
+            self.readable_pull(&k, PERSONAL_READ, None).await
         } else {
             // Bound gh output before the command buffer. The extra character
-            // lets comments() distinguish a full body from an excerpt.
-            self.viewer_pull(&k, DETAIL, Some(
-                "(.data.repository.pullRequest | (.comments.nodes[]?.body, .reviewThreads.nodes[]?.comments.nodes[]?.body)) |= .[:751]"
-            )).await
+            // lets comments() and detail() distinguish full text from excerpts.
+            self.readable_pull(
+                &k,
+                DETAIL,
+                Some(
+                    "(.data.repository.pullRequest | (.comments.nodes[]?.body, .reviewThreads.nodes[]?.comments.nodes[]?.body) | strings) |= .[:751] | (.data.repository.pullRequest.body | strings) |= .[:65537]",
+                ),
+            )
+            .await
         };
-        let Some((remote, pr)) = read else {
-            return Ok(state("unavailable"));
+        let (remote, pr) = match read {
+            ReadPull::Allowed(remote, pr) => (remote, pr),
+            ReadPull::Refused => return Ok(state("refused")),
+            ReadPull::Unavailable => return Ok(state("unavailable")),
         };
         if r.head != remote.head || r.base.as_ref().is_some_and(|b| b != &remote.base) {
             return Ok(state("changed"));
@@ -225,19 +287,20 @@ impl Proofs {
             let Some(list) = data.as_array().and_then(|rows| files(rows)) else {
                 return Ok(state("unavailable"));
             };
-            let Some((after, _)) = self.viewer_pull(&k, github::READ, None).await else {
-                return Ok(state("unavailable"));
+            let after = match self.readable_pull(&k, PERSONAL_READ, None).await {
+                ReadPull::Allowed(after, _) => after,
+                ReadPull::Refused => return Ok(state("refused")),
+                ReadPull::Unavailable => return Ok(state("unavailable")),
             };
             if remote.head != after.head || remote.base != after.base || remote.pull != after.pull {
                 return Ok(state("changed"));
             }
             out["files"] = Value::Array(list);
-        } else if r.demo == Some(true) {
-            let (url, availability) = preview(&pr, &remote.head);
-            out["demo"] = json!(url);
-            out["availability"] = json!(availability);
         } else {
-            out["detail"] = detail(&pr, &remote);
+            let Some(body) = detail(&pr, &remote) else {
+                return Ok(state("unavailable"));
+            };
+            out["detail"] = body;
         }
         out["at"] = json!(iso_string(now_ms()));
         out["head"] = json!(remote.head);
@@ -292,15 +355,39 @@ mod tests {
     #[test]
     fn comment_limits_mark_incomplete_pages_and_preserve_unicode() {
         let mut page = json!({
-            "nodes": [{"body":"😀".repeat(751)}],
+            "nodes": [{"body":"😀".repeat(751),"url":"https://github.com/o/r/pull/1#issuecomment-1"}],
             "pageInfo":{"hasPreviousPage":false}
         });
         let result = comments(&page, "hasPreviousPage");
         assert_eq!(result["partial"], true);
         assert_eq!(result["items"][0]["text"], "😀".repeat(750));
+        assert_eq!(
+            result["items"][0]["url"],
+            "https://github.com/o/r/pull/1#issuecomment-1"
+        );
         page["nodes"][0]["body"] = json!("Short");
-        assert_eq!(comments(&page, "hasPreviousPage")["partial"], false);
+        page["nodes"][0]["url"] = json!("javascript:alert(1)");
+        let filtered = comments(&page, "hasPreviousPage");
+        assert_eq!(filtered["partial"], false);
+        assert!(filtered["items"][0]["url"].is_null());
         page["pageInfo"]["hasPreviousPage"] = json!(true);
         assert_eq!(comments(&page, "hasPreviousPage")["partial"], true);
+    }
+
+    #[test]
+    fn check_urls_keep_only_bounded_https_addresses() {
+        let pr = json!({"commits":{"nodes":[{"commit":{"oid":"a","statusCheckRollup":{
+            "state":"SUCCESS","contexts":{"pageInfo":{"hasNextPage":false},"nodes":[
+                {"name":"ok","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://ci.example.org/1"},
+                {"name":"http","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"http://ci.example.org/2"},
+                {"context":"js","state":"SUCCESS","targetUrl":"javascript:alert(1)"},
+                {"name":"long","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":format!("https://ci.example.org/{}", "a".repeat(2048))}
+            ]}
+        }}}]}});
+        let out = checks(&pr, "a");
+        assert_eq!(out["items"][0]["url"], "https://ci.example.org/1");
+        assert!(out["items"][1]["url"].is_null());
+        assert!(out["items"][2]["url"].is_null());
+        assert!(out["items"][3]["url"].is_null());
     }
 }

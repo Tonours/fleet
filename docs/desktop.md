@@ -573,7 +573,7 @@ A partial reading says how much it received. Zero results or a green sample do n
 - **À vérifier** lists the PRs with a Slack incident, a failure or an uncertain order on the possible current revision, and names the cause.
 - **Suivies par Fleet** lists the others.
 
-A review opens on its title, its status and the next action. **Suivi automatique** and **Essais précédents** come below. **Charger les anciens essais** reads further back.
+A review opens on its title, its status and the next action. **Suivi automatique** and **Essais précédents** come below. **Charger les anciens essais** reads further back. For an open, non-draft colleague PR where GitHub directly requests your review (team requests excluded), the daemon also reads its description, files (including forks, from the PR's repository without fetching locally), checks and discussion on demand under the same bounds as **Mes PR** and keeping only `https://` links; once the request is withdrawn or the PR closes, a new read is refused while what is already open stays visible, and demo lookups, proofs and all writes remain restricted to your own PRs.
 
 Read the status with care:
 

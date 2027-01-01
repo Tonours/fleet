@@ -96,6 +96,11 @@ pub fn answer(root: &Path, call: &Call) -> Reply {
                 pull["headRefOid"] = json!("e".repeat(40));
                 save(root, "pull", &pull.to_string());
             }
+            if has("withdraw_on_files") {
+                pull["reviewRequests"] =
+                    json!({ "pageInfo": { "hasNextPage": false }, "nodes": [] });
+                save(root, "pull", &pull.to_string());
+            }
             let menu = |size: usize| json!({ "filename": "menu.tsx", "status": "modified", "patch": "é".repeat(size) });
             if has("large") && !given("--jq") {
                 return send(&json!([menu(250_000)]));
@@ -213,6 +218,21 @@ fn graphql(root: &Path, call: &Call, mut pull: Value, body: &Value) -> Reply {
     );
     if has("offline") {
         return failed();
+    }
+    if has("graphql_error") {
+        return send(&json!({ "errors": [{ "message": "forbidden" }], "data": null }));
+    }
+    if has("oversized_reply") {
+        return printed(format!("{{\"data\":\"{}\"}}", "x".repeat(1_200_000)));
+    }
+    if pull.get("reviewRequests").is_none() && query.contains("reviewRequests") {
+        pull["reviewRequests"] = json!({ "pageInfo": { "hasNextPage": false }, "nodes": [] });
+    }
+    if has("large_body") && query.contains("query Personal(") {
+        let short = call
+            .after("--jq")
+            .is_some_and(|filter| filter.contains("[:65537]"));
+        pull["body"] = json!("é".repeat(if short { 65_537 } else { 250_000 }));
     }
     let answer = json!({ "data": {
         "viewer": { "login": if has("viewer") { "other" } else { "owner" } },

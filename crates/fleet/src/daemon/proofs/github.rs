@@ -19,6 +19,43 @@ pub(super) struct Remote {
     pub body: String,
 }
 
+/// Read-only pull request metadata for `desktop-personal` (`detail` and `files`).
+/// Kept separate from `Remote` so proofs, demo, publication, review requests,
+/// tracking and retirement cannot accept a colleague's pull request by mistake.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct ReadablePull {
+    pub pull: Option<String>,
+    pub head: String,
+    pub base: String,
+    pub branch: String,
+    pub author: String,
+    pub body: Option<String>,
+}
+
+pub(super) enum ReadPull {
+    Allowed(Box<ReadablePull>, Value),
+    Refused,
+    Unavailable,
+}
+
+fn requested_by_viewer(pr: &Value, viewer: &str) -> Option<bool> {
+    let requests = pr.get("reviewRequests")?;
+    let nodes = requests.get("nodes")?.as_array()?;
+    if nodes.iter().any(|node| {
+        let reviewer = &node["requestedReviewer"];
+        reviewer["__typename"].as_str() == Some("User")
+            && reviewer["login"]
+                .as_str()
+                .is_some_and(|login| login.eq_ignore_ascii_case(viewer))
+    }) {
+        return Some(true);
+    }
+    match requests["pageInfo"]["hasNextPage"].as_bool() {
+        Some(false) => Some(false),
+        _ => None,
+    }
+}
+
 pub(super) const READ: &str = "query Evidence($owner:String!,$name:String!,$number:Int!) {
     viewer { login } repository(owner:$owner,name:$name) {
         id nameWithOwner visibility pullRequest(number:$number) {
@@ -133,6 +170,85 @@ impl Proofs {
             },
             pr.clone(),
         ))
+    }
+
+    /// Reads either a PR authored by the viewer or an open, non-draft PR where the viewer
+    /// is directly requested as reviewer in the same live GraphQL response.
+    /// Team review requests are ignored, matching `prs` and `reviews`.
+    pub(super) async fn readable_pull(
+        &self,
+        k: &Pull,
+        query: &str,
+        filter: Option<&str>,
+    ) -> ReadPull {
+        let Some((owner, name)) = k.repo.split_once('/') else {
+            return ReadPull::Unavailable;
+        };
+        let Some(reply) = self
+            .filtered_api(
+                "graphql",
+                "POST",
+                Some(json!({"query":query,"variables":{
+                    "owner":owner,"name":name,"number":k.number
+                }})),
+                filter,
+            )
+            .await
+        else {
+            return ReadPull::Unavailable;
+        };
+        if !reply["errors"].is_null() {
+            return ReadPull::Unavailable;
+        }
+        let Some(viewer) = reply["data"]["viewer"]["login"].as_str() else {
+            return ReadPull::Unavailable;
+        };
+        let repo = &reply["data"]["repository"];
+        let pr = &repo["pullRequest"];
+        let (Some(head), Some(base), Some(branch), Some(author), Some(pr_state)) = (
+            pr["headRefOid"].as_str(),
+            pr["baseRefOid"].as_str(),
+            pr["headRefName"].as_str(),
+            pr["author"]["login"].as_str(),
+            pr["state"].as_str(),
+        ) else {
+            return ReadPull::Unavailable;
+        };
+        if !sha(head)
+            || !sha(base)
+            || !bounded(author, 256)
+            || !bounded(branch, 512)
+            || pr["number"].as_i64() != Some(k.number)
+            || !repo["nameWithOwner"]
+                .as_str()
+                .is_some_and(|n| n.eq_ignore_ascii_case(&k.repo))
+        {
+            return ReadPull::Unavailable;
+        }
+        if !author.eq_ignore_ascii_case(viewer) {
+            let Some(is_draft) = pr["isDraft"].as_bool() else {
+                return ReadPull::Unavailable;
+            };
+            if pr_state != "OPEN" || is_draft {
+                return ReadPull::Refused;
+            }
+            match requested_by_viewer(pr, viewer) {
+                Some(true) => {}
+                Some(false) => return ReadPull::Refused,
+                None => return ReadPull::Unavailable,
+            }
+        }
+        ReadPull::Allowed(
+            Box::new(ReadablePull {
+                pull: pr["id"].as_str().map(str::to_owned),
+                head: head.into(),
+                base: base.into(),
+                branch: branch.into(),
+                author: author.into(),
+                body: pr["body"].as_str().map(str::to_owned),
+            }),
+            pr.clone(),
+        )
     }
 
     pub(super) async fn verify_file(

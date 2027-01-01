@@ -407,6 +407,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** Holds what the owner is asked, for the page that shows it. */
   const [holder] = useState(() => document.createElement('div'));
   const keys: AnswerKeys = useRef(null);
+  /** A digit pressed on an agent's page, for its question once the day shows it. Any other press gives it up. */
   const pendingDigit = useRef<{ id: string; key: string } | null>(null);
   const askedId = useId();
   const decisionDraft = d.decisions && hasDecisionDraft(props, props.drafts);
@@ -1825,10 +1826,21 @@ export const Workspace = memo(function Workspace(props: Props) {
       ? pages.subjects.find((p) => {
           const q = p.waits?.question;
           if (p.hidden || !answerable(q)) return false;
-          if (q!.id && q!.id === asking?.decision) return (asking.question?.options.length ?? 0) > 0;
+          if (q!.id && q!.id === asking?.decision && asking.question) return asking.question.options.length > 0;
           return q!.options ? q!.options.length > 0 : true;
         })?.waits
       : undefined;
+  useEffect(() => {
+    const forget = (e: Event) => {
+      if (!(e instanceof KeyboardEvent && e.repeat)) pendingDigit.current = null;
+    };
+    document.addEventListener('keydown', forget, true);
+    document.addEventListener('pointerdown', forget, true);
+    return () => {
+      document.removeEventListener('keydown', forget, true);
+      document.removeEventListener('pointerdown', forget, true);
+    };
+  }, []);
   useLayoutEffect(() => {
     const want = pendingDigit.current;
     if (!want) return;
@@ -1919,7 +1931,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (/^[1-9]$/.test(key) && agentAsking) {
         e.preventDefault();
         const q = agentAsking.question!;
-        const optionsCount = q.id === asking?.decision ? asking?.question?.options.length : q.options?.length;
+        const optionsCount = ((q.id === asking?.decision && asking?.question) || q).options?.length;
         if (optionsCount === undefined || Number(key) <= optionsCount + 1) {
           pendingDigit.current = { id: q.id!, key };
           toRequest(agentAsking, undefined, false, false, true);

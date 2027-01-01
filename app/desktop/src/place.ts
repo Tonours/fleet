@@ -8,8 +8,6 @@ import { strut } from './strut';
 export interface Unseen {
   /** The last message. */
   latest: boolean;
-  /** What waits for the owner. */
-  request: boolean;
 }
 
 export type Place = ReturnType<typeof createPlace>;
@@ -76,7 +74,7 @@ export function createPlace() {
   let frame = 0;
   /** The next look at a page that a key is about to move. */
   let waits = 0;
-  let unseen: Unseen = { latest: false, request: false };
+  let unseen: Unseen = { latest: false };
   let tell = (_: Unseen) => {};
   /** The Chief's summary already placed from its first line, so scrolling down in it is not undone. */
   let placed: Element | null = null;
@@ -173,9 +171,8 @@ export function createPlace() {
         (last
           ? last.getBoundingClientRect().bottom > bottom + 1
           : !pinned && opening().getBoundingClientRect().top > bottom - 40),
-      request: false,
     };
-    if (next.latest === unseen.latest && next.request === unseen.request) return;
+    if (next.latest === unseen.latest) return;
     unseen = next;
     tell(next);
   }

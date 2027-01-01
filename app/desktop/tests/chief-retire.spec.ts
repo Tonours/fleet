@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { afternoon, beside, day, morning, name, now, portal, search } from './beside.ts';
+import { afternoon, beside, cause, day, morning, name, now, place, portal, search } from './beside.ts';
 import { order } from './factory.ts';
 import { here, offered, open, poll } from './rig.ts';
 
@@ -332,6 +332,65 @@ test('On an agent page asking a question with choices, a digit chooses that answ
 
   await page.keyboard.press('1');
   await expect(here(page)).toHaveText(/^Mes PR/);
+});
+
+const openAgent = async (page: Page, agent: string) => {
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('searchbox').fill(agent);
+  await page.keyboard.press('Enter');
+  await expect(name(page)).toHaveText(agent);
+  await expect(name(page)).toBeFocused();
+};
+
+test('A digit from an agent page is forgotten once the owner does something else before the question is read', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const rig = await day(page, { ...afternoon(), today: true });
+  await openAgent(page, 'Nora');
+  const late = rig.holdRequest('decision');
+  await page.keyboard.press('2');
+  await expect.poll(late.waiting).toBe(true);
+  const field = page.getByRole('textbox', { name: 'Message au Chief' });
+  await field.click();
+  await page.keyboard.type('Bonjour');
+  late.pass();
+  await expect(page.locator('[data-part=day] [data-part=ask-decision] input[data-option-input]').first()).toBeVisible();
+  await expect(field).toBeFocused();
+  await page.keyboard.type(' à tous');
+  await expect(field).toHaveValue('Bonjour à tous');
+  await expect(page.locator('[data-part=day] input[data-option-input]:checked')).toHaveCount(0);
+  expect(rig.calls.filter((one) => one.answer)).toHaveLength(0);
+});
+
+test('A digit that finds no open choice never changes an answer later', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await day(page, { ...morning(), asks: [{ ...cause, linked: [place] }], today: true });
+  const options = page.locator('[data-part=day] [data-part=ask-decision] input[data-option-input]');
+  await options.first().check();
+  await page.getByRole('button', { name: /^Continuer/ }).click();
+  await options.first().check();
+  await page.getByRole('button', { name: /^Relire/ }).click();
+  await expect(page.getByText('Relis tes réponses')).toBeVisible();
+  await openAgent(page, 'Iris');
+  await page.keyboard.press('2');
+  await expect(page.getByText('Relis tes réponses')).toBeVisible();
+  await page.getByRole('button', { name: 'Modifier' }).last().click();
+  await expect(options.first()).toBeChecked();
+  await expect(options.nth(1)).not.toBeChecked();
+});
+
+test('A digit on an agent page waits for the choices of its question when they are not read yet', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await day(page, {
+    ...morning(),
+    today: true,
+    prepare(chat) {
+      const { handle } = chat.decisions;
+      chat.decisions.handle = (q) => (q.decision && !q.answer ? 'timeout' : handle(q));
+    },
+  });
+  await openAgent(page, 'Iris');
+  await page.keyboard.press('2');
+  await expect(here(page)).toHaveText(/^Aujourd’hui/);
 });
 
 test('On an agent page asking a free-text question without choices, a digit still switches pages', { tag: '@flow' }, async ({ page }) => {

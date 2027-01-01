@@ -798,7 +798,7 @@ export function Conversation({
   /** The receipt that the device had when this window opened: a send that was cut, whichever window made it. */
   const cut = useRef<string>(undefined);
   const foot = useRef<HTMLDivElement>(null);
-  const [unseen, setUnseen] = useState({ latest: false, request: false });
+  const [unseen, setUnseen] = useState({ latest: false });
   useLayoutEffect(() => place.attach(transcript.current!, foot.current!, setUnseen), [place]);
 
   /** What the owner has just sent. It shows at once, and its words stay in the draft until its receipt. */
@@ -1945,7 +1945,7 @@ export function Conversation({
       />
     ));
   const queued = !!outbox?.items.length && <QueuedMessages queue={outbox} last={last} held={!!halted} />;
-  const call = useCall('talk', !unseen.request);
+  const call = useCall('talk');
   return (
     <div className="contents">
       <div data-part="transcript" ref={transcript} aria-live="polite">

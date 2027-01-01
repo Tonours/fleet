@@ -182,7 +182,7 @@ function stands(request: Element) {
   const button = request.querySelector('[data-part=request-acts] button') ?? request;
   const view = around(request);
   const over = view.pinned?.previousElementSibling;
-  const above = over?.getBoundingClientRect().height ? over : request.querySelector('[data-part=question-answers]');
+  const above = over && (over.getBoundingClientRect().height ? over : request.querySelector('[data-part=question-answers]'));
   const pad = view.bottom - view.top < 420 ? 8 : 24;
   return {
     ...view,

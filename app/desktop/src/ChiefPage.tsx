@@ -154,6 +154,7 @@ export function ChiefPage({
   attention,
   attentionError,
   watchBusy,
+  sending,
   watchNotice,
   reloadAttention,
   changeWatch,
@@ -175,6 +176,8 @@ export function ChiefPage({
   attention: ChiefAttention | undefined;
   attentionError: boolean;
   watchBusy: boolean;
+  /** A message to the Chief is on its way: what is changed here waits for its end. */
+  sending: boolean;
   watchNotice?: WatchNotice;
   reloadAttention: () => void;
   changeWatch: (input: Change, onWait?: (wait: Wait | undefined) => void) => Promise<boolean>;
@@ -198,10 +201,16 @@ export function ChiefPage({
 
   const offline = scope.disabled;
   const paused = scope.board.paused;
-  const disabled = offline || paused || watchBusy;
+  const disabled = offline || paused || watchBusy || sending;
 
   // Daemon returns decided items oldest-first (questions.rs:683); show the newest first.
-  const items = useMemo(() => [...(decided?.items ?? [])].reverse(), [decided?.items]);
+  const settled = useMemo(() => [...(decided?.items ?? [])].reverse(), [decided?.items]);
+  /** Under a hand the list stays as it was: a decision that comes over it would put another question under the pointer. */
+  const reader = useHand(!decided);
+  const kept = useRef(settled);
+  if (!reader.on) kept.current = settled;
+  const items = kept.current;
+  const settles = useFalls(items.map(({ id }) => id).join());
   const wholeDecided = allDecided || items.length <= few + 1;
   const shownDecided = wholeDecided ? items : items.slice(0, few);
 
@@ -300,7 +309,12 @@ export function ChiefPage({
       </header>
 
       <div data-part="chief-sections">
-        <section data-section="decided" aria-labelledby={names + 'decided'}>
+        <section
+          data-section="decided"
+          aria-labelledby={names + 'decided'}
+          {...reader.list}
+          onClickCapture={(e) => settles(e) && e.stopPropagation()}
+        >
           <h2 id={names + 'decided'}>Tranché</h2>
           <div className="min-w-0">
             {decidedStamp && (
@@ -488,7 +502,7 @@ export function ChiefPage({
                     role="checkbox"
                     aria-checked={quiet}
                     aria-label={`Silence coordonné avec Herdr et Slack, ${quiet ? 'activé' : 'désactivé'}`}
-                    disabled={offline || paused}
+                    disabled={offline || paused || sending}
                     waiting={watchBusy && 'Enregistrement…'}
                     onClick={() => void changeWatch({ kind: 'policy', quiet: !quiet }, setPolicyWait)}
                   >

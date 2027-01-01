@@ -337,12 +337,13 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [revealComposer, setRevealComposer] = useState(false);
   const [conversationAvailable, setConversationAvailable] = useState<boolean>();
   const [conversationDraft, setConversationDraft] = useState(false);
-  const [chiefAttention, setChiefAttention] = useState<ChiefAttentionState>({ data: undefined, error: false, busy: false });
+  const [chiefAttention, setChiefAttention] = useState<ChiefAttentionState>({ data: undefined, error: false, busy: false, sending: false });
   const reportAttention = useCallback(
     (next: ChiefAttentionState) =>
       setChiefAttention((was) =>
         was.error === next.error &&
         was.busy === next.busy &&
+        was.sending === next.sending &&
         was.notice === next.notice &&
         was.data?.quiet === next.data?.quiet &&
         was.data?.watches === next.data?.watches &&
@@ -1970,6 +1971,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       attention={chiefAttention.data}
       attentionError={chiefAttention.error}
       watchBusy={chiefAttention.busy}
+      sending={chiefAttention.sending}
       watchNotice={chiefAttention.notice}
       reloadAttention={() => chiefOps.current?.reload()}
       changeWatch={(input, onWait) => chiefOps.current?.change(input, onWait) ?? Promise.resolve(false)}

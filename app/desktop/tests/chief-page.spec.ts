@@ -426,6 +426,48 @@ test('A leaving watch never pulls the silence toggle under a resting pointer or 
   expect(watchChanges()).toEqual([]);
 });
 
+test('A decision that comes never puts another question under the pointer', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await start(page, { decided: { proposals: 0, items: [settledItem(1), settledItem(2)] } });
+  await openFromHeader(page);
+  const settled = section(page, 'Tranché');
+  const rows = settled.locator('[data-decided]');
+  const back = settled.locator('[data-decided=dec-2]').getByRole('button', { name: 'Revenir dessus' });
+  const { x, y, width, height } = (await back.boundingBox())!;
+  const at = [x + width / 2, y + height / 2] as const;
+  await page.mouse.move(...at);
+  chat.state.decided = { proposals: 1, items: [settledItem(1), settledItem(2), settledItem(3)] };
+  await poll(page);
+  // The words under the list tell that the new reading is there.
+  await expect(settled).toContainText('J’ai aussi trié');
+  await expect(rows).toHaveCount(2);
+  await page.mouse.click(...at);
+  await expect(page.locator('#side-pane')).toContainText('Question tranchée 2');
+  await expect(page.locator('#side-pane')).not.toContainText('Question tranchée 3');
+  await page.mouse.move(0, 0);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText('Question tranchée 3');
+});
+
+test('While a message leaves, the silence and the stops wait for it in sight', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest, watchChanges } = await start(page);
+  await openFromHeader(page);
+  const silence = section(page, 'Te prévient').getByRole('checkbox');
+  const stops = section(page, 'Surveillé').locator('[data-watch-stop]');
+  const sent = holdRequest('message');
+  await field(page).fill('Où en es-tu ?');
+  await field(page).press('Enter');
+  await expect.poll(sent.calls).toBe(1);
+  await expect(silence).toBeDisabled();
+  await expect(stops.first()).toBeDisabled();
+  sent.pass();
+  await expect(silence).toBeEnabled();
+  await silence.click();
+  await expect(silence).toBeChecked();
+  expect(watchChanges()).toEqual([{ kind: 'policy', quiet: true }]);
+});
+
 test('300 ms arrival guard drops a pointer click on silence right after a watch disappears without hover', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   const { chat, watchChanges } = await start(page, {

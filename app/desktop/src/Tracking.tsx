@@ -31,6 +31,8 @@ export interface ChiefAttentionState {
   data: ChiefAttention | undefined;
   error: boolean;
   busy: boolean;
+  /** A message is on its way: a change waits for its end. */
+  sending: boolean;
   notice?: WatchNotice;
 }
 

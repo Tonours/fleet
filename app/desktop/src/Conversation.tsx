@@ -705,9 +705,10 @@ export function Conversation({
       data: pageWatches ? { watches: pageWatches, reviews: pageReviews ?? [], quiet: !!pageQuiet } : undefined,
       error: hasError,
       busy: watchBusy,
+      sending: busy && !watchBusy,
       notice: watchNotice,
     });
-  }, [pageWatches, pageReviews, pageQuiet, hasError, watchBusy, watchNotice, onAttention]);
+  }, [pageWatches, pageReviews, pageQuiet, hasError, busy, watchBusy, watchNotice, onAttention]);
   const changeRef = useRef<(input: Change, onWait?: (wait: Wait | undefined) => void) => Promise<boolean>>(async () => false);
   useLayoutEffect(() => {
     if (!chiefOps) return;

@@ -422,6 +422,106 @@ test('pagination (Lire la suite) and Relire keep the open file, scroll place and
   expect(chat.draftChange.calls.map((c) => c.page)).toEqual([1, 2, 1, 2]);
 });
 
+test('returning from Usine, another order or a tab keeps Relire, Lire la suite and in-flight opens working', { tag: '@flow' }, async ({ page }) => {
+  const secondOrder = building({ id: 'ord-b', slug: 'second', title: 'Second ordre', threadId: 't1' });
+  const makePage = (versionTag: number, pageNum: number) => {
+    const all = Array.from({ length: 25 }, (_, i) =>
+      draftFile(`src/mod/v${versionTag}-f-${String(i + 1).padStart(2, '0')}.ts`, {
+        additions: 1,
+        deletions: 0,
+        patch: `@@ -0,0 +1 @@\n+export const v${versionTag}_${i + 1} = true;`,
+      }),
+    );
+    const start = (pageNum - 1) * 20;
+    const slice = all.slice(start, start + 20);
+    return {
+      version: 1 as const,
+      state: 'ok' as const,
+      at: new Date(now + versionTag * 60_000).toISOString(),
+      base: baseSha,
+      head: headSha,
+      uncommitted: true,
+      page: pageNum,
+      total: all.length,
+      more: start + slice.length < all.length,
+      partial: false,
+      files: slice,
+    };
+  };
+
+  let rev = 1;
+  let holdFirstOpen = false;
+  let releaseOpen: (() => void) | null = null;
+  await read(page, building(), {
+    subjects: [
+      worker,
+      { id: 't1', agent: 'Nora', project: 'portail', slug: 'second', pane: { agent: 'Nora', state: 'working', harness: 'Claude' }, said: 'En cours.' },
+    ],
+    adjust(board) {
+      board.desktop.agentChange = true;
+    },
+    prepare(chat) {
+      chat.factory.orders = [...chat.factory.orders, secondOrder];
+      chat.draftChange.byThread.set(worker.id, (q) => makePage(rev, q.page ?? 1));
+      chat.draftChange.byThread.set('t1', { files: [draftFile('src/other.ts')] });
+      const orig = chat.handle;
+      chat.handle = (q) => {
+        if (q['agent-change'] && holdFirstOpen) {
+          holdFirstOpen = false;
+          const reply = orig(q);
+          return new Promise((resolve) => {
+            releaseOpen = () => resolve(reply);
+          }) as ReturnType<typeof orig>;
+        }
+        return orig(q);
+      };
+    },
+  });
+
+  const draft = sheet(page).locator('[data-part=draft-change]');
+
+  // 1. Leave to Usine while the first read is in flight, come back, and finish loading cleanly.
+  holdFirstOpen = true;
+  await draft.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect.poll(() => releaseOpen !== null).toBe(true);
+  await visit(page, 'Usine');
+  await lineOf(page, 'redirection').click();
+  await sheet(page).waitFor();
+  releaseOpen!();
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('25 fichiers');
+  await expect(draft.locator('[data-row="src/mod/v1-f-01.ts"]')).toBeVisible();
+  await expect(draft.getByRole('button', { name: 'Relire' })).toHaveAttribute('aria-disabled', 'false');
+
+  // 2. Round-trip via Usine, then Relire must succeed and re-enable.
+  await visit(page, 'Usine');
+  await lineOf(page, 'redirection').click();
+  await sheet(page).waitFor();
+  rev = 2;
+  await draft.getByRole('button', { name: 'Relire' }).click();
+  await expect(draft.locator('[data-row="src/mod/v2-f-01.ts"]')).toBeVisible();
+  await expect(draft.getByRole('button', { name: 'Relire' })).toHaveAttribute('aria-disabled', 'false');
+
+  // 3. Round-trip via another order, then Lire la suite must load page 2.
+  await visit(page, 'Usine');
+  await lineOf(page, 'ord-b').click();
+  await expect(sheet(page).getByRole('heading', { level: 1 })).toHaveText('Second ordre');
+  await visit(page, 'Usine');
+  await lineOf(page, 'redirection').click();
+  await expect(sheet(page).getByRole('heading', { level: 1 })).toHaveText(/Corriger la redirection/);
+  await draft.getByRole('button', { name: 'Lire la suite' }).click();
+  await expect(draft.locator('[data-row="src/mod/v2-f-25.ts"]')).toBeVisible();
+  await expect(draft.getByRole('button', { name: 'Lire la suite' })).toHaveCount(0);
+
+  // 4. Round-trip via Usine and back by the top tab, then Relire must succeed.
+  await visit(page, 'Usine');
+  await page.getByRole('navigation', { name: 'Travaux ouverts' }).getByRole('button', { name: /Corriger la redirection/ }).first().click();
+  await sheet(page).waitFor();
+  rev = 3;
+  await draft.getByRole('button', { name: 'Relire' }).click();
+  await expect(draft.locator('[data-row="src/mod/v3-f-01.ts"]')).toBeVisible();
+  await expect(draft.getByRole('button', { name: 'Relire' })).toHaveAttribute('aria-disabled', 'false');
+});
+
 test('worktree drift between pages warns clearly, removes dead Lire la suite and recovers on Relire', { tag: '@flow' }, async ({ page }) => {
   const makeFiles = (count: number, start = 1) =>
     Array.from({ length: count }, (_, i) =>

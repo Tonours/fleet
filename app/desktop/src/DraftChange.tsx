@@ -1,5 +1,5 @@
 import { RefreshCw, X } from 'lucide-react';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { StatusLabel } from '#components/status-label';
 import { Turning } from '#components/turning';
 import { Button, useLate } from '#components/ui/button';
@@ -159,9 +159,10 @@ export function DraftChange({
   }, [scope.disabled]);
 
   useLayoutEffect(() => {
+    openRef.current = open;
     dataRef.current = data;
     loadingRef.current = loading;
-  }, [data, loading]);
+  }, [open, data, loading]);
 
   useLayoutEffect(() => {
     if (open) {
@@ -235,13 +236,6 @@ export function DraftChange({
       headingRef.current?.focus({ preventScroll: true });
     }
   }, [data, chosen]);
-
-  useEffect(() => {
-    return () => {
-      requestGen.current += 1;
-      openRef.current = false;
-    };
-  }, []);
 
   const readPages = useCallback(
     async (kind: 'open' | 'refresh', pagesToRead: number) => {

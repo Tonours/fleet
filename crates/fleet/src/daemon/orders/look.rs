@@ -128,6 +128,14 @@ pub struct Awaited {
     pub late: bool,
 }
 
+/// One open pull request coming from an order's branches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenPull {
+    pub number: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+
 /// The PR of an order, bound to the commits it was read at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pull {
@@ -142,6 +150,9 @@ pub struct Pull {
     /// there are several. An earlier Fleet kept their number alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub several: Vec<String>,
+    /// Structured list of open PRs when there are several.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_pulls: Vec<OpenPull>,
     pub base: String,
     pub head: String,
     /// What the base branch asks for, or whatever reported when it asks for nothing.
@@ -542,10 +553,25 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
         Onto::Tip(tip) if pr["mergeable"] == "CONFLICTING" => Some(tip.clone()),
         _ => None,
     };
-    let named = all()
+    let open_pulls: Vec<OpenPull> = all()
         .filter(is("OPEN"))
-        .map(|pr| Ok(format!("#{} ({})", pr["number"], text(&pr["headRefName"])?)));
-    let named: Vec<String> = named.collect::<Result<_, String>>()?;
+        .map(|pr| {
+            Ok(OpenPull {
+                number: pr["number"].as_i64().ok_or("GitHub gave no PR number")?,
+                branch: Some(text(&pr["headRefName"])?),
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    let named: Vec<String> = open_pulls
+        .iter()
+        .map(|pr| {
+            format!(
+                "#{} ({})",
+                pr.number,
+                pr.branch.as_deref().unwrap_or_default()
+            )
+        })
+        .collect();
     Ok(Some(Read {
         pull: Pull {
             number: pr["number"].as_i64().ok_or("GitHub gave no PR number")?,
@@ -554,6 +580,11 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
             draft: pr["isDraft"] == true,
             open: named.len(),
             several: if named.len() > 1 { named } else { Vec::new() },
+            open_pulls: if open_pulls.len() > 1 {
+                open_pulls
+            } else {
+                Vec::new()
+            },
             base: text(&pr["baseRefName"])?,
             unruled: asked
                 .as_ref()

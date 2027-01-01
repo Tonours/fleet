@@ -97,6 +97,8 @@ fn orders_reading(
             },
             reading: Rc::default(),
             fleet,
+            machine: Some("atelier".into()),
+            install: None,
         },
     ))
 }
@@ -8980,6 +8982,140 @@ fn an_open_order_drops_direct_checks_failed_wakes_and_leaves_required_checks_to_
             made.line.thread().state,
             ThreadState::Sleeping,
             "an optional check failure does not wake an active order directly"
+        );
+    });
+}
+
+#[test]
+fn desktop_orders_emits_structured_held_without_leaking_to_show_or_status() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let closed = line.pull(|pull| pull["state"] = json!("CLOSED"));
+        let orders = line.orders();
+        line.gh
+            .set(&json!({"routes": [on(&line.branch, json!([closed]))]}));
+        orders.sweep().await.expect("sweep");
+
+        let page = orders.page(None).expect("page");
+        let row = page["open"]
+            .as_array()
+            .expect("open")
+            .iter()
+            .find(|row| row["id"] == line.id)
+            .expect("row");
+        assert_eq!(
+            row["held"],
+            json!({ "kind": "closed", "machine": "atelier" }),
+            "{row}"
+        );
+
+        // Private hold data stays out of order-show and order-status.
+        let shown = orders.show(Some(&json!({ "id": line.id }))).expect("show");
+        assert!(shown.get("held").is_none(), "{shown}");
+        let status = orders.status(&line.thread()).expect("status");
+        assert!(status.get("held").is_none(), "{status}");
+
+        // Several open PRs carry structured pulls on desktop-orders.
+        line.env
+            .storage
+            .add_order_branch(&line.id, "feat/other")
+            .expect("branch");
+        let open = line.pull(|pull| pull["state"] = json!("OPEN"));
+        let mut second = open.clone();
+        second["number"] = json!(8);
+        second["headRefName"] = json!("feat/other");
+        line.gh.set(&json!({"routes": [
+            on(&line.branch, json!([open])),
+            on("feat/other", json!([second])),
+        ]}));
+        orders.sweep().await.expect("sweep several");
+        let page = orders.page(None).expect("page");
+        let row = page["open"]
+            .as_array()
+            .expect("open")
+            .iter()
+            .find(|row| row["id"] == line.id)
+            .expect("row");
+        assert_eq!(row["held"]["kind"], "several", "{row}");
+        assert_eq!(row["held"]["count"], 2, "{row}");
+        assert_eq!(
+            row["held"]["pulls"],
+            json!([
+                { "number": 7, "branch": line.branch },
+                { "number": 8, "branch": "feat/other" }
+            ]),
+            "{row}"
+        );
+    });
+}
+
+#[test]
+fn desktop_orders_passes_thread_terminal_and_paused_holds_through_page() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        let orders = line.orders();
+        let thread = line.thread().id;
+        let row_held = || {
+            let page = orders.page(None).expect("page");
+            page["open"]
+                .as_array()
+                .expect("open")
+                .iter()
+                .find(|row| row["id"] == line.id)
+                .expect("row")["held"]
+                .clone()
+        };
+
+        // Paused while thread is starting (judgement.hold is None).
+        line.env
+            .storage
+            .set_thread_state(&thread, ThreadState::Starting, &ThreadFields::default())
+            .expect("starting");
+        line.env.storage.set_paused(true).expect("pause");
+        assert_eq!(
+            row_held(),
+            json!({ "kind": "paused", "machine": "atelier" })
+        );
+        line.env.storage.set_paused(false).expect("resume");
+
+        // Blocked in terminal with no open question.
+        line.env
+            .storage
+            .set_thread_state(&thread, ThreadState::Blocked, &ThreadFields::default())
+            .expect("blocked");
+        assert_eq!(
+            row_held(),
+            json!({ "kind": "terminal", "machine": "atelier" })
+        );
+
+        // Thread resolved.
+        line.env
+            .storage
+            .set_thread_state(&thread, ThreadState::Resolved, &ThreadFields::default())
+            .expect("resolved");
+        assert_eq!(
+            row_held(),
+            json!({ "kind": "threadResolved", "machine": "atelier" })
+        );
+
+        // Thread failed.
+        line.env
+            .storage
+            .set_thread_state(&thread, ThreadState::Failed, &ThreadFields::default())
+            .expect("failed");
+        assert_eq!(
+            row_held(),
+            json!({ "kind": "threadFailed", "machine": "atelier" })
+        );
+
+        // Thread gone.
+        db(&line.env)
+            .execute("DELETE FROM threads WHERE id = ?1", [&thread])
+            .expect("delete thread");
+        assert_eq!(
+            row_held(),
+            json!({ "kind": "threadGone", "machine": "atelier" })
         );
     });
 }

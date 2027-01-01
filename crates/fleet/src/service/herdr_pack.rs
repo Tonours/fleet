@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 const UPDATE_TIMEOUT_MS: u64 = 600_000;
 const ACTIVATE_TIMEOUT_MS: u64 = 120_000;
-const INSTALLED: &str = "/plugins/github-installations/";
+pub(crate) const INSTALLED: &str = "/plugins/github-installations/";
 const MOD_MANIFEST: &str = ".fleet.json";
 const MOD_LAST: [&str; 2] = ["mod.json", "main.js"];
 const OPTIONAL: [&str; 7] = ["hc", "herdr-app", "git", "gh", "claude", "codex", "pi"];

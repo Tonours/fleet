@@ -570,3 +570,43 @@ test('What holds a work leads to the review of the version that it speaks of', {
   await expect(waiting).toHaveCount(0);
   await expect(part(page, 'Relecture')).toBeInViewport();
 });
+
+test('Structured hold data names the cause and uses hostOf even when the sentence is reworded', { tag: '@flow' }, async ({ page }) => {
+  const structuredUnread = held('reworded daemon sentence', {
+    phase: 'reviewing',
+    held: { kind: 'unread', axis: 'logic', count: 2, command: 'codex', reason: 'REVIEWER_UNAVAILABLE: codex ended with exit 1 and no answer: Not logged in', machine: 'atelier' },
+    evidence: lacks({ 'review.logic': 'round 1 has not run' }),
+    facts: [fact('submit', 90), fact('review_end', 57, { axis: 'logic', round: 1, status: 'void' }), fact('review_end', 41, { axis: 'logic', round: 1, status: 'void' })],
+  });
+  await read(page, structuredUnread, hears);
+  const cause = part(page, 'La relecture n’a pas pu se faire, deux fois');
+  await expect(cause).toContainText('Au dernier essai, Codex n’était plus connecté sur ce poste.');
+  await expect(ways(page).first()).toContainText('Dans un terminal sur ce poste :');
+  await expect(ways(page).first().locator('pre')).toHaveText('codex login');
+});
+
+test('Structured reserved hold names the file and uses hostOf without parsing the sentence', { tag: '@flow' }, async ({ page }) => {
+  const structuredReserved = held('reworded daemon sentence', {
+    held: { kind: 'reserved', file: 'config/routes.yml', base: 'main', machine: 'atelier' },
+    evidence: [{ name: 'paths.reserved', state: 'missing' }, ...evidence()],
+    facts: wakes,
+  });
+  await read(page, structuredReserved, hears);
+  await expect(part(page, 'Il lui faut un fichier réservé')).toContainText('config/routes.yml');
+  const first = way(page, 'Donner ton accord pour ce fichier');
+  await expect(first).toContainText('Dans un terminal sur ce poste :');
+  await expect(first.locator('pre')).toHaveText('fleet order retry redirection --allow config/routes.yml');
+});
+
+test('A reserved file name with control characters is made visible and gives no command to copy', { tag: '@flow' }, async ({ page }) => {
+  const unsafe = held('reworded daemon sentence', {
+    held: { kind: 'reserved', file: "tools/Scripts/a'\u0003\necho PWNED > \"$OUT\"\n#", base: 'main', machine: 'atelier' },
+    evidence: [{ name: 'paths.reserved', state: 'missing' }, ...evidence()],
+    facts: wakes,
+  });
+  await read(page, unsafe, hears);
+  await expect(part(page, 'Il lui faut un fichier réservé')).toContainText("tools/Scripts/a'\\x03\\necho PWNED > \"$OUT\"\\n#");
+  const first = way(page, 'Donner ton accord pour ce fichier');
+  await expect(first).toContainText('ne peut pas être donnée');
+  await expect(first.locator('pre')).toHaveCount(0);
+});

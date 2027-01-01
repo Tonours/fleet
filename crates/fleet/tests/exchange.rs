@@ -4445,6 +4445,7 @@ fn chief_moves(active: Option<&str>) -> Rc<fleet::daemon::modes::Moves> {
     Rc::new(Moves::new(
         Rc::new(ModeConfigs::new(&config, &loaded)),
         active.map(str::to_string),
+        &[],
     ))
 }
 

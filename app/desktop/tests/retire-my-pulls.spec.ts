@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { day, night } from './beside';
 import { personal } from './personal';
-import { here, machine, offered, open, otherViews, poll, visit } from './rig';
+import { here, machine, offered, open, otherViews, poll, today, visit } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -269,4 +269,117 @@ test('Moved pull requests open their sheet directly, open PullsDialog with Aujou
   await dialog.getByRole('button', { name: /atelier\/portail#42/ }).click();
   await expect(dialog).toHaveCount(0);
   await expect(pullSheet(page).getByRole('heading', { level: 1, name: 'Affiner les droits' })).toBeVisible();
+});
+
+for (const motion of ['no-preference', 'reduce'] as const)
+  for (const far of [false, true])
+    test(`N1 · Demandes existantes stays still under the pointer when a PR arrives above (${motion}, far=${far})`, { tag: '@flow' }, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: motion });
+      await page.addInitScript(() => {
+        let real: { invoke: (n: string, q: unknown) => Promise<unknown> };
+        Object.defineProperty(window, '__TAURI_INTERNALS__', {
+          configurable: true,
+          get: () => real,
+          set(v) {
+            const inv = v.invoke;
+            v.invoke = async (n: string, q: unknown) => {
+              const r = (await inv(n, q)) as { reviews?: Array<Record<string, unknown>> } | null;
+              if (n === 'exchange' && r && Array.isArray(r.reviews) && r.reviews.length) {
+                const one = r.reviews[0];
+                r.reviews = [one, ...[43, 44, 45].map((number) => ({ ...one, number, id: `${one.id ?? ''}${number}` }))];
+              }
+              return r;
+            };
+            real = v;
+          },
+        });
+      });
+      let more = 0;
+      const iso = (min: number) => new Date(now - min * 60_000).toISOString();
+      const own = (number: number, title: string, fact = 'Changes requested') => ({
+        repo: 'atelier/web',
+        number,
+        title,
+        fact,
+        head: 'c'.repeat(40),
+        updatedAt: iso(number),
+        forYou: true,
+      });
+      await page.setViewportSize({ width: 1440, height: far ? 330 : 420 });
+      await open(
+        page,
+        (b) => {
+          b.needsYou.questions.items = [];
+          b.desktop.missions = [];
+          b.desktop.agents = [];
+          b.desktop.proofs = true;
+          b.desktop.reviewRequest = true;
+          b.prs = {
+            total: 5 + more,
+            read: 5 + more,
+            readAt: iso(2),
+            requests: [],
+            groups: [
+              ...(more ? [{ key: 'merge', items: Array.from({ length: more }, (_, i) => own(900 + i, `Arrivée ${i}`, 'Ready to merge')) }] : []),
+              { key: 'feedback', items: Array.from({ length: 5 }, (_, i) => own(10 + i, `Retour ${i}`)) },
+            ],
+          };
+        },
+        true,
+        true,
+        {
+          now,
+          today: true,
+          prepare(chat) {
+            chat.proofs.request('delivered');
+          },
+        },
+      );
+      const buttons = page.getByRole('button', { name: /Consulter la demande existante/ });
+      await expect(buttons).toHaveCount(4);
+      const button = buttons.nth(1);
+      await button.evaluate((el, f) => el.scrollIntoView({ block: f ? 'start' : 'center' }), far);
+      const box = (await button.boundingBox())!;
+      const at = { x: box.x + 30, y: box.y + box.height / 2 };
+      const aimed = await button.getAttribute('aria-label');
+      await page.mouse.move(at.x, at.y);
+      more = 1;
+      await poll(page);
+      await expect(page.getByText('Arrivée 0').first()).toBeAttached();
+      expect(Math.abs((await button.boundingBox())!.y - box.y)).toBeLessThan(2);
+      const under = await page.evaluate(
+        ({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('aria-label') ?? null,
+        at,
+      );
+      expect(under).toBe(aimed);
+    });
+
+test('M2 · partial reading of own PRs says Au moins in headline and tab', { tag: '@flow' }, async ({ page }) => {
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions.items = [];
+      b.desktop.missions = [];
+      b.desktop.agents = [];
+      b.prs = {
+        total: 12,
+        read: 2,
+        readAt: new Date(now).toISOString(),
+        requests: [],
+        groups: [
+          {
+            key: 'feedback',
+            items: [
+              { repo: 'atelier/web', number: 10, title: 'Une PR', fact: 'Changes requested', head: 'a'.repeat(40), updatedAt: new Date(now).toISOString(), forYou: true },
+            ],
+          },
+        ],
+      };
+    },
+    true,
+    true,
+    { now, today: true },
+  );
+  await expect(page.locator('[data-part=day] h1')).toHaveText(/^Au moins un travail t’attend/);
+  await expect(today(page)).toHaveAccessibleName('Aujourd’hui au moins 1 pour toi');
 });

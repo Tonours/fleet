@@ -126,16 +126,30 @@ export function useSnapshot() {
         : undefined;
       const offset = anchor?.getBoundingClientRect().top;
       const dayPane = document.querySelector<HTMLElement>('#day-pane [data-part=day]');
-      const dayTop = dayPane ? clearing(dayPane).top : 0;
-      const dayRows = dayPane && dayPane.scrollTop > 0
+      const dayView = dayPane ? clearing(dayPane) : undefined;
+      const dayTargets = dayPane && dayPane.scrollTop > 0
         ? Array.from(
             dayPane.querySelectorAll<HTMLElement>(
-              '[data-part=works] button.work, [data-part=followed-reviews] button[data-pull]',
+              '[data-part=top] .choice-row, [data-part=top] textarea, [data-part=top] input, [data-part=works] button.work, [data-part=requests] [data-pull], [data-part=followed-reviews] button',
             ),
           )
         : [];
-      const dayAnchor = dayRows.find((el) => el.matches(':hover')) ??
-        dayRows.find((el) => el.getBoundingClientRect().bottom > dayTop);
+      const dayBlocks = dayPane && dayPane.scrollTop > 0
+        ? Array.from(
+            dayPane.querySelectorAll<HTMLElement>(
+              '[data-part=top], [data-part=works] button.work, [data-part=requests] [data-pull], [data-part=followed-reviews] button',
+            ),
+          )
+        : [];
+      const inDayView = (el: HTMLElement) => {
+        if (!dayView) return false;
+        const r = el.getBoundingClientRect();
+        return r.bottom > dayView.top && r.top < dayView.bottom;
+      };
+      const dayAnchor =
+        [...dayTargets].reverse().find((el) => el.matches(':hover')) ??
+        dayTargets.find((el) => el.matches(':focus, :focus-within') && inDayView(el)) ??
+        dayBlocks.find((el) => !!dayView && el.getBoundingClientRect().bottom > dayView.top);
       const dayOffset = dayAnchor?.getBoundingClientRect().top;
       const tracking = trackingPlace(main);
       if (next && main.querySelector('[data-part=empty] button:focus')) main.focus({ preventScroll: true });

@@ -50,7 +50,22 @@ export const see = (what, test) => until(what, async () => (await screen()).find
 
 /** As long as a finger stays: some buttons miss a shorter one. */
 const press = ([x, y]) => shell(`input swipe ${x} ${y} ${x} ${y} 90`);
-export const touch = async (what, test) => press((await see(what, test)).at);
+
+/** Android can ignore a press as the permission dialog opens. Find the button afresh until it goes away. */
+export async function dismiss(what, test) {
+  let pressed = false;
+  await until(
+    `${what} to open and close`,
+    async () => {
+      const button = (await screen()).find(test);
+      if (!button) return pressed;
+      press(button.at);
+      pressed = true;
+      return false;
+    },
+    40_000,
+  );
+}
 
 export async function finger(which) {
   adb('emu', 'finger', 'touch', String(which));
@@ -68,6 +83,15 @@ const windowShown = (match) =>
 
 /** Whether Fleet's own window is currently drawn on screen (not mid-transition or hidden behind another task). */
 export const shown = () => windowShown((head) => head.includes(`${APP}/`) && head.includes('MainActivity'));
+
+/** Whether the focused Fleet window has registered the WebView's predictive Back callback. */
+export function backReady() {
+  const focus = /mCurrentFocus=(Window\{[^\n}]+\})/.exec(shell('dumpsys window'))?.[1];
+  if (!focus?.includes(`${APP}/`) || !focus.includes('MainActivity')) return false;
+  const callback = shell('logcat -d -s CoreBackPreview:D').split('\n')
+    .findLast((line) => line.includes(`${focus}: Setting back callback `));
+  return callback?.includes('mIsAnimationCallback=true') ?? false;
+}
 
 /** Whether Android's soft keyboard window is still drawn on screen. */
 export const ime = () => windowShown((head) => head.endsWith(' u0 InputMethod}:'));
@@ -112,8 +136,13 @@ export function lock() {
 }
 
 export async function unlock() {
-  shell('input keyevent WAKEUP && wm dismiss-keyguard');
-  await see('the field of the PIN', ({ password }) => password);
+  shell('input keyevent WAKEUP');
+  await until('the field of the PIN', async () => {
+    if ((await screen()).some(({ password }) => password)) return true;
+    // The first request can arrive before SystemUI has drawn its lock screen.
+    if (locked()) shell('wm dismiss-keyguard');
+    return false;
+  }, 40_000);
   shell(`input text ${PIN} && input keyevent ENTER`);
   await until('an unlocked phone', () => !locked());
 }

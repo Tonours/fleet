@@ -54,7 +54,7 @@ interface Props {
   reading: boolean;
   /** Every source of the day answered. */
   whole: boolean;
-  /** The waiting count is a lower bound (e.g. capped at 50 GitHub review requests). */
+  /** The waiting count is a lower bound (e.g. partial PR list or 50-request cap). */
   atLeast?: boolean;
   /** Counts the visits: another one starts without a hand on the list. */
   visit: number;

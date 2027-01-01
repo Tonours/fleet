@@ -131,14 +131,20 @@ test('A sentence that names no project, or two, is asked about, and starts nothi
   await expect(act(page)).toHaveAccessibleName('Choisir le projet');
   await page.keyboard.press('Control+Enter');
   await expect(project(page)).toBeFocused();
+  await expect(project(page)).toHaveValue('');
+  expect(chat.factory.acted).toEqual([]);
   await request(page).fill('Trier la liste de web et de api');
   await expect(form(page)).toContainText('ta phrase nomme web et api');
   await act(page).click();
   await expect(project(page)).toBeFocused();
+  await expect(project(page)).toHaveValue('');
   expect(chat.factory.acted).toEqual([]);
-  /** Its list is open, and on a Mac the system draws it: no key of a test goes there. */
+  /** Leave the system picker before selecting by value. On macOS the page cannot direct keys to it. */
+  await project(page).blur();
   await project(page).selectOption('web');
+  await expect(project(page)).toHaveValue('web');
   await expect(act(page)).toHaveAccessibleName('Lancer sur web');
+  expect(chat.factory.acted).toEqual([]);
   await act(page).press('Enter');
   await expect.poll(() => chat.factory.acted).toMatchObject([{ act: 'start', project: 'web' }]);
 });

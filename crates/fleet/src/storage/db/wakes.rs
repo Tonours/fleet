@@ -400,6 +400,29 @@ impl Storage {
         })
     }
 
+    /// For each competing directory, does any session overlap before `to`?
+    /// A handover at `to` alone yields false. Any overlap takes precedence.
+    /// A session that starts within the window may overlap even if the clock
+    /// moved back before its end was recorded.
+    /// Resolve aliases after releasing the database connection.
+    pub fn concurrent_session_dirs(
+        &self,
+        session: &SessionRecord,
+        to: &str,
+    ) -> Result<Vec<(String, bool)>, StorageError> {
+        self.with("check concurrent sessions", |conn| {
+            query_all(
+                conn,
+                "SELECT cwd, MAX(started_at < ?3) FROM sessions WHERE id<>?1 AND harness=?2
+                 AND cwd IS NOT NULL AND started_at<=?3
+                 AND (started_at>=?4 OR ended_at IS NULL OR ended_at>?4)
+                 AND outcome IS NOT 'spawn-failed' GROUP BY cwd",
+                params![session.id, session.harness, to, session.started_at],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+        })
+    }
+
     pub fn thread_sessions(&self, id: &str) -> Result<Vec<SessionRecord>, StorageError> {
         self.with("read thread sessions", |conn| {
             query_all(

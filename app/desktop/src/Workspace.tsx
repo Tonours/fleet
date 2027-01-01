@@ -699,6 +699,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     drawnCard.current = el;
     if (height.current) {
       el.style.minHeight = height.current + 'px';
+      el.parentElement?.style.removeProperty('min-height');
       /** A question comes up from under the one that left. */
       const page = el.querySelector<HTMLElement>('[data-part=asking]');
       if (page) {
@@ -708,6 +709,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     }
     return () => {
       height.current = el.offsetHeight;
+      if (el.parentElement) el.parentElement.style.minHeight = height.current + 'px';
       onAct.current = !!el.querySelector('.acts:hover');
       const held = document.activeElement;
       if (!(held instanceof HTMLElement) || !el.contains(held)) return;
@@ -726,12 +728,15 @@ export const Workspace = memo(function Workspace(props: Props) {
     const release = () => {
       height.current = 0;
       const card = drawnCard.current;
-      if (!card?.style.minHeight) return;
-      const scroller = card.closest<HTMLElement>('[data-part=day]');
-      const before = scroller && !scroller.hasAttribute('data-hand') ? card.getBoundingClientRect().bottom : undefined;
+      const host = card?.parentElement ?? holder;
+      if (!card?.style.minHeight && !host.style.minHeight) return;
+      const box = card?.isConnected ? card : host;
+      const scroller = box.closest<HTMLElement>('[data-part=day]');
+      const before = scroller && !scroller.hasAttribute('data-hand') ? box.getBoundingClientRect().bottom : undefined;
       const above = before !== undefined && scroller!.scrollTop > 0 && before <= clearing(scroller!).top;
-      card.style.removeProperty('min-height');
-      if (above) scroller!.scrollTop = Math.max(0, scroller!.scrollTop + card.getBoundingClientRect().bottom - before!);
+      card?.style.removeProperty('min-height');
+      host.style.removeProperty('min-height');
+      if (above) scroller!.scrollTop = Math.max(0, scroller!.scrollTop + box.getBoundingClientRect().bottom - before!);
     };
     if (awaited) {
       const timer = setTimeout(release, 1000);
@@ -2328,12 +2333,13 @@ export const Workspace = memo(function Workspace(props: Props) {
   const n = works.waits.length + (works.outage ? 1 : 0);
   /** What goes on from a work that is over: the first one that waits for its owner, but for itself. */
   const upNext = works.waits.find((work) => inHand.on && !same([inHand.on], work));
-  const toMe = (n: number) => (n ? { word: `${n} pour toi`, mine: true } : {});
+  const atLeast = (!!board.prs && board.prs.read < board.prs.total) || reviewRequestsCapped(board) || d.requestsMore > 0;
+  const toMe = (n: number, more = false) => (n ? { word: `${more ? 'au moins ' : ''}${n} pour toi`, mine: true } : {});
   const counted = reading
     ? { word: 'lecture…', mine: false }
     : props.disabled
       ? { word: `état ${dated('de', hour, new Date().toISOString())}`, mine: false }
-      : { word: greeting.leftOut ? 'relevé incomplet' : 'rien pour toi', mine: false, says: greeting.leftOut ?? undefined, ...toMe(n) };
+      : { word: greeting.leftOut ? 'relevé incomplet' : 'rien pour toi', mine: false, says: greeting.leftOut ?? undefined, ...toMe(n, atLeast) };
   // Drawn only while it shows: each work has its name there and in the page that it opens.
   const writes = lit === 'apart' && space === 'factory' && creates;
   const inFactory = toMe(waitingIn(factory.page, board));
@@ -2392,7 +2398,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       offline={!connection}
       reading={reading}
       whole={greeting.complete && (!orders || (!!factory.page && !factory.failure))}
-      atLeast={reviewRequestsCapped(board) || d.requestsMore > 0}
+      atLeast={atLeast}
       visit={visit.count}
       unfolded={unfolded}
       heading={day ? dayTitle : undefined}

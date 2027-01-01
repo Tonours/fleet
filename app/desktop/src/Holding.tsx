@@ -5,8 +5,8 @@ import { Button, useFalls, useFollowed, type Wait } from '#components/ui/button'
 import { Textarea } from '#components/ui/textarea';
 import { matches, targetOf } from './AgentDialogue';
 import { dated, hostOf, inSentence, unsent } from './board';
-import { hears, type Member, type Scope } from './desktop';
-import { cachePrefix, exchange, operationId } from './dialogue';
+import { hears, isFinished, type Member, type Scope } from './desktop';
+import { cachePrefix, exchange, operationId, type AgentTarget } from './dialogue';
 import { draftAt, Unkept } from './draft';
 import { silence } from './facts';
 import type { FullOrder, OrderRow } from './factory';
@@ -39,8 +39,37 @@ interface Held {
 }
 
 /** Where the agent of an order is written to, once it hears. */
-const agentOf = (scope: Scope, member?: Member) =>
-  scope.board.desktop.agentSend && member?.generation && hears(member) ? targetOf(scope, { memberId: member.id, generation: member.generation, privateRoot: member.privateRoot ?? null }) : null;
+export const agentOf = (scope: Scope, member?: Member) =>
+  scope.board.desktop.agentSend && member?.generation && !isFinished(member) && hears(member)
+    ? targetOf(scope, { memberId: member.id, generation: member.generation, privateRoot: member.privateRoot ?? null })
+    : null;
+
+/** Delivers one agent message with idempotent receipt check on lost reply. */
+export async function deliverAgentMessage({
+  scope, target, operation, message, says, told,
+}: {
+  scope: Scope;
+  target: AgentTarget;
+  operation: string;
+  message: string;
+  says: string;
+  told: (wait?: Wait) => void;
+}) {
+  const request = { target, epoch: scope.board.desktop.feed.cursor.epoch, operation };
+  const { message: confirmed } = await until(exchange(scope, 'agent-message', { ...request, message }), {
+    says,
+    told,
+    certain: refusedBeforeSending,
+    async receipt() {
+      const found = await exchange(scope, 'agent-message', request);
+      return found.message ? found : undefined;
+    },
+  });
+  if (!confirmed || !matches(target, confirmed) || confirmed.operation !== operation || confirmed.message !== message) {
+    throw new Error();
+  }
+  return confirmed;
+}
 
 /** What holds an order, as its page says it. */
 export const heldBy = (cause: Cause, { scope, order, full, member, by, now, start }: Pick<Held, 'scope' | 'order' | 'member' | 'now' | 'start'> & { full?: FullOrder; by: string }) =>
@@ -243,17 +272,14 @@ function Hinted({ scope, order, member, acts, offline, onSent, way: { name, says
     if (went(last) && last?.sent) return;
     const operation = (went(last) && last?.operation) || operationId();
     kept.set({ text, operation, to });
-    const request = { target: target!, epoch: scope.board.desktop.feed.cursor.epoch, operation };
-    const { message } = await until(exchange(scope, 'agent-message', { ...request, message: words }), {
+    await deliverAgentMessage({
+      scope,
+      target: target!,
+      operation,
+      message: words,
       says: 'Fleet transmet ton indice. Tu peux aller ailleurs.',
       told,
-      certain: refusedBeforeSending,
-      async receipt() {
-        const found = await exchange(scope, 'agent-message', request);
-        return found.message ? found : undefined;
-      },
     });
-    if (!message || !matches(target!, message) || message.operation !== operation || message.message !== words) throw new Error();
     kept.set({ text, operation, to, sent: true });
     onSent();
   }

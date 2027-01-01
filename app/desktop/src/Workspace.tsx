@@ -72,6 +72,7 @@ import { Factory, type Aim } from './FactorySpace';
 import { seedNewWork } from './NewWork';
 import { Drafts } from './OrderDraft';
 import { isOrder, line, ordersOf, outageOf, waitingIn } from './factory';
+import { useWithAside } from './Objection';
 import { useOrders } from './useOrders';
 import { Queue } from './QueueDialog';
 import { ResultDialog } from './ResultDialog';
@@ -426,7 +427,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   // Another source or journal replaces this whole workspace, dialogs included.
   const connection = props.disabled ? null : JSON.stringify(board.daemon ?? null);
   const daemonKey = board.daemon ? JSON.stringify(board.daemon) : null;
-  const factory = useOrders(props, orders ? connection : null);
+  const rawFactory = useOrders(props, orders ? connection : null);
+  const factory = useWithAside(props, rawFactory);
   /** The order that a link of a reply led to. */
   const [led, setLed] = useState<Aim>();
   /** The ones that its owner launched: no reading has the last ones yet. */

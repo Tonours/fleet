@@ -335,7 +335,7 @@ export function startOf(text: string, past: string) {
 /** How the words of another end, without their marks nor their code: the last sentence, and those before it that fit in two short lines. */
 export function endOf(body: string) {
   const sentences = body
-    .replace(/^ *(?:(`{3,})[^`\n]*|(~{3,})[^\n]*)(?:\n[^]*?(?:^ *(?:\1|\2)[ \t]*$|(?![^]))|(?![^]))/gm, '')
+    .replace(/^ *(`{3,})[^`\n]*(?:\n[^]*?(?:^ *\1`*[ \t]*$|(?![^]))|(?![^]))|^ *(~{3,})[^\n]*(?:\n[^]*?(?:^ *\2~*[ \t]*$|(?![^]))|(?![^]))/gm, '')
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/^ *(?:#+|[-+>]|\d+[.)]) +/gm, '')
     .replace(/[*`]/g, '')

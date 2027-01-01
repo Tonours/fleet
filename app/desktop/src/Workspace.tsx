@@ -1237,10 +1237,6 @@ export const Workspace = memo(function Workspace(props: Props) {
   }, [exchangeOpen, daySlot]);
   useBack(behind.length + (space === 'chief' ? pages.count : 0), stepBack, sheeted || listed ? 'page' : false);
   useBack(exchangeOpen, closeExchange, 'sheet');
-  useBack(exchangeOpen && typing, () => {
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && active.matches('textarea, input')) active.blur();
-  }, 'sheet');
   /** The button that brings the column back takes the place of the one that hid it. */
   function hideColumn() {
     flushSync(pages.hide);

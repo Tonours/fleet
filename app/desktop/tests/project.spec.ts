@@ -306,3 +306,29 @@ test('The keys take back what was done last, then what came before', { tag: '@fl
   await page.keyboard.press('Control+z');
   await expect(shut).toHaveCount(1);
 });
+
+test('A hidden step undo does not block Ctrl Z elsewhere, and a field keeps its own undo', { tag: '@flow' }, async ({ page }) => {
+  const { project } = await start(page);
+  await project.getByRole('button', { name: /Navigation au clavier/ }).click();
+  const shut = page.getByRole('button', { name: /^Fermer l’onglet Navigation au clavier/ });
+  await shut.click();
+  await expect(shut).toHaveCount(0);
+  await visit(page, 'Usine');
+  await project.getByRole('button', { name: 'Changer · Code' }).click();
+  await project.getByRole('button', { name: 'Ajouter une étape' }).click();
+  await project.getByLabel('Nom de l’étape 1').fill('journal');
+  await project.getByLabel('Retirer l’étape 1').click();
+  await expect(project.getByLabel('Nom de l’étape 1')).toHaveCount(0);
+  // Inside a text field, Ctrl+Z stays with the field and does not undo the step removal.
+  const guidance = project.getByLabel('Consignes pour l’agent');
+  await guidance.click();
+  await guidance.pressSequentially('Une règle');
+  await page.keyboard.press('Control+z');
+  await expect(guidance).not.toHaveValue('Une règle');
+  await expect(project.getByLabel('Nom de l’étape 1')).toHaveCount(0);
+  await expect(shut).toHaveCount(0);
+  // While the project is hidden under another space, Ctrl+Z still takes back the visible closed-tab offer.
+  await visit(page, 'Aujourd’hui');
+  await page.keyboard.press('Control+z');
+  await expect(shut).toHaveCount(1);
+});

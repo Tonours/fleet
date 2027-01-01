@@ -141,7 +141,7 @@ async function turnBack() {
     window.beforeKeyboard = { start: document.querySelector('${message}').getBoundingClientRect().top, time: detail.time, to: detail.to };
   }, { once: true })`);
   const going = () => page.evaluate(`innerHeight === ${full} && !!document.querySelector('[data-clips]')`);
-  await page.touch('textbox', /^Message à Fleet$/);
+  await page.touch('textbox', /^Message au Chief$/);
   const before = await until('the field on its way up with the page still whole', async () => {
     /** Read at once: the way goes on between two questions. */
     const now = await page.evaluate(`({
@@ -155,7 +155,7 @@ async function turnBack() {
   /** The field moves, and an emulator can take seconds to draw it once: a tap that falls beside it says nothing of the way back. */
   const tapped = async () => {
     await until('back where it started', async () => !(await going()) && !(await typing()) && Math.abs(await top() - before) < 2, 30_000);
-    await page.touch('textbox', /^Message à Fleet$/);
+    await page.touch('textbox', /^Message au Chief$/);
     await until('the keyboard at rest', async () => (await typing()) && await page.evaluate(`
       !document.querySelector('[data-clips]') && !document.querySelector('[data-part=composer]').getAnimations({ subtree: true })
         .some(move => move.playState === 'running' && move.effect.getTiming().iterations === 1)`), 40_000);
@@ -208,7 +208,7 @@ if (draws)
         shell('settings put global animator_duration_scale 1');
       }
       /** What the other way up has left there would pass for what is typed now. */
-      await page.ask('textbox', /^Message à Fleet$/, function () {
+      await page.ask('textbox', /^Message au Chief$/, function () {
         this.select();
         document.execCommand('delete');
       });
@@ -221,7 +221,7 @@ if (draws)
 
 if (draws)
   await step('a message to the Chief leaves with the keyboard open', async () => {
-    await page.touch('textbox', /^Message à Fleet$/);
+    await page.touch('textbox', /^Message au Chief$/);
     await until('the keyboard', typing, 40_000);
     if (await page.evaluate('!document.querySelector("[data-part=composer] textarea")?.value')) shell('input text Bonjour');
     await until('the send button', () => page.evaluate('document.querySelector("[data-part=composer] [type=submit]")?.disabled === false'));
@@ -427,7 +427,7 @@ async function playPredictiveBack() {
 
   // 4. Keyboard open: back closes the keyboard without leaving Aujourd'hui or emitting a commit to WebView.
   await resetEvents();
-  await page.touch('textbox', /^Message à Fleet$/);
+  await page.touch('textbox', /^Message au Chief$/);
   await until('the keyboard for back test', typing, 40_000);
   shell(`input swipe 2 ${y} ${Math.round(w * 0.45)} ${y} 350`);
   let closed = await until('keyboard closed by edge swipe', async () => !(await typing()), 6_000).catch(() => false);

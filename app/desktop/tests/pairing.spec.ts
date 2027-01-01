@@ -431,7 +431,7 @@ for (const [name, reply] of [
 test('the owner forgets the computer, is told what is left to do there, and finds their words once it is paired again', { tag: '@flow' }, async ({ page }) => {
   const { answers, calls } = await pocket(page);
   await open(page, undefined, true, true);
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = page.getByRole('textbox', { name: 'Message au Chief' });
   await field.fill('Relance la CI');
   const forget = async () => (await menu(page)).getByRole('menuitem', { name: 'Oublier cet ordinateur' }).click();
   await forget();

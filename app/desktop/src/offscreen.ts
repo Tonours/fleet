@@ -13,8 +13,10 @@ export function offscreen(box: HTMLElement, list: HTMLElement) {
   };
   let looked = look();
   const messages = () => [...list.querySelectorAll<HTMLElement>(':scope > article')];
-  /** Those that are being measured, and the height that the others have. */
+  /** Those that are being measured, those just settled this frame, and the height that the others have. */
   const waiting = new Set<Element>();
+  const settled = new Set<Element>();
+  let clearSettled = 0;
   const known = new WeakMap<Element, number>();
   const heights = new ResizeObserver((all) => {
     let changed = false;
@@ -29,12 +31,15 @@ export function offscreen(box: HTMLElement, list: HTMLElement) {
       const { style } = target as HTMLElement;
       style.containIntrinsicBlockSize = `auto ${contentRect.height}px`;
       style.contentVisibility = 'auto';
+      settled.add(target);
+      if (!clearSettled) clearSettled = requestAnimationFrame(() => { clearSettled = 0; settled.clear(); });
     }
     /** One that is drawn has another height, and nothing in it changed: the page did, and those off screen cannot tell. */
     if (changed) again();
   });
   const measure = (some: Iterable<HTMLElement>) => {
     for (const one of some) {
+      if (waiting.has(one)) continue;
       one.style.contentVisibility = '';
       waiting.add(one);
       heights.unobserve(one);
@@ -70,7 +75,7 @@ export function offscreen(box: HTMLElement, list: HTMLElement) {
     measure(
       messages().filter((one) => {
         const at = one.getBoundingClientRect();
-        return at.bottom > top && at.top < bottom && !one.firstElementChild?.checkVisibility({ contentVisibilityAuto: true });
+        return at.bottom > top && at.top < bottom && !waiting.has(one) && !settled.has(one) && !one.firstElementChild?.checkVisibility({ contentVisibilityAuto: true });
       }),
     );
   };
@@ -94,6 +99,7 @@ export function offscreen(box: HTMLElement, list: HTMLElement) {
       again();
     },
     remove() {
+      cancelAnimationFrame(clearSettled);
       heights.disconnect();
       changes.disconnect();
       box.removeEventListener('scroll', show);

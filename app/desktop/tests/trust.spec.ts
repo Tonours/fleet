@@ -27,6 +27,9 @@ function empty(b: Reading) {
     list.items = [];
     list.more = 0;
   }
+  b.prs = null;
+  b.desktop.missions = [];
+  b.desktop.agents = [];
 }
 
 async function start(
@@ -240,7 +243,7 @@ test('G5b · without the capability nothing new is offered or asked', { tag: '@f
 test('G5b · access alone is reached with an empty board', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await start(page, { adjust: empty });
   await expect(page.getByRole('button', { name: 'Toutes les demandes' })).toHaveCount(0);
-  await expect(request(page)).toHaveCount(0);
+  await expect(request(page)).toHaveAccessibleName('À commencer');
   await consult(page, 3);
   await expect(view(page).getByRole('button', { name: 'Retour aux demandes' })).toHaveCount(0);
   expect(chat.queue.calls).toEqual([]);
@@ -263,7 +266,7 @@ test('G5b · the partial summary leads to the exact accesses', { tag: '@flow' },
   // The board's count and this one answer two questions: neither corrects the other.
   await expect(view(page)).not.toContainText(/relevé partiel|sur 3 accès du relevé/);
   await expect(view(page).getByRole('heading')).toBeFocused();
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await expect(link).toBeVisible();
   expect(access.calls).toHaveLength(1);
 });
@@ -276,8 +279,8 @@ test('G5b · blocked agents keep their own guidance beside the accesses', { tag:
       b.needsYou.trust.more = 1;
     },
   });
-  const opening = page.locator('[data-part=opening]');
-  await expect(opening).toContainText('Trois demandes ne sont pas dans ce relevé.');
+  const opening = page.locator('[data-part=day] p').filter({ hasText: 'Trois demandes ne sont pas dans ce relevé.' });
+  await expect(opening).toBeVisible();
   await expect(opening.getByRole('button')).toHaveText(['Voir les accès']);
   await expect(opening).toContainText(/Consulte le détail sur ce poste avec fleet control/);
 });
@@ -315,7 +318,7 @@ test('G5b · the queue leads to the accesses and back, and each way is a gesture
   await expect(queue(page)).toHaveCount(0);
   expect(chat.queue.calls).toHaveLength(3);
   // Asked for from elsewhere, the page has no way back to a queue that its owner has left.
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await machine(page);
   await expect(rows(page)).toHaveCount(3);
   await expect(back).toHaveCount(0);
@@ -568,7 +571,7 @@ test('G5b · the checks leave drafts alone, store nothing and show no path', { t
   expect(await view(page).innerHTML()).not.toMatch(/\/(Users|home|tmp)\//);
   await page.keyboard.press('Escape');
   await expect(rows(page).nth(0), 'it closes the detail first').toBeFocused();
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await expect.poll(() => page.getByRole('main').evaluate((el) => el.scrollTop)).toBe(top);
   await expect(editor(page).getByRole('textbox')).toHaveValue('Même présentation');
   expect(await stored()).toBe(before);

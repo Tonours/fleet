@@ -1374,7 +1374,7 @@ test('Review content P6 · scroll, focus, Chief draft/caret stay put when conten
   );
 
   // Write a Chief draft and set caret in the middle before opening the colleague PR.
-  const chiefField = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const chiefField = page.getByRole('textbox', { name: 'Message au Chief' });
   await chiefField.fill('Brouillon à garder intact');
   await chiefField.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(9, 9));
 

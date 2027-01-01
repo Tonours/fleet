@@ -1009,7 +1009,7 @@ const arrives = async (page: Page, { chat }: Day) =>
 /** Where a message is written, where it shows, how it leaves, and how Fleet has it when its reply is lost. */
 const talks = {
   'the Chief': {
-    field: 'Message à Fleet',
+    field: 'Message au Chief',
     shown: (page: Page) => page.locator('[data-part=message]').last(),
     sends: 'message',
     arrives: async (page: Page, { chat }: Day) => void chat.handle({ message: JSON.parse(await pending(page)) }),
@@ -2055,7 +2055,7 @@ test('A message of the queue says what it waits for once it leaves, and is never
   Object.assign(before, { state: 'pending', reply: null, finished: null });
   await refresh();
   await expect(page.getByRole('button', { name: 'Mettre en file' })).toBeVisible();
-  const box = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const box = page.getByRole('textbox', { name: 'Message au Chief' });
   await box.fill('Et ensuite ?');
   await box.press('Enter');
   const queued = page.getByRole('region', { name: 'Messages en file' });

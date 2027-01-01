@@ -51,23 +51,40 @@ export function showLine(line: HTMLElement) {
   brings(line.closest<HTMLElement>('.scroller')!, top - 2 * height, bottom + 2 * height);
 }
 
-/** The line that a correction is about: it stands over it, or is level with it. */
+/** The line or picture pin that a correction is about: it stands over it, or is level with it. */
 export function lineOf(card: Element) {
   const level = card.getAttribute('data-level');
-  if (level) return card.closest('.scroller')!.querySelector<HTMLElement>(`[data-line][data-target="${CSS.escape(level)}"]`) ?? undefined;
+  if (level)
+    return (
+      card.closest('.scroller')?.querySelector<HTMLElement>(
+        `[data-line][data-target="${CSS.escape(level)}"], [data-pin][data-target="${CSS.escape(level)}"]`,
+      ) ?? undefined
+    );
+  const id = card.getAttribute('data-remark');
+  if (id) {
+    const pin = card.closest('[data-step=result]')?.querySelector<HTMLElement>(`[data-pin="${CSS.escape(id)}"]`);
+    if (pin) return pin;
+  }
   let over = card.previousElementSibling;
   while (over?.matches('[data-part=remark]')) over = over.previousElementSibling;
   return over instanceof HTMLElement && over.matches('[data-line]') ? over : undefined;
 }
 
 /**
- * The box of a correction shows whole with its line, 12 px from the edge of the page, or over what fades above a foot that is
+ * The box of a correction shows whole with its line or pin, 12 px from the edge of the page, or over what fades above a foot that is
  * pinned there. With no room for both it is the box, and its end in a page that is lower yet.
  */
 export function showRemark(card: HTMLElement) {
   const page = card.closest<HTMLElement>('.scroller')!;
+  const target = lineOf(card);
+  const pan = target?.closest<HTMLElement>('.result-pan');
+  if (pan && target) {
+    const pRect = pan.getBoundingClientRect();
+    const tRect = target.getBoundingClientRect();
+    pan.scrollLeft += tRect.left + tRect.width / 2 - (pRect.left + pRect.width / 2);
+  }
   const { top, bottom } = clearing(page);
-  const beside = card.matches('[data-level]') && lineOf(card)?.getBoundingClientRect();
+  const beside = card.matches('[data-level]') && target?.getBoundingClientRect();
   /** In the margin the foot covers no line, and the box goes up over it as far as it can. */
   if (beside) {
     page.scrollTop += Math.min(beside.top - top, Math.max(0, beside.bottom - page.getBoundingClientRect().bottom));
@@ -75,7 +92,7 @@ export function showRemark(card: HTMLElement) {
     return brings(page, first, last);
   }
   const box = card.getBoundingClientRect();
-  const first = lineOf(card)?.getBoundingClientRect().top ?? box.top;
+  const first = target?.getBoundingClientRect().top ?? box.top;
   const room = bottom - top;
   /** Give up the space over the foot before letting the header cover the line. */
   const gap = bottom < page.getBoundingClientRect().bottom ? 24 : 12;

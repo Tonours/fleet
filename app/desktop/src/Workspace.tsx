@@ -766,9 +766,9 @@ export const Workspace = memo(function Workspace(props: Props) {
       return !!to && hasAgentDraft(props, to);
     },
   });
-  const undo = useUndo();
   const [listed, list] = useState(false);
   if (!thumb && listed) list(false);
+  const undo = useUndo(listed);
   const keptTabs = shut ? [...inHand.tabs, shut] : inHand.tabs;
   const lit = day ? 'day' : (inHand.on?.id ?? 'apart');
   const sheeted = space === 'factory' && factory.page ? inHand.on?.order : undefined;
@@ -1546,11 +1546,6 @@ export const Workspace = memo(function Workspace(props: Props) {
    */
   const key = useEffectEvent((e: KeyboardEvent) => {
     if (composing(e) || !(e.target instanceof HTMLElement)) return;
-    const undoKey = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z';
-    if (undoKey && (listed || !behindModal(e)) && !e.target.matches('input:not([type=checkbox], [type=radio]), textarea') && !e.target.isContentEditable) {
-      if (undo.latest() && undo.take()) e.preventDefault();
-      return;
-    }
     if (behindModal(e)) return;
     /** On a Mac the same keys write signs, `{` and `«` among them: a field keeps them. */
     const figure = mac() && e.target.matches('input, textarea') ? undefined : placeOfKey(e);

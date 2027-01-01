@@ -4,7 +4,7 @@ import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import type { Prompt } from './decisions';
 
-// A partial pair, a stale key or a decode failure always leaves both text options.
+// A question with two renders shows each readable image and names an unreadable one without hiding the other.
 function pair(q: Prompt) {
   const renders = q.renders;
   if (
@@ -12,40 +12,56 @@ function pair(q: Prompt) {
     q.options.length !== 2 ||
     renders?.length !== 2 ||
     renders[0].key === renders[1].key ||
-    !renders.every(r => r.png && r.png.length <= 400 * 1024 && q.options.some(o => o.key === r.key))
+    !renders.some((r) => typeof r.png === 'string') ||
+    !renders.every((r) => q.options.some((o) => o.key === r.key))
   )
     return;
   return renders;
 }
 
-/** Both answers are images. Whether they can be read is known once they are decoded. */
+/** Both answers carry images. Whether each one can be read is known once it is decoded. */
 export const pictured = (q: Prompt) => !!pair(q);
 
-async function images(q: Prompt) {
+export type OptionImage =
+  | { broken: false; src: string; width: string; height: string; largest: { width: number; height: number } }
+  | { broken: true; largest: { width: number; height: number } };
+
+async function images(q: Prompt): Promise<OptionImage[] | undefined> {
   const renders = pair(q);
   if (!renders) return;
   const decoded = await Promise.all(
     q.options.map(async (option) => {
-      const render = renders.find((r) => r.key === option.key);
-      if (!render?.png) throw Error();
-      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(render.png));
-      const digest = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
-      if (digest !== render.digest) throw Error();
-      const image = new Image();
-      image.src = 'data:image/png;base64,' + render.png;
-      await image.decode();
-      return image;
+      try {
+        const render = renders.find((r) => r.key === option.key);
+        if (!render?.png || render.png.length > 400 * 1024) return null;
+        const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(render.png));
+        const digest = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
+        if (digest !== render.digest) return null;
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + render.png;
+        await image.decode();
+        return image;
+      } catch {
+        return null;
+      }
     }),
   );
+  const valid = decoded.filter((image): image is HTMLImageElement => image !== null);
   // Use one scale for both captures so hiding a row never enlarges the other rows.
-  const width = Math.max(...decoded.map((image) => image.naturalWidth));
-  const height = Math.max(...decoded.map((image) => image.naturalHeight));
-  return decoded.map((image) => ({
-    src: image.src,
-    width: (100 * image.naturalWidth) / width + '%',
-    height: (100 * image.naturalHeight) / height + '%',
-    largest: { width, height },
-  }));
+  const width = valid.length ? Math.max(...valid.map((image) => image.naturalWidth)) : 640;
+  const height = valid.length ? Math.max(...valid.map((image) => image.naturalHeight)) : 360;
+  const largest = { width, height };
+  return decoded.map((image) =>
+    image
+      ? {
+          broken: false,
+          src: image.src,
+          width: (100 * image.naturalWidth) / width + '%',
+          height: (100 * image.naturalHeight) / height + '%',
+          largest,
+        }
+      : { broken: true, largest },
+  );
 }
 
 export function useOptionImages(q: Prompt | null) {
@@ -91,6 +107,7 @@ function Zoom({ src, label, className, children }: {
           label={label}
           header={<strong>{label}</strong>}
           close={() => show(false)}
+          dismissible
           className="w-[min(94vw,76rem)]"
         >
           <img alt={label} src={src} className="mx-auto max-h-[min(75dvh,41rem)] w-full object-contain" />
@@ -100,17 +117,24 @@ function Zoom({ src, label, className, children }: {
   );
 }
 
-export function OptionPreview({
-  src,
-  width,
-  height,
-  label,
-}: {
-  src: string;
-  width: string;
-  height: string;
-  label: string;
-}) {
+const unreadable = 'Image illisible. Sa réponse reste possible.';
+
+export function OptionPreview(props: OptionImage & { label: string }) {
+  if (props.broken) {
+    return (
+      <div
+        role="status"
+        data-part="broken-image"
+        className={
+          previewHeight +
+          ' flex w-full items-center justify-center rounded-t-lg border border-(--control-edge) border-b-0 bg-surface-subtle p-4 text-center text-sm text-muted-foreground'
+        }
+      >
+        <span>{unreadable}</span>
+      </div>
+    );
+  }
+  const { src, width, height, label } = props;
   return (
     <Zoom
       src={src}
@@ -140,15 +164,25 @@ export function OptionImages({ question: q }: { question: Prompt }) {
         .map(({ key, name, image }) => (
           <div key={key} className="grid min-w-0 gap-2">
             <h3 className="m-0 text-sm font-medium">{name}</h3>
-            <Zoom
-              src={image.src}
-              label={name}
-              className="block w-full cursor-zoom-in rounded-lg border-(--control-edge) bg-surface-subtle bg-clip-padding p-2"
-            >
-              <span className="mx-auto block" style={{ width: room }}>
-                <img alt="" src={image.src} className="mx-auto block h-auto" style={{ width: image.width }} />
-              </span>
-            </Zoom>
+            {image.broken ? (
+              <div
+                role="status"
+                data-part="broken-image"
+                className="flex min-h-36 w-full items-center justify-center rounded-lg border border-border bg-surface-subtle p-4 text-center text-sm text-muted-foreground"
+              >
+                <span>{unreadable}</span>
+              </div>
+            ) : (
+              <Zoom
+                src={image.src}
+                label={name}
+                className="block w-full cursor-zoom-in rounded-lg border-(--control-edge) bg-surface-subtle bg-clip-padding p-2"
+              >
+                <span className="mx-auto block" style={{ width: room }}>
+                  <img alt="" src={image.src} className="mx-auto block h-auto" style={{ width: image.width }} />
+                </span>
+              </Zoom>
+            )}
           </div>
         ))}
     </section>

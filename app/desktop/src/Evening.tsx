@@ -130,7 +130,7 @@ export function Evening({
   const over = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const ghosts = useRef<HTMLDivElement>(null);
-  const focusedStopKey = useRef<string | null>(null);
+  const focusedStop = useRef<{ key: string; el: Element } | null>(null);
   const names = useId();
   const hand = useHand(visit);
   const [drawn, draw] = useState(day);
@@ -222,13 +222,16 @@ export function Evening({
   const shown: Kept<Work | Mine>[] = [...seen.waits, ...seen.going, ...seen.halted];
   const row = useRowMenu(shown, hand, press, acts);
 
-  // When a row's act button unmounts after retrying, keep keyboard focus on that row's title instead of jumping to h1.
+  // Only take focus back to a row's title when its focused button itself was removed from the DOM; any other blur forgets it.
   useLayoutEffect(() => {
-    if (!focusedStopKey.current || document.activeElement !== document.body) return;
-    const titleBtn = page.current?.querySelector<HTMLElement>(
-      `[data-evening-stop="${CSS.escape(focusedStopKey.current)}"] [data-title]`,
-    );
-    if (titleBtn) titleBtn.focus({ preventScroll: true });
+    const kept = focusedStop.current;
+    if (!kept || kept.el.isConnected) return;
+    focusedStop.current = null;
+    if (document.activeElement === document.body) {
+      page.current
+        ?.querySelector<HTMLElement>(`[data-evening-stop="${CSS.escape(kept.key)}"] [data-title]`)
+        ?.focus({ preventScroll: true });
+    }
   });
 
   const walk = useRows(page);
@@ -246,8 +249,12 @@ export function Evening({
       data-hand={hand.on || undefined}
       className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none]"
       onFocusCapture={({ target }) => {
-        const stop = (target as Element).closest<HTMLElement>('[data-evening-stop]')?.dataset.eveningStop;
-        focusedStopKey.current = stop ?? null;
+        const el = target as Element;
+        const stop = el.closest<HTMLElement>('[data-evening-stop]')?.dataset.eveningStop;
+        focusedStop.current = stop ? { key: stop, el } : null;
+      }}
+      onBlurCapture={() => {
+        focusedStop.current = null;
       }}
       {...walk}
     >

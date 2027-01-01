@@ -50,7 +50,31 @@ class BackTest {
   }
 
   @Test
-  fun fromApi34CancelDoesNotGoBackAndCommitRunsBeforeGoBack() {
+  fun backKeyAndThreeButtonNavOnApi34ForwardNothingAndOnlyGoBack() {
+    val calls = mutableListOf<String>()
+    val back = Back(
+      api = 34,
+      density = { 2f },
+      tell = { script, done ->
+        calls.add(script)
+        done?.invoke()
+      },
+      goBack = { calls.add("goBack") },
+    )
+    // Android 14+ NativePreImeInputStage sends onBackStarted(0,0,0) on key down, then onBackInvoked on key up.
+    back.handleOnBackStarted(BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_LEFT))
+    back.handleOnBackPressed()
+    assertEquals(listOf("goBack"), calls)
+
+    // Cancelled key press emits nothing either.
+    calls.clear()
+    back.handleOnBackStarted(BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_LEFT))
+    back.handleOnBackCancelled()
+    assertEquals(emptyList<String>(), calls)
+  }
+
+  @Test
+  fun fromApi34SwipeCancelDoesNotGoBackAndSwipeCommitRunsBeforeGoBack() {
     val calls = mutableListOf<String>()
     val back = Back(
       api = 34,
@@ -75,19 +99,16 @@ class BackTest {
 
     calls.clear()
     back.handleOnBackStarted(BackEventCompat(0f, 300f, 0f, BackEventCompat.EDGE_RIGHT))
+    back.handleOnBackProgressed(BackEventCompat(80f, 310f, 0.4f, BackEventCompat.EDGE_RIGHT))
     back.handleOnBackPressed()
     assertEquals(
       listOf(
         backEvent("start", 0f, -1, 150f),
+        backEvent("progress", 0.4f, -1, 155f),
         backEvent("commit"),
         "goBack",
       ),
       calls,
     )
-
-    // Non-predictive press (3-button nav / hardware back) goes straight to goBack.
-    calls.clear()
-    back.handleOnBackPressed()
-    assertEquals(listOf("goBack"), calls)
   }
 }

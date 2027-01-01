@@ -1,4 +1,5 @@
 import { useEffectEvent, useLayoutEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
 
 /** What a page-level predictive back gesture reveals underneath the leaving surface. */
 export interface Peek {
@@ -36,7 +37,12 @@ let listens = false;
 /** The page itself goes back in the history, and hears of it later. */
 let asked = false;
 let later = 0;
-let onPop: (() => void) | undefined;
+let popping = false;
+let hooks: {
+  beforePop: () => boolean;
+  afterPop: () => void;
+  onLayerChange: () => void;
+} | undefined;
 
 const steps = () => layers.reduce((sum, layer) => sum + layer.steps, 0);
 
@@ -65,20 +71,30 @@ export function listenToBack() {
     asked = false;
     entries = state?.entries ?? 0;
     const top = layers.filter((layer) => layer.steps > 0).at(-1);
-    if (pressed) onPop?.();
+    const committed = pressed ? (hooks?.beforePop() ?? false) : false;
     if (pressed && top && entries < steps()) {
       /** It has gone from here on, even while it is still drawn. */
       top.steps--;
-      top.back();
+      popping = true;
+      try {
+        if (committed) flushSync(() => top.back());
+        else top.back();
+      } finally {
+        popping = false;
+      }
     }
+    if (committed) hooks?.afterPop();
     settle();
   });
   settle();
 }
 
-/** Notifies `leaving.ts` when a real `popstate` arrives so any stale gesture state clears. */
-export const onBackPop = (listener: () => void) => {
-  onPop = listener;
+/** True while `popstate` is synchronously applying `top.back()`. */
+export const isPopping = () => popping;
+
+/** Connects `leaving.ts` to `popstate` and layer stack mutations without circular imports. */
+export const onBackHooks = (next: NonNullable<typeof hooks>) => {
+  hooks = next;
 };
 
 /** The visual gesture descriptor of the exact top layer that `popstate` will close next. */
@@ -88,7 +104,10 @@ export const topGesture = (): BackGesture | undefined => layers.filter((layer) =
 export const covered = () => layers.some(({ over }) => over);
 
 /** Closes all that covers the page, for what leads elsewhere without a press on the page. */
-export const uncover = () => layers.filter(({ over }) => over).reverse().forEach(({ back }) => back());
+export const uncover = () => {
+  hooks?.onLayerChange();
+  layers.filter(({ over }) => over).reverse().forEach(({ back }) => back());
+};
 
 /** While something is open, the back button of the phone goes back in it before it leaves the app. */
 export function useBack(
@@ -104,6 +123,7 @@ export function useBack(
   const shown = !!open;
   useLayoutEffect(() => {
     if (!shown) return;
+    if (!popping) hooks?.onLayerChange();
     const layer: Layer = { steps: 0, back: () => leave(), over: over === true, gesture: () => describe.current };
     own.current = layer;
     /** The workspace can come back in the same drawing as an exchange over it, or under the list that restored a page. Back still closes what is over it first. */
@@ -112,6 +132,7 @@ export function useBack(
     else if (cover >= 0) layers.splice(cover, 0, layer);
     else layers.push(layer);
     return () => {
+      if (!popping) hooks?.onLayerChange();
       own.current = undefined;
       layers.splice(layers.indexOf(layer), 1);
       settle();

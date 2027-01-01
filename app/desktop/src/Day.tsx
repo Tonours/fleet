@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useId,
   useLayoutEffect,
@@ -223,12 +224,12 @@ export function useStill(held: unknown, page: RefObject<HTMLElement | null>, ove
  * What stays glides to its new place, what leaves fades where it stood, and what comes rises. The list is in its new
  * state at once, and a second change starts from where the rows are.
  */
-export function useMoves(list: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLElement | null>, known: ReadonlySet<string>) {
+export function useMoves(list: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLElement | null>, known: ReadonlySet<string>, active = true) {
   const before = useRef<{ width: number; known: ReadonlySet<string>; rows: Map<string, { el: HTMLElement; left: number; top: number }> }>(undefined);
-  /** Returning from `<Activity mode="hidden">` starts fresh instead of sliding rows from before the page was left. */
+  /** Returning from a hidden sheet starts fresh instead of sliding rows from before the page was left. */
   useLayoutEffect(() => () => void (before.current = undefined), []);
   useLayoutEffect(() => {
-    if (!list.current) return void (before.current = undefined);
+    if (!active || !list.current) return void (before.current = undefined);
     const was = before.current;
     const drawn = [...list.current.querySelectorAll<HTMLElement>('[data-work]')];
     const rows = new Map(drawn.map((el) => [el.dataset.work!, { el, left: el.offsetLeft, top: el.offsetTop }]));
@@ -278,7 +279,11 @@ export function Snapshot({ of }: { of: HTMLElement }) {
     if (!box) return;
     const copy = of.cloneNode(true) as HTMLElement;
     copy.inert = true;
-    for (const one of [copy, ...copy.querySelectorAll('[id]')]) one.removeAttribute('id');
+    // Strip `name` before inserting so cloned radio buttons never untick the live ones in the document.
+    for (const one of [copy, ...copy.querySelectorAll('[id], [name]')]) {
+      one.removeAttribute('id');
+      one.removeAttribute('name');
+    }
     const src = [...of.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('textarea, input, select')];
     const dst = [...copy.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('textarea, input, select')];
     src.forEach((field, i) => {
@@ -493,7 +498,7 @@ const Then = ({ works }: { works: readonly Work[] }) =>
  * What waits for the owner, by what they do of it, and what goes on without them. The first one stands open at the top.
  * Nothing changes place under a hand, so that a press never lands on another work.
  */
-export function Today({ day, acts, skew, offline, reading, whole, visit, unfolded, heading, tools, keys, request, strip, notes, open, repair, create, write, shown: isShown = true, hidden }: Props) {
+export const Today = memo(function Today({ day, acts, skew, offline, reading, whole, visit, unfolded, heading, tools, keys, request, strip, notes, open, repair, create, write, shown: isShown = true, hidden }: Props) {
   const page = useRef<HTMLElement>(null);
   const over = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -531,7 +536,7 @@ export function Today({ day, acts, skew, offline, reading, whole, visit, unfolde
   ].filter(Boolean).join(' et ');
   useStill(hand.on, page, over, list);
   const shown: Kept<Work | Mine>[] = [...seen.waits, ...seen.going, ...seen.halted];
-  useMoves(list, ghosts, new Set(shown.map(({ key }) => key)));
+  useMoves(list, ghosts, new Set(shown.map(({ key }) => key)), isShown);
 
   const press = (work: Work) => {
     hand.release();
@@ -569,7 +574,7 @@ export function Today({ day, acts, skew, offline, reading, whole, visit, unfolde
       aria-label="Aujourd’hui"
       data-part="day"
       data-hand={hand.on || undefined}
-      hidden={hidden || undefined}
+      data-kept-hidden={hidden || undefined}
       inert={!isShown || undefined}
       className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none]"
       {...walk}
@@ -677,4 +682,4 @@ export function Today({ day, acts, skew, offline, reading, whole, visit, unfolde
       {row.menu}
     </section>
   );
-}
+});

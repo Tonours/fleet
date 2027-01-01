@@ -233,6 +233,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
     kind: 'page',
     peek: () => ({
       open() {
+        if (matchMedia('(min-width: 75rem)').matches) return null;
         const container = root.current?.parentElement;
         if (!container) return null;
         flushSync(() => setPeekHere(to));

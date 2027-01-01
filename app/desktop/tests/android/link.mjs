@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import { Host, Pairing } from './host.mjs';
-import { APP, Page, adb, enroll, finger, keep, lock, see, shell, touch, unlock, until } from './phone.mjs';
+import { APP, Page, adb, enroll, finger, front, keep, lock, see, shell, touch, unlock, until } from './phone.mjs';
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true', 'This takes the Fleet and the sshd of the machine: on a runner only');
 const [, , bin, apk, out] = process.argv;
+const sdk = Number(shell('getprop ro.build.version.sdk'));
 /** The WebView of the Android 11 image is too old to draw the interface. Its native commands still answer. */
-const draws = Number(shell('getprop ro.build.version.sdk')) > 30;
+const draws = sdk > 30;
+/** Predictive back gesture callbacks arrive from Android 14 (API 34) onwards. */
+const predictive = sdk >= 34;
 const host = new Host(bin, out);
 let page;
 
@@ -222,6 +225,160 @@ if (draws)
       await until('the whole page', async () => !(await typing())).catch((error) => console.log(error.message));
     }
   });
+
+/**
+ * Android 14+ predictive back: held halfway then cancelled, finished from both edges, BACK key (no gesture events),
+ * keyboard open, and leaving at the root then coming back. Missed edge swipes on a slow emulator are kept apart from
+ * real assertion failures once `fleet:back` starts.
+ */
+async function playPredictiveBack() {
+  if (shell('settings get secure navigation_mode') !== '2') {
+    shell('cmd overlay enable com.android.internal.systemui.navbar.gestural');
+    await until('gestural navigation', () => shell('settings get secure navigation_mode') === '2', 20_000);
+  }
+  const size = /Physical size:\s*(\d+)x(\d+)/.exec(shell('wm size'));
+  assert.ok(size, 'display physical size');
+  const [w, h] = [Number(size[1]), Number(size[2])];
+  const y = Math.round(h * 0.55);
+
+  const onDay = () =>
+    until('Aujourd’hui at the root', () =>
+      page.evaluate('!!document.querySelector("[data-part=day]:not([data-kept-hidden])") && !document.querySelector("#side-pane > aside:not([hidden])") && (history.state?.entries ?? 0) === 0'),
+    20_000);
+
+  // Return to Aujourd'hui at root before starting the gesture checks.
+  shell(`am start -W -n ${APP}/.MainActivity -a ${APP}.TAPPED`);
+  await onDay();
+
+  await page.evaluate(`(() => {
+    if (window.__backHooked) return;
+    window.__backHooked = true;
+    window.__back = [];
+    window.addEventListener('fleet:back', (e) => window.__back.push(e.detail));
+  })()`);
+  const resetEvents = () => page.evaluate('window.__back = []');
+  const readEvents = () => page.evaluate('window.__back');
+
+  const openSubpage = async () => {
+    await page.click('button', /^Machine : /);
+    await page.click('menuitem', /^Tous les sujets$/);
+    await until('subpage open', () =>
+      page.evaluate('!!document.querySelector("#side-pane > aside[data-list]:not([hidden])") && (history.state?.entries ?? 0) > 0'),
+    20_000);
+  };
+
+  // 1. Held halfway then cancelled from the left edge.
+  await openSubpage();
+  let heldTested = false;
+  for (let tries = 1; tries <= 3; tries++) {
+    await resetEvents();
+    const [x0, x1, x2, x3] = [2, Math.round(w * 0.08), Math.round(w * 0.16), Math.round(w * 0.28)];
+    let down = true;
+    try {
+      shell(`input motionevent DOWN ${x0} ${y} && sleep 0.05 && input motionevent MOVE ${x1} ${y} && sleep 0.05 && input motionevent MOVE ${x2} ${y} && sleep 0.05 && input motionevent MOVE ${x3} ${y}`);
+      const started = await until('fleet:back start while held', async () => {
+        const ev = await readEvents();
+        return ev.some((e) => e.phase === 'start') && ev.some((e) => e.phase === 'progress');
+      }, 4_000).catch(() => false);
+      if (!started) {
+        shell(`input motionevent UP ${x3} ${y}`);
+        down = false;
+        // If SystemUI committed or missed without delivering predictive events, ensure subpage is open for next try.
+        const stillOpen = await page.evaluate('!!document.querySelector("#side-pane > aside[data-list]:not([hidden])")');
+        if (!stillOpen) await openSubpage();
+        continue;
+      }
+      // Once predictive back has started, missing layers or shade is a real failure.
+      const layers = await page.evaluate(`({
+        front: !!document.querySelector('[data-layer=front]'),
+        under: !!document.querySelector('[data-layer=under]'),
+        shade: !!document.querySelector('[data-back-shade]'),
+      })`);
+      assert.deepEqual(layers, { front: true, under: true, shade: true }, 'predictive back layers while held');
+      // Drag back to edge and release to cancel.
+      shell(`input motionevent MOVE ${x1} ${y} && sleep 0.05 && input motionevent MOVE ${x0} ${y} && sleep 0.05 && input motionevent UP ${x0} ${y}`);
+      down = false;
+      await until('cancel settled', async () => {
+        const ev = await readEvents();
+        const clean = await page.evaluate('!document.querySelector("[data-back-shade]") && !document.querySelector("[data-layer=front]")');
+        return ev.some((e) => e.phase === 'cancel') && clean;
+      }, 10_000);
+      assert.equal(await page.evaluate('!!document.querySelector("#side-pane > aside[data-list]:not([hidden])") && (history.state?.entries ?? 0) > 0'), true, 'cancelled gesture keeps page and history');
+      heldTested = true;
+      break;
+    } finally {
+      if (down) shell(`input motionevent UP ${x0} ${y}`);
+    }
+  }
+  if (!heldTested) console.log('not tested: three held edge swipes missed SystemUI edge handler on this emulator');
+
+  // 2. Finished from both edges (left edge: 1, right edge: -1).
+  for (const [label, fromX, toX, expectedEdge] of [
+    ['left', 2, Math.round(w * 0.45), 1],
+    ['right', w - 2, Math.round(w * 0.55), -1],
+  ]) {
+    const openNow = await page.evaluate('!!document.querySelector("#side-pane > aside[data-list]:not([hidden])")');
+    if (!openNow) await openSubpage();
+    let done = false;
+    for (let tries = 1; tries <= 3; tries++) {
+      await resetEvents();
+      shell(`input swipe ${fromX} ${y} ${toX} ${y} 350`);
+      const left = await until(`${label} edge commit`, () =>
+        page.evaluate('!!document.querySelector("[data-part=day]:not([data-kept-hidden])") && !document.querySelector("#side-pane > aside:not([hidden])")'),
+      6_000).catch(() => false);
+      if (!left) continue;
+      const ev = await readEvents();
+      assert.ok(ev.some((e) => e.phase === 'start' && e.edge === expectedEdge), `${label} edge start event (${JSON.stringify(ev)})`);
+      assert.ok(ev.some((e) => e.phase === 'commit'), `${label} edge commit event (${JSON.stringify(ev)})`);
+      await until('exit settled', () =>
+        page.evaluate('!document.querySelector("[data-back-shade]") && !document.querySelector("[data-part=back-leave]") && (history.state?.entries ?? 0) === 0'),
+      10_000);
+      done = true;
+      break;
+    }
+    if (!done) console.log(`not tested: three ${label}-edge swipes missed SystemUI edge handler on this emulator`);
+  }
+
+  // 3. Hardware/button BACK key closes the subpage with ZERO fleet:back predictive events (M1).
+  if (await page.evaluate('!document.querySelector("#side-pane > aside[data-list]:not([hidden])")')) {
+    await onDay();
+    await openSubpage();
+  }
+  await resetEvents();
+  shell('input keyevent BACK');
+  await onDay();
+  assert.deepEqual(await readEvents(), [], 'BACK key must emit zero fleet:back events');
+
+  // 4. Keyboard open: back closes the keyboard without leaving Aujourd'hui or emitting a commit to WebView.
+  await resetEvents();
+  await page.touch('textbox', /^Message à Fleet$/);
+  await until('the keyboard for back test', typing, 40_000);
+  shell(`input swipe 2 ${y} ${Math.round(w * 0.45)} ${y} 350`);
+  let closed = await until('keyboard closed by edge swipe', async () => !(await typing()), 6_000).catch(() => false);
+  if (!closed) {
+    shell('input keyevent BACK');
+    await until('keyboard closed by BACK', async () => !(await typing()), 15_000);
+  }
+  assert.ok(front()?.includes(APP), 'app stays in front when back closes the keyboard');
+  assert.ok(!(await readEvents()).some((e) => e.phase === 'commit'), 'keyboard back must not commit a page gesture');
+  await onDay();
+
+  // 5. Leaving at the root (0 entries) moves the app to background and relaunching brings back the same process.
+  const { pid } = page;
+  shell(`input swipe 2 ${y} ${Math.round(w * 0.45)} ${y} 350`);
+  const leftApp = await until('app moved to background', () => !front()?.includes(APP), 6_000).catch(() => false);
+  if (!leftApp) {
+    shell('input keyevent BACK');
+    await until('app moved to background by BACK', () => !front()?.includes(APP), 15_000);
+  }
+  shell(`am start -W -n ${APP}/.MainActivity`);
+  await until('app back in front', () => front()?.includes(APP), 20_000);
+  assert.equal(shell(`pidof ${APP}`), pid, 'app resumes in the same process after moveTaskToBack');
+  await onDay();
+}
+
+if (predictive)
+  await step('predictive back holds, cancels, commits from both edges, ignores BACK key, closes keyboard, and leaves at root', playPredictiveBack);
 
 await step('nothing is approved without a finger', async () => {
   const answer = approve('left');

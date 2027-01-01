@@ -158,7 +158,7 @@ export function Machine({ target, board, error, freshness, day, agents, acts, sk
       aria-labelledby={names}
       data-part="machine"
       data-hand={hand.on || other.on || undefined}
-      hidden={hidden || undefined}
+      data-kept-hidden={hidden || undefined}
       inert={!shown || undefined}
       className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none]"
       {...walk}

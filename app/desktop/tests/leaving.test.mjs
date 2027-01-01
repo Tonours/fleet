@@ -7,7 +7,6 @@ import {
   shadeOf,
   sheetCancelSteps,
   sheetDrop,
-  shouldCommit,
   transformOf,
 } from '../src/leaving.ts';
 
@@ -27,6 +26,7 @@ test('leaving page scales to 90% and shifts 18 px aside with subtle vertical fol
   assert.equal(transformOf(1, 1, 0), 'translate(18px, 0px) scale(0.9)');
   assert.equal(transformOf(1, -1, 0), 'translate(-18px, 0px) scale(0.9)');
   assert.equal(transformOf(0.5, 1, 100), 'translate(9px, 2px) scale(0.95)');
+  assert.equal(transformOf(0.5, 1, Number.NaN), 'translate(9px, 0px) scale(0.95)');
 });
 
 test('sheets drop 72 px and overlays dim to half opacity', () => {
@@ -36,14 +36,6 @@ test('sheets drop 72 px and overlays dim to half opacity', () => {
   assert.equal(overlayDim(0), 1);
   assert.equal(overlayDim(0.5), 0.75);
   assert.equal(overlayDim(1), 0.5);
-});
-
-test('commit threshold requires passing 42% without pulling back, or a throw over 0.3 px/ms', () => {
-  assert.equal(shouldCommit(0.41, 0), false);
-  assert.equal(shouldCommit(0.43, 0), true);
-  assert.equal(shouldCommit(0.6, -0.2), false);
-  assert.equal(shouldCommit(0.15, 0.35), true);
-  assert.equal(shouldCommit(0.15, 0.25), false);
 });
 
 test('cancel spring returns monotonically to 0 without bouncing in 200 to 290 ms', () => {

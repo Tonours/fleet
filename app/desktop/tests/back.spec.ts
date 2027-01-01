@@ -379,15 +379,15 @@ test.describe('predictive back gesture', () => {
     expect(barBefore).not.toBeNull();
 
     await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
-    await expect(page.locator('[data-part=back-shade]')).toBeAttached();
-    expect(await page.locator('[data-part=back-shade]').evaluate((el) => parseFloat(getComputedStyle(el).opacity))).toBe(0);
+    await expect(page.locator('[data-back-shade]')).toBeAttached();
+    expect(await page.locator('[data-back-shade]').evaluate((el) => parseFloat(getComputedStyle(el).opacity))).toBe(0);
 
     await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 300 });
     const state = await page.evaluate(() => {
       const split = document.querySelector<HTMLElement>('[data-part=split]')!;
       const front = document.querySelector<HTMLElement>('[data-layer=front]')!;
       const under = document.querySelector<HTMLElement>('[data-layer=under]')!;
-      const shade = document.querySelector<HTMLElement>('[data-part=back-shade]')!;
+      const shade = document.querySelector<HTMLElement>('[data-back-shade]')!;
       const bar = document.querySelector<HTMLElement>('nav[data-part=thumb]')!;
       const fs = getComputedStyle(front);
       const us = getComputedStyle(under);
@@ -431,10 +431,10 @@ test.describe('predictive back gesture', () => {
     expect(barDuring).toEqual(barBefore);
 
     await backEvent(page, { phase: 'progress', progress: 1, edge: 1, y: 300 });
-    expect(await page.locator('[data-part=back-shade]').evaluate((el) => parseFloat(getComputedStyle(el).opacity))).toBe(0);
+    expect(await page.locator('[data-back-shade]').evaluate((el) => parseFloat(getComputedStyle(el).opacity))).toBe(0);
 
     await backEvent(page, { phase: 'cancel' });
-    await expect(page.locator('[data-part=back-shade]')).toHaveCount(0);
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
   });
 
   test('an abandoned gesture changes neither page, history, focus, lamps nor drafts', { tag: '@flow' }, async ({ page }) => {
@@ -460,7 +460,7 @@ test.describe('predictive back gesture', () => {
     await expect(page.locator('[data-layer=under]')).toBeAttached();
 
     await backEvent(page, { phase: 'cancel' });
-    await expect(page.locator('[data-part=back-shade]')).toHaveCount(0);
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
     await expect(page.locator('[data-layer=front]')).toHaveCount(0);
     await expect(page.locator('[data-layer=under]')).toHaveCount(0);
 
@@ -491,7 +491,7 @@ test.describe('predictive back gesture', () => {
 
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
     await expect(page.locator('[data-part=back-leave]')).toHaveCount(0);
-    await expect(page.locator('[data-part=back-shade]')).toHaveCount(0);
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
 
     await find(page, 'Nora');
     await expect(name(page)).toHaveText('Nora');
@@ -525,7 +525,7 @@ test.describe('predictive back gesture', () => {
     await expect(page.locator('[data-layer=under]')).toContainText('Nora');
     await commitBack(page);
     await expect(name(page)).toHaveText('Nora');
-    await expect(page.locator('[data-part=back-shade]')).toHaveCount(0);
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
 
     // Back from Agent to Aujourd'hui.
     await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 260 });
@@ -546,7 +546,7 @@ test.describe('predictive back gesture', () => {
     await expect(page.locator('[data-layer=under]')).toContainText('Exporter');
     await backEvent(page, { phase: 'cancel' });
     await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
-    await expect(page.locator('[data-part=back-shade]')).toHaveCount(0);
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
 
     // Machine -> Order -> mid-gesture shows Machine behind Order -> commit -> Machine -> mid-gesture shows Aujourd'hui behind Machine.
     await commitBack(page);
@@ -638,7 +638,7 @@ test.describe('predictive back gesture', () => {
 
     await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
     await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 300 });
-    await expect(page.locator('[data-part=back-shade]')).toHaveCount(0);
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
     await expect(page.locator('[data-layer=front]')).toHaveCount(0);
     await expect(page.locator('#factory-pane')).toHaveCSS('transform', 'none');
 
@@ -673,9 +673,284 @@ test.describe('predictive back gesture', () => {
     await expect(page.locator('#main-pane [data-part=ask-decision]')).toBeVisible();
 
     await backEvent(page, { phase: 'cancel' });
-    await expect(page.locator('[data-part=back-shade]')).toHaveCount(0);
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
     await expect(decision).toBeVisible();
     if (await field.isVisible()) await expect(field).toHaveValue('Précision gardée');
     else await expect(decision.getByRole('radio').first()).toBeChecked();
+  });
+
+  test('H1: commit keeps page behind mounted until popstate, never flashes leaving page, mounts once, and suppresses arrive()', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const exporter = order('export', 'building', now, { title: 'Exporter les factures', threadId: 't-export' });
+    await day(page, {
+      today: true,
+      asks: [],
+      subjects: [{ ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'En cours.' }],
+      prepare(chat) {
+        Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: [exporter] });
+      },
+    });
+
+    await page.locator('[data-work]').filter({ hasText: 'Exporter les factures' }).getByRole('button').first().tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
+
+    // Count mounts of `[data-part=day]` inside `#day-pane` from gesture start through popstate.
+    await page.evaluate(() => {
+      const w = window as unknown as { dayMounts: number; dayEl: Element | null };
+      w.dayMounts = 0;
+      w.dayEl = document.querySelector('[data-part=day]');
+      const pane = document.getElementById('day-pane')!;
+      new MutationObserver(() => {
+        const nowEl = pane.querySelector('[data-part=day]');
+        if (nowEl && nowEl !== w.dayEl) {
+          w.dayMounts++;
+          w.dayEl = nowEl;
+        }
+      }).observe(pane, { childList: true });
+    });
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.55, edge: 1, y: 300 });
+
+    // Send commit WITHOUT history.back() yet, and wait 3 real animation frames to expose any gap.
+    await backEvent(page, { phase: 'commit' });
+    const between = await page.evaluate(async () => {
+      for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+      const dayEl = document.querySelector<HTMLElement>('[data-part=day]');
+      const front = document.getElementById('factory-pane')!;
+      const leave = document.querySelector<HTMLElement>('[data-part=back-leave]');
+      return {
+        dayVisible: !!dayEl && dayEl.getBoundingClientRect().height > 100 && getComputedStyle(dayEl).visibility === 'visible' && parseFloat(getComputedStyle(dayEl).opacity) > 0.5,
+        frontVisible: getComputedStyle(front).visibility !== 'hidden' && getComputedStyle(front).display !== 'none',
+        leaveAttached: !!leave,
+      };
+    });
+    expect(between.leaveAttached).toBe(true);
+    expect(between.dayVisible).toBe(true);
+    expect(between.frontVisible).toBe(false);
+
+    // Now deliver popstate (as WebView.goBack() does after evaluateJavascript callback) and check arrive() + mount count.
+    const after = await page.evaluate(async () => {
+      const moved = new Promise((heard) => addEventListener('popstate', heard, { once: true }));
+      history.back();
+      await moved;
+      await new Promise((r) => requestAnimationFrame(r));
+      const pane = document.getElementById('day-pane')!;
+      const anims = pane.getAnimations().map((a) => ({
+        state: a.playState,
+        effect: a.effect instanceof KeyframeEffect ? a.effect.getKeyframes() : [],
+      }));
+      const w = window as unknown as { dayMounts: number };
+      return { dayMounts: w.dayMounts, anims };
+    });
+    expect(after.dayMounts).toBeLessThanOrEqual(1);
+    expect(after.anims).toEqual([]);
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+    await expect(page.locator('[data-part=back-leave]')).toHaveCount(0);
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
+  });
+
+  test('M3: wide screen (>= 1200 px) with columns starts no peek and keeps scroll intact', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await pocket(page);
+    await day(page, afternoon());
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+
+    const beforeScroll = await page.locator('main').evaluate((el) => el.scrollTop);
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 300 });
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
+    await expect(page.locator('[data-layer=front]')).toHaveCount(0);
+    await expect(page.locator('[data-layer=under]')).toHaveCount(0);
+    await backEvent(page, { phase: 'cancel' });
+    expect(await page.locator('main').evaluate((el) => el.scrollTop)).toBe(beforeScroll);
+  });
+
+  test('M4: sideways phone shows behind page with Chief beside it at the exact arriving width', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 780, height: 360 });
+    await pocket(page);
+    const exporter = order('export', 'building', now, { title: 'Exporter', threadId: 't-export' });
+    await day(page, {
+      today: true,
+      asks: [],
+      subjects: [{ ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'En cours.' }],
+      prepare(chat) {
+        Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: [exporter] });
+      },
+    });
+
+    await page.locator('[data-work]').filter({ hasText: 'Exporter' }).getByRole('button').first().tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter' })).toBeVisible();
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 180 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 180 });
+    const during = await page.evaluate(() => {
+      const dayRect = document.getElementById('day-pane')!.getBoundingClientRect();
+      const chiefRect = document.getElementById('main-pane')!.getBoundingClientRect();
+      return { dayWidth: dayRect.width, dayRight: dayRect.right, chiefLeft: chiefRect.left, chiefWidth: chiefRect.width };
+    });
+    expect(during.chiefWidth).toBeGreaterThan(200);
+    expect(during.chiefLeft).toBeGreaterThanOrEqual(during.dayRight - 2);
+
+    await commitBack(page);
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+    const afterWidth = await page.locator('#day-pane').evaluate((el) => el.getBoundingClientRect().width);
+    expect(Math.abs(during.dayWidth - afterWidth)).toBeLessThanOrEqual(1);
+  });
+
+  test('M5: cloned radio buttons in Snapshot and exit picture carry no name and never untick the original', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await open(page, undefined, true, true, { now });
+    await visit(page, 'Fleet');
+    const radio = page.locator('#main-pane [data-part=ask-decision]').getByRole('radio').first();
+    await radio.check();
+    await expect(radio).toBeChecked();
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 280 });
+    // Original radio MUST remain checked DURING the gesture!
+    await expect(radio).toBeChecked();
+    expect(await page.locator('[data-layer=under] input[name]').count()).toBe(0);
+
+    await backEvent(page, { phase: 'commit' });
+    expect(await page.locator('[data-part=back-leave] [name]').count()).toBe(0);
+    await page.evaluate(async () => {
+      const moved = new Promise((heard) => addEventListener('popstate', heard, { once: true }));
+      history.back();
+      await moved;
+    });
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+  });
+
+  test('M6: opening a dialog or receiving fleet:day during a gesture ends the gesture cleanly first', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const exporter = order('export', 'building', now, { title: 'Exporter', threadId: 't-export' });
+    await day(page, {
+      today: true,
+      asks: [],
+      subjects: [{ ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'En cours.' }],
+      prepare(chat) {
+        Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: [exporter] });
+      },
+    });
+
+    await page.locator('[data-work]').filter({ hasText: 'Exporter' }).getByRole('button').first().tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter' })).toBeVisible();
+
+    // Case a: dialog opens mid-gesture -> gesture aborts cleanly, Back closes the dialog without flying Exporter.
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 280 });
+    await expect(page.locator('[data-back-shade]')).toBeAttached();
+    await page.keyboard.press('Control+k');
+    await expect(page.getByRole('dialog', { name: 'Chercher' })).toBeVisible();
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
+    await expect(page.locator('[data-layer=front]')).toHaveCount(0);
+    await goBack(page);
+    await expect(page.getByRole('dialog', { name: 'Chercher' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter' })).toBeVisible();
+
+    // Case b: fleet:day arrives mid-gesture -> gesture aborts cleanly and Aujourd'hui is live (not inert, no shade).
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 280 });
+    await expect(page.locator('[data-back-shade]')).toBeAttached();
+    await page.evaluate(() => window.dispatchEvent(new Event('fleet:day')));
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
+    await expect(page.locator('[data-layer=under]')).toHaveCount(0);
+    expect(await page.locator('#day-pane').evaluate((el) => (el as HTMLElement).inert)).toBe(false);
+    expect(await page.locator('[data-part=day]').evaluate((el) => (el as HTMLElement).inert)).toBe(false);
+  });
+
+  test('settled space (« Ce qu’il fait pour toi ») works both leaving and behind the gesture', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await day(page, {
+      today: true,
+      asks: [],
+      subjects: [search],
+      decided: { proposals: 0, items: [] },
+    });
+
+    await find(page, 'Ce qu’il fait pour toi');
+    await expect(page.locator('[data-part=chief-page]')).toBeVisible();
+
+    // Leaving settled -> Aujourd'hui behind.
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 280 });
+    await expect(page.locator('[data-layer=front]')).toHaveAttribute('data-part', 'chief-page');
+    await expect(page.locator('[data-layer=under]')).toHaveAttribute('data-part', 'day');
+    await backEvent(page, { phase: 'cancel' });
+    await expect(page.locator('[data-part=chief-page]')).toBeVisible();
+
+    // From settled -> open agent -> swipe back shows settled behind agent -> commit returns to settled.
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 280 });
+    await expect(page.locator('[data-layer=under] [data-part=chief-page]')).toBeVisible();
+    await commitBack(page);
+    await expect(page.locator('[data-part=chief-page]')).toBeVisible();
+
+    // Commit back from settled -> Aujourd'hui.
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'progress', progress: 0.55, edge: 1, y: 280 });
+    await commitBack(page);
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+  });
+
+  test('LOW: NaN y does not break transform and returning row does not jump the day list', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const manyOrders = Array.from({ length: 14 }, (_, i) =>
+      order(`ord-${i}`, i === 0 ? 'ready' : 'building', now - i * 60_000, {
+        title: `Travail numéro ${i + 1}`,
+        threadId: `t-ord-${i}`,
+      }),
+    );
+    await day(page, {
+      today: true,
+      asks: [],
+      subjects: manyOrders.map((_, i) => ({
+        ...portal,
+        id: `t-ord-${i}`,
+        agent: `Iris${i}`,
+        slug: `ord-${i}`,
+        state: 'working',
+        said: 'En cours.',
+      })),
+      prepare(chat) {
+        Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: manyOrders });
+      },
+    });
+
+    // Unfold all rows if collapsed and scroll so a row sits partially near the bottom edge.
+    const unfold = page.locator('[data-part=day] button', { hasText: /autres/ });
+    if (await unfold.count()) await unfold.first().tap();
+    const row = page.locator('[data-part=day] [data-work]').filter({ hasText: 'Travail numéro 9' }).getByRole('button').first();
+    await row.evaluate((el) => {
+      const scroller = el.closest('[data-part=day]')!;
+      const top = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      // Place the row so its bottom extends ~25 px past the scroller bottom: `scrollIntoView({ block: 'nearest' })` would jump ~25 px.
+      scroller.scrollTop = Math.max(40, top - scroller.clientHeight + 20);
+    });
+    const scrollBefore = await page.locator('[data-part=day]').evaluate((el) => el.scrollTop);
+    expect(scrollBefore).toBeGreaterThan(20);
+    await row.evaluate((el) => {
+      (el as HTMLElement).focus({ preventScroll: true });
+      (el as HTMLElement).click();
+    });
+    await expect(page.getByRole('heading', { level: 1, name: 'Travail numéro 9' })).toBeVisible();
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: Number.NaN });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: Number.NaN });
+    const transform = await page.locator('[data-layer=front]').evaluate((el) => el.style.transform);
+    expect(transform).not.toContain('NaN');
+    expect(transform).toContain('scale(0.95)');
+
+    const scrollDuring = await page.locator('[data-part=day]').evaluate((el) => el.scrollTop);
+    expect(Math.abs(scrollDuring - scrollBefore)).toBeLessThanOrEqual(2);
+    await commitBack(page);
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+    const scrollAfter = await page.locator('[data-part=day]').evaluate((el) => el.scrollTop);
+    expect(Math.abs(scrollAfter - scrollDuring)).toBeLessThanOrEqual(2);
   });
 });

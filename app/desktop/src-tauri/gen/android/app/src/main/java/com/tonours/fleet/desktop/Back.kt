@@ -19,8 +19,9 @@ fun backEvent(phase: String, progress: Float? = null, edge: Int? = null, y: Floa
 }
 
 /**
- * From Android 14 (API 34), forwards the predictive back gesture to the WebView so the page behind shows under the
- * finger. Before API 34, and for non-predictive presses, only calls `goBack()`.
+ * From Android 14 (API 34), forwards a real edge-swipe back gesture to the WebView so the page behind shows under the
+ * finger. Hardware BACK keys and 3-button navigation also invoke `handleOnBackStarted(0,0,0)` on API 34+ without ever
+ * calling `handleOnBackProgressed`, so nothing is forwarded until the first non-zero progress event arrives.
  */
 class Back(
   private val api: Int,
@@ -29,17 +30,29 @@ class Back(
   private val goBack: () -> Unit,
 ) : OnBackPressedCallback(false) {
   private var started = false
+  private var dragging = false
+  private var startEdge = 1
+  private var startY = 0f
   private val predictive get() = api >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 
   override fun handleOnBackStarted(backEvent: BackEventCompat) {
     if (!predictive) return
     started = true
-    tell(backEvent("start", backEvent.progress, backSide(backEvent.swipeEdge), backEvent.touchY / density().coerceAtLeast(1f)), null)
+    dragging = false
+    startEdge = backSide(backEvent.swipeEdge)
+    startY = backEvent.touchY / density().coerceAtLeast(1f)
   }
 
   override fun handleOnBackProgressed(backEvent: BackEventCompat) {
     if (!predictive || !started) return
-    tell(backEvent("progress", backEvent.progress, backSide(backEvent.swipeEdge), backEvent.touchY / density().coerceAtLeast(1f)), null)
+    if (!dragging && backEvent.progress <= 0f) return
+    val y = backEvent.touchY / density().coerceAtLeast(1f)
+    val edge = backSide(backEvent.swipeEdge)
+    if (!dragging) {
+      dragging = true
+      tell(backEvent("start", 0f, startEdge, startY), null)
+    }
+    tell(backEvent("progress", backEvent.progress, edge, y), null)
   }
 
   override fun handleOnBackCancelled() {
@@ -47,8 +60,9 @@ class Back(
   }
 
   override fun handleOnBackPressed() {
-    if (started) {
-      started = false
+    started = false
+    if (dragging) {
+      dragging = false
       // Serialize the commit event before `goBack()` so `popstate` never races ahead of the leaving picture.
       tell(backEvent("commit"), goBack)
     } else {
@@ -58,8 +72,9 @@ class Back(
 
   /** Ends an in-flight gesture when history empties or the activity pauses. */
   fun cancel() {
-    if (!started) return
     started = false
+    if (!dragging) return
+    dragging = false
     tell(backEvent("cancel"), null)
   }
 }

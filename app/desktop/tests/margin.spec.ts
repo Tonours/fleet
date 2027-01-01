@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { changed, codeIn, lineIn, table } from './pull';
 import { poll, visit } from './rig';
-import { agent, lineOf, pr, ready, reviewing, second, sheet, up, worker, works } from './sheet';
+import { agent, lineOf, other, pr, ready, reviewing, second, sheet, up, worker, works } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -286,4 +286,67 @@ test('Corrections hold no merge of a version that the page does not show yet: th
   await expect(foot(page).getByRole('button', { name: 'Lire la version 2' })).toBeVisible();
   await expect(foot(page)).not.toContainText('sans attendre');
   await expect(act(page, 'Renvoyer 1 correction')).toBeEnabled();
+});
+
+test('Corrections written in another window immediately hold the merge here', { tag: '@flow' }, async ({ page, context }) => {
+  await start(page);
+  await expect(merge(page)).toBeVisible();
+  const secondWindow = await context.newPage();
+  await start(secondWindow);
+  await corrects(secondWindow, 9, 'Garde le jour.');
+  await expect(merge(page)).toHaveCount(0);
+  await expect(act(page, 'Renvoyer 1 correction')).toBeEnabled();
+  await expect(page.locator('[data-part=tab-word]').filter({ hasText: 'À renvoyer' })).toBeVisible();
+});
+
+test('A pending suspension keeps its progress button even when a correction waits', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await corrects(page, 9, 'Garde le jour.');
+  await (await other(page, 'Suspendre…')).click();
+  const ask = page.getByRole('alertdialog', { name: 'Suspendre ce travail ?' });
+  await ask.getByLabel('Pourquoi').fill('Après jeudi');
+  const sent = rig.holdRequest('order');
+  await ask.getByRole('button', { name: 'Suspendre' }).click();
+  await expect.poll(sent.waiting).toBe(true);
+  await ask.getByRole('button', { name: 'Fermer' }).click();
+  await expect(agent(page).getByRole('button', { name: 'Suspension…' })).toBeVisible();
+  sent.release('rejected');
+  await expect(agent(page).getByRole('alert')).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+});
+
+test('A receipt that removes the top visible correction line does not jump the page up', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await corrects(page, 8, 'Compte le jour.');
+  const held = rig.holdRequest('agent-message');
+  await act(page, 'Renvoyer 1 correction').click();
+  await expect.poll(held.calls).toBe(1);
+  rig.pull.head = '3'.repeat(40);
+  rig.pull.files = [table({ start: 10, total: 'sum(all, day)' }), changed('ci.yml')];
+  await poll(page);
+  await turns(page).click();
+  const lost = sheet(page).getByRole('region', { name: 'Une correction sans sa ligne' });
+  const old = lost.locator('[data-line]');
+  await expect(old).toBeVisible();
+  const info = await old.evaluate((el) => {
+    const scroller = el.closest('.scroller')!;
+    const align = () => {
+      const edge = Math.max(
+        scroller.getBoundingClientRect().top,
+        ...[...scroller.querySelectorAll<HTMLElement>('.order-steps, .order-who')]
+          .filter((part) => getComputedStyle(part).position === 'sticky')
+          .map((part) => part.getBoundingClientRect().bottom),
+      );
+      scroller.scrollTop += el.getBoundingClientRect().top - edge;
+      return edge;
+    };
+    align();
+    const edge = align();
+    return { top: el.getBoundingClientRect().top, edge };
+  });
+  expect(info.top).toBeGreaterThan(80);
+  const before = await sheet(page).evaluate((el) => el.scrollTop);
+  held.pass();
+  await expect(lost).toHaveCount(0);
+  const after = await sheet(page).evaluate((el) => el.scrollTop);
+  expect(after).toBeCloseTo(before, 0);
 });

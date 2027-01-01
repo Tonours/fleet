@@ -176,10 +176,13 @@ async fn send(
         Ok(answer) => answer,
         Err(error) => {
             dispatcher.log(&format!("{} {}: {error}", there.id, relayed.method));
-            if relayed.changes && !matches!(error, LinkError::NotSent(_)) {
+            if relayed.changes && !matches!(error, LinkError::NotSent(_) | LinkError::Busy) {
                 dispatcher.views.acted(there, None);
             }
             return Err(match error {
+                LinkError::Busy => CallError::other(format!(
+                    "{name}: nothing was sent, its machine's SSH sessions are busy; try again"
+                )),
                 LinkError::NotSent(_) => CallError::other(format!(
                     "{name}: nothing was sent, its machine does not answer; try again later"
                 )),

@@ -88,6 +88,16 @@ async fn read_link(links: &Links) -> Result<Value, LinkError> {
         .await
 }
 
+async fn wait_for_requests(path: &Path, count: usize) {
+    timeout(LIMIT, async {
+        while fs::read_to_string(path).unwrap_or_default().lines().count() < count {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
 #[test]
 fn an_unfinished_login_exits_and_removes_its_socket_folder() {
     run(async {
@@ -207,36 +217,58 @@ fn caps_concurrent_sessions_and_charges_the_wait_to_the_request() {
                 let links = Rc::clone(&links);
                 tokio::task::spawn_local(async move {
                     links
-                        .call("mini", "machine-start", json!({}), LIMIT, READ)
+                        .call("mini", "machine-call", json!({}), LIMIT, READ)
                         .await
                 })
             })
             .collect();
-        timeout(LIMIT, async {
-            loop {
-                if fs::read_to_string(&requests)
-                    .unwrap_or_default()
-                    .lines()
-                    .count()
-                    >= 8
-                {
-                    break;
-                }
-                sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
-
-        assert!(
-            matches!(read_link(&links).await, Err(LinkError::NotSent(why)) if why.contains("sessions are busy"))
-        );
+        wait_for_requests(&requests, 8).await;
+        assert_eq!(read_link(&links).await, Err(LinkError::Busy));
         assert_eq!(fs::read_to_string(&requests).unwrap().lines().count(), 8);
         fs::write(dir.path().join("release"), "").unwrap();
         for reply in running {
             assert_eq!(reply.await.unwrap(), Ok(json!(7)));
         }
         assert_eq!(fs::read_to_string(requests).unwrap().lines().count(), 16);
+        links.stop().await;
+    });
+}
+
+#[test]
+fn reserves_a_read_and_a_view_while_six_starts_hold_their_channels() {
+    run(async {
+        let dir = temp_dir();
+        let links = Rc::new(Links::new(kept(dir.path()), ["mini".to_owned()]));
+        let (warm, _) = tokio::join!(read_link(&links), next_master(dir.path(), 0));
+        assert_eq!(warm, Ok(json!(7)));
+        let requests = dir.path().join("requests");
+        fs::remove_file(&requests).unwrap();
+        fs::write(dir.path().join("hold"), "").unwrap();
+        let starts: Vec<_> = (0..8)
+            .map(|_| {
+                let links = Rc::clone(&links);
+                tokio::task::spawn_local(async move {
+                    links
+                        .call("mini", "machine-start", json!({}), LIMIT, READ)
+                        .await
+                })
+            })
+            .collect();
+        wait_for_requests(&requests, 6).await;
+        let view = links.call("mini", "machine-view", json!({}), READ, READ);
+        assert_eq!(
+            tokio::join!(read_link(&links), view),
+            (Ok(json!(7)), Ok(json!(7)))
+        );
+        assert_eq!(fs::read_to_string(&requests).unwrap().lines().count(), 8);
+        let extra = links.call("mini", "machine-start", json!({}), READ, READ);
+        assert_eq!(extra.await, Err(LinkError::Busy));
+
+        fs::write(dir.path().join("release"), "").unwrap();
+        for reply in starts {
+            assert_eq!(reply.await.unwrap(), Ok(json!(7)));
+        }
+        assert_eq!(fs::read_to_string(requests).unwrap().lines().count(), 10);
         links.stop().await;
     });
 }
@@ -259,7 +291,8 @@ fn death_cleans_only_the_links_of_the_process_that_died() {
     run(async {
         async fn daemon(dir: &Path) -> (tokio::process::Child, i32, PathBuf) {
             let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--ignored", "--exact", "owns_a_machine_link"])
+                .arg("--ignored")
+                .args(common::again::only(module_path!(), "owns_a_machine_link"))
                 .env("FLEET_TEST_LINK_DIR", dir)
                 .kill_on_drop(true)
                 .spawn()

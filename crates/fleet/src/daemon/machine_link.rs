@@ -87,6 +87,8 @@ const READY: &str = "ready\n";
 /// Why a request has no result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkError {
+    /// The caller ran out of time waiting for a local session permit.
+    Busy,
     /// The request never left: it did not run there.
     NotSent(String),
     /// The Fleet there answered with this error.
@@ -97,7 +99,10 @@ pub enum LinkError {
 
 impl fmt::Display for LinkError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (Self::NotSent(why) | Self::Answered { message: why, .. } | Self::Unknown(why)) = self;
+        let why = match self {
+            Self::Busy => "the machine's SSH sessions are busy",
+            Self::NotSent(why) | Self::Answered { message: why, .. } | Self::Unknown(why) => why,
+        };
         f.write_str(why)
     }
 }

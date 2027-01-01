@@ -1,4 +1,5 @@
 use super::{LinkError, MAX_REASON, SSH_OPTIONS, Ssh, call_using};
+use crate::daemon::machine::START;
 use crate::daemon::slack::quiet::in_quiet;
 use crate::exec::spawn;
 use serde_json::Value;
@@ -14,13 +15,14 @@ use std::time::Duration;
 use tempfile::TempDir;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
-use tokio::sync::{Semaphore, oneshot, watch};
+use tokio::sync::{AcquireError, Semaphore, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, interval, sleep, timeout, timeout_at};
 
 const LOGIN: Duration = Duration::from_secs(5);
 /// Leaves room below OpenSSH's default of ten channels per connection.
 const SESSIONS: usize = 8;
+const START_SESSIONS: usize = SESSIONS - 2;
 const STOP: Duration = Duration::from_secs(1);
 
 /// The foreground SSH group has its own lifeline to the daemon. EOF also stops
@@ -60,8 +62,13 @@ pub struct Links {
 struct Host {
     hours: Vec<Option<(u16, u16)>>,
     warmed: bool,
-    sessions: Rc<Semaphore>,
+    sessions: Rc<Sessions>,
     slot: Option<Slot>,
+}
+
+struct Sessions {
+    all: Semaphore,
+    starts: Semaphore,
 }
 
 impl Host {
@@ -129,7 +136,10 @@ impl Links {
                 .or_insert_with(|| Host {
                     hours: Vec::new(),
                     warmed: false,
-                    sessions: Rc::new(Semaphore::new(SESSIONS)),
+                    sessions: Rc::new(Sessions {
+                        all: Semaphore::new(SESSIONS),
+                        starts: Semaphore::new(START_SESSIONS),
+                    }),
                     slot: None,
                 })
                 .hours
@@ -187,10 +197,18 @@ impl Links {
                 .await
                 .0;
         };
-        let _permit = timeout(limit, sessions.acquire())
-            .await
-            .map_err(|_| LinkError::NotSent("the machine's SSH sessions are busy".into()))?
-            .map_err(|_| LinkError::NotSent("the machine's SSH sessions are closed".into()))?;
+        let acquire = async {
+            let start = if method == START {
+                Some(sessions.starts.acquire().await?)
+            } else {
+                None
+            };
+            let channel = sessions.all.acquire().await?;
+            Ok::<_, AcquireError>((start, channel))
+        };
+        let Ok(Ok(_permits)) = timeout(limit, acquire).await else {
+            return Err(LinkError::Busy);
+        };
         let left = || limit.saturating_sub(began.elapsed());
         let ready_by = Instant::now() + left().min(LOGIN);
         let before_ready = || ready_by.saturating_duration_since(Instant::now());

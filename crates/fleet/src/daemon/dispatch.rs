@@ -95,6 +95,13 @@ struct Retry {
     delay: Duration,
 }
 
+#[derive(PartialEq, Eq)]
+enum ProbeResult {
+    Answered,
+    Missed,
+    Busy,
+}
+
 impl MissedReadings {
     fn contains(&self, project: &str) -> bool {
         self.pending.borrow().contains_key(project)
@@ -111,7 +118,13 @@ impl MissedReadings {
         self.wake.notify_one();
     }
 
-    async fn watch(&self, mut probe: impl AsyncFnMut(&str) -> bool) {
+    fn record_error(&self, project: &str, first: Duration, error: &LinkError) {
+        if matches!(error, LinkError::NotSent(_) | LinkError::Unknown(_)) {
+            self.miss(project, first);
+        }
+    }
+
+    async fn watch(&self, mut probe: impl AsyncFnMut(&str) -> ProbeResult) {
         loop {
             let next = self
                 .pending
@@ -127,12 +140,14 @@ impl MissedReadings {
                 () = self.wake.notified() => continue,
                 () = sleep_until(due) => {}
             }
-            let answered = probe(&project).await;
+            let result = probe(&project).await;
             let mut pending = self.pending.borrow_mut();
-            if answered {
+            if result == ProbeResult::Answered {
                 pending.remove(&project);
             } else if let Some(retry) = pending.get_mut(&project) {
-                retry.delay = (retry.delay * 2).min(MAX_PROBE_DELAY);
+                if result == ProbeResult::Missed {
+                    retry.delay = (retry.delay * 2).min(MAX_PROBE_DELAY);
+                }
                 retry.due = Instant::now() + retry.delay;
             }
         }
@@ -381,7 +396,9 @@ impl Dispatcher {
             .await
         {
             Ok(answer) if answer.as_object().is_some_and(|one| one.len() == 1) => answer,
-            Err(LinkError::NotSent(why)) => return self.start_here(sent, wanted, &why).await,
+            Err(error @ (LinkError::NotSent(_) | LinkError::Busy)) => {
+                return self.start_here(sent, wanted, &error.to_string()).await;
+            }
             unclear => {
                 let why = unclear.err().map(|error| error.to_string());
                 let why = why.unwrap_or("unexpected answer".into());
@@ -574,9 +591,7 @@ impl Dispatcher {
         let read = match self.ask_read(machine, project).await {
             Ok(answer) => reading_of(&machine.name, &answer).ok_or("no usable reading".to_string()),
             Err(error) => {
-                if matches!(error, LinkError::NotSent(_) | LinkError::Unknown(_)) {
-                    state.miss(project, self.deps.pace.poll);
-                }
+                state.record_error(project, self.deps.pace.poll, &error);
                 Err(error.to_string())
             }
         };
@@ -585,20 +600,21 @@ impl Dispatcher {
     }
 
     /// A valid reply makes the machine a candidate for a fresh read of this project.
-    async fn probe(&self, machine: &Declared, project: &str) -> bool {
+    async fn probe(&self, machine: &Declared, project: &str) -> ProbeResult {
         while !takes_starts(machine, (self.deps.minute)()) {
             sleep(self.deps.pace.poll).await;
         }
-        if let Ok(answer) = self.ask_read(machine, project).await
-            && reading_of(&machine.name, &answer).is_some()
-        {
-            self.log(&format!(
-                "{} answers placement reads for {project} again",
-                machine.name
-            ));
-            return true;
+        match self.ask_read(machine, project).await {
+            Ok(answer) if reading_of(&machine.name, &answer).is_some() => {
+                self.log(&format!(
+                    "{} answers placement reads for {project} again",
+                    machine.name
+                ));
+                ProbeResult::Answered
+            }
+            Err(LinkError::Busy) => ProbeResult::Busy,
+            _ => ProbeResult::Missed,
         }
-        false
     }
 
     /// The thread of each of `ids`, or `null` for one that never starts any
@@ -741,7 +757,11 @@ mod tests {
         let watch = state.watch(async |project: &str| {
             let seconds = started.elapsed().as_secs();
             sent.send((project.to_string(), seconds)).unwrap();
-            project == "other" || seconds == 615
+            if project == "other" || seconds == 615 {
+                ProbeResult::Answered
+            } else {
+                ProbeResult::Missed
+            }
         });
         let check = async {
             state.miss("slow", first);
@@ -758,6 +778,32 @@ mod tests {
 
             state.miss("slow", first);
             assert_eq!(seen.recv().await, Some(("slow".into(), 620)));
+        };
+        tokio::select! {
+            () = watch => panic!("watch ended"),
+            () = check => {}
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn local_saturation_neither_excludes_a_machine_nor_grows_its_probe_delay() {
+        let state = MissedReadings::default();
+        let first = Pace::default().poll;
+        state.record_error("project", first, &LinkError::Busy);
+        assert!(!state.contains("project"));
+        state.record_error("project", first, &LinkError::NotSent("disconnected".into()));
+        assert!(state.contains("project"));
+
+        let started = Instant::now();
+        let (sent, mut seen) = mpsc::unbounded_channel();
+        let watch = state.watch(async |_: &str| {
+            sent.send(started.elapsed()).unwrap();
+            ProbeResult::Busy
+        });
+        let check = async {
+            assert_eq!(seen.recv().await, Some(first));
+            assert_eq!(seen.recv().await, Some(first * 2));
+            assert!(state.contains("project"));
         };
         tokio::select! {
             () = watch => panic!("watch ended"),

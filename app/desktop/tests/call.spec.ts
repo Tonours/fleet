@@ -7,6 +7,7 @@ import { agent as margin, sheet, step, title } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1440, height: 900 } });
 
+const firstCallKey = process.platform === 'darwin' ? '⌥1' : 'Alt 1';
 const pull = (number: number) => ({ number, url: `https://github.com/atelier/portail/pull/${number}`, weakened: [] });
 const one = (id: string, phase: OrderPhase, title: string, own: Partial<FullOrder> = {}) => order(id, phase, now, { title, project: 'portail', ...own });
 /** It goes on alone, until it waits for its owner. */
@@ -90,7 +91,7 @@ for (const [where, talks] of [['on the sheet of an order', false], ['in the conv
     await wait('csv');
     await expect((talks ? page.locator('main .foot') : margin(page).locator('.foot')).locator(call(page))).toHaveCount(1);
     await expect(call(page)).toHaveAccessibleName('Exporter les factures en CSV t’attend');
-    await expect(call(page)).toHaveText('Exporter les factures en CSV Prêt à fusionner Ouvrir Alt 1', { useInnerText: true });
+    await expect(call(page)).toHaveText(`Exporter les factures en CSV Prêt à fusionner Ouvrir ${firstCallKey}`, { useInnerText: true });
     await expect(call(page).locator('[data-part=ring]')).toHaveAttribute('data-tone', 'attention');
     expect(await washed(page)).toEqual(['Exporter les factures en CSV']);
     expect(await stand(lines)).toEqual(before);
@@ -289,7 +290,7 @@ test('The card of a work whose agent asks leads to the question, by its figure t
   });
   asks.push(filters);
   await wait();
-  await expect(call(page)).toHaveText('Exporter les factures en CSV Une question Ouvrir Alt 1', { useInnerText: true });
+  await expect(call(page)).toHaveText(`Exporter les factures en CSV Une question Ouvrir ${firstCallKey}`, { useInnerText: true });
   await page.keyboard.press('Alt+1');
   await expect(request(page).locator('h2')).toContainText('On met les filtres au-dessus de la liste');
   await expect(request(page)).toBeInViewport({ ratio: 1 });
@@ -328,7 +329,7 @@ test('Several works call on one card: the first one first, the others counted, a
     'Importer les contacts t’attend. Il ne manque que ta fusion. Et 2 autres.',
   ]);
   await later(page).press('Enter');
-  await expect(call(page)).toHaveText('Exporter les factures en CSV Prêt à fusionner, et 1 autre Ouvrir Alt 1', { useInnerText: true });
+  await expect(call(page)).toHaveText(`Exporter les factures en CSV Prêt à fusionner, et 1 autre Ouvrir ${firstCallKey}`, { useInnerText: true });
   await later(page).press('Enter');
   await expect(call(page)).toHaveAccessibleName('Importer les contacts t’attend');
   expect(await washed(page)).toEqual(['Aujourd’hui']);

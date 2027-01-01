@@ -136,6 +136,30 @@ async function openKeyboard() {
   }, 40_000);
 }
 
+async function closeKeyboard(release = false) {
+  if (release) {
+    await page.evaluate(`document.querySelector('[data-part=composer] textarea').blur()`);
+  }
+  const started = Date.now();
+  let back = false;
+  await until('the whole page', async () => {
+    const seen = await page.evaluate(`({
+      height: innerHeight,
+      screen: screen.height,
+      moving: !!document.querySelector('[data-clips]'),
+      focused: document.activeElement?.matches('[data-part=composer] textarea'),
+    })`);
+    if (seen.height >= seen.screen * 0.8 && !seen.moving) return true;
+    // Let Android finish dismissing the keyboard after a blur. Only
+    // press Back if the keyboard still takes room and no resize is moving.
+    if (!back && seen.height < seen.screen * 0.8 && (!release || (!seen.moving && Date.now() - started > 700))) {
+      back = true;
+      shell('input keyevent BACK');
+    }
+    throw new Error(JSON.stringify(seen));
+  });
+}
+
 if (draws)
   await step('the keyboard covers neither a long message nor its button, sideways and upright', async () => {
     shell('settings put secure show_ime_with_hard_keyboard 1 && settings put system accelerometer_rotation 0');
@@ -150,10 +174,7 @@ if (draws)
       });
       shell(`input text Bonjour && input keyevent ${'ENTER '.repeat(6)}`);
       await until('both over it', async () => (await typing()) && whole());
-      shell('input keyevent BACK');
-      await until('the whole page', () => page.evaluate(`
-        innerHeight >= screen.height * 0.8 && !document.querySelector('[data-clips]')
-      `));
+      await closeKeyboard();
     }
   });
 
@@ -168,8 +189,9 @@ if (draws)
       return field === document.activeElement && !field.value && message?.textContent.includes('Bonjour') &&
         message.getBoundingClientRect().top < field.getBoundingClientRect().top;
     })()`));
-    shell('input keyevent BACK');
-    await until('the whole page', async () => !(await typing()));
+    // The send has been checked with focus in the field. Release that
+    // focus before entering the native approval prompt.
+    await closeKeyboard(true);
   });
 
 await step('nothing is approved without a finger', async () => {

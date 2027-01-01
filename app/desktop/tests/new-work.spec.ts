@@ -35,7 +35,7 @@ async function begin(page: Page, words: string) {
 
 test('N opens the page of a new work from every space, ready to be written', { tag: '@flow' }, async ({ page }) => {
   await start(page);
-  for (const from of ['Aujourd’hui', 'Usine', 'Mes PR', 'Reviews'] as const) {
+  for (const from of ['Aujourd’hui', 'Usine', 'Reviews'] as const) {
     await visit(page, from);
     await page.keyboard.press('n');
     await expect(request(page), from).toBeFocused();

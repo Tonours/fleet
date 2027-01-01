@@ -3,7 +3,7 @@ import type { Reading } from '../src/desktop';
 import type { CheckLog, PersonalRead } from '../src/usePull';
 import { personal, personalPage } from './personal';
 import { finger, pocket, unfit } from './phone';
-import { open, poll, visit } from './rig';
+import { open, poll } from './rig';
 import { checking, links, part, passed, read, ready, second, sheet, step } from './sheet';
 
 const headA = 'a'.repeat(40);
@@ -101,8 +101,7 @@ function withPersonalChecks(
 }
 
 async function openPersonalSheet(page: Page) {
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   const detail = page.getByRole('region', { name: 'Détail GitHub' });
   await expect(detail.locator('[data-step=checking]')).toBeVisible();
   return detail;

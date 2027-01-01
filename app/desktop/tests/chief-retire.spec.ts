@@ -15,16 +15,14 @@ test('Fleet leaves Autres vues and Palette, F opens Ce qu’il fait pour toi, 1-
     b.desktop.dialogue = true;
   }, true, true, { today: true });
 
-  await offered(page, ['Usine', 'Mes PR', 'Reviews']);
+  await offered(page, ['Usine', 'Reviews']);
   await expect(page.locator('#list-pane')).toHaveCount(0);
   await expect(page.locator('[data-part=edge]')).toHaveCount(0);
 
-  // `1` opens Usine, `2` Mes PR, `3` Reviews; `F` opens Ce qu’il fait pour toi.
+  // `1` opens Usine, `2` Reviews; `F` opens Ce qu’il fait pour toi.
   await page.keyboard.press('1');
   await expect(here(page)).toHaveText(/^(Usine|Nouveau travail)/);
   await page.keyboard.press('2');
-  await expect(here(page)).toHaveText(/^Mes PR/);
-  await page.keyboard.press('3');
   await expect(here(page)).toHaveText(/^Reviews/);
   await page.keyboard.press('f');
   await expect(page.locator('[data-part=chief-page]')).toBeVisible();
@@ -48,16 +46,14 @@ test('Fleet leaves Autres vues and Palette, F opens Ce qu’il fait pour toi, 1-
   await page.keyboard.press('Escape');
 });
 
-test('Without orders, numeric keys shift to 1 Mes PR and 2 Reviews', { tag: '@flow' }, async ({ page }) => {
+test('Without orders, numeric keys shift to 1 Reviews', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, (b) => {
     b.desktop.orders = false;
   }, true, true, { today: true });
 
-  await offered(page, ['Mes PR', 'Reviews']);
+  await offered(page, ['Reviews']);
   await page.keyboard.press('1');
-  await expect(here(page)).toHaveText(/^Mes PR/);
-  await page.keyboard.press('2');
   await expect(here(page)).toHaveText(/^Reviews/);
 });
 
@@ -323,7 +319,7 @@ test('On an agent page asking a question with choices, a digit chooses that answ
   await expect(firstChoice).toBeChecked();
   await expect(firstChoice).toBeFocused();
 
-  // An agent without a waiting question -> pressing 1 switches to Mes PR.
+  // An agent without a waiting question -> pressing 1 switches to Reviews.
   await page.keyboard.press('ControlOrMeta+k');
   await page.getByRole('searchbox').fill('Nora');
   await page.keyboard.press('Enter');
@@ -331,7 +327,7 @@ test('On an agent page asking a question with choices, a digit chooses that answ
   await expect(name(page)).toBeFocused();
 
   await page.keyboard.press('1');
-  await expect(here(page)).toHaveText(/^Mes PR/);
+  await expect(here(page)).toHaveText(/^Reviews/);
 });
 
 const openAgent = async (page: Page, agent: string) => {
@@ -423,5 +419,5 @@ test('On an agent page asking a free-text question without choices, a digit stil
   await expect(name(page)).toBeFocused();
 
   await page.keyboard.press('1');
-  await expect(here(page)).toHaveText(/^Mes PR/);
+  await expect(here(page)).toHaveText(/^Reviews/);
 });

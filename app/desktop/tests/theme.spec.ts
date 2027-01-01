@@ -151,10 +151,6 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.mouse.move(0, 0);
     await page.mouse.up();
     await page.getByRole('main').focus();
-    await page.keyboard.press('p');
-    const prRow = page.locator('[data-part=personal-desk] [data-item]').first();
-    await prRow.hover();
-    await expect.poll(() => relief(prRow), 'Liste des PR').toBeGreaterThanOrEqual(8);
     await page.keyboard.press('r');
     const reviewRow = page.locator('[data-part=reviews-desk] [data-item]').first();
     await reviewRow.hover();
@@ -401,7 +397,7 @@ test('The place that shows has the ground of its page at once, and nothing arriv
       moves: bar.getAnimations({ subtree: true }).filter((one) => (one.effect as KeyframeEffect).target!.closest('.tab') && Reflect.get(one, 'transitionProperty') !== '--shade').length,
     }));
   for (const act of ['click', 'press'] as const) {
-    await visit(page, 'Mes PR');
+    await visit(page, 'Reviews');
     expect(await lit(), 'the day, then a view').toEqual({ grounds: [false, true], moves: 0 });
     await (act === 'click' ? today(page).click() : today(page).press('Enter'));
     expect(await lit(), `the day after a ${act}`).toEqual({ grounds: [true], moves: 0 });
@@ -410,7 +406,7 @@ test('The place that shows has the ground of its page at once, and nothing arriv
   }
   await visit(page, 'Aujourd’hui');
   await expect(page.locator('.appear').filter({ visible: true })).toHaveCount(0);
-  await visit(page, 'Mes PR');
+  await visit(page, 'Reviews');
   await visit(page, 'Aujourd’hui');
   const arriving = () =>
     page.evaluate(() => document.getAnimations().filter((one) => one instanceof CSSAnimation && one.animationName === 'appear').length);

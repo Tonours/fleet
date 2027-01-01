@@ -801,7 +801,7 @@ for (const width of [1680, 900])
     const height = (await input.boundingBox())!.height;
     expect(height).toBeGreaterThan(90);
     const places = {
-      'another space': [() => page.keyboard.press('p'), () => page.locator('[data-tab]').nth(1).click()],
+      'another space': [() => page.keyboard.press('f'), () => page.locator('[data-tab]').nth(1).click()],
       'a list over it': [() => searches(page, 'Tous les sujets'), () => page.keyboard.press('Escape')],
     } as const;
     // Out of the field, whose keys are text.

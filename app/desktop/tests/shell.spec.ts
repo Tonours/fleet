@@ -30,14 +30,13 @@ const zoom = (page: Page, px: number) => page.addStyleTag({ content: `:root {fon
 const ink = (page: Page) => page.evaluate(() => getComputedStyle(document.body).color);
 
 const keys = [
-  ['Mes PR', '1'],
-  ['Reviews', '2'],
+  ['Reviews', '1'],
 ] as const;
 
 test('each view shows its key and names the scroller', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true);
   await otherViews(page).click();
-  await expect(page.getByRole('menuitem').locator('kbd')).toHaveText(['1', '2']);
+  await expect(page.getByRole('menuitem').locator('kbd')).toHaveText(['1']);
   for (const [name, key] of keys) await expect(viewOf(page, name)).toHaveAttribute('aria-keyshortcuts', key);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
@@ -59,7 +58,7 @@ test('a waiting decision is counted on the day, from every space', { tag: '@flow
   const { refresh } = await open(page, (board) => {
     if (!waiting) board.needsYou.questions.items = [];
   });
-  for (const key of ['p', 'r', 'a', 'f']) {
+  for (const key of ['r', 'a', 'f']) {
     await page.keyboard.press(key);
     await expect(today(page)).toHaveAccessibleName('Aujourd’hui 13 pour toi');
     await expect(today(page).getByText('13 pour toi')).toHaveCSS('color', await ink(page));
@@ -103,7 +102,7 @@ test('a choice scrolled out of view is shown when a digit makes it and before En
 });
 
 for (const [width, height] of [[1000, 420], [1512, 420]])
-  test(`from the headline the keys that read move the day, and p leaves, at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
+  test(`from the headline the keys that read move the day, and r leaves, at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await open(page, undefined, true, true, { eligible: true });
     const day = page.locator('[data-part=day]');
@@ -127,8 +126,8 @@ for (const [width, height] of [[1000, 420], [1512, 420]])
     await page.keyboard.press('ArrowUp');
     await expect(headline(page)).toBeFocused();
     await expect(page.locator('[data-part=ask-decision] input:checked')).toHaveCount(0);
-    await page.keyboard.press('p');
-    await expect(page.locator('nav [aria-current=page]')).toContainText('Mes PR');
+    await page.keyboard.press('r');
+    await expect(page.locator('nav [aria-current=page]')).toContainText('Reviews');
   });
 
 test('a digit past the last option leaves the decision open', { tag: '@flow' }, async ({ page }) => {
@@ -180,7 +179,7 @@ test('a hint names a key only where that key works', { tag: '@flow' }, async ({ 
   await expect(choose).toBeHidden();
   await page.getByRole('main').focus();
   await expect(choose).toBeHidden();
-  await page.keyboard.press('p');
+  await page.keyboard.press('r');
   await page.keyboard.press('0');
   await expect(headline(page)).toBeFocused();
   await expect(choose).toBeVisible();
@@ -241,10 +240,10 @@ test('help lists every shortcut that works', { tag: '@flow' }, async ({ page }) 
   const help = page.getByRole('dialog', { name: 'Raccourcis' });
   await expect(help.locator('kbd')).toHaveText([
     ...['0', 'A', 'Alt 0', 'Alt 1–9', '←', '→', 'N', 'Suppr', 'Ctrl/⌘ Z'],
-    ...['1', 'P', '2', 'R', 'F', 'J', 'K'],
+    ...['1', 'R', 'F', 'J', 'K'],
     ...['↑', '↓', 'J', 'K', 'C', 'Ctrl/⌘ Entrée', 'Ctrl/⌘ Z', 'L', 'Échap'],
     ...['1–9', '↑', '↓', 'Entrée', 'Échap'],
-    ...['Entrée', 'Maj Entrée', '/', 'Ctrl/⌘ K', 'Ctrl/⌘ .', 'H', '?'],
+    ...['Entrée', 'Maj Entrée', '/', 'Ctrl/⌘ K', 'Ctrl/⌘ .', '?'],
     ...['Ctrl/⌘ +', 'Ctrl/⌘ -', 'Ctrl/⌘ 0'],
   ]);
   await help.getByRole('button', { name: 'Fermer' }).click();
@@ -266,9 +265,9 @@ test('G9 · help reads the keys first and shows them last', { tag: '@flow' }, as
       };
     }),
   );
-  expect(pairs).toHaveLength(31);
+  expect(pairs).toHaveLength(29);
   for (const pair of pairs) expect(pair).toEqual({ order: ['DT', 'DD'], keys: true, shown: true });
-  await expect(help.locator('dd')).toContainText(['Aujourd’hui', 'Mes PR', 'Reviews', 'Ce qu’il fait pour toi']);
+  await expect(help.locator('dd')).toContainText(['Aujourd’hui', 'Reviews', 'Ce qu’il fait pour toi']);
   const columns = () =>
     help
       .locator('section')
@@ -281,7 +280,7 @@ test('G9 · help reads the keys first and shows them last', { tag: '@flow' }, as
 test('the bar keeps its one line with large text', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 720 });
   await open(page);
-  await page.keyboard.press('p');
+  await page.keyboard.press('r');
   await zoom(page, 24);
   const lines = await page.locator('header').evaluate(
     (el) =>
@@ -330,7 +329,7 @@ test(
   { tag: '@flow' },
   async ({ page }) => {
     await open(page);
-    await page.keyboard.press('p');
+    await page.keyboard.press('r');
     for (const width of [360, 420, 900, 1440]) {
       await page.setViewportSize({ width, height: 720 });
       const phone = width < 521;
@@ -338,7 +337,7 @@ test(
         const { target, ...at } = await header(page);
         expect(at, width + ' px').toEqual({
           rows: 1,
-          places: [{ name: 'Aujourd’hui', ground: false }, { name: 'Mes PR', ground: true }],
+          places: [{ name: 'Aujourd’hui', ground: false }, { name: 'Reviews', ground: true }],
           /** The bar of a phone has its rule over it. */
           toRule: phone ? 1 : 0,
           height: phone ? 59 : 56,
@@ -369,13 +368,14 @@ test('G4 · the column shows its focus to the keyboard only', { tag: '@flow' }, 
         ink: outlineColor === getComputedStyle(document.body).color,
       };
     });
-  await page.keyboard.press('p');
+  await page.keyboard.press('r');
   await expect(main).toBeFocused();
   expect(await outline()).toMatchObject({ visible: true, style: 'none' });
   expect(await readingLine(page)).toEqual({ height: '1px', ink: true });
   await page.emulateMedia({ contrast: 'more' });
   expect(await outline()).toEqual({ visible: true, style: 'solid', drawn: true, ink: true });
   await page.emulateMedia({ contrast: 'no-preference' });
+  await page.keyboard.press('0');
   await visit(page, 'Reviews');
   await expect(main).toBeFocused();
   expect(await outline()).toMatchObject({ visible: false, style: 'none' });
@@ -426,7 +426,7 @@ test('the first connection names its machine', { tag: '@flow' }, async ({ page }
 test('G12 · the header leaves most of a small window to the column', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 720 });
   await open(page);
-  await page.keyboard.press('p');
+  await page.keyboard.press('r');
   await zoom(page, 32);
   const at = await header(page);
   expect(at.height).toBeLessThanOrEqual(313);

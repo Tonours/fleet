@@ -49,7 +49,7 @@ const settled = (page: Page) => expect(page.getByRole('main')).toHaveAttribute('
 test('prioritizes the open question and distinguishes own PRs and requested reviews', { tag: '@component' }, async ({ page }) => {
   await open(page, () => fixture);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(fixture.needsYou.questions.items[0].text);
-  await expect(page.locator('dl div').first()).toHaveText('Mes PR3');
+  await expect(page.locator('dl div').first()).toHaveText('Tes PR3');
   await expect(page.locator('dt').last()).toHaveText('Reviews demandées');
   await expect(page.locator('dd').last()).toHaveText('1 parmi les 50 plus anciennes');
   await expect(page.getByRole('article').first()).toContainText('Navigation');

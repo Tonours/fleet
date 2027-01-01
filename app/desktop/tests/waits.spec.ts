@@ -1794,8 +1794,7 @@ test('A result that opens says for how long it is read', { tag: '@flow' }, async
   await page.clock.install();
   const rig = await open(page, undefined, true, true);
   const held = rig.holdRequest('proof');
-  await page.keyboard.press('p');
-  await page.getByText('Affiner les droits').click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await page.clock.pauseAt(Date.now() + 60_000);
   await page.getByRole('button', { name: 'Voir le résultat' }).press('Enter');
   await expect.poll(async () => (await page.clock.runFor(16), held.waiting()), { intervals: [10] }).toBe(true);

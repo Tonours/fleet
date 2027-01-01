@@ -123,7 +123,7 @@ test('The page « Ce qu’il fait pour toi » opens from the Chief header, the +
   await expect(title(page)).toBeFocused();
   await expect(here(page)).toHaveText('Le Chief');
   await expect(page.locator('[data-part=open-chief-page]')).toHaveCount(0);
-  await expect(headline(page)).toHaveText('Le Chief');
+  await expect(page.locator('[data-part=opening] h1')).toHaveText('Le Chief');
 
   // Escape returns to the day.
   await page.keyboard.press('Escape');

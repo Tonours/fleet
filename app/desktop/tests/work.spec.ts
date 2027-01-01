@@ -50,8 +50,8 @@ test('H toggles the last hour in Mes PR and nowhere else', { tag: '@flow' }, asy
   await page.keyboard.press('Escape');
   await page.keyboard.press('Control+h');
   await expect(box).toBeChecked();
-  await page.keyboard.press('1');
-  await page.getByRole('textbox', { name: 'Message à Fleet' }).pressSequentially('hh');
+  await page.keyboard.press('0');
+  await page.getByRole('textbox', { name: 'Message au Chief' }).pressSequentially('hh');
   await page.keyboard.press('Escape');
   await visit(page, 'Mes PR');
   await expect(box).toBeChecked();
@@ -90,7 +90,7 @@ async function openReviews(
   }, desktop);
   const calls = journal(rig.chat);
   if (desktop) await visit(page, 'Reviews');
-  else await page.keyboard.press('3');
+  else await page.keyboard.press('r');
   return { ...rig, calls };
 }
 
@@ -154,8 +154,7 @@ test(
         { repo: 'atelier/vide', number: 42 },
       ];
     });
-    await page.getByRole('main').focus();
-    await page.keyboard.press('3');
+    await page.keyboard.press('r');
     expect(await outline(page, 'Reviews')).toEqual([
       'Reviews',
       'PR de tes collègues',
@@ -182,7 +181,7 @@ for (const known of [true, false])
         b.sources[0].readAt = known ? b.sources[0].readAt : null;
       });
       for (const [key, space] of [
-        ['3', reviews(page)],
+        ['r', reviews(page)],
         ['p', own(page)],
       ] as const) {
         await page.keyboard.press(key);
@@ -198,7 +197,7 @@ test('a full page of requests says it is limited', { tag: '@flow' }, async ({ pa
   await open(page, (b) => {
     b.prs!.requests = Array.from({ length: 50 }, (_, i) => ({ repo: 'atelier/lot', number: i + 1 }));
   });
-  await page.keyboard.press('3');
+  await page.keyboard.press('r');
   await expect(reviews(page).getByText('50+ demandes · liste limitée aux 50 plus anciennes')).toBeVisible();
   await expect(reviews(page).locator('summary').filter({ hasText: 'atelier/lot' })).toHaveCount(50);
 });
@@ -473,7 +472,7 @@ test('I1 · choosing another review shows it from its title, a poll does not mov
   await expect(title).toBeInViewport({ ratio: 1 });
 });
 
-for (const from of ['Reviews', 'Fleet'] as const)
+for (const from of ['Reviews', 'Aujourd’hui'] as const)
   test(`I1 · a review searched from ${from} opens on its title`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 650 });
     await openReviews(
@@ -532,7 +531,7 @@ test('I1 · filtering to another review shows it from its title', { tag: '@flow'
   await expect(title).toBeInViewport({ ratio: 1 });
 });
 
-for (const from of ['Reviews', 'Fleet'] as const)
+for (const from of ['Reviews', 'Aujourd’hui'] as const)
   test(`I1 · the review being read, searched from ${from}, keeps its place`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 650 });
     await openReviews(
@@ -590,7 +589,7 @@ for (const away of [false, true])
       const place = () =>
         passage.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest<HTMLElement>('[data-part=sheet]')!.getBoundingClientRect().top));
       expect(await place()).toBe(above);
-      if (away) await visit(page, 'Fleet');
+      if (away) await visit(page, 'Aujourd’hui');
       if (change.endsWith('rebuilt page')) {
         await page.setViewportSize({ width: 900, height: 480 });
         await page.setViewportSize({ width: 1024, height: 480 });
@@ -668,15 +667,15 @@ test('I1 · leaving after another review was opened gives its row the focus back
   await rows.nth(9).focus();
   await page.keyboard.press('j');
   await expect(rows.nth(10)).toBeFocused();
-  await page.keyboard.press('1');
-  await page.keyboard.press('3');
+  await page.keyboard.press('0');
+  await page.keyboard.press('r');
   await expect(rows.nth(10)).toBeFocused();
   const openedNumber = (await rows.nth(10).textContent())!.match(/#\d+/)![0];
   await page.keyboard.press('Enter');
   await expect(page.getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 1 })).toHaveText(`atelier/docs ${openedNumber}`);
   await page.keyboard.press('Escape');
   await expect(rows.nth(10)).toBeFocused();
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await visit(page, 'Reviews');
   await expect(rows.nth(10)).toBeFocused();
 });
@@ -741,7 +740,7 @@ for (const width of [900, 1280]) {
     }, true, true);
     const verification = page.locator('[data-part=readonly-decision]').getByText('Tu ne peux pas y répondre d’ici.');
     await expect.soft(verification).toHaveAttribute('data-tone', 'warning', { timeout: 1000 });
-    await page.keyboard.press('3');
+    await page.keyboard.press('r');
     for (const text of [/^Demandes GitHub indisponibles/, /^Relevé incomplet · Historique/]) {
       await expect(page.getByText(text)).toHaveCSS('font-size', '14px');
     }

@@ -15,6 +15,7 @@ struct Read {
     demo: Option<bool>,
     base: Option<String>,
     check: Option<String>,
+    since: Option<String>,
 }
 
 const MAX_BODY_CHARS: usize = 65_536;
@@ -113,7 +114,7 @@ pub(super) fn https_url(v: &Value) -> Value {
     Value::String(u.to_owned())
 }
 
-fn cut_bytes(s: &str, max: usize) -> (&str, bool) {
+pub(super) fn cut_bytes(s: &str, max: usize) -> (&str, bool) {
     if s.len() <= max {
         return (s, false);
     }
@@ -284,7 +285,7 @@ impl Proofs {
         let mut r: Read = serde_json::from_value(input).map_err(|_| invalid())?;
         r.repo.make_ascii_lowercase();
         let url = format!("https://github.com/{}/pull/{}", r.repo, r.number);
-        let modes = usize::from(r.files.is_some())
+        let modes = usize::from(r.files.is_some() || r.since.is_some())
             + usize::from(r.demo.is_some())
             + usize::from(r.check.is_some());
         if r.epoch != self.db.journal_epoch()?
@@ -304,6 +305,11 @@ impl Proofs {
         };
         if let Some(check) = r.check {
             return self.check_log(&k, &r.head, r.base.as_deref(), &check).await;
+        }
+        if let Some(since) = r.since.as_deref() {
+            return self
+                .since_read(&k, &r.head, r.base.as_deref(), since, r.files.unwrap_or(1))
+                .await;
         }
         if r.demo == Some(true) {
             // Demo lookup stays strictly owner-only through `viewer_pull`.

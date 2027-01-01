@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { byFolder, checksLine, filesSay, folderRow, lineCount, madeByTool, patchLines, sizeOf, unfolded, versionOf } from '../src/pull.ts';
+import { byFolder, checksLine, filesSay, folderRow, lineCount, madeByTool, patchLines, showBidi, sizeOf, stripBidi, unfolded, versionOf } from '../src/pull.ts';
 
 const check = (name, status = 'SUCCESS') => ({ name, status, url: 'https://ci.example.test/' + name });
 const green = (n) => Array.from({ length: n }, (_, i) => check('vert ' + i));
@@ -299,4 +299,13 @@ test('another version of a file is another one to read', () => {
   assert.equal(new Set([read, ...others]).size, 9, 'past the cut nobody sees what another commit changed');
   // Two letters that make up for each other in a sum of 31.
   assert.notEqual(versionOf(file('a.ts', { patch: 'Aa' }), pull, 'c1'), versionOf(file('a.ts', { patch: 'BB' }), pull, 'c1'));
+});
+
+test('stripBidi removes all 12 bidi control marks while preserving real RTL text; showBidi makes them visible', () => {
+  const marks = ['\u061C', '\u200E', '\u200F', '\u202A', '\u202B', '\u202C', '\u202D', '\u202E', '\u2066', '\u2067', '\u2068', '\u2069'];
+  assert.equal(stripBidi(`a${marks.join('')}b`), 'ab');
+  assert.equal(stripBidi('مرحبا بالعالم et שלום'), 'مرحبا بالعالم et שלום');
+  assert.equal(showBidi('src/\u202Egpj.ts'), 'src/[U+202E]gpj.ts');
+  assert.equal(showBidi('const s = "\u2066x\u2069";'), 'const s = "[U+2066]x[U+2069]";');
+  assert.equal(showBidi('مرحبا بالعالم et שלום'), 'مرحبا بالعالم et שלום');
 });

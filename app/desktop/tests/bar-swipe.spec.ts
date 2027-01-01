@@ -189,7 +189,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
     await openWorksFromDay(page, ['Exporter les factures', 'Thème sombre']);
 
     // Hold halfway dragging left on the bar from Aujourd'hui towards Exporter les factures.
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -180, steps: 6, stepMs: 20, release: false });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 6, stepMs: 20, release: false });
     const midFromDay = await page.evaluate(() => {
       const dayPane = document.getElementById('day-pane')!;
       const mainPane = document.getElementById('main-pane')!;
@@ -203,7 +203,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
     expect(midFromDay.mainTransform).not.toBe('none');
 
     // Release past 40 % -> switches to Exporter les factures.
-    await releaseTouch(page, 'nav[data-part=thumb]', -180);
+    await releaseTouch(page, 'nav[data-part=thumb]', -240);
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
     await expect(page.locator('nav[data-part=thumb] [data-lit]')).toContainText('Exporter les factures');
     await expect(page.locator('[data-back-leave]')).toHaveCount(0);
@@ -218,10 +218,10 @@ test.describe('bar swipe on a phone (motion on)', () => {
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
 
     // Swipe left back to Exporter les factures, then swipe right with warm Today visible behind edge-to-edge.
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 5, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
 
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 190, steps: 6, stepMs: 16, release: false });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 240, steps: 6, stepMs: 16, release: false });
     const midToDay = await page.evaluate(() => {
       const front = document.getElementById('factory-pane')!;
       const under = document.getElementById('day-pane')!;
@@ -237,7 +237,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
     expect(midToDay.underOpacity).toBe('1');
     expect(midToDay.underLeft).toBeLessThan(0);
 
-    await releaseTouch(page, 'nav[data-part=thumb]', 190);
+    await releaseTouch(page, 'nav[data-part=thumb]', 240);
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
     await expect(page.locator('[data-layer]')).toHaveCount(0);
     await expect(page.locator('[data-back-leave]')).toHaveCount(0);
@@ -275,7 +275,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
 
     // 1. day -> order: both leaving (#day-pane + #main-pane or [data-back-leave]) and arriving (#factory-pane) animate.
     await installProbe();
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 5, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
     const dayToOrder = await page.evaluate(() => (window as any).animTargets as { id: string; leave: boolean }[]);
     expect(dayToOrder.some((t) => t.leave || t.id === 'day-pane')).toBe(true);
@@ -285,17 +285,17 @@ test.describe('bar swipe on a phone (motion on)', () => {
 
     // 2. order -> order: leaving picture ([data-back-leave]) and arriving (#factory-pane) both animate.
     await page.evaluate(() => ((window as any).animTargets = []));
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 5, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
     const orderToOrder = await page.evaluate(() => (window as any).animTargets as { id: string; leave: boolean }[]);
     expect(orderToOrder.some((t) => t.leave)).toBe(true);
     expect(orderToOrder.some((t) => t.id === 'factory-pane')).toBe(true);
 
     // 3. order -> day: leaving picture ([data-back-leave]) and arriving (#day-pane + #main-pane) animate, and Chief settles at x = 0.
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 190, steps: 5, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 240, steps: 5, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
     await page.evaluate(() => ((window as any).animTargets = []));
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 190, steps: 5, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 240, steps: 5, stepMs: 16 });
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
     await expect(page.locator('[data-flying]')).toHaveCount(0);
     const orderToDay = await page.evaluate(() => (window as any).animTargets as { id: string; leave: boolean }[]);
@@ -419,13 +419,13 @@ test.describe('bar swipe on a phone (motion on)', () => {
     });
     const wantedTop = await page.locator('[data-part=day]').evaluate((el) => Math.round(el.scrollTop));
     expect(wantedTop).toBeGreaterThan(200);
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 5, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
 
     // Drag right halfway: warm Aujourd'hui behind is at wantedTop; releasing must NOT let scrollIntoView jump it back up.
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 190, steps: 6, stepMs: 16, release: false });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 240, steps: 6, stepMs: 16, release: false });
     const midTop = await page.locator('#day-pane [data-part=day]').evaluate((el) => Math.round(el.scrollTop));
-    await releaseTouch(page, 'nav[data-part=thumb]', 190);
+    await releaseTouch(page, 'nav[data-part=thumb]', 240);
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
     const landedTop = await page.locator('#day-pane [data-part=day]').evaluate((el) => Math.round(el.scrollTop));
     expect(landedTop).toBe(midTop);
@@ -473,13 +473,13 @@ test.describe('bar swipe on a phone (motion on)', () => {
     for (const fault of ['clone2', 'clone3', 'append2', 'append3', 'anim1', 'anim2']) {
       await page.locator('nav[data-part=thumb] [data-tab=day]').tap();
       await expect(here(page)).toHaveText(/^Aujourd’hui/);
-      await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16, release: false });
+      await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 5, stepMs: 16, release: false });
       await page.evaluate((fault) => {
         const w = window as any;
         w.n = {};
         w.fault = fault;
       }, fault);
-      await releaseTouch(page, 'nav[data-part=thumb]', -190);
+      await releaseTouch(page, 'nav[data-part=thumb]', -240);
       await page.waitForTimeout(350);
 
       // Zero pictures belonging to this gesture, zero data-flying, and the foreign sentinel is untouched.
@@ -491,7 +491,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
     // A normal swipe still succeeds right afterwards.
     await page.locator('nav[data-part=thumb] [data-tab=day]').tap();
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 5, stepMs: 16 });
     await expect(page.locator('nav[data-part=thumb] [data-lit]')).toContainText('Affiner les droits');
     await expect(page.locator('[data-back-leave]:not([data-sentinel])')).toHaveCount(0);
   });
@@ -532,11 +532,11 @@ test.describe('bar swipe on a phone (motion on)', () => {
     expect(scrollBefore).toBeGreaterThan(0);
 
     // First work (Aujourd'hui): swiping right resists and returns, preserving scroll.
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 180, steps: 6, stepMs: 20, release: false });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 240, steps: 6, stepMs: 20, release: false });
     const resistFirst = await page.evaluate(() => Math.round(document.getElementById('day-pane')!.getBoundingClientRect().left));
     expect(resistFirst).toBeGreaterThan(0);
     expect(resistFirst).toBeLessThan(40);
-    await releaseTouch(page, 'nav[data-part=thumb]', 180);
+    await releaseTouch(page, 'nav[data-part=thumb]', 240);
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
     expect(await page.locator('[data-part=day]').evaluate((el) => Math.round(el.scrollTop))).toBe(scrollBefore);
 
@@ -560,11 +560,11 @@ test.describe('bar swipe on a phone (motion on)', () => {
     expect(marksBefore.some((m) => m.marked)).toBe(true);
 
     // Swipe left past the last work: resists and returns, keeping draft, caret, focus, and marks.
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -180, steps: 6, stepMs: 20, release: false });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 6, stepMs: 20, release: false });
     const resistLast = await page.evaluate(() => Math.round(document.getElementById('factory-pane')!.getBoundingClientRect().left));
     expect(resistLast).toBeLessThan(0);
     expect(resistLast).toBeGreaterThan(-40);
-    await releaseTouch(page, 'nav[data-part=thumb]', -180);
+    await releaseTouch(page, 'nav[data-part=thumb]', -240);
     await expect(page.locator('nav[data-part=thumb] [data-lit]')).toContainText('Thème sombre');
     await expect(field).toBeVisible();
     expect(await field.inputValue()).toBe('Brouillon à garder intact');
@@ -602,14 +602,14 @@ test.describe('bar swipe on a phone (motion on)', () => {
       await expect(here(page)).toHaveText(/^Aujourd’hui/);
     }
     // Swipe to first tab (thread:t-theme), then start dragging left toward order:theme.
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 5, stepMs: 16 });
     await expect(page.locator('nav[data-part=thumb] [data-lit] [data-tab]')).toHaveAttribute('data-tab', 'thread:t-theme');
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 6, stepMs: 16, release: false });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 6, stepMs: 16, release: false });
     // Reading merges order:theme into thread:t-theme while finger is still down.
     Object.assign(rig.chat.factory.orders.find((o) => o.id === 'theme')!, { threadId: 't-theme' });
     await poll(page);
     await expect(page.locator('nav[data-part=thumb] [data-lit]')).toContainText('Thème sombre');
-    await releaseTouch(page, 'nav[data-part=thumb]', -190);
+    await releaseTouch(page, 'nav[data-part=thumb]', -240);
     await page.waitForTimeout(350);
     expect(errs).toEqual([]);
     await expect(page.locator('[data-back-leave]')).toHaveCount(0);
@@ -622,9 +622,9 @@ test.describe('bar swipe on a phone (motion on)', () => {
     await openWorksFromDay(page, ['Exporter les factures']);
 
     // Case 2: target closed under the finger.
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 6, stepMs: 16, release: false });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 6, stepMs: 16, release: false });
     await mutateStoredTabs(page, (tabs) => tabs.slice(1));
-    await releaseTouch(page, 'nav[data-part=thumb]', -190);
+    await releaseTouch(page, 'nav[data-part=thumb]', -240);
     await page.waitForTimeout(350);
     expect(errs).toEqual([]);
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
@@ -633,18 +633,18 @@ test.describe('bar swipe on a phone (motion on)', () => {
 
     // Case 3: neighbour replaced by another tab while the original target still exists elsewhere in the bar (catches missing target check at release).
     await openWorksFromDay(page, ['Thème sombre']);
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 6, stepMs: 16, release: false });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 6, stepMs: 16, release: false });
     await mutateStoredTabs(page, (tabs) => [tabs[1], tabs[0]]);
-    await releaseTouch(page, 'nav[data-part=thumb]', -190);
+    await releaseTouch(page, 'nav[data-part=thumb]', -240);
     await page.waitForTimeout(350);
     expect(errs).toEqual([]);
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
     await expect(page.locator('[data-back-leave]')).toHaveCount(0);
 
     // Case 4: whole tab list emptied under the finger.
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 6, stepMs: 16, release: false });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 6, stepMs: 16, release: false });
     await mutateStoredTabs(page, () => []);
-    await releaseTouch(page, 'nav[data-part=thumb]', -190);
+    await releaseTouch(page, 'nav[data-part=thumb]', -240);
     await page.waitForTimeout(350);
     expect(errs).toEqual([]);
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
@@ -652,11 +652,11 @@ test.describe('bar swipe on a phone (motion on)', () => {
 
     // Case 5: current tab closed under the finger.
     await openWorksFromDay(page, ['Exporter les factures']);
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 5, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 190, steps: 6, stepMs: 16, release: false });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 240, steps: 6, stepMs: 16, release: false });
     await mutateStoredTabs(page, () => []);
-    await releaseTouch(page, 'nav[data-part=thumb]', 190);
+    await releaseTouch(page, 'nav[data-part=thumb]', 240);
     await page.waitForTimeout(350);
     expect(errs).toEqual([]);
     await expect(page.locator('[data-back-leave]')).toHaveCount(0);
@@ -676,7 +676,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
 
     // Pressing « Aujourd'hui » 30 ms after a committed swipe works (never eaten by a click guard).
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 5, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
     await page.waitForTimeout(30);
     await page.locator('nav[data-part=thumb] [data-tab=day]').tap();
@@ -691,7 +691,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
     // Pressing « + » 30 ms after a swipe works.
     await page.locator('nav[data-part=thumb] [data-tab=day]').tap();
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 5, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
     await page.waitForTimeout(30);
     await page.locator('nav[data-part=thumb] [data-part=new-work]').tap();
@@ -718,7 +718,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
     await orderField.focus();
 
     // Measure where a real tab press puts focus when returning to an order whose talk was left from its composer.
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 190, steps: 5, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 240, steps: 5, stepMs: 16 });
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
     await page.locator('nav[data-part=thumb] [data-tab="order:export"]').tap();
     await expect(orderField).toBeVisible();
@@ -726,10 +726,10 @@ test.describe('bar swipe on a phone (motion on)', () => {
 
     // Leave again from the composer by swiping to Aujourd'hui, focus the Chief textarea, then swipe back to the order's talk.
     await orderField.focus();
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 190, steps: 5, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 240, steps: 5, stepMs: 16 });
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
     await page.locator('#main-pane textarea').first().focus();
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 5, stepMs: 16 });
     await expect(page.locator('nav[data-part=thumb] [data-lit]')).toContainText('Exporter les factures');
     const focusedOnTalk = await readFocus();
     expect(focusedOnTalk.tag).not.toBe('BODY');
@@ -739,7 +739,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
     expect(focusedOnTalk).toEqual(focusedByTap);
 
     // Swipe back to Aujourd'hui: focus lands inside the page, never on body or a text field.
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 190, steps: 5, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 240, steps: 5, stepMs: 16 });
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
     const focusedOnDay = await page.evaluate(() => {
       const a = document.activeElement as HTMLElement | null;
@@ -797,7 +797,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
     await expect(page.locator('[data-back-leave]')).toHaveCount(0);
 
     // Go to Exporter les factures; start a bar swipe, then Android back starts -> bar swipe aborts cleanly.
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 5, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
     await touchSwipe(page, 'nav[data-part=thumb]', { dx: 120, steps: 4, stepMs: 16, release: false });
     await page.evaluate(() => {
@@ -815,7 +815,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
       window.dispatchEvent(new CustomEvent('fleet:back', { detail: { phase: 'start', progress: 0, edge: 1, y: 400 } }));
       window.dispatchEvent(new CustomEvent('fleet:back', { detail: { phase: 'progress', progress: 0.3, edge: 1, y: 400 } }));
     });
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 190, steps: 5, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 240, steps: 5, stepMs: 16 });
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('fleet:back', { detail: { phase: 'cancel' } })));
     await page.waitForTimeout(350);
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
@@ -826,7 +826,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
     test(`a second finger on the page gives the swipe up: ${last} is left last`, { tag: '@flow' }, async ({ page }) => {
       await setupPhone(page);
       await openWorksFromDay(page, ['Exporter les factures']);
-      await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16, release: false });
+      await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 5, stepMs: 16, release: false });
       await expect(page.locator('#main-pane')).toHaveAttribute('style', /translateX\(-/);
       await page.evaluate((last) => {
         const bar = document.querySelector<HTMLElement>('nav[data-part=thumb]')!;
@@ -834,7 +834,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
         const r = bar.getBoundingClientRect();
         const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
         const on = document.elementFromPoint(x, y) ?? bar;
-        const first = new Touch({ identifier: 1, target: on, clientX: x - 190, clientY: y });
+        const first = new Touch({ identifier: 1, target: on, clientX: x - 240, clientY: y });
         const second = new Touch({ identifier: 2, target: aside, clientX: 100, clientY: 300 });
         const send = (type: string, target: Element, touches: Touch[], changed: Touch) =>
           target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, composed: true, touches, targetTouches: touches.filter((t) => t.target === target), changedTouches: [changed] }));
@@ -914,7 +914,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
 
     // Step through Aujourd'hui -> Travail 1 -> Travail 2 -> Travail 3 (behind N autres).
     for (const expected of ['Travail 1', 'Travail 2', 'Travail 3']) {
-      await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16 });
+      await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 5, stepMs: 16 });
       await expect(page.getByRole('heading', { level: 1, name: expected })).toBeVisible();
       await expect(page.locator('nav[data-part=thumb] [data-lit]')).toContainText(expected);
     }
@@ -970,7 +970,7 @@ test.describe('bar swipe on a computer', () => {
 
     // ThumbTabs is mounted on this narrow computer window, yet pointer: fine keeps bar swipe inactive.
     await expect(page.locator('nav[data-part=thumb]')).toBeVisible();
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 6, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 6, stepMs: 16 });
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
   });
 });

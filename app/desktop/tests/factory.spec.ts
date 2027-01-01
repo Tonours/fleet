@@ -477,7 +477,7 @@ test('Every other space says that Fleet’s command does not run, and leads to i
   await show(page, 'Terminés');
   await expect(rows(page)).toHaveText([/Garder le menu/]);
   await expect(strip).toBeEmpty();
-  for (const name of ['Fleet', 'Mes PR', 'Reviews'] as const) {
+  for (const name of ['Mes PR', 'Reviews'] as const) {
     await visit(page, name);
     await expect(strip).toContainText('La commande de Fleet ne se lance plus : 3 ordres l’attendent.');
   }
@@ -486,7 +486,7 @@ test('Every other space says that Fleet’s command does not run, and leads to i
   await expect(cause(page).getByRole('heading', { level: 2 })).toBeFocused();
   await expect(strip).toBeEmpty();
   // A list that could not be read again says nothing of now.
-  await visit(page, 'Fleet');
+  await visit(page, 'Mes PR');
   for (const failure of ['timeout', undefined]) {
     chat.factory.failure = failure;
     await page.clock.runFor(21_000);
@@ -495,12 +495,13 @@ test('Every other space says that Fleet’s command does not run, and leads to i
   // It leads nowhere once the daemon refuses the orders.
   options.refuse = true;
   await page.clock.runFor(21_000);
-  await offered(page, ['Fleet', 'Mes PR', 'Reviews']);
+  await offered(page, ['Mes PR', 'Reviews']);
   await expect(see(strip)).toHaveCount(0);
 });
 
 test('A command of Fleet that fails is not said to be gone', { tag: '@flow' }, async ({ page }) => {
   await start(page, [order('droits', 'building', now, halts('fleet timed out after 10000 ms'))]);
+  await visit(page, 'Mes PR');
   await expect(page.locator('#notices')).toContainText('La commande de Fleet ne se lance plus : 1 ordre l’attend.');
   await enter(page);
   await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('1 ordre, 1 pour toi depuis 20 min');
@@ -535,7 +536,7 @@ test.describe('on a phone, the outage', () => {
     await factory(page, outage);
     const title = view(page).getByRole('heading', { level: 1 });
     for (const text of [1, 2]) {
-      await visit(page, 'Fleet');
+      await visit(page, 'Mes PR');
       if (text > 1) await enlarge(page, text);
       for (const [width, height] of [[360, 780], [390, 844], [430, 932], [844, 390], [780, 360]]) {
         await page.setViewportSize({ width, height });
@@ -1084,7 +1085,7 @@ test('The keyboard goes from the orders to a sheet, to what its steps lead to, a
   await expect(view(page)).toBeHidden();
   await expect(here(page)).toHaveText(/^Aujourd’hui/);
   await visit(page, 'Reviews');
-  await page.keyboard.press('2');
+  await page.keyboard.press('1');
   await expect(view(page)).toBeVisible();
 });
 
@@ -1273,9 +1274,9 @@ test('Without an order the factory says how to start one', { tag: '@flow' }, asy
 
 test('A daemon without orders offers no factory', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true, { now });
-  await offered(page, ['Fleet', 'Mes PR', 'Reviews']);
+  await offered(page, ['Mes PR', 'Reviews']);
   await visit(page, 'Reviews');
-  await page.keyboard.press('2');
+  await page.keyboard.press('1');
   await expect(here(page)).toHaveText(/^Mes PR/);
 });
 
@@ -1328,7 +1329,7 @@ test('A line that changed elsewhere is never written over unseen, and a draft ou
   await edit(page);
   await editor(page).getByLabel('Fichiers et dossiers réservés').fill('migrations');
   await editor(page).getByRole('button', { name: 'Usine' }).click();
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await expect(view(page)).toBeHidden();
   await edit(page);
   await expect(editor(page).getByLabel('Fichiers et dossiers réservés')).toHaveValue('migrations');
@@ -1753,7 +1754,7 @@ test('What the traces show is proposed with its proof, and starts only when the 
     improvements: [found('i1-1', 'web', 'Dire comment lancer les tests'), found('i1-2', 'etabli', 'Raccourcir la consigne')],
   };
   await projectPage(page).getByRole('button', { name: 'Usine' }).click();
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await enter(page);
   await page.clock.runFor(21_000);
   await expect(view(page).getByRole('button', { name: 'Projets 2 propositions' })).toBeVisible();
@@ -1906,7 +1907,7 @@ test('A view that is no longer there gives way to the orders', { tag: '@flow' },
 test('The search leads to the orders, and the keys of the conversation stay in it', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await factory(page, [reading, merge]);
-  await offered(page, ['Fleet', 'Usine', 'Mes PR', 'Reviews']);
+  await offered(page, ['Usine', 'Mes PR', 'Reviews']);
   await page.keyboard.press('Control+k');
   await expect(page.getByRole('dialog', { name: 'Rechercher' }).getByRole('searchbox')).toBeFocused();
   await page.keyboard.type('usine');
@@ -1936,7 +1937,7 @@ test('An order that the Chief names leads to its step', { tag: '@flow' }, async 
   await expect(step(page, 'Contrôles')).toHaveAttribute('aria-current', 'true');
   await expect(part(page, 'Contrôles').getByRole('heading', { level: 2 })).toBeFocused();
   await step(page, 'Changement').click();
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await page.getByRole('link', { name: 'Ouvrir l’ordre Corriger la redirection après la connexion' }).click();
   await expect(title(page)).toHaveText('Corriger la redirection après la connexion');
   await expect(title(page)).toBeFocused();
@@ -1955,7 +1956,7 @@ test('An older order that the Chief names is read on its own', { tag: '@flow' },
   await expect(title(page)).toHaveText('Ranger les factures');
   await expect(step(page, 'Contrôles')).toHaveAttribute('aria-current', 'true');
   // One that the daemon does not have says so, and leaves the list as it was.
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await page.getByRole('link', { name: 'Ouvrir l’ordre o9zzzzzzzz' }).click();
   await expect(sheet(page)).toContainText('L’ordre o9zzzzzzzz n’a pas pu être lu');
   await expect(title(page)).toBeFocused();
@@ -2034,7 +2035,7 @@ test('A held work that left the list keeps its ways disabled until it is read ag
   await link.click();
   const restart = sheet(page).getByRole('button', { name: 'Relancer la relecture' });
   await expect(restart).toBeEnabled();
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   chat.factory.lost = id;
   await link.click();
   await expect(restart).toBeDisabled();
@@ -2100,7 +2101,7 @@ test('The Chief writes an order and only the owner starts it, once', { tag: '@fl
   await draft(page).getByRole('button', { name: 'Lancer sur web' }).click();
   await expect(draft(page)).toContainText('Ordre lancé');
   await expect(places(page)).toContainText('Ouvrir le menu au clavier');
-  await expect(here(page), 'its owner reads on').toContainText('Fleet');
+  await expect(here(page), 'its owner reads on').toContainText('Aujourd’hui');
   await expect(draft(page).getByRole('button', { name: /^Lancer/ })).toHaveCount(0);
   expect(chat.factory.acted.at(-1)).toEqual({ act: 'start', project: 'web', slug: 'menu-clavier', task: 'Ouvrir le menu au clavier\n\nIl ne s’ouvre qu’à la souris.' });
   await draft(page).getByRole('button', { name: 'Voir l’ordre' }).click();
@@ -2111,7 +2112,7 @@ test('The Chief writes an order and only the owner starts it, once', { tag: '@fl
   await ask.getByLabel('Pourquoi').fill('Mauvaise demande');
   await ask.getByRole('button', { name: 'Abandonner' }).click();
   await expect(act(page)).toContainText('Cet ordre est abandonné');
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await expect(draft(page).getByRole('button', { name: 'Lancer sur web' })).toBeVisible();
 });
 
@@ -2207,7 +2208,7 @@ test('Returning to a started order while focus is in the Chief field does not cl
   // Release launch before the order enters the list, leave focus in #main-pane, then return to the started order as it arrives.
   held.release({ version: 1, order: started.id, refused: null });
   await page.getByRole('button', { name: /^Aujourd’hui/ }).click();
-  await page.getByRole('textbox', { name: 'Message à Fleet' }).focus();
+  await page.getByRole('textbox', { name: 'Message au Chief' }).focus();
   chat.factory.orders = [started];
   // Returning via keyboard shortcut Alt+1 while focus is in #main-pane must open the started order rather than closing it.
   await page.keyboard.press('Alt+1');

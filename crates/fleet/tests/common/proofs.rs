@@ -756,6 +756,8 @@ fn an_unobserved_patch_needs_live_reconciliation_and_a_new_owner_preview() {
 
 #[path = "outgoing.rs"]
 mod outgoing;
+#[path = "since_read.rs"]
+mod since_read;
 
 #[test]
 fn personal_detail_reads_unlinked_work_and_discards_files_across_a_push() {

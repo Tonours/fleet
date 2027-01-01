@@ -372,6 +372,7 @@ pub(super) fn attach_projection(
         ("version", 1.into()),
         ("missionActivity", true.into()),
         ("checkLog", true.into()),
+        ("sinceRead", true.into()),
         ("feed", feed),
         ("githubOrgs", json!(github_orgs)),
         ("history", (*history).clone()),

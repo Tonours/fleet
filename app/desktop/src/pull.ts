@@ -3,7 +3,15 @@ import { inWords } from './waiting.ts';
 
 export type Check = { name: string; status: string; url: string | null };
 export type Checks = { partial: boolean; summary: string | null; items: Check[] };
-export type ChangedFile = { path: string; status: string; patch: string | null; partial: boolean };
+export type ChangedFile = { path: string; previousPath?: string; status: string; patch: string | null; partial: boolean };
+
+/** Unicode bidirectional control marks that can disguise hosts, paths, or code. */
+export const bidi = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+/** Removes bidirectional control marks while keeping real right-to-left scripts intact. */
+export const stripBidi = (text: string) => text.replace(bidi, '');
+/** Makes bidirectional control marks visible (`[U+202E]`) in paths and code for review. */
+export const showBidi = (text: string) =>
+  text.replace(bidi, (ch) => `[U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`);
 
 /** Red, still running, green, over without a result, then what had nothing to do. */
 export const checkRank = (status: string) => {

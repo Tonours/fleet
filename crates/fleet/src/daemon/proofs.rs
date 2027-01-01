@@ -9,6 +9,7 @@ mod personal;
 mod publication;
 mod retirement;
 mod review_request;
+mod since_read;
 pub(super) mod tracking;
 
 use super::asks::Asks;
@@ -80,6 +81,7 @@ pub struct Proofs {
     threads: Rc<Threads>,
     asks: Rc<Asks>,
     gh: Option<String>,
+    since_deadline: Duration,
     confirming: std::cell::RefCell<std::collections::HashSet<String>>,
     publishing: std::cell::RefCell<std::collections::HashSet<String>>,
 }
@@ -115,10 +117,17 @@ impl Proofs {
             asks,
             gh,
             orgs,
+            since_deadline: Duration::from_secs(30),
             files: Default::default(),
             confirming: Default::default(),
             publishing: Default::default(),
         }
+    }
+
+    /// Overrides the shared deadline for `since` comparisons (used in tests).
+    pub fn with_since_deadline(mut self, deadline: Duration) -> Self {
+        self.since_deadline = deadline;
+        self
     }
 
     pub async fn call(

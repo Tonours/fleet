@@ -16,7 +16,7 @@ import {
   type Ref,
 } from 'react';
 import { Disclosure } from '#components/disclosure';
-import { Acts, Asked, Beside, Go, Lead, News, onward } from '#components/request';
+import { Acts, Asked, Go, Lead, News, onward } from '#components/request';
 import { StatusLabel } from '#components/status-label';
 import { Button, firstClick, useLate, type Wait } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
@@ -27,7 +27,7 @@ import { composing, exchange, operationId } from './dialogue';
 import { asks, bringBack, broughtBack, holds, isRead, questionsOf, revealPick } from './inView';
 import { ThreadLinks } from './Markdown';
 import { phone, useMedia } from './media';
-import { host, showField, vibrate } from './phone';
+import { host, keepFieldInView, showField, vibrate } from './phone';
 import { presses } from './presses';
 import { changed, inOneLine } from './question';
 import { takeFirstDecision } from './firstDecision';
@@ -89,8 +89,7 @@ function useKeys() {
   const letters = useSingleKeys();
   return cn(
     'invisible group-has-[:is([data-option-input],[data-option-other]):focus]/decision:visible in-[[data-held]]:visible phone:hidden',
-    letters &&
-      'group-has-[:is(h1,h2):focus]/decision:visible in-[[data-part=split]:has([data-asks]_:focus:not(textarea))]:visible',
+    letters && 'group-has-[:is(h1,h2):focus]/decision:visible',
   );
 }
 
@@ -147,7 +146,7 @@ function Question({
   keyHandlerRef?: AnswerKeys;
 }) {
   const choice = useId();
-  const images = useOptionImages(useContext(Beside) ? null : q);
+  const images = useOptionImages(q);
   const ordered = orderedOptions(q, images);
   const multiple = q.mode === 'multiple';
   const advice = recommendation(q);
@@ -613,7 +612,7 @@ function KeysOf({ q: { options, mode } }: { q: Prompt }) {
   const several = mode === 'multiple';
   const last = Math.min(9, options.length + (several ? 0 : 1));
   return (
-    <p className={cn(aside, acts, 'in-data-brief:hidden')}>
+    <p className={cn(aside, acts)}>
       {several
         ? `Une touche de 1 à ${last} pour cocher ou décocher.`
         : last === 2
@@ -654,19 +653,27 @@ function Hint({
     const scrolled = ({ target }: Event) => {
       if (target instanceof Node && target.contains(request)) look();
     };
+    const resized = () => {
+      look();
+      const field = document.activeElement;
+      if (field instanceof HTMLTextAreaElement && request.contains(field)) field.scrollIntoView({ block: 'nearest' });
+    };
     look();
     const sizes = new ResizeObserver(look);
     sizes.observe(request);
-    addEventListener('resize', look);
+    addEventListener('resize', resized);
     addEventListener('scroll', scrolled, { capture: true, passive: true });
     return () => {
       sizes.disconnect();
-      removeEventListener('resize', look);
+      removeEventListener('resize', resized);
       removeEventListener('scroll', scrolled, true);
     };
   }, [card]);
   useLayoutEffect(() => {
-    if (writes.current) showField();
+    if (writes.current) {
+      showField();
+      keepFieldInView();
+    }
   }, [away, stops.length]);
   const again = away && (
     <Button
@@ -1190,7 +1197,10 @@ export function Decision({
   }, [scope.board, poll, scope.disabled, idle]);
   const arriving = useArrival(cardRef, conflict?.revision ?? (view && (count === 1 ? view.questions[0].seen : '')), !!comes);
   useLayoutEffect(() => {
-    if (moveFocus.current === true || (moveFocus.current && document.activeElement === document.body)) heading.current?.focus();
+    if (moveFocus.current === true || (moveFocus.current && document.activeElement === document.body)) {
+      heading.current?.focus();
+      if (reviewing && matchMedia('(max-height: 35rem)').matches) heading.current?.scrollIntoView({ block: 'start' });
+    }
     moveFocus.current = false;
   }, [view, step, draft?.checkedRevision, conflict?.revision, receipt?.operation, refused, problem]);
   useLayoutEffect(() => {
@@ -1388,7 +1398,7 @@ export function Decision({
             {told}{' '}
           </span>
         )}
-        {!ended && <span className="in-data-brief:hidden">{standing(coming, leftOut, step ?? 0, size, reviewing)}</span>}
+        {!ended && <span>{standing(coming, leftOut, step ?? 0, size, reviewing)}</span>}
       </>
     ),
     aside: initialDetail && onDismiss && (

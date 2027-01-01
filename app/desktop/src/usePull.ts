@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { Personal, Scope } from './desktop';
 import { exchange } from './dialogue';
-import type { ChangedFile, Checks } from './pull';
+import { stripBidi, type ChangedFile, type Checks } from './pull';
 
 export type Discussion = {
   partial: boolean;
@@ -57,6 +57,33 @@ export type PersonalRead = [
 
 const noFiles: ChangedFile[] = [];
 
+const cleanDiscussion = (discussion: Discussion): Discussion => ({
+  ...discussion,
+  items: discussion.items.map((row) => ({
+    ...row,
+    text: stripBidi(row.text),
+    author: row.author == null ? null : stripBidi(row.author),
+  })),
+});
+
+const cleanDetail = (detail: PullDetail): PullDetail => ({
+  ...detail,
+  body: stripBidi(detail.body),
+  author: stripBidi(detail.author),
+  branch: stripBidi(detail.branch),
+  baseBranch: stripBidi(detail.baseBranch),
+  comments: cleanDiscussion(detail.comments),
+  threads: detail.threads.map((thread) => ({ ...thread, discussion: cleanDiscussion(thread.discussion) })),
+  checks: {
+    ...detail.checks,
+    items: detail.checks.items.map((check) => ({
+      ...check,
+      name: stripBidi(check.name),
+      status: stripBidi(check.status),
+    })),
+  },
+});
+
 /**
  * What GitHub says of a pull request at the commit the snapshot gives, read one part at a time.
  * Another commit drops what was read and the reply still on its way. A retargeted base needs fresh
@@ -70,7 +97,7 @@ export function usePull(scope: Scope, pr: Pick<Personal, 'repo' | 'number' | 'he
   const [fileTime, stamp] = useState('');
   const [demo, preview] = useState<Page>();
   const [busy, wait] = useState(false);
-  const [problem, warn] = useState<'changed' | 'unavailable' | 'failed'>();
+  const [problem, warn] = useState<'changed' | 'unavailable' | 'refused' | 'failed'>();
   const generation = useRef(0);
   const revision = useRef(pr.head);
   function replace(next?: Page) {
@@ -114,6 +141,10 @@ export function usePull(scope: Scope, pr: Pick<Personal, 'repo' | 'number' | 'he
         warn(part === 'detail' ? 'changed' : undefined);
         return;
       }
+      if (result.state === 'refused') {
+        warn('refused');
+        return;
+      }
       if (result.state === 'unavailable') {
         warn('unavailable');
         return;
@@ -129,8 +160,9 @@ export function usePull(scope: Scope, pr: Pick<Personal, 'repo' | 'number' | 'he
       if (part === 'detail') {
         const next = result.detail;
         if (!next) throw new Error();
-        if (keep && result.base === page?.base && next.changed === detail?.changed) setPage(result);
-        else replace(result);
+        const cleaned = { ...result, detail: cleanDetail(next) };
+        if (keep && result.base === page?.base && next.changed === detail?.changed) setPage(cleaned);
+        else replace(cleaned);
       } else if (part === 'files') {
         if (!result.files || !detail || result.files.length !== Math.min(20, detail.changed - files.length))
           throw new Error();

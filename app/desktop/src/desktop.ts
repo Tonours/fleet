@@ -194,12 +194,12 @@ export type Discuss = (id: string, label: string, thread?: string, root?: string
 
 export const spaces = {
   day: 'Aujourd’hui',
-  chief: 'Fleet',
   factory: 'Usine',
   personal: 'Mes PR',
   reviews: 'Reviews',
   machine: 'Machine',
   settled: 'Le Chief',
+  agent: 'Agent',
   back: 'À ton retour',
   evening: 'Ce soir',
   finished: 'Travaux finis',
@@ -208,19 +208,21 @@ export type Space = keyof typeof spaces;
 /** Pages drawn in the day sheet beside the Chief, opened from their own entries rather than the views menu. */
 export type SheetSpace = 'day' | 'machine' | 'settled' | 'back' | 'evening' | 'finished';
 const sheetSpaces: ReadonlySet<Space> = new Set<SheetSpace>(['day', 'machine', 'settled', 'back', 'evening', 'finished']);
-/** The page of a machine and the sheet pages open from their own entries: none has a place in the views menu. */
-export type InBar = Exclude<Space, Exclude<SheetSpace, 'day'>>;
+/** The page of a machine, the sheet pages, and an open agent page open from their own entries: none has a place in the views menu. */
+export type InBar = Exclude<Space, Exclude<SheetSpace, 'day'> | 'agent'>;
 /** The spaces of the bar, in its order. Without a daemon that has orders there is no factory. */
 export const spacesOf = ({ orders }: Pick<Desktop, 'orders'>) =>
-  (Object.keys(spaces) as Space[]).filter((space): space is InBar => (space === 'day' || !sheetSpaces.has(space)) && (space !== 'factory' || !!orders));
+  (Object.keys(spaces) as Space[]).filter(
+    (space): space is InBar => (space === 'day' || (!sheetSpaces.has(space) && space !== 'agent')) && (space !== 'factory' || !!orders),
+  );
 /** The conversation stands beside its page, or its field alone under it. */
 export const isSheet = (space: Space): space is SheetSpace => sheetSpaces.has(space);
 export const isSheetLabel = (label?: string) => !!label && [...sheetSpaces].some((space) => spaces[space] === label);
-const letters: Record<string, Space> = { a: 'day', f: 'chief', u: 'factory', p: 'personal', r: 'reviews' };
+const letters: Record<string, Space> = { a: 'day', f: 'settled', u: 'factory', p: 'personal', r: 'reviews' };
 /** The space that a key opens: its letter, or its place in the bar, from 0. */
-export function spaceAt(key: string, all: Space[]): Space | undefined {
+export function spaceAt(key: string, all: Space[], dialogue = false): Space | undefined {
   const space = Object.hasOwn(letters, key) ? letters[key] : /^\d$/.test(key) ? all[Number(key)] : undefined;
-  return space && all.includes(space) ? space : undefined;
+  return space && (all.includes(space) || (space === 'settled' && dialogue)) ? space : undefined;
 }
 /** The key that opens a space, as printed on the keyboard. */
 export const keyOf = (space: Space, all: Space[]) => String(all.indexOf(space));

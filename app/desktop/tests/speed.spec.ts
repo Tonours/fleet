@@ -14,7 +14,7 @@ const SNAPSHOT_MS = 98;
 
 /** What the owner reads first in each space, and how many of it fit a 1280x800 window. */
 const CONTENT = {
-  Fleet: { selector: '[data-part=ask-decision] label:has(input:enabled)', count: 2 },
+  'Aujourd’hui': { selector: '[data-part=ask-decision] label:has(input:enabled)', count: 2 },
   'Mes PR': { selector: '[data-part=workspace] [data-item]', count: 8 },
   Reviews: { selector: '[data-part=workspace] [data-item]', count: 1, text: 'Corriger les exemples' },
 };
@@ -96,7 +96,7 @@ async function launch(browser: Browser, dist: string, probe: boolean) {
       window.pressed.click();
     };
     requestAnimationFrame(check);
-  }, CONTENT.Fleet as Content);
+  }, CONTENT['Aujourd’hui'] as Content);
   const adjust = (board: Reading) => {
     busy(board);
     if (probe) secondReview(board);
@@ -154,7 +154,7 @@ async function change(page: Page, key: string, label: keyof typeof CONTENT, prob
 test('P6 · opening and changing space', { tag: '@speed' }, async ({ browser }) => {
   test.setTimeout(900_000);
   const opened = builds.map((): number[] => []);
-  const spaces = [['p', 'Mes PR'], ['3', 'Reviews'], ['1', 'Fleet']] as const;
+  const spaces = [['p', 'Mes PR'], ['2', 'Reviews'], ['0', 'Aujourd’hui']] as const;
   const changed = builds.map(() => spaces.map((): number[] => []));
   // The first round warms the browser and the file cache, and proves that each space answers.
   for (let trial = 0; trial <= TRIALS; trial++)
@@ -332,15 +332,16 @@ for (const [size, sizes] of Object.entries(SIZES))
         await field.fill('');
 
         const space = (key: string, name: string) =>
-          page.evaluate(([key, name]) => {
+          page.evaluate(([key, name, phone]) => {
             const from = performance.now();
             document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+            const seen = phone ? '[data-part=composer]' : '[data-part=transcript]';
             return window.after(from, () => !!document.querySelector('nav [aria-current=page]')?.textContent?.startsWith(name) &&
-              !!document.querySelector('[data-part=transcript]')?.getClientRects().length === (name === 'Fleet'));
-          }, [key, name]);
+              !!document.querySelector(seen)?.getClientRects().length === (name === 'Aujourd’hui'));
+          }, [key, name, phone] as const);
         for (let turn = 0; turn < 6; turn++) {
           await space('p', 'Mes PR');
-          keep('back to Fleet', await space('1', 'Fleet'));
+          keep('back to Aujourd’hui', await space('0', 'Aujourd’hui'));
         }
 
         for (let turn = 0; turn < 6; turn++) {

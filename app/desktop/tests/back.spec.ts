@@ -159,7 +159,7 @@ test('the back button goes back from a new order to the orders, with what was ty
 test('the back button closes the lists of the field, and keeps its text', { tag: '@flow' }, async ({ page }) => {
   await pocket(page);
   await open(page, undefined, true, false, { prepare: (chat) => seedMessages(chat, 2) });
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = page.getByRole('textbox', { name: 'Message au Chief' });
   for (let i = 0; i < 2; i++) {
     await page.getByRole('combobox', { name: 'Choisir le profil et le modèle' }).tap();
     await expect(page.getByRole('option').first()).toBeVisible();
@@ -172,7 +172,7 @@ test('the back button closes the lists of the field, and keeps its text', { tag:
   await goBack(page);
   await expect(page.getByRole('option')).toHaveCount(0);
   await expect(field).toHaveValue('/');
-  await leaves(page);
+  await leaves(page, 'Aujourd’hui');
 });
 
 test('what closes by its own button leaves nothing to go back to', { tag: '@flow' }, async ({ page }) => {
@@ -715,31 +715,36 @@ test.describe('predictive back gesture', () => {
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
   });
 
-  test('peeking at Aujourd’hui behind Fleet keeps the live decision card and its draft intact on cancel', { tag: '@flow' }, async ({ page }) => {
+  test('peeking at Aujourd’hui behind Mes PR keeps the live decision card and its draft intact on cancel', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
     await open(page, undefined, true, true, { now });
-    await visit(page, 'Fleet');
-    const decision = page.locator('[data-part=ask-decision]');
+    const decision = page.locator('[data-part=day] [data-part=ask-decision]');
     await expect(decision).toBeVisible();
     const field = decision.locator('textarea').first();
-    if (await field.isVisible()) {
+    const hadField = await field.isVisible();
+    if (hadField) {
       await field.tap();
       await field.fill('Précision gardée');
     } else {
       await decision.getByRole('radio').first().check();
     }
+    await visit(page, 'Mes PR');
 
     await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
     await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 280 });
     await expect(page.locator('[data-layer=front]')).toBeAttached();
     await expect(page.locator('[data-layer=under]')).toBeAttached();
-    // Live decision card stays inside Fleet while Aujourd'hui shows an inert copy behind.
-    await expect(page.locator('#main-pane [data-part=ask-decision]')).toBeVisible();
+    await expect(page.locator('[data-layer=under] [data-part=ask-decision]')).toBeVisible();
 
     await backEvent(page, { phase: 'cancel' });
     await expect(page.locator('[data-back-shade]')).toHaveCount(0);
+    await expect(here(page)).toHaveText(/^Mes PR/);
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'progress', progress: 0.6, edge: 1, y: 280 });
+    await commitBack(page);
     await expect(decision).toBeVisible();
-    if (await field.isVisible()) await expect(field).toHaveValue('Précision gardée');
+    if (hadField) await expect(field).toHaveValue('Précision gardée');
     else await expect(decision.getByRole('radio').first()).toBeChecked();
   });
 
@@ -866,16 +871,16 @@ test.describe('predictive back gesture', () => {
   test('M5: cloned radio buttons in Snapshot and exit picture carry no name and never untick the original', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
     await open(page, undefined, true, true, { now });
-    await visit(page, 'Fleet');
-    const radio = page.locator('#main-pane [data-part=ask-decision]').getByRole('radio').first();
+    const radio = page.locator('[data-part=day] [data-part=ask-decision]').getByRole('radio').first();
     await radio.check();
     await expect(radio).toBeChecked();
+    await visit(page, 'Mes PR');
+    await expect.poll(() => page.evaluate(() => history.state?.entries ?? 0)).toBe(1);
 
     await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
     await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 280 });
-    // Original radio MUST remain checked DURING the gesture!
-    await expect(radio).toBeChecked();
     expect(await page.locator('[data-layer=under] input[name]').count()).toBe(0);
+    await expect(page.locator('[data-layer=under] [data-part=ask-decision] input[type=radio]').first()).toBeChecked();
 
     await backEvent(page, { phase: 'commit' });
     expect(await page.locator('[data-back-leave] [name]').count()).toBe(0);
@@ -885,6 +890,7 @@ test.describe('predictive back gesture', () => {
       await moved;
     });
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
+    await expect(radio).toBeChecked();
   });
 
   test('M6: opening a dialog or receiving fleet:day during a gesture ends the gesture cleanly first', { tag: '@flow' }, async ({ page }) => {
@@ -1609,6 +1615,41 @@ test.describe('predictive back gesture', () => {
     await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
     await expect(page.locator('#main-pane [data-part=workspace]')).toHaveAttribute('data-exchange', 'true');
     await expect(targetTurn).toBeInViewport();
+    await expect(page.locator('[data-back-leave]')).toHaveCount(0);
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
+  });
+
+  test('predictive back from Tous les sujets opened over an agent reveals that agent behind, not the day', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await day(page, { ...afternoon(), today: true });
+
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.getByRole('searchbox').fill('Tous les sujets');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#side-pane > aside[data-list] [data-part=head] h2')).toHaveText('Tous les sujets');
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 300 });
+    const mid = await page.evaluate(() => {
+      const front = document.querySelector<HTMLElement>('[data-layer=front]');
+      const under = document.querySelector<HTMLElement>('[data-layer=under]');
+      return {
+        frontList: front?.hasAttribute('data-list') ?? false,
+        underTag: under?.tagName ?? null,
+        underId: under?.id ?? null,
+        underHeading: under?.querySelector('h2')?.textContent?.trim() ?? null,
+      };
+    });
+    expect(mid.frontList).toBe(true);
+    expect(mid.underTag).toBe('ASIDE');
+    expect(mid.underId).not.toBe('day-pane');
+    expect(mid.underHeading).toBe('Nora');
+
+    await commitBack(page);
+    await expect(name(page)).toHaveText('Nora');
     await expect(page.locator('[data-back-leave]')).toHaveCount(0);
     await expect(page.locator('[data-back-shade]')).toHaveCount(0);
   });

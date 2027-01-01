@@ -104,7 +104,7 @@ test('a space left before the others are ready keeps its state', { tag: '@flow' 
   await row.locator('summary').first().click();
   await expect(row).toHaveAttribute('open');
   await page.getByRole('main').focus();
-  await page.keyboard.press('1');
+  await page.keyboard.press('0');
   await expect(row).toBeHidden();
   await page.keyboard.press('p');
   await expect(row).toHaveAttribute('open');

@@ -118,7 +118,7 @@ function list(
         projects.delete(item.title);
         checks.push({
           id: 'access-list:' + index,
-          space: 'chief',
+          space: 'machine',
           name: item.title,
           detail: 'Accès par dépôt · Ouvrir la liste',
           accessList: { target, epoch, connection },
@@ -129,7 +129,7 @@ function list(
     }
     checks.push({
       id: 'verification:' + item.key,
-      space: 'chief',
+      space: 'day',
       verification: { key: waits[index].key, target, epoch },
       name: item.title,
       detail: [item.kindLabel, item.detail].filter(Boolean).join(' · '),
@@ -141,7 +141,7 @@ function list(
   if (view.omitted.total > 0) {
     checks.push({
       id: 'verification:omitted',
-      space: 'chief',
+      space: 'day',
       verification: { target, epoch },
       name: `${view.omitted.total} besoin${view.omitted.total > 1 ? 's' : ''} hors du relevé`,
       detail: `Relevé incomplet · ${view.omitted.breakdown.join(' · ')}`,
@@ -165,7 +165,7 @@ function list(
     return {
       // cmdk reflects its value in the DOM. Keep internal keys out of this frozen list.
       id: 'agent:' + index,
-      space: 'chief',
+      space: 'agent',
       target: 'agents',
       agentRef: item.exactRef ?? undefined,
       agentsSection: item.route === 'section',
@@ -187,7 +187,7 @@ function list(
         .filter((q) => q.id)
         .map((q) => ({
           id: 'question:' + q.id,
-          space: 'chief',
+          space: 'day',
           question: q,
           name: questionLabel(q.text, board),
           also: q.text,
@@ -201,7 +201,7 @@ function list(
       board.desktop.dialogue && !offline
         ? [{
             id: 'alert-settings',
-            space: 'chief',
+            space: 'settled',
             target: 'alert-settings',
             name: 'Réglage des alertes',
             detail: 'Silence coordonné avec Herdr et Slack',
@@ -215,7 +215,7 @@ function list(
         .filter((tool) => !tool.disabled)
         .map((tool, index) => ({
           id: 'menu:' + index,
-          space: 'chief',
+          space: 'day',
           tool: tool.label,
           name: tool.label,
           detail: tool.detail,

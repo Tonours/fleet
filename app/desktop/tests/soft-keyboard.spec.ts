@@ -40,7 +40,9 @@ async function talk(page: Page, phone = upright, moves = true) {
   await page.setViewportSize({ width: phone.width, height: phone.full });
   await pocket(page);
   await open(page, undefined, true, false, { prepare: (chat) => seedMessages(chat, 10) });
-  await expect(last(page)).toBeAttached();
+  const exchange = page.locator('[data-part=open-exchange]');
+  if (await exchange.isVisible()) await exchange.tap();
+  await expect(last(page)).toBeVisible();
   await field(page).tap();
   await expect(field(page)).toBeFocused();
   if (moves) await page.emulateMedia({ reducedMotion: 'no-preference' });

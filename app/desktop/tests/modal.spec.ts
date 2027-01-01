@@ -81,8 +81,8 @@ test(
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Voir le résultat' })).toHaveCount(0);
     await expect(row).toBeFocused();
-    await page.keyboard.press('1');
-    await expect(page.locator('nav [aria-current]')).toHaveAccessibleName('Fleet');
+    await page.keyboard.press('0');
+    await expect(page.locator('nav [aria-current]')).toContainText('Aujourd’hui');
   },
 );
 
@@ -201,7 +201,7 @@ test('The list of profiles leaves a picture too, and the keyboard goes to the me
   const list = page.getByRole('listbox', { name: 'Profils Fleet' });
   for (const [close, next] of [
     [() => page.keyboard.press('Escape'), button],
-    [() => list.getByRole('option').first().click(), page.getByRole('textbox', { name: 'Message à Fleet' })],
+    [() => list.getByRole('option').first().click(), page.getByRole('textbox', { name: 'Message au Chief' })],
   ] as const) {
     await button.click();
     await expect(list).toBeVisible();

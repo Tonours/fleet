@@ -336,7 +336,8 @@ for (const did of ['wrote', 'sent'])
     await page.evaluate((changes) => {
       for (const [key, value] of Object.entries(localStorage)) if (changes[value]) localStorage.setItem(key, changes[value]);
     }, changes);
-    for (const space of ['Mes PR', 'Aujourd’hui'] as const) await visit(page, space);
+    await visit(page, 'Reviews');
+    await visit(page, 'Aujourd’hui');
     await page.locator('[data-tab="thread:t2"]').click();
     await expect(states(page)).toHaveText(['À vérifier']);
     await way(page, 'Vérifier le reçu');

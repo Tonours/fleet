@@ -68,6 +68,8 @@ interface Props {
   strip?: ReactNode;
   /** What this reading leaves out, and what became of the last answer. */
   notes?: ReactNode;
+  /** Existing review requests not already reachable from a PR row on this page. */
+  requests?: ReactNode;
   open: (work: Work) => void;
   /** Leads to what puts Fleet's own command back. */
   repair: () => void;
@@ -448,6 +450,7 @@ export function Rows({ works, most, all, unfold, skew, offline, row, press }: {
             <button
               type="button"
               data-item
+              data-pull={work.leads.to === 'pull' ? work.leads.target.slice(work.leads.target.indexOf(':') + 1) : undefined}
               data-popup-open={row.opened(work)}
               className="work"
               {...row.hold(work)}
@@ -500,7 +503,7 @@ const Then = ({ works }: { works: readonly Work[] }) =>
  * What waits for the owner, by what they do of it, and what goes on without them. The first one stands open at the top.
  * Nothing changes place under a hand, so that a press never lands on another work.
  */
-export const Today = memo(function Today({ day, acts, skew, offline, reading, whole, visit, unfolded, heading, tools, keys, request, strip, notes, open, repair, links, create, write, shown: isShown = true, hidden }: Props) {
+export const Today = memo(function Today({ day, acts, skew, offline, reading, whole, visit, unfolded, heading, tools, keys, request, strip, notes, requests, open, repair, links, create, write, shown: isShown = true, hidden }: Props) {
   const page = useRef<HTMLElement>(null);
   const over = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -673,7 +676,9 @@ export const Today = memo(function Today({ day, acts, skew, offline, reading, wh
         </div>
       ) : (
         <div ref={list} data-part="works" {...hand.list}>
-          <div>{rows.map(({ gesture, works }) => group(gesture, gestures[gesture], works, few))}</div>
+          <div>
+            {rows.map(({ gesture, works }) => group(gesture, gestures[gesture], works, few))}
+          </div>
           <div>
             {group('going', 'Sans toi', seen.going, many)}
             {group('halted', 'À l’arrêt', halted, many, <p data-left={halted.every(({ left }) => left) || undefined}>{haltOf(halted.filter(({ end }) => !end))}</p>)}
@@ -681,6 +686,7 @@ export const Today = memo(function Today({ day, acts, skew, offline, reading, wh
           <div ref={ghosts} aria-hidden inert className="pointer-events-none absolute inset-0" />
         </div>
       )}
+      {!reading && requests}
       {!reading && links && links.length > 0 && (
         <div role="group" aria-label="Autres repères" data-part="day-links" className="mt-4 flex flex-wrap gap-x-5 gap-y-1 border-t border-border pt-3">
           {links.map(({ label, open }) => (

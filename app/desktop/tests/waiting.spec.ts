@@ -587,7 +587,7 @@ test('A digit on the name of a subject answers nothing, and 0 goes to the day', 
     await expect(card(page).locator('input:checked')).toHaveCount(0);
   }
   await nav.focus();
-  await page.keyboard.press('2');
+  await page.keyboard.press('r');
   await expect(page.locator('nav [aria-current=page]')).toContainText('Reviews');
   await expect(card(page).locator('input:checked')).toHaveCount(0);
 });
@@ -1460,7 +1460,7 @@ test('The day shows what waits after 30 minutes away on another space, and keeps
   await expect(page.locator('[data-part=message]')).toHaveCount(12);
   await scrollDay(page, 1);
   for (const [time, back] of [['29:00', false], ['30:00', true]] as const) {
-    await visit(page, 'Mes PR');
+    await page.keyboard.press('f');
     await away(page, time);
     await visit(page, 'Aujourd’hui');
     await expect(dayPane(page)).toBeVisible();
@@ -1471,13 +1471,13 @@ test('The day shows what waits after 30 minutes away on another space, and keeps
     } else await expect(headline(page)).not.toBeInViewport();
   }
   await scrollDay(page, 1);
-  await visit(page, 'Mes PR');
+  await page.keyboard.press('f');
   await visit(page, 'Aujourd’hui');
   await page.clock.runFor(500);
   await expect(headline(page), 'once').not.toBeInViewport();
 });
 
-for (const space of ['Fleet', 'Mes PR'] as const)
+for (const space of ['Aujourd’hui', 'Le Chief'] as const)
   test(`A check that was chosen keeps its place under a decision that comes, until the owner is back on ${space} after 30 minutes`, { tag: '@flow' }, async ({ page }) => {
     const now = Date.parse('2026-12-15T10:00:00Z');
     await page.clock.install({ time: now });
@@ -1501,8 +1501,8 @@ for (const space of ['Fleet', 'Mes PR'] as const)
     await composer(page).fill('');
     await away(page, '29:00');
     await stays();
-    const elsewhere = space !== 'Fleet';
-    if (elsewhere) await visit(page, space);
+    const elsewhere = space !== 'Aujourd’hui';
+    if (elsewhere) await visit(page, 'Reviews');
     await away(page, '30:00');
     if (elsewhere) await visit(page, 'Aujourd’hui');
     else await expect(headline(page)).toBeFocused();

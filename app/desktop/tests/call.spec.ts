@@ -137,7 +137,7 @@ test('After dismissal beside a machine, Enter leaves the composer at rest', { ta
   await expect(page.locator('body')).not.toBeFocused();
 });
 
-test('A pull request already open in Mes PR does not call for itself', { tag: '@flow' }, async ({ page }) => {
+test('A pull request already open on its sheet does not call for itself', { tag: '@flow' }, async ({ page }) => {
   let waits = false;
   const rig = await busy(page, { adjust(board) {
     board.desktop.personalDetail = true;
@@ -145,8 +145,10 @@ test('A pull request already open in Mes PR does not call for itself', { tag: '@
     group.key = 'merge';
     group.items[0].forYou = waits;
   } });
-  await visit(page, 'Mes PR');
-  await page.getByRole('button', { name: /Affiner les droits/ }).click();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('dialog', { name: 'Rechercher' }).getByRole('searchbox').fill('Affiner les droits');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 1, name: /Affiner les droits/ })).toBeVisible();
   waits = true;
   await rig.refresh();
   await expect(call(page)).toHaveCount(0);
@@ -692,7 +694,6 @@ const under = (page: Page) =>
 const old = { id: 'order:old', order: 'old', name: 'Retirer l’ancien menu', page: { to: 'order' } };
 for (const [name, size, goes] of [
   ['Usine in one column', { width: 1024, height: 768 }, (page: Page) => visit(page, 'Usine')],
-  ['Mes PR', { width: 1440, height: 900 }, (page: Page) => visit(page, 'Mes PR')],
   ['Reviews', { width: 1440, height: 900 }, (page: Page) => visit(page, 'Reviews')],
   ['an order that cannot be read', { width: 1440, height: 900 }, async (page: Page) => {
     await place(page, old.name).click();
@@ -912,7 +913,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const)
     expect(await read()).toEqual(reducedMotion === 'reduce' ? [] : [rises]);
     await wait('mail');
     await expect(call(page)).toContainText('et 1 autre');
-    await visit(page, 'Mes PR');
+    await visit(page, 'Reviews');
     await expect(page.locator('.call-row').locator(call(page))).toHaveCount(1);
     await later(page).press('Enter');
     await expect(call(page)).toHaveAccessibleName(/^Notifications/);
@@ -988,8 +989,9 @@ test('Two agents waiting on the pull request on screen neither call with a card'
       }
     },
   });
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk] [data-pull="atelier/portail#42"]').first().click();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('dialog', { name: 'Rechercher' }).getByRole('searchbox').fill('Affiner les droits');
+  await page.keyboard.press('Enter');
   await expect(page.getByRole('region', { name: 'Détail GitHub' })).toBeVisible();
   // Both agents begin to wait while their shared PR is on screen.
   blocked = true;

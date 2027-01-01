@@ -1,6 +1,6 @@
 // Run after npm run build on macOS with swift tests/layout.swift.
-// The system WKWebView can retain a descendant's padding after :has() stops
-// matching, even when Playwright's bundled WebKit recomputes it correctly.
+// The system WKWebView can retain a descendant's padding after the Chief's
+// pane changes width, even when Playwright's bundled WebKit recomputes it.
 // Its scroll bars can also take room, and older ones cannot keep that room free.
 import AppKit
 import WebKit
@@ -15,6 +15,7 @@ let styles = try FileManager.default.contentsOfDirectory(at: assets, includingPr
 let viewports: [(String, CGFloat, CGFloat)] = [
     ("desktop-1280", 1280, 820),
     ("compact-900", 900, 720),
+    ("stacked-800", 800, 720),
     ("wide-2560", 2560, 1382),
 ]
 
@@ -30,12 +31,12 @@ let html = """
     <div id="bar" class="flex min-w-0 flex-1 items-center gap-1 pr-3.5">
       <div id="spaces" class="contents">
         <nav data-part="in-hand">
-          <div class="tab" data-line="true"><button data-tab="day"><span data-part="tab-name">Aujourd’hui</span><span data-part="tab-word" class="fact">1 pour toi</span></button></div>
+          <div class="tab" data-line="true" data-lit="true"><button data-tab="day"><span data-part="tab-name">Aujourd’hui</span><span data-part="tab-word" class="fact">1 pour toi</span></button></div>
           <div data-part="hands" style="--n: 2; --beside: 1">
             <div data-part="tabs">
               <div class="tab" data-marked="true"><button data-tab="work"><svg class="size-4.5 shrink-0"></svg><span data-part="tab-name">Thème sombre</span><span data-part="tab-word" class="fact">Écrit le code</span></button><button data-part="close-tab"></button></div>
             </div>
-            <div class="tab" data-lit="true"><button data-tab="apart"><span data-part="tab-name">Fleet</span></button><button data-part="close-tab"></button></div>
+            <div class="tab"><button data-tab="work"><span data-part="tab-name">Reviews</span></button><button data-part="close-tab"></button></div>
             <button data-part="new-work" class="\(tool) mr-2 ml-2.5 max-w-[calc(2.1875rem+var(--words))] justify-start overflow-hidden"><svg class="size-3.75 shrink-0"></svg><span>Nouveau travail</span></button>
             <button data-part="views" class="\(tool) ml-auto max-w-[calc(2.1875rem+var(--views))] justify-start overflow-hidden"><svg class="size-3.75 shrink-0"></svg><span class="\(words)">Autres vues</span></button>
           </div>
@@ -46,39 +47,26 @@ let html = """
     </div>
     <span class="scroller invisible"></span>
   </header>
-  <div data-part="split" data-columns class="relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]">
+  <div data-part="split" class="relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]">
     <div id="main-pane" class="relative flex min-h-0 min-w-0 flex-col [container-type:size]">
-      <main class="column scroller min-h-0 min-w-0 flex-1 wrap-anywhere"><div data-part="workspace">
+      <main class="column scroller min-h-0 min-w-0 flex-1 wrap-anywhere"><div data-part="workspace" data-day data-chief>
         <section aria-label="Le Chief" class="flex min-h-[calc(100cqh-var(--over,0px))] flex-col">
           <div data-part="transcript">
-            <div data-part="room"></div>
             <section data-part="opening">
-              <div data-part="head"><h1>Chief</h1></div>
-              <section data-part="priority" class="px-(--inset) py-6"><h2>La confiance se donne dans Claude Code.</h2></section>
+              <div data-part="head"><h1>Le Chief</h1></div>
             </section>
-            <p>Fleet</p>
+            <article><p>Le suivi des ordres.</p></article>
           </div>
           <div data-part="composer" class="foot"><form class="composer-box"><textarea></textarea></form></div>
         </section>
-        <section aria-label="Mes PR" hidden><div class="decision-desk" data-interactive="true">Mes PR</div></section>
-        <section aria-label="Reviews" hidden><div class="decision-desk" data-interactive="true">Reviews</div></section>
+        <section data-pull-space="personal" aria-label="Ta PR" hidden><div data-part="sheet" class="scroller h-full min-w-0 wrap-anywhere">Ta PR</div></section>
+        <section data-pull-space="reviews" aria-label="Reviews" hidden><div class="decision-desk" data-interactive="true">Reviews</div></section>
       </div></main>
     </div>
-    <div id="side-pane">
-      <aside class="absolute inset-0 z-30 flex min-h-0 min-w-0 flex-col wrap-anywhere min-[75rem]:static min-[75rem]:z-auto min-[75rem]:[container-type:size]">
-        <div data-part="head" class="gutter"><h2>Agent</h2></div>
-        <div data-part="subject" class="column scroller min-h-0 flex-1">
-          <div class="flex min-h-full flex-col">
-            <p>Agent</p>
-            <div class="foot"><button class="composer-box"></button></div>
-          </div>
-        </div>
-      </aside>
-    </div>
-    <div id="list-pane">
-      <aside data-part="moved" class="flex h-full min-w-0 flex-col wrap-anywhere">
-        <div data-part="head" class="gutter"><h2>Ce qui a bougé</h2></div>
-      </aside>
+    <div id="side-pane"></div>
+    <div id="factory-pane"></div>
+    <div id="day-pane">
+      <section data-part="day" class="column scroller"><h2>Aujourd’hui</h2><p>La confiance se donne dans Claude Code.</p></section>
     </div>
   </div>
 </div>
@@ -106,12 +94,20 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
         (() => {
           const main = document.querySelector('main');
           const split = document.querySelector('[data-part=split]');
-          const [side, list] = document.querySelectorAll('aside');
+          const pane = document.querySelector('#main-pane');
+          const dayPane = document.querySelector('#day-pane');
+          const day = dayPane.querySelector('[data-part=day]');
+          const workspace = main.querySelector('[data-part=workspace]');
           const sections = [...main.querySelectorAll('section[aria-label]')];
           if (sections.length !== 3) throw Error('expected 3 spaces, got ' + sections.length);
           const wide = \(Int(w));
           const root = wide >= 2200 ? 18 : 16;
-          const inset = wide >= 1200 ? Math.min(3 * root, Math.max(1.5 * root, wide * 0.032)) : Math.max(1.5 * root, (wide - 37.5 * root) / 2);
+          const inset = Math.min(3 * root, Math.max(1.5 * root, wide * 0.032));
+          // Media-query rems use the browser's initial font size, unlike declaration values.
+          const beside = wide >= 900;
+          const chiefWidth = wide >= 1200
+            ? Math.min(34 * root, Math.max(24 * root, wide * 0.26))
+            : Math.min(24 * root, Math.max(18.75 * root, 7 * root + wide * 0.2));
           const near = (name, value, expected) => {
             if (Math.abs(value - expected) > 1) throw Error('\(label) ' + name + ' ' + value + ', expected ' + expected);
           };
@@ -120,89 +116,88 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
             if (el.scrollWidth > el.clientWidth) throw Error('\(label) ' + name + ' scroll ' + el.scrollWidth + '/' + el.clientWidth);
             near(name + ' horizontal bar', el.offsetHeight - el.clientHeight, 0);
           };
-          // On one page only what the owner opened shows.
-          side.hidden = wide < 1200;
           near('root', parseFloat(getComputedStyle(document.documentElement).fontSize), root);
-          if (wide >= 1200) main.querySelector('[data-part=room]').remove();
+          const header = document.querySelector('#app > header');
+          const bar = header.querySelector('#bar');
+          near('day left', box(header.querySelector('[data-part=tab-name]')).left, inset);
+          near('tools right', box(header.querySelector('[data-part=machines]')).right, box(bar).right - 0.875 * root);
+          near('bar height', box(header).height, 3.5 * root);
+          near('tab bottom', box(header.querySelector('[data-lit]')).bottom, 3.5 * root);
+
+          function open(active, chief = true, exchange = false) {
+            const onDay = active === 0;
+            workspace.toggleAttribute('data-day', onDay);
+            workspace.toggleAttribute('data-chief', chief);
+            workspace.toggleAttribute('data-exchange', exchange);
+            workspace.toggleAttribute('data-personal-sheet', active === 1);
+            sections.forEach((section, index) => section.hidden = index !== active);
+            // Repeat Split's inset update after the selector and column width change.
+            void pane.offsetWidth;
+            pane.style.setProperty('--inset', 'calc(' + getComputedStyle(main).paddingLeft + ' + 1px)');
+            void pane.offsetHeight;
+            pane.style.removeProperty('--inset');
+          }
+
+          const foot = main.querySelector('.foot');
+          const head = main.querySelector('[data-part=head]');
+          const transcript = main.querySelector('[data-part=transcript]');
+          function readsChief(expectedInset, conversation) {
+            fits('Chief', main);
+            near('Chief inset', parseFloat(getComputedStyle(main).paddingLeft), expectedInset);
+            near('field left', box(foot.firstElementChild).left, box(main).left + expectedInset);
+            near('field width', box(foot.firstElementChild).width, foot.clientWidth - 2 * expectedInset);
+            near('field bottom', box(foot).bottom, box(pane).bottom);
+            if (conversation) {
+              const text = box(transcript.querySelector('p'));
+              near('text left', text.left, box(main).left + expectedInset);
+              near('text width', text.width, main.clientWidth - 2 * expectedInset);
+              near('head top', box(head).top, box(pane).top);
+              near('head height', box(head).height, 3.5 * root);
+              near('head title inset', box(head.firstElementChild).left - box(head).left, expectedInset);
+            } else {
+              near('transcript in the strip', box(transcript).height, 0);
+            }
+          }
+
           for (const active of [0, 1, 0, 2, 0, 1, 2]) {
-            sections.forEach((s, i) => s.hidden = i !== active);
-            split.toggleAttribute('data-columns', active === 0);
-            const name = sections[active].ariaLabel;
-            const column = box(main.parentElement).width;
-            // What a scroll bar takes. The text gives it the same room with a short page and with a long one.
-            const bar = column - main.clientWidth;
-            const two = active === 0 && wide >= 1200;
-            const three = two && wide >= 2200;
-            const part = wide / (three ? 15 : 11);
-            const shown = (el) => el.getClientRects().length ? box(el).width : 0;
-            near(name + ' column', column, two ? 5 * part : wide);
-            near(name + ' second column', shown(side), two ? 6 * part : 0);
-            near(name + ' third column', shown(list), three ? 4 * part - 1 : 0);
-            // The day starts where its page does, and the tools end at the padding of the bar, the scroll bar under it left
-            // out. The place that shows goes down to the line of the bar.
-            const header = document.querySelector('header');
-            near('day left', box(header.querySelector('[data-part=tab-name]')).left, Math.min(3 * root, Math.max(1.5 * root, wide * 0.032)));
-            near('tools right', box(header.querySelector('[data-part=machines]')).right, wide - bar - 0.875 * root);
-            near('bar height', box(header).height, 3.5 * root);
-            near('tab bottom', box(header.querySelector('[data-lit]')).bottom, 3.5 * root);
-            fits(name, main);
-            if (active) {
+            open(active);
+            if (active !== 0) {
+              near('day off the desk', box(dayPane).width, 0);
               const desk = box(sections[active].firstElementChild);
-              near(name + ' desk left', desk.left, 0);
-              near(name + ' desk width', desk.width, wide - bar);
+              near('desk column', box(pane).width, wide);
+              near('desk left', desk.left, 0);
+              near('desk width', desk.width, main.clientWidth);
+              fits(sections[active].ariaLabel, main);
               continue;
             }
-            const read = () => {
-              const text = box(sections[0].querySelector('p'));
-              const [head, foot, area] = [box(main.querySelector('[data-part=head]')), box(main.querySelector('.foot')), box(main)];
-              near('text left', text.left, inset);
-              near('text width', text.width, column - bar - 2 * inset);
-              near('head left', head.left, 0);
-              near('head width', head.width, two ? column : column - bar);
-              near('head top', head.top, box(main.parentElement).top);
-              near('head height', head.height, 3.5 * root);
-              near('request top', box(main.querySelector('[data-part=priority]')).top, head.bottom);
-              near('field bottom', foot.bottom, area.bottom);
-            };
-            read();
-            if (two) {
-              const heads = [side, list].map((pane) => pane.querySelector('[data-part=head]')).filter(shown);
-              for (const head of heads) near('other heads', box(head).bottom, box(main.querySelector('[data-part=head]')).bottom);
-              fits('second column', side.querySelector('.scroller'));
-              near('second text left', box(side.querySelector('p')).left, 5 * part + 1 + inset);
-              near('second field bottom', box(side.querySelector('.foot')).bottom, box(main).bottom);
+            near('day left', box(dayPane).left, 0);
+            near('day width', box(dayPane).width, beside ? wide - chiefWidth : wide);
+            fits('day', day);
+            near('Chief column', box(pane).width, beside ? chiefWidth : wide);
+            if (beside) near('Chief starts beside day', box(pane).left, box(dayPane).right);
+            else near('Chief strip starts below day', box(pane).top, box(dayPane).bottom);
+            const chiefInset = beside ? (wide >= 1200 ? 1.5 : 1.25) * root : inset;
+            readsChief(chiefInset, beside);
+
+            open(0, false);
+            near('day width without Chief', box(dayPane).width, wide);
+            near('Chief without dialogue', box(pane).width, 0);
+            open(0);
+            near('Chief column restored', box(pane).width, beside ? chiefWidth : wide);
+            readsChief(chiefInset, beside);
+
+            if (!beside) {
+              open(0, true, true);
+              if (getComputedStyle(dayPane).visibility !== 'hidden') throw Error('\(label) day is visible behind the exchange');
+              near('exchange height', box(pane).height, box(split).height);
+              readsChief(inset, true);
             }
-            // The second column hides, then comes back: the insets change with the width. `Split` moves them once more.
-            if (two) {
-              const first = main.parentElement;
-              const parts = [main.querySelector('[data-part=priority]'), main.querySelector('.foot')];
-              const settled = (inset) => {
-                first.style.setProperty('--inset', 'calc(' + inset + 'px + 1px)');
-                void first.offsetHeight;
-                first.style.removeProperty('--inset');
-                for (const part of parts) near('width in a pinned part', box(part.firstElementChild).width, part.clientWidth - 2 * inset);
-              };
-              const gone = (on) => {
-                main.querySelector('[data-part=workspace]').toggleAttribute('data-gone', side.hidden = on);
-                void first.offsetHeight;
-              };
-              const alone = three ? 11 * part : wide;
-              gone(true);
-              near('first column alone', box(first).width, alone);
-              settled(Math.max(inset, (alone - 60 * root) / 2));
-              gone(false);
-              settled(inset);
-              read();
-            }
-            const long = sections[0].insertBefore(document.createElement('div'), main.querySelector('.foot'));
+            const long = transcript.appendChild(document.createElement('article'));
             long.style.height = '4000px';
-            long.style.flexShrink = 0;
-            read();
-            if (two) {
-              main.scrollTop = 500;
-              read();
-              main.scrollTop = 0;
-            }
+            readsChief(chiefInset, true);
+            main.scrollTop = 500;
+            readsChief(chiefInset, true);
+            main.scrollTop = 0;
             long.remove();
           }
           return true;

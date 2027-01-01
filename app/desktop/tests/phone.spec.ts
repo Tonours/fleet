@@ -698,7 +698,7 @@ test.describe('a computer', () => {
     await expect(tools.getByRole('menuitem', { name: 'Raccourcis' })).toBeVisible();
     await expect(tools.getByRole('menuitem', { name: 'Oublier cet ordinateur' })).toHaveCount(0);
     await page.keyboard.press('Escape');
-    await visit(page, 'Mes PR');
+    await page.keyboard.press('f');
     await page.keyboard.press('Control+k');
     await expect(page.getByRole('dialog').getByText('Entrée')).toBeVisible();
     await page.keyboard.press('Escape');

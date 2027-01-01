@@ -84,8 +84,9 @@ const cleanDetail = (detail: PullDetail): PullDetail => ({
  * detail even when the commit stays the same, so a part read on another one drops everything too.
  */
 export function usePull(scope: Scope, pr: Pick<Personal, 'repo' | 'number' | 'head'>, paused = false) {
+  const allowed = !!scope.board.desktop.personalDetail;
   const stale =
-    paused || scope.disabled || scope.board.sources.some((s) => s.name.toLowerCase() === 'github' && s.stale);
+    !allowed || paused || scope.disabled || scope.board.sources.some((s) => s.name.toLowerCase() === 'github' && s.stale);
   const [page, setPage] = useState<Page>();
   const [files, list] = useState<ChangedFile[]>([]);
   const [fileTime, stamp] = useState('');
@@ -108,13 +109,20 @@ export function usePull(scope: Scope, pr: Pick<Personal, 'repo' | 'number' | 'he
     warn(undefined);
     wait(false);
   }, [pr.head]);
+  useLayoutEffect(() => {
+    if (allowed) return;
+    generation.current++;
+    replace();
+    warn(undefined);
+    wait(false);
+  }, [allowed]);
   /** A late reply about a newer commit must not replace the files that are still being read. */
   useLayoutEffect(() => {
     if (!paused) return;
     generation.current++;
     wait(false);
   }, [paused]);
-  const detail = page?.head === pr.head ? page?.detail : undefined;
+  const detail = allowed && page?.head === pr.head ? page?.detail : undefined;
   /** With `keep`, a new detail leaves the files in place, unless their base or their number moved. */
   async function load(part: 'detail' | 'files' | 'demo', keep = false) {
     if (busy || !pr.head || stale) return;

@@ -148,6 +148,11 @@ test('pullSteps includes Résultat before Changement only when proofs are shown'
   );
   const withoutResult = pullSteps({ group: 'merge', unread: 0, canMerge: true, stale: false, result: { shown: false } });
   assert.equal(withoutResult.some((s) => s.id === 'result'), false);
+
+  const snapshotSteps = pullSteps({ group: 'merge', canMerge: true, stale: false, snapshotOnly: true, showReview: false });
+  assert.deepEqual(snapshotSteps.map(({ id }) => id), ['building', 'ready']);
+  const snapshotFeedback = pullSteps({ group: 'feedback', canMerge: false, stale: false, snapshotOnly: true, showReview: true });
+  assert.deepEqual(snapshotFeedback.map(({ id }) => id), ['reviewing', 'building', 'ready']);
 });
 
 test('githubStaleAt returns the GitHub read timestamp only when GitHub is stale and observed', () => {

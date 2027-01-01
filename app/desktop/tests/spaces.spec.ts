@@ -12,15 +12,15 @@ const together = (page: Page, ...keys: string[]) =>
     }
   }, keys);
 
-const title = (page: Page) => page.locator('section[aria-label="Mes PR"]').getByText('Titre à jour').first();
+const title = (page: Page) => page.locator('section[aria-label="Reviews"]').getByText('Titre à jour').first();
 
 test('a space changed while hidden shows its new content', { tag: '@flow' }, async ({ page }) => {
   let changed = false;
   const rig = await open(page, (board) => {
-    if (changed) board.prs!.groups![0].items[0].title = 'Titre à jour';
+    if (changed) board.prs!.requests![0].title = 'Titre à jour';
   });
-  await page.keyboard.press('p');
-  await expect(here(page)).toContainText('Mes PR');
+  await page.keyboard.press('r');
+  await expect(here(page)).toContainText('Reviews');
   await page.keyboard.press('0');
   await expect(here(page)).toContainText('Aujourd’hui');
   changed = true;
@@ -28,21 +28,20 @@ test('a space changed while hidden shows its new content', { tag: '@flow' }, asy
   // Drawn while hidden, after the visible space.
   await expect(title(page)).toBeAttached();
   await expect(title(page)).toBeHidden();
-  await page.keyboard.press('p');
+  await page.keyboard.press('r');
   await expect(title(page)).toBeVisible();
 });
 
 test('several moves at once end in the last space asked', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
-  await together(page, 'p', 'r', '0');
+  await together(page, 'f', 'r', '0');
   await expect(here(page)).toContainText('Aujourd’hui');
   await expect(page.locator('section[aria-label="Le Chief"]')).toBeVisible();
-  await together(page, 'p', 'r', '0', 'p');
-  await expect(here(page)).toContainText('Mes PR');
-  await expect(page.locator('section[aria-label="Mes PR"]')).toBeVisible();
+  await together(page, 'f', 'r', '0', 'r');
+  await expect(here(page)).toContainText('Reviews');
+  await expect(page.locator('section[aria-label="Reviews"]')).toBeVisible();
   await expect(page.locator('section[aria-label="Le Chief"]')).toBeHidden();
-  await expect(page.locator('section[aria-label="Reviews"]')).toBeHidden();
-  await together(page, 'r', '0');
+  await together(page, 'f', '0');
   await expect(here(page)).toContainText('Aujourd’hui');
   await expect(page.locator('section[aria-label="Le Chief"]')).toBeVisible();
   await expect(field(page)).toBeVisible();
@@ -51,17 +50,17 @@ test('several moves at once end in the last space asked', { tag: '@flow' }, asyn
 test('slash reaches the message field at once after a move', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   await expect(field(page)).toBeVisible();
-  await together(page, 'p', '/');
+  await together(page, 'r', '/');
   await expect(here(page)).toContainText('Aujourd’hui');
   await expect(field(page)).toBeFocused();
-  // Mes PR is on screen here, and Aujourd’hui has not settled in its new role yet.
+  // Reviews is on screen here, and Aujourd’hui has not settled in its new role yet.
   const left = await page.evaluate(async () => {
     const press = (key: string) =>
       document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
     (document.activeElement as HTMLElement).blur();
-    press('p');
+    press('r');
     await Promise.resolve();
-    const left = !document.querySelector<HTMLElement>('section[aria-label="Mes PR"]')!.hidden;
+    const left = !document.querySelector<HTMLElement>('section[aria-label="Reviews"]')!.hidden;
     press('/');
     return left;
   });
@@ -77,14 +76,14 @@ test('back on Aujourd’hui, a decision answered elsewhere can no longer be sent
   const rig = await open(page, undefined, true, true);
   const card = page.locator('[data-part=ask-decision]');
   await expect(card.getByRole('radio').first()).toBeEnabled();
-  await page.keyboard.press('p');
-  await expect(here(page)).toContainText('Mes PR');
+  await page.keyboard.press('r');
+  await expect(here(page)).toContainText('Reviews');
   // No poll from here on: only the return can read it.
   await page.clock.pauseAt(Date.now() + 1_000);
   await page.keyboard.press('0');
   await expect(card.getByRole('radio').first()).toBeEnabled();
-  await page.keyboard.press('p');
-  await expect(here(page)).toContainText('Mes PR');
+  await page.keyboard.press('r');
+  await expect(here(page)).toContainText('Reviews');
   rig.chat.decisions.flags.change = 'replace';
   await page.keyboard.press('0');
   await expect(card.getByRole('heading', { name: 'Envoi suspendu' })).toBeVisible();
@@ -96,8 +95,8 @@ test('a round trip faster than its drawing still reads the decision again', { ta
   const rig = await open(page, undefined, true, true);
   const card = page.locator('[data-part=ask-decision]');
   await expect(card.getByRole('radio').first()).toBeEnabled();
-  await page.keyboard.press('p');
-  await expect(here(page)).toContainText('Mes PR');
+  await page.keyboard.press('r');
+  await expect(here(page)).toContainText('Reviews');
   await page.clock.pauseAt(Date.now() + 1_000);
   await page.keyboard.press('0');
   await expect(card.getByRole('radio').first()).toBeEnabled();
@@ -108,9 +107,9 @@ test('a round trip faster than its drawing still reads the decision again', { ta
   const left = await page.evaluate(async () => {
     const press = (key: string) =>
       document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-    press('p');
-    // Only microtasks: Mes PR is on screen, and Aujourd’hui has not been redrawn yet.
-    const mine = document.querySelector<HTMLElement>('section[aria-label="Mes PR"]')!;
+    press('r');
+    // Only microtasks: Reviews is on screen, and Aujourd’hui has not been redrawn yet.
+    const mine = document.querySelector<HTMLElement>('section[aria-label="Reviews"]')!;
     for (let i = 0; i < 200 && mine.hidden; i++) await Promise.resolve();
     const left = !mine.hidden;
     press('0');
@@ -129,8 +128,7 @@ test('a lost access takes its hidden content away with it', { tag: '@flow' }, as
     else board.needsYou.questions.items[0].text = 'Relevé sans cet accès';
   }, true);
   const detail = page.locator('[aria-label="Détail GitHub"]');
-  await page.keyboard.press('p');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await expect(detail).toBeVisible();
   await page.keyboard.press('0');
   await expect(here(page)).toContainText('Aujourd’hui');
@@ -165,7 +163,7 @@ test('a quick round trip keeps the reading position of the conversation', { tag:
     { eligible: false, prepare: (chat) => seedMessages(chat, 12) },
   );
   await expect(page.getByText('Tour 11')).toBeAttached();
-  // The return comes as soon as Mes PR has been laid out, before it has settled.
+  // The return comes as soon as Reviews has been laid out, before it has settled.
   const top = await page.evaluate(async () => {
     const main = document.querySelector('main')!;
     const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
@@ -185,7 +183,7 @@ test('a quick round trip keeps the reading position of the conversation', { tag:
     );
     await frame();
     left = true;
-    press('p');
+    press('r');
     await laidOut;
     for (let i = 0; i < 10; i++) await frame();
     return main.scrollTop;
@@ -194,8 +192,14 @@ test('a quick round trip keeps the reading position of the conversation', { tag:
 });
 
 test('several moves at once keep the place left in each space', { tag: '@flow' }, async ({ page }) => {
-  await open(page, undefined, true, true);
-  await page.keyboard.press('p');
+  await open(page, (board) => {
+    board.prs!.requests = Array.from({ length: 4 }, (_, i) => ({
+      repo: 'atelier/docs',
+      number: 100 + i,
+      title: `Avis ${i}`,
+    }));
+  }, true, true);
+  await page.keyboard.press('r');
   await page.keyboard.press('j');
   await page.keyboard.press('j');
   const focused = () => page.evaluate(() => document.activeElement!.closest('[data-item]')?.textContent);
@@ -203,8 +207,8 @@ test('several moves at once keep the place left in each space', { tag: '@flow' }
   expect(left).toBeTruthy();
   await page.keyboard.press('0');
   await expect(here(page)).toContainText('Aujourd’hui');
-  await together(page, 'p', 'r', 'p');
-  await expect(here(page)).toContainText('Mes PR');
+  await together(page, 'r', 'f', 'r');
+  await expect(here(page)).toContainText('Reviews');
   await expect.poll(focused).toBe(left);
 });
 
@@ -241,8 +245,7 @@ test('a short conversation followed to its end does not scroll the next space', 
     page,
     (board) => {
       board.needsYou.questions = { items: [], more: 0 };
-      const [group] = board.prs!.groups!;
-      group.items = Array.from({ length: 40 }, (_, i) => ({ ...group.items[0], number: 500 + i }));
+      board.prs!.requests = Array.from({ length: 40 }, (_, i) => ({ repo: 'atelier/docs', number: 500 + i, title: `Avis ${i}` }));
     },
     true,
     false,
@@ -256,7 +259,7 @@ test('a short conversation followed to its end does not scroll the next space', 
     const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
     for (let i = 0; i < 5; i++) await frame();
     const before = main.scrollTop;
-    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true }));
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true, cancelable: true }));
     let after = 0;
     for (let i = 0; i < 10; i++) {
       await frame();
@@ -279,8 +282,8 @@ test('back on Aujourd’hui, an answer without its receipt is looked for at once
   rig.chat.decisions.flags.lost = true;
   await card.getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
   await expect(card.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
-  await page.keyboard.press('p');
-  await expect(here(page)).toContainText('Mes PR');
+  await page.keyboard.press('r');
+  await expect(here(page)).toContainText('Reviews');
   // No poll from here on: only the return can look for it.
   await page.clock.pauseAt(Date.now() + 1_000);
   const calls = journal(rig.chat);
@@ -296,8 +299,8 @@ test('a scroll right after a move is kept', { tag: '@flow' }, async ({ page }) =
   seedMessages(rig.chat, 9);
   await rig.refresh();
   await page.getByRole('main').evaluate((main) => (main.scrollTop = 150));
-  await page.keyboard.press('p');
-  await expect(here(page)).toContainText('Mes PR');
+  await page.keyboard.press('r');
+  await expect(here(page)).toContainText('Reviews');
   const top = await page.evaluate(async () => {
     const main = document.querySelector('main')!;
     const fleet = document.querySelector('section[aria-label="Le Chief"]')!;
@@ -327,7 +330,7 @@ for (const [width, height] of [[1280, 820], [2560, 1440]] as const) {
         main.scrollTop = main.scrollHeight - main.clientHeight - above;
         await frames();
         const left = main.scrollTop;
-        press('p');
+        press('r');
         await frames();
         press('0');
         const shown = main.scrollTop;
@@ -364,8 +367,8 @@ for (const by of ['its label', 'the option itself']) {
     const option = page.locator('[data-part=ask-decision]').getByRole('radio').last();
     await expect(option).toBeEnabled();
     await expect(option).not.toBeChecked();
-    await page.keyboard.press('p');
-    await expect(here(page)).toContainText('Mes PR');
+    await page.keyboard.press('r');
+    await expect(here(page)).toContainText('Reviews');
     await page.waitForTimeout(200);
     await page.evaluate(async (byLabel) => {
       document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true, cancelable: true }));
@@ -386,8 +389,7 @@ test('an answer read behind another space does not scroll it', { tag: '@flow' },
     page,
     (board) => {
       board.needsYou.questions = { items: [], more: 0 };
-      const [group] = board.prs!.groups!;
-      group.items = Array.from({ length: 40 }, (_, i) => ({ ...group.items[0], number: 500 + i }));
+      board.prs!.requests = Array.from({ length: 40 }, (_, i) => ({ repo: 'atelier/docs', number: 500 + i, title: `Avis ${i}` }));
     },
     true,
     false,
@@ -396,8 +398,8 @@ test('an answer read behind another space does not scroll it', { tag: '@flow' },
   seedMessages(rig.chat, 9);
   await rig.refresh();
   const main = page.getByRole('main');
-  await page.keyboard.press('p');
-  await expect(here(page)).toContainText('Mes PR');
+  await page.keyboard.press('r');
+  await expect(here(page)).toContainText('Reviews');
   await main.evaluate((main) => (main.scrollTop = 300));
   // The page holds the conversation, so that it can be given back at an exact moment.
   await page.evaluate(() => {
@@ -437,7 +439,7 @@ test('an answer read behind another space does not scroll it', { tag: '@flow' },
         if (fleet.hidden && fleet.querySelector('[data-part=message]')) drawn = true;
       });
       watch.observe(fleet, { childList: true, subtree: true });
-      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true }));
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true, cancelable: true }));
       held.ready = false;
       held.give();
       const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
@@ -450,50 +452,6 @@ test('an answer read behind another space does not scroll it', { tag: '@flow' },
     drawn = seen.drawn;
   }
   expect(drawn).toBe(true);
-});
-
-test('the focus is not lost with a row that leaves the list on the way back', { tag: '@flow' }, async ({ page }) => {
-  const now = Date.parse('2026-12-15T10:00:00Z');
-  let elapsed = 0;
-  let reads = 0;
-  await page.clock.install({ time: now });
-  await open(
-    page,
-    (board) => {
-      reads++;
-      board.at = new Date(now + elapsed).toISOString();
-      const [group] = board.prs!.groups!;
-      group.items = [
-        { ...group.items[0], number: 500, title: 'Une voisine', updatedAt: new Date(now).toISOString() },
-        { ...group.items[0], number: 501, title: 'Bientôt ancienne', updatedAt: new Date(now - 59 * 60000).toISOString() },
-      ];
-    },
-    true,
-    true,
-    { now },
-  );
-  await page.keyboard.press('p');
-  await page.keyboard.press('h');
-  const old = page.locator('section[aria-label="Mes PR"] summary', { hasText: 'Bientôt ancienne' });
-  await old.focus();
-  await page.keyboard.press('r');
-  await expect(here(page)).toContainText('Reviews');
-  await page.waitForTimeout(200);
-  const read = async () => {
-    const before = reads;
-    await page.clock.fastForward(5100);
-    await expect.poll(() => reads).toBeGreaterThan(before);
-    await page.waitForTimeout(200);
-  };
-  await read();
-  // Only the time changes in this reading: the hidden list is not drawn again.
-  elapsed = 65_000;
-  await read();
-  await expect(old).toHaveCount(1);
-  await page.getByRole('main').focus();
-  await page.keyboard.press('p');
-  await expect(old).toHaveCount(0);
-  await expect.poll(() => page.evaluate(() => document.activeElement!.tagName)).toBe('MAIN');
 });
 
 test('a review chosen while its space settles leaves its filter', { tag: '@flow' }, async ({ page }) => {
@@ -545,145 +503,13 @@ test('a review chosen while its space settles leaves its filter', { tag: '@flow'
   await expect(chosen).toBeVisible();
 });
 
-test('a row stays in view when those above it left the list on the way back', { tag: '@flow' }, async ({ page }) => {
-  const now = Date.parse('2026-12-15T10:00:00Z');
-  let elapsed = 0;
-  let reads = 0;
-  await page.clock.install({ time: now });
-  await open(
-    page,
-    (board) => {
-      reads++;
-      board.at = new Date(now + elapsed).toISOString();
-      const [group] = board.prs!.groups!;
-      group.items = Array.from({ length: 70 }, (_, i) => ({
-        ...group.items[0],
-        number: 500 + i,
-        title: i < 40 ? `Bientôt ancienne ${i}` : `Récente ${i}`,
-        updatedAt: new Date(i < 40 ? now - 59 * 60000 : now).toISOString(),
-      }));
-    },
-    true,
-    true,
-    { now },
-  );
-  await page.keyboard.press('p');
-  await page.keyboard.press('h');
-  const row = page.locator('section[aria-label="Mes PR"] summary', { hasText: 'Récente 42' });
-  await row.focus();
-  await page.waitForTimeout(200);
-  await page.keyboard.press('r');
-  await expect(here(page)).toContainText('Reviews');
-  await page.waitForTimeout(200);
-  for (elapsed of [0, 65_000]) {
-    const before = reads;
-    await page.clock.fastForward(5100);
-    await expect.poll(() => reads).toBeGreaterThan(before);
-    await page.waitForTimeout(200);
-  }
-  await page.keyboard.press('p');
-  await expect(page.locator('section[aria-label="Mes PR"] summary', { hasText: 'Bientôt ancienne' })).toHaveCount(0);
-  await expect(row).toBeFocused();
-  await expect(row).toBeInViewport({ ratio: 1 });
-});
-
-test('a key right after a move acts on the list as it is now', { tag: '@flow' }, async ({ page }) => {
-  const now = Date.parse('2026-12-15T10:00:00Z');
-  let elapsed = 0;
-  let reads = 0;
-  await page.clock.install({ time: now });
-  await open(
-    page,
-    (board) => {
-      reads++;
-      board.at = new Date(now + elapsed).toISOString();
-      const [group] = board.prs!.groups!;
-      group.items = Array.from({ length: 70 }, (_, i) => ({
-        ...group.items[0],
-        number: 500 + i,
-        title: i < 10 ? `Récente ${i}` : `Bientôt ancienne ${i}`,
-        updatedAt: new Date(i < 10 ? now : now - 59 * 60000).toISOString(),
-      }));
-    },
-    true,
-    true,
-    { now },
-  );
-  const rows = page.locator('section[aria-label="Mes PR"] [data-item]');
-  await page.keyboard.press('p');
-  await page.keyboard.press('h');
-  await expect(rows.filter({ hasText: 'Bientôt ancienne' })).toHaveCount(60);
-  await page.waitForTimeout(200);
-  await page.keyboard.press('r');
-  await expect(here(page)).toContainText('Reviews');
-  await page.waitForTimeout(200);
-  for (elapsed of [0, 65_000]) {
-    const before = reads;
-    await page.clock.fastForward(5100);
-    await expect.poll(() => reads).toBeGreaterThan(before);
-    await page.waitForTimeout(200);
-  }
-  await page.evaluate(() => {
-    for (const key of ['p', 'k']) {
-      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-    }
-  });
-  await expect(rows.filter({ hasText: 'Bientôt ancienne' })).toHaveCount(0);
-  await expect(rows.last()).toBeFocused();
-});
-
-test('the last hour has moved on from the first frame of a list', { tag: '@flow' }, async ({ page }) => {
-  const now = Date.parse('2026-12-15T10:00:00Z');
-  let elapsed = 0;
-  let reads = 0;
-  await page.clock.install({ time: now });
-  await open(
-    page,
-    (board) => {
-      reads++;
-      board.at = new Date(now + elapsed).toISOString();
-      const [group] = board.prs!.groups!;
-      group.items = ['Bientôt ancienne', 'Récente'].map((title, i) => ({
-        ...group.items[0],
-        number: 500 + i,
-        title,
-        updatedAt: new Date(i ? now : now - 59 * 60000).toISOString(),
-      }));
-    },
-    true,
-    true,
-    { now },
-  );
-  const rows = page.locator('section[aria-label="Mes PR"] [data-item]');
-  await page.keyboard.press('p');
-  await page.keyboard.press('h');
-  await expect(rows).toHaveCount(2);
-  await page.keyboard.press('r');
-  await expect(here(page)).toContainText('Reviews');
-  await page.waitForTimeout(200);
-  for (elapsed of [0, 65_000]) {
-    const before = reads;
-    await page.clock.fastForward(5100);
-    await expect.poll(() => reads).toBeGreaterThan(before);
-    await page.waitForTimeout(200);
-  }
-  // A mouse press this early lands on the row that stays, not on one about to leave.
-  const first = await page.evaluate(async () => {
-    const mine = document.querySelector<HTMLElement>('section[aria-label="Mes PR"]')!;
-    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true }));
-    for (let i = 0; i < 200 && mine.hidden; i++) await Promise.resolve();
-    return [...mine.querySelectorAll('[data-item]')].map((row) => row.textContent!.includes('Récente'));
-  });
-  expect(first).toEqual([true]);
-});
-
 test('the bottom margin of a list is there from its first frame', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   await expect(field(page)).toBeVisible();
   const [first, then] = await page.evaluate(async () => {
     const main = document.querySelector<HTMLElement>('main')!;
-    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true }));
-    const mine = document.querySelector<HTMLElement>('section[aria-label="Mes PR"]')!;
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true, cancelable: true }));
+    const mine = document.querySelector<HTMLElement>('section[aria-label="Reviews"]')!;
     const margin = () =>
       [main, mine.querySelector('[data-part=feed-column]')!].map((el) => getComputedStyle(el).paddingBottom).join(' + ');
     for (let i = 0; i < 200 && mine.hidden; i++) await Promise.resolve();
@@ -702,7 +528,7 @@ for (const width of [900, 1440]) {
     await expect(field(page)).toBeVisible();
     // GitHub does not answer: what the detail says of its reading is there from the first frame.
     const { release } = rig.holdRequest('personal');
-    for (const key of ['p', 'r', 'p', '0']) {
+    for (const key of ['r', '0', 'r', '0']) {
       const [first, then] = await page.evaluate(async (key) => {
         const places = () =>
           [...document.querySelectorAll<HTMLElement>('main :is(button, a, input, textarea, summary, [data-item])')]

@@ -12,6 +12,8 @@ const box = (page: Page, n: number) => boxes(page).filter({ has: page.getByRole(
 const figure = (on: Locator) => on.locator('[data-part=figure]');
 /** The start of a line, which is as long as the longest one. */
 const number = (on: Locator) => on.locator('[data-part=number]');
+/** The page keeps the commit that one reads until they ask for the next one. */
+const turns = (page: Page) => sheet(page).getByRole('button', { name: 'Un nouveau commit est là' });
 const foot = (page: Page) => agent(page).locator('.foot');
 const act = (page: Page, name: string) => foot(page).getByRole('button', { name, exact: true });
 const merge = (page: Page) => agent(page).getByRole('link', { name: 'Fusionner #241' });
@@ -122,6 +124,7 @@ test('What became of the corrections that left is told under the words of their 
   pull.head = '3'.repeat(40);
   pull.files = [table({ start: 10, total: 'sum(all, day)' }), changed('ci.yml')];
   await poll(page);
+  await turns(page).click();
   const words = agent(page).getByRole('region', { name: 'Ce que dit Claude' });
   const handled = words.getByRole('list', { name: 'Ta correction, d’après sa ligne' });
   await expect(handled).toContainText('ligne 12, changée');
@@ -249,10 +252,10 @@ test('A new commit leaves the box where it is on the sheet, then its line has it
   pull.head = '3'.repeat(40);
   pull.files = [table({ start: 10 }), changed('src/241.ts'), changed('ci.yml')];
   await poll(page);
-  await expect(foot(page)).toContainText('Un nouveau commit est là.');
+  await expect(turns(page)).toBeVisible();
   await page.keyboard.type('ur.');
   expect(await place(box(page, 1))).toEqual(before);
-  await page.keyboard.press('Escape');
+  await turns(page).click();
   await expect(field(page, 1)).toHaveAccessibleName('Correction 1, src/rates.ts, ligne 13');
   await expect.poll(() => off(page, 1, 13)).toBeLessThan(2);
   await expect(field(page, 1)).toHaveValue('Garde le jour.');
@@ -267,8 +270,10 @@ test('A second correction of the same line comes back to it after a commit', { t
   pull.head = '3'.repeat(40);
   pull.files = [table({ start: 10 })];
   await poll(page);
-  await expect(foot(page)).toContainText('Un nouveau commit est là.');
+  await expect(turns(page)).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(line(page, 9)).toBeFocused();
+  await turns(page).click();
   await expect(field(page, 2)).toHaveAccessibleName(/ligne 13/);
-  await expect(line(page, 13)).toBeFocused();
+  await expect(field(page, 2)).toHaveValue('Et la nuit.');
 });

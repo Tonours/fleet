@@ -183,9 +183,13 @@ async function turnBack() {
   const field = () => page.evaluate(`(() => {
     const field = document.querySelector('${message}');
     const pane = field.closest('.scroller');
-    return { height: innerHeight, clips: !!document.querySelector('[data-clips]'),
+    const composer = field.closest('[data-part=composer]');
+    return { height: innerHeight, screen: screen.height, clips: !!document.querySelector('[data-clips]'),
       folded: !!field.closest('[data-compact]'), top: field.getBoundingClientRect().top, held: document.activeElement === field,
-      paneScroll: pane?.scrollTop, paneTop: pane?.getBoundingClientRect().top, pageScroll: scrollY, viewportTop: visualViewport?.offsetTop };
+      settling: composer.getAnimations({ subtree: true }).some(move => move.playState === 'running' && move.effect.getTiming().iterations === 1),
+      paneScroll: pane?.scrollTop, paneTop: pane?.getBoundingClientRect().top, pageScroll: scrollY,
+      viewportTop: visualViewport?.offsetTop, viewportHeight: visualViewport?.height,
+      caret: field.selectionStart, characters: field.value.length };
   })()`);
   let prior;
   let since = 0;
@@ -196,7 +200,6 @@ async function turnBack() {
     return prior && Date.now() - since > 1000 && now;
   });
   const full = before.height;
-  const top = () => page.evaluate(`document.querySelector('${message}').getBoundingClientRect().top`);
   // The keyboard listener can fold the composer before the event reaches this observer.
   await page.evaluate(`window.beforeKeyboard = undefined, addEventListener('fleet:keyboard', ({ detail }) => {
     window.beforeKeyboard = { start: document.querySelector('${message}').getBoundingClientRect().top, time: detail.time, to: detail.to };
@@ -222,7 +225,7 @@ async function turnBack() {
       throw new Error(JSON.stringify({ before, now, afterMiss }));
     }, 40_000);
     await openKeyboard();
-    const up = await top();
+    const up = await field();
     shell('input keyevent BACK');
     const point = await until('the field on its way down', async () => {
       const now = await page.evaluate(`(() => {
@@ -230,7 +233,7 @@ async function turnBack() {
         return { height: innerHeight, clips: !!document.querySelector('[data-clips]'), top, x: left + width / 2, y: top + height - 3 };
       })()`);
       /** It goes down: near its end, and by its lower edge, the finger has the longest before the field has left it. */
-      if (now.height === full && now.clips && now.top >= up + (movingFrom - up) * 0.75) return { x: now.x, y: now.y };
+      if (now.height === full && now.clips && now.top >= up.top + (movingFrom - up.top) * 0.75) return { x: now.x, y: now.y };
       if (now.height === full && !now.clips && sameTop(now.top, before.top)) return 'missed';
       throw new Error(JSON.stringify({ full, up, movingFrom, ...now }));
     });
@@ -239,13 +242,10 @@ async function turnBack() {
     await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     const left = Date.now();
     return until('the field back above the keyboard, or a tap that missed it', async () => {
-      const now = await page.evaluate(`(() => {
-        const field = document.querySelector('${message}');
-        return { height: innerHeight, screen: screen.height, top: field.getBoundingClientRect().top, held: document.activeElement === field };
-      })()`);
+      const now = await field();
       /** The focus comes after the tap, by seconds here. */
       if (!now.held && Date.now() - left > 10_000) return 'missed';
-      if (now.held && now.height < now.screen * 0.8 && sameTop(now.top, up)) return 'back';
+      if (now.held && !now.clips && !now.settling && now.height < now.screen * 0.8 && sameTop(now.top, up.top)) return 'back';
       throw new Error(JSON.stringify({ up, before, ...now }));
     }, 40_000);
   };
@@ -267,6 +267,11 @@ if (draws)
       // Back hides the keyboard but keeps focus, which changes the composer layout.
       // Establish that same focused, closed state before measuring the slow reversal.
       await openKeyboard();
+      // An empty field gives both taps the same caret. Test the long draft separately below.
+      await page.ask('textbox', /^Message à Fleet$/, function () {
+        this.select();
+        document.execCommand('delete');
+      });
       await closeKeyboard();
       shell('settings put global animator_duration_scale 20');
       try {
@@ -275,11 +280,6 @@ if (draws)
         shell('settings put global animator_duration_scale 1');
       }
       await openKeyboard();
-      /** What the other way up has left there would pass for what is typed now. */
-      await page.ask('textbox', /^Message à Fleet$/, function () {
-        this.select();
-        document.execCommand('delete');
-      });
       shell(`input text Bonjour && input keyevent ${'ENTER '.repeat(6)}`);
       await until('both over it', whole);
       await closeKeyboard();

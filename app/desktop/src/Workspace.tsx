@@ -1174,7 +1174,8 @@ export const Workspace = memo(function Workspace(props: Props) {
    */
   function openTab(id: string, from: Stand = { space: 'day' }) {
     const wasExchange = exchangeRef.current;
-    const held = inHand.find(id)!;
+    const held = inHand.find(id);
+    if (!held) return;
     const { order, thread = '', name } = held;
     /** A daemon that gives no order has no page for one: its agent tells it. */
     const page = held.page.to === 'order' && !orders ? pageIn(held, 'chief') : held.page;
@@ -1455,6 +1456,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     }),
   };
   const barSwipe: BarSwipeSpec = {
+    lit: () => lit,
     blocked: () => modalOpen() || listed || lit === 'apart',
     target(side) {
       const places: ('day' | string)[] = ['day', ...inHand.tabs.map(({ id }) => id)];
@@ -1470,7 +1472,10 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (lit === 'day') {
         if (exchangeOpen) return { container: split, front: mainPane, under: null, close() {} };
         if (!daySlot) return null;
-        return { container: split, front: daySlot, frontExtra: mainPane, under: null, fromDay: true, close() {} };
+        const held = to ? inHand.find(to) : undefined;
+        const dest = held ? (held.page.to === 'order' && !orders ? pageIn(held, 'chief') : held.page) : undefined;
+        const keepWarmDay = keepSheets && (dest?.to === 'order' || dest?.to === 'agent');
+        return { container: split, front: daySlot, frontExtra: mainPane, under: null, fromDay: true, keepWarmDay, close() {} };
       }
 
       const front =

@@ -69,20 +69,21 @@ test('sheet cancel spring returns monotonically from drop to 0', () => {
   for (let i = 1; i < steps.length; i++) assert.ok(steps[i] <= steps[i - 1]);
 });
 
-test('bar swipe resists boundaries, commits past a third or on a quick throw, and springs without bouncing', () => {
+test('bar swipe resists boundaries, commits past 40 % or on a quick throw, and springs without bouncing', () => {
   assert.equal(swipeResist(0), 0);
   assert.equal(swipeResist(100), 16);
   assert.equal(swipeResist(-100), -16);
   assert.equal(swipeResist(Number.NaN), 0);
 
-  // Past a third commits unless thrown back; quick throw commits from anywhere; short slow drag returns.
-  assert.equal(swipeCommits(-130, 360, -0.05, 1), true);
-  assert.equal(swipeCommits(-130, 360, 0.25, 1), false);
-  assert.equal(swipeCommits(-40, 360, -0.5, 1), true);
-  assert.equal(swipeCommits(-80, 360, -0.1, 1), false);
-  assert.equal(swipeCommits(130, 360, 0.05, -1), true);
-  assert.equal(swipeCommits(40, 360, 0.5, -1), true);
-  assert.equal(swipeCommits(80, 360, 0.1, -1), false);
+  // Past 40 % commits unless thrown back; quick throw commits from anywhere; 38 % slow drag returns.
+  assert.equal(swipeCommits(-148, 390, -0.05, 1), false);
+  assert.equal(swipeCommits(-164, 390, -0.05, 1), true);
+  assert.equal(swipeCommits(-164, 390, 0.25, 1), false);
+  assert.equal(swipeCommits(-40, 390, -0.5, 1), true);
+  assert.equal(swipeCommits(148, 390, 0.05, -1), false);
+  assert.equal(swipeCommits(164, 390, 0.05, -1), true);
+  assert.equal(swipeCommits(40, 390, 0.5, -1), true);
+  assert.equal(swipeCommits(80, 390, 0.1, -1), false);
 
   const back = swipeSteps(-90, 0, 0);
   assert.equal(back[0], -90);

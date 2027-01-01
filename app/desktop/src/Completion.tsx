@@ -9,7 +9,7 @@ import { lineOf } from './growth';
 const step = (how: string, from: string, to: string) => [how, from, to].join('\0');
 
 /** The commands and the skills that a field offers while a name is written after a slash. */
-export function useCompletion({ scope, field, text, write, harness, commands = [], disabled }: {
+export function useCompletion({ scope, field, text, write, harness, commands = [], disabled, active = true }: {
   scope: Scope;
   field: RefObject<HTMLTextAreaElement | null>;
   text: string;
@@ -19,6 +19,8 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
   /** They act on the window, so each is a whole message by itself. */
   commands?: Offer[];
   disabled?: boolean;
+  /** Whether the field's view is on screen. Hidden, it asks for nothing. */
+  active?: boolean;
 }) {
   const id = useId();
   const [caret, setCaret] = useState<number>();
@@ -28,25 +30,32 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
   const [moved, move] = useState(false);
   /** Where the owner goes on once undo leads from the text of after a completion to the one of before, or redo back. */
   const carets = useRef(new Map<string, number>());
-  const name = disabled || caret === undefined ? undefined : naming(text, caret);
+  const name = !active || disabled || caret === undefined ? undefined : naming(text, caret);
   const known = scope.board.desktop.skills;
-  const wanted = !!name && !!known;
+  const ready = active && !!known;
+  const wanted = active && !!name && !!known;
+  const warmed = useRef(false);
   const latest = useRef(scope);
   useLayoutEffect(() => {
     latest.current = scope;
   });
   /** Read as the field opens: the first name would wait for them, and leave as it is typed. */
   useEffect(() => {
-    if (!known) return;
+    if (!known) warmed.current = false;
+    if (!ready || warmed.current) return;
     let alive = true;
     exchange(latest.current, 'skills', {}).then(
-      (reply) => alive && setSkills((newer) => newer ?? reply.skills),
+      (reply) => {
+        if (!alive) return;
+        warmed.current = true;
+        setSkills((newer) => newer ?? reply.skills);
+      },
       () => {},
     );
     return () => {
       alive = false;
     };
-  }, [known]);
+  }, [known, ready]);
   useEffect(() => {
     if (!wanted) return;
     let alive = true;
@@ -75,7 +84,7 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
   const at = Math.min(picked, offers.length - 1);
   /** The name is whole: Enter sends it, as it would without the list. */
   const whole = !moved && !offers[at]?.run && offers[at]?.name.toLowerCase() === query;
-  useBack(open, () => name && leave(name.from));
+  useBack(open, () => name && leave(name.from), true);
 
   /** The name is typed over what they wrote of it, so that they can undo it. A keyboard that composes it stops there. */
   function take(offer: Offer) {
@@ -148,9 +157,6 @@ function List({ id, field, acts, names, at, take }: {
     { title: 'Skills', offers: names, from: acts.length },
   ].filter(({ offers }) => offers.length);
   const list = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
-  }, [at, names]);
   /** Over a large box it would be out of the window: it stands over the line that is written, or under it with more room. */
   const puts = () => {
     const el = list.current!;
@@ -158,7 +164,7 @@ function List({ id, field, acts, names, at, take }: {
     el.removeAttribute('style');
     if (!box.hasAttribute('data-larger')) {
       const above = Math.floor(box.getBoundingClientRect().top - 12);
-      if (above > 0) el.style.maxHeight = `min(20rem, ${Math.max(88, above)}px)`;
+      if (above > 0) el.style.maxHeight = `min(20rem, ${above}px)`;
       return;
     }
     const from = field.current!.getBoundingClientRect().top - box.getBoundingClientRect().top;
@@ -169,6 +175,15 @@ function List({ id, field, acts, names, at, take }: {
     el.style.maxHeight = `min(var(--available-height), ${Math.max(over, under) - 16}px)`;
   };
   useLayoutEffect(puts);
+  useLayoutEffect(() => {
+    const box = list.current;
+    const item = box?.querySelector<HTMLElement>('[aria-selected=true]');
+    if (!box || !item) return;
+    const boxRect = box.getBoundingClientRect();
+    const itemRect = item.getBoundingClientRect();
+    if (itemRect.top < boxRect.top) box.scrollTop -= boxRect.top - itemRect.top;
+    else if (itemRect.bottom > boxRect.bottom) box.scrollTop += itemRect.bottom - boxRect.bottom;
+  }, [at, names]);
   useEffect(() => {
     const text = field.current!;
     const sizes = new ResizeObserver(puts);

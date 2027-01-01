@@ -1605,7 +1605,6 @@ test('One line at most stands over the field, the first that applies', { tag: '@
       Object.assign(chat.turns.at(-1)!, { state: 'pending', reply: null, finished: null });
     },
   });
-  await visit(page, 'Usine');
   await expect(line(page)).toBeEmpty();
   for (const text of ['Vérifie la CI', 'Puis le changelog']) {
     await composer(page).fill(text);
@@ -1615,7 +1614,8 @@ test('One line at most stands over the field, the first that applies', { tag: '@
   await expect(line(page)).toHaveText('Deux messages partiront ensuite.Voir');
   paused = true;
   await rig.refresh();
-  await expect(line(page)).toHaveText('Fleet est en pause, rien ne part.Deux messages attendent.Voir');
+  await expect(page.locator('[data-part=day] [data-part=strip]')).toContainText('Fleet est en pause, rien ne part.');
+  await expect(line(page)).toHaveText('Deux messages attendent.Voir');
   paused = false;
   waits = false;
   await rig.refresh();
@@ -1626,120 +1626,7 @@ test('One line at most stands over the field, the first that applies', { tag: '@
     await expect(line(page).getByRole('listitem')).toHaveCount(left);
   }
   await page.reload();
-  await visit(page, 'Usine');
-  await expect(line(page)).toHaveText('Iris et Oscar travaillent.');
-});
-
-test('Who works is named when nothing waits, and the number opens them alone', { tag: '@flow' }, async ({ page }) => {
-  let names = ['Atlas', 'Iris', 'Oscar'];
-  const rig = await open(page, (board) => {
-    board.needsYou.questions = { items: [], more: 0 };
-    board.desktop.missions = [];
-    board.desktop.agents = [
-      ...names.map((name) => ({ name, project: 'Portail', state: 'running' as const, fact: 'Analyse CI' })),
-      { name: 'Brume', project: 'Docs', state: 'error' as const, fact: 'CI en échec' },
-    ];
-  }, true, true, { prepare: ({ factory }) => { factory.enabled = true; } });
-  await visit(page, 'Usine');
-  await expect(line(page)).toHaveText('Atlas, Iris et Oscar travaillent.');
-  await page.setViewportSize({ width: 1280, height: 820 });
-  names = [...names, 'Sirocco'];
-  await rig.refresh();
-  await expect(line(page)).toHaveText('Quatre agents travaillent, dont Atlas et Iris.');
-  await line(page).getByRole('button', { name: 'Quatre agents' }).click();
-  const list = page.getByRole('complementary', { name: 'Au travail' });
-  await expect(list.getByRole('listitem')).toHaveText(names.map((name) => new RegExp('^' + name)));
-});
-
-test('The number of who works opens as many, told apart as in its line', { tag: '@flow' }, async ({ page }) => {
-  await open(page, (board) => {
-    board.needsYou.questions = { items: [], more: 0 };
-    /** The catalogue has the one of the mission too. */
-    board.desktop.agents = [['Iris', 'Portail'], ['Iris', 'Docs'], ['Atlas', 'Portail'], ['Oscar', 'Portail']].map(
-      ([name, project]) => ({ name, project, state: 'running' as const, fact: 'Analyse CI' }),
-    );
-    const [mission] = board.desktop.missions;
-    const [first] = mission.members;
-    const pane = { ...first.pane!, agent: 'Iris', state: 'working' };
-    board.desktop.missions = [{ ...mission, members: [{ ...first, project: 'Portail', state: 'working', work: null, activity: null, pane } as typeof first] }];
-  }, true, true, { prepare: ({ factory }) => { factory.enabled = true; } });
-  await visit(page, 'Usine');
-  await expect(line(page)).toHaveText('Quatre agents travaillent, dont Iris · Portail et Atlas.');
-  await line(page).getByRole('button', { name: 'Quatre agents' }).click();
-  const rows = page.getByRole('complementary', { name: 'Au travail' }).getByRole('listitem');
-  await expect(rows).toHaveText([/^Iris · Portail/, /^Atlas/, /^Iris · Docs/, /^Oscar/]);
-});
-
-test('The list of who works holds them alone, and keeps one when another of its name leaves', { tag: '@flow' }, async ({ page }) => {
-  let both = true;
-  await open(page, (board) => {
-    board.needsYou.questions = { items: [], more: 0 };
-    board.desktop.missions = [];
-    board.desktop.agents = [];
-    board.desktop.others = [
-      ...(both ? [{ session: 's0', name: 'Iris', state: 'idle' }] : []),
-      ...['Iris', 'Atlas', 'Oscar', 'Sirocco'].map((name, i) => ({ session: `s${i + 1}`, name, state: 'working' })),
-    ];
-  }, true, true, { prepare: ({ factory }) => { factory.enabled = true; } });
-  await visit(page, 'Usine');
-  await line(page).getByRole('button', { name: 'Quatre agents' }).click();
-  const rows = page.getByRole('complementary', { name: 'Au travail' }).getByRole('listitem');
-  const working = async () => {
-    await expect(rows).toHaveCount(4);
-    await expect(rows.filter({ hasText: 'Iris' })).toHaveText('Iris en cours');
-  };
-  await working();
-  both = false;
-  await poll(page);
-  await working();
-});
-
-test('Two that work under one name are two, and one that is read twice is one', { tag: '@flow' }, async ({ page }) => {
-  let alike = false;
-  const rig = await open(page, (board) => {
-    board.needsYou.questions = { items: [], more: 0 };
-    /** The catalogue has the one of the mission too, and one of another project. */
-    board.desktop.agents = alike ? [] : ['Portail', 'Docs'].map((project) => ({ name: 'Iris', project, state: 'running' as const, fact: 'Analyse CI' }));
-    const [mission] = board.desktop.missions;
-    const [first] = mission.members;
-    const iris = { ...first, state: 'working', work: null, activity: null, pane: { ...first.pane!, agent: 'Iris', state: 'working' }, project: 'Portail' } as typeof first;
-    board.desktop.missions = alike ? [] : ['m1', 'm2'].map((id) => ({ ...mission, id, members: [iris] }));
-    board.desktop.others = alike ? ['s1', 's2'].map((session) => ({ session, name: 'Iris', state: 'working' })) : [];
-  }, true, true, { prepare: ({ factory }) => { factory.enabled = true; } });
-  await visit(page, 'Usine');
-  await expect(line(page)).toHaveText('Iris · Portail et Iris · Docs travaillent.');
-  alike = true;
-  await rig.refresh();
-  await expect(line(page)).toHaveText('Iris · activité 1 sur 2 et Iris · activité 2 sur 2 travaillent.');
-});
-
-test('A pane outside the missions is not the agent of its name in one', { tag: '@flow' }, async ({ page }) => {
-  await open(page, (board) => {
-    board.needsYou.questions = { items: [], more: 0 };
-    board.desktop.agents = [];
-    const [mission] = board.desktop.missions;
-    const [first] = mission.members;
-    const iris = { ...first, state: 'working', work: null, activity: null, pane: { ...first.pane!, agent: 'Iris', state: 'working' }, project: null } as unknown as typeof first;
-    board.desktop.missions = [{ ...mission, members: [iris] }];
-    board.desktop.others = [{ session: 's1', name: 'Iris', state: 'working' }];
-  }, true, true, { prepare: ({ factory }) => { factory.enabled = true; } });
-  await visit(page, 'Usine');
-  await expect(line(page)).toHaveText('Iris · Mission et Iris · Panneau hors mission travaillent.');
-});
-
-test('One of a mission hides none of two that the catalogue has under its name', { tag: '@flow' }, async ({ page }) => {
-  await open(page, (board) => {
-    board.needsYou.questions = { items: [], more: 0 };
-    /** Two names for the daemon, one once cleaned: nothing says which of them the mission has. */
-    board.desktop.agents = ['Iris', 'Iris '].map((name) => ({ name, project: 'Portail', state: 'running' as const, fact: 'Analyse CI' }));
-    const [mission] = board.desktop.missions;
-    const [first] = mission.members;
-    const iris = { ...first, state: 'working', work: null, activity: null, pane: { ...first.pane!, agent: 'Iris', state: 'working' }, project: 'Portail' } as typeof first;
-    board.desktop.missions = [{ ...mission, members: [iris] }];
-    board.desktop.others = [];
-  }, true, true, { prepare: ({ factory }) => { factory.enabled = true; } });
-  await visit(page, 'Usine');
-  await expect(line(page).getByRole('button', { name: /^Iris/ })).toHaveCount(3);
+  await expect(line(page)).toBeEmpty();
 });
 
 test('Escape leaves one thing at a time, and nothing picked or written is lost', { tag: '@flow' }, async ({ page }) => {

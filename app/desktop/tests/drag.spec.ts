@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { order } from './factory';
 import { finger, goBack, pocket, small } from './phone';
-import { here, open, otherViews, scrolls, source, tool, visit } from './rig';
+import { here, open, scrolls, source, tool } from './rig';
 import { syntheticProfileOption } from './scenario';
 import { other } from './sheet';
 
@@ -434,8 +434,7 @@ test.describe('a phone held upright', () => {
 
   test('a sheet never leaves the finger with words in its box', { tag: '@flow' }, async ({ page }) => {
     await start(page);
-    await visit(page, 'Usine');
-    await page.locator('[data-order=tva] [data-item]').tap();
+    await page.locator('[data-part=day]').getByRole('button', { name: /Arrondir la TVA/ }).tap();
     await (await other(page, 'Abandonner…')).tap();
     const sheet = page.getByRole('alertdialog');
     const box = sheet.getByRole('textbox', { name: 'Pourquoi' });
@@ -497,8 +496,8 @@ test.describe('a phone held upright', () => {
     await expect.poll(() => low(sheet)).toEqual({ low: 0, veil: 1 });
     await expect(page.getByRole('alertdialog')).toHaveCount(0);
     // Under the veil stand the tools.
-    const other = (await otherViews(page).boundingBox())!;
-    await page.touchscreen.tap(other.x + 10, other.y + 10);
+    const under = (await page.getByRole('button', { name: 'Chercher' }).boundingBox())!;
+    await page.touchscreen.tap(under.x + 10, under.y + 10);
     await expect(sheet).toHaveCount(0);
     await expect(here(page)).toContainText('Aujourd’hui');
     await expect(source(page)).toBeFocused();

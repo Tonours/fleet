@@ -255,30 +255,6 @@ test('Two agents that would read the same are told apart when they wait for one 
   await expect(request(page)).toContainText('Interface attend aussi ta réponse.');
 });
 
-test('Who works is named as in the list, and whole in its tooltip', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1512, height: 944 });
-  await open(page, (b) => {
-    fleet(b);
-    b.needsYou.questions = { items: [], more: 0 };
-  }, true, true, { now, prepare: ({ factory }) => { factory.enabled = true; } });
-  await visit(page, 'Usine');
-  const line = page.locator('[data-part=at-work]');
-  await expect(line).toHaveText('Affiner les droits, Nightly audit et Tidy the menu travaillent.');
-  for (const [agent, whole] of [['Affiner les droits', 'Affiner les droits · portail-42-ci'], ['Tidy the menu', 'Tidy the menu · PRD-90']])
-    await expect(line.getByRole('button', { name: agent })).toHaveAttribute('title', whole);
-});
-
-test('Two agents of one name are two at work, each with its project', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1512, height: 944 });
-  await open(page, (b) => {
-    fleet(b);
-    b.needsYou.questions = { items: [], more: 0 };
-    Object.assign(b.desktop.missions[3].members[0], { slug: 'prd-90-tidy-the-menu', project: 'api' });
-  }, true, true, { now, prepare: ({ factory }) => { factory.enabled = true; } });
-  await visit(page, 'Usine');
-  await expect(page.locator('[data-part=at-work]')).toHaveText('Affiner les droits, Tidy the menu · api et Tidy the menu · web travaillent.');
-});
-
 test('The dot of a request stays beside the first line of a long name', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   // Longer than a line of this page in the narrowest font of a system.

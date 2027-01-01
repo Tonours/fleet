@@ -80,9 +80,8 @@ async function unsettled(page: Page, shape = adjust) {
   await input.fill(pendingMessage);
   await input.press('Enter');
   await expect.poll(held.waiting).toBe(true);
-  await page.getByRole('main').focus();
-  await page.keyboard.press('u');
-  await expect(here(page)).toHaveAccessibleName('Usine');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await expect(here(page)).toHaveAccessibleName(/Affiner les droits/);
   held.release('timeout');
   return rig;
 }
@@ -206,7 +205,8 @@ test('T22 · S9a · a pending message waits for a click', { tag: '@flow' }, asyn
 test('T22 · S9b · the key 0 checks a pending message from another space', { tag: '@flow' }, async ({ page }) => {
   const rig = await unsettled(page);
   const calls = await deferred(page, rig);
-  await page.keyboard.press('u');
+  await page.locator('[data-tab]').nth(1).click();
+  await expect(here(page)).toHaveAccessibleName(/Affiner les droits/);
   await page.keyboard.press('0');
   await settled(page, calls);
 });
@@ -231,7 +231,7 @@ for (const from of ['inside Aujourd’hui', 'from another space'])
     await expect(here(page)).toHaveAccessibleName(what === 'An agent' ? 'Synchroniser les tickets En cours' : what === 'A machine' ? 'Ce poste' : /^Aujourd’hui/);
     if (what === 'An agent') {
       await page.keyboard.press('Escape');
-      await expect(here(page)).toHaveAccessibleName(from === 'inside Aujourd’hui' ? /^Aujourd’hui/ : 'Usine');
+      await expect(here(page)).toHaveAccessibleName(from === 'inside Aujourd’hui' ? /^Aujourd’hui/ : /Affiner les droits/);
       if (from !== 'inside Aujourd’hui') {
         await find(page, 'aujourd');
         await page.keyboard.press('Enter');
@@ -268,7 +268,7 @@ test('Escape before the page of an agent is fully drawn goes back where it was o
     return shown;
   });
   expect(opened).toContain('Synchroniser les tickets');
-  await expect(here(page)).toHaveAccessibleName('Usine');
+  await expect(here(page)).toHaveAccessibleName(/Affiner les droits/);
   await find(page, 'aujourd');
   await page.keyboard.press('Enter');
   await expect(here(page)).toHaveAccessibleName(/^Aujourd’hui/);

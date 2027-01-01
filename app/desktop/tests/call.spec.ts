@@ -40,7 +40,7 @@ const press = (button: Locator, given: () => Promise<void>) =>
   }).toPass();
 
 type Setup = Partial<Parameters<typeof day>[1]> & { talks?: boolean };
-/** The owner reads the sheet of « Thème sombre », or `talks` with Fleet beside Usine, and has another work in hand. Then some of them begin to wait. */
+/** The owner reads the sheet of « Thème sombre », or `talks` with Fleet beside the machine page, and has another work in hand. Then some of them begin to wait. */
 async function busy(page: Page, { prepare, talks, ...setup }: Setup = {}) {
   const rig = await day(page, {
     subjects: [{ ...search }], ...setup, today: true,
@@ -54,7 +54,7 @@ async function busy(page: Page, { prepare, talks, ...setup }: Setup = {}) {
     await row(page, work).click();
     await expect(lit(page)).toContainText(work);
   }
-  if (talks) await visit(page, 'Usine');
+  if (talks) await machine(page);
   const turn = async (own: Partial<FullOrder>, ids: string[]) => {
     rig.chat.factory.orders = rig.chat.factory.orders.map((order) => (ids.includes(order.id) ? { ...order, ...own } : order));
     await poll(page);
@@ -766,7 +766,6 @@ const under = (page: Page) =>
 /** An order in hand since another day, that nothing reads any more. */
 const old = { id: 'order:old', order: 'old', name: 'Retirer l’ancien menu', page: { to: 'order' } };
 for (const [name, size, goes] of [
-  ['Usine in one column', { width: 1024, height: 768 }, (page: Page) => visit(page, 'Usine')],
   ['an order that cannot be read', { width: 1440, height: 900 }, async (page: Page) => {
     await place(page, old.name).click();
     await expect(sheet(page).getByRole('button', { name: 'Lire à nouveau' })).toBeVisible();
@@ -791,38 +790,6 @@ for (const [name, size, goes] of [
     await later(page).press('Enter');
     await expect(page.locator('.call-row')).toHaveCount(0);
     expect(await lines()).toEqual(before);
-  });
-
-test('Under Usine in one column the card ends where the lines of the page end', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 768 });
-  const { wait } = await busy(page);
-  await visit(page, 'Usine');
-  await wait('csv');
-  const end = async (what: Locator) => { const { x, width } = (await what.boundingBox())!; return x + width; };
-  expect(await end(call(page))).toBeCloseTo(await end(page.locator('[data-part=factory-head] > button')), 0);
-});
-
-for (const [name, size, view, held] of [
-  ['A button of Usine', { width: 1024, height: 768 }, 'Usine', '#factory-pane button:visible'],
-] as const)
-  test(`${name} that had the keyboard at the bottom of its page shows whole over the row of the card`, { tag: '@flow' }, async ({ page }) => {
-    await page.setViewportSize(size);
-    const { wait } = await busy(page);
-    await visit(page, view);
-    const control = page.locator(held).last();
-    const over = () => control.evaluate((el) => Math.round(innerHeight - el.getBoundingClientRect().bottom));
-    await control.focus();
-    await control.evaluate((el) => el.scrollIntoView({ block: 'end' }));
-    /** The page is shorter than this window. */
-    const free = (await over()) - 10;
-    if (free > 30) await page.setViewportSize({ ...size, height: size.height - free });
-    await expect.poll(over).toBeLessThan(40);
-    await expect(control).toBeInViewport({ ratio: 1 });
-    await wait('csv');
-    await expect(page.locator('.call-row')).toHaveCount(1);
-    await expect(control).toBeFocused();
-    await expect(control).toBeInViewport({ ratio: 1 });
-    expect(await over()).toBeGreaterThan(50);
   });
 
 for (const width of [1440, 1024])
@@ -985,14 +952,10 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const)
     expect(await read()).toEqual(reducedMotion === 'reduce' ? [] : [rises]);
     await wait('mail');
     await expect(call(page)).toContainText('et 1 autre');
-    await page.setViewportSize({ width: 1024, height: 768 });
-    await visit(page, 'Usine');
-    await expect(page.locator('.call-row').locator(call(page))).toHaveCount(1);
     await later(page).press('Enter');
     await expect(call(page)).toHaveAccessibleName(/^Notifications/);
     expect(await read()).toHaveLength(reducedMotion === 'reduce' ? 0 : 1);
     await later(page).press('Enter');
-    await expect(page.locator('.call-row')).toHaveCount(0);
     await expect(call(page)).toHaveCount(0);
     expect((await read()).slice(1)).toEqual(reducedMotion === 'reduce' ? [] : [{ frames: { opacity: [1, 0] }, duration: 120, easing: 'cubic-bezier(0.4, 0, 1, 1)', picture: true, clear: '1' }]);
   });

@@ -24,7 +24,7 @@ async function start(page: Page, change: (turns: ReturnType<typeof turn>[]) => v
   }, true, false, {
     today: onDay,
     prepare(chat) {
-      chat.factory.enabled = true;
+      Object.assign(chat.factory, { enabled: true, acts: true, projects: ['web'] });
       const turns = Array.from({ length: 20 }, (_, n) => turn(n));
       change(turns);
       chat.turns.push(...turns);
@@ -320,7 +320,7 @@ for (const [width, height] of [[1280, 800], [900, 720], [412, 915]] as const)
     await honest(page);
   });
 
-for (const [away, key] of [['Aujourd’hui', '0'], ['Usine', 'u']] as const)
+for (const [away, key] of [['Aujourd’hui', '0'], ['Nouveau travail', 'n']] as const)
   test(`a phone that turns on ${away} comes back to what was read near the end`, { tag: '@flow' }, async ({ page, context }) => {
     const whole = await context.newPage();
     await drawsAll(whole);
@@ -334,10 +334,12 @@ for (const [away, key] of [['Aujourd’hui', '0'], ['Usine', 'u']] as const)
       const all = one.locator('[data-part=transcript] > *');
       const first = await all.evaluateAll((all) => all.findIndex((el) => el.getBoundingClientRect().bottom > 120));
       await one.keyboard.press(key);
+      if (key === 'n') await expect(one.locator('[data-part=new-work-page]')).toBeVisible();
       await drawn(one);
       await one.setViewportSize({ width: 412, height: 915 });
       await drawn(one);
       const seen = await blanks(one);
+      if (key === 'n') await one.locator('[data-part=new-work-page]').getByRole('heading', { level: 1 }).press('Escape');
       await one.keyboard.press('f');
       await drawn(one);
       expect(await seen()).toEqual([]);

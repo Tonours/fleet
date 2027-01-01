@@ -30,7 +30,7 @@ export function broughtBack(target: HTMLElement) {
 /** What shows of the reading area, between what is pinned at its top and the field pinned at its foot. */
 export function clearing(main: HTMLElement) {
   let { top, bottom } = main.getBoundingClientRect();
-  for (const part of main.querySelectorAll<HTMLElement>('[data-part=head], [data-part=factory-head], .order-steps, .order-who, .foot')) {
+  for (const part of main.querySelectorAll<HTMLElement>('[data-part=head], .order-steps, .order-who, .foot')) {
     if (!part.getClientRects().length || getComputedStyle(part).position !== 'sticky') continue;
     const box = part.getBoundingClientRect();
     if (part.matches('.foot')) bottom = Math.min(bottom, box.top);

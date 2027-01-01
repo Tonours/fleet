@@ -11,7 +11,6 @@ import {
   headline,
   here,
   journal,
-  offered,
   open,
   openCheck,
   request,

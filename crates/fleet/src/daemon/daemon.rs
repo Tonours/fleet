@@ -1548,7 +1548,11 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         Some(health.clone()),
     );
     let mut pane_env = vec![("PATH".to_string(), core.path_env())];
-    if let Some(home) = super::modes::env_value(&core.base_env, "HOME") {
+    if let Some(home) = options
+        .environment
+        .as_deref()
+        .and_then(|env| super::modes::env_value(env, "HOME"))
+    {
         pane_env.push(("HOME".to_string(), home.to_string()));
     }
     pane_env.extend(core.homes_env.iter().cloned());

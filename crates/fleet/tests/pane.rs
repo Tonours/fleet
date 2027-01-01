@@ -410,7 +410,20 @@ fn gives_the_pane_the_harness_homes_set_in_homes_and_reads_its_context_size_from
             .open(toml)
             .expect("toml");
         write!(file, "[homes]\nclaude = \"{}\"\n", home.display()).expect("append");
-        let daemon = start_daemon(rig.options()).await.expect("start");
+        let path = std::env::var("PATH").unwrap_or_default();
+        let supplied_home = rig.data().join("isolated-home");
+        let supplied_codex = rig.data().join("isolated-codex");
+        let mut options = rig.options();
+        options.environment = Some(vec![
+            ("PATH".into(), path.clone()),
+            ("HOME".into(), supplied_home.display().to_string()),
+            ("CODEX_HOME".into(), supplied_codex.display().to_string()),
+            (
+                "CLAUDE_CONFIG_DIR".into(),
+                supplied_home.join("claude").display().to_string(),
+            ),
+        ]);
+        let daemon = start_daemon(options).await.expect("start");
         let cwd = temp_dir();
         let id = start(&daemon, cwd.path(), "a").await;
         let calls = rig.calls();
@@ -424,12 +437,13 @@ fn gives_the_pane_the_harness_homes_set_in_homes_and_reads_its_context_size_from
             .filter(|(index, _)| *index > 0 && create[index - 1] == "--env")
             .map(|(_, arg)| arg.clone())
             .collect();
-        let path = std::env::var("PATH").unwrap_or_default();
         assert_eq!(
             envs,
             [
                 format!("PATH={}:{path}", rig.data().join("bin").display()),
+                format!("HOME={}", supplied_home.display()),
                 format!("CLAUDE_CONFIG_DIR={}", home.display()),
+                format!("CODEX_HOME={}", supplied_codex.display()),
                 format!("FLEET_SESSION_ID={id}"),
                 format!("FLEET_SOCKET={}", daemon.socket_path.display()),
             ]

@@ -145,10 +145,9 @@ for (const [name, trigger, what, zIndex, line] of [
       await letGo(page);
       await expect(left(page)).toHaveCount(0);
     };
-    await visit(page, 'Usine');
     await look(page, 'Ordre export');
     await press();
-    await allGo(line ? 2 : 1);
+    await allGo(line ? 1 : 0);
     await page.keyboard.press('Escape');
     await expect(what(page)).toHaveCount(0);
     await expect(trigger(page)).toBeFocused();
@@ -167,7 +166,6 @@ for (const [name, trigger, what, zIndex, line] of [
     await allGo(1);
     // With less motion asked, nothing is left.
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await visit(page, 'Usine');
     await look(page, 'Ordre export');
     await press();
     await page.keyboard.press('Escape');

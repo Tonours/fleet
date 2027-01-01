@@ -364,7 +364,7 @@ export function useOrderMenu({ scope, orders, offline, acted, leads, work, askin
     question: order && (
       <Fragment key={order.id}>
         <Ends variant="default" {...ends(stops[0])}>
-          Fleet ne relance plus son agent, ni aucune relecture. Ce qui tourne déjà va à son terme. Tu le reprends quand tu veux, dans Usine.
+          Fleet ne relance plus son agent, ni aucune relecture. Ce qui tourne déjà va à son terme. Tu le reprends quand tu veux.
         </Ends>
         <Ends {...ends(stops[1])}>
           Fleet cesse de le suivre. Son agent, sa branche et sa PR restent comme ils sont.

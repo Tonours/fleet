@@ -262,8 +262,7 @@ for (const kind of ['answer', 'work', 'dialog']) {
       text = card.getByRole('textbox');
       act = card.getByRole('button', { name: 'Continuer' });
     } else if (kind === 'work') {
-      await visit(page, 'Usine');
-      await page.getByRole('region', { name: 'Usine', exact: true }).getByRole('button', { name: 'Nouveau travail' }).tap();
+      await page.getByRole('button', { name: 'Nouveau travail' }).tap();
       const form = page.getByRole('form', { name: 'Nouveau travail' });
       text = form.getByLabel('Demande');
       act = form.getByRole('button', { name: /^Lancer/ });

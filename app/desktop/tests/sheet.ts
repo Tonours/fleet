@@ -3,7 +3,7 @@ import type { Expectation, FullOrder, OrderPhase, Piece } from '../src/factory';
 import { day, now, type Subject } from './beside';
 import { blocks, evidence, only, order, unread } from './factory';
 import { changed, pulls } from './pull';
-import { visit } from './rig';
+import { toProject, visit } from './rig';
 
 const minute = 60_000;
 const head = '1'.repeat(40);
@@ -100,8 +100,19 @@ export async function works(page: Page, orders: FullOrder[], more: Omit<Paramete
   given.first.files = [changed('src/auth/afterLogin.ts', {}, 'login'), changed('tests/login.spec.ts', {}, 'test'), changed('src/routes.ts')];
   return { ...(await day(page, given)), pull: given.first, github: given.state };
 }
-/** The line of an order in the list. */
-export const lineOf = (page: Page, id: string) => page.getByRole('list', { name: 'Ordres' }).locator(`[data-order=${id}] [data-item]`);
+/** The line of an order on a project page or finished list. */
+export const lineOf = (page: Page, id: string) =>
+  page
+    .locator(
+      [
+        `[data-part=day] [data-order-id="${id}"] [data-item]`,
+        `[data-part=lead][data-lead-order="${id}"] > div > button:first-child`,
+        `[data-part=project]:visible [data-work="${id}"] [data-item]`,
+        `[data-part=finished] [data-finished-order="${id}"] [data-item]`,
+        `[data-part=outage] [data-work="order:${id}"] [data-item]`,
+      ].join(', '),
+    )
+    .first();
 /** The order that is read, over the whole page. */
 export const sheet = (page: Page) => page.getByRole('region', { name: 'Ordre', exact: true });
 export const title = (page: Page) => sheet(page).getByRole('heading', { level: 1 });
@@ -115,16 +126,24 @@ export const part = (page: Page, name: string) => sheet(page).getByRole('region'
 export const agent = (page: Page) => sheet(page).getByRole('complementary', { name: 'Son agent' });
 /** What is left to its owner. */
 export const act = (page: Page) => sheet(page).locator('[data-part=act]');
-const back = (page: Page) => sheet(page).getByRole('button', { name: 'Usine' });
-/** Back to the list that led there. */
+const back = (page: Page) => sheet(page).locator('[data-part=up]');
+/** Back to the page that led there. */
 export const up = (page: Page) => back(page).click();
-/** Reads the order of this line, from the list or from the sheet of another one. */
+/** Reads the order of this name, from a project page or from Aujourd’hui. */
 export async function look(page: Page, name: string | RegExp) {
-  const one = page.getByRole('list', { name: 'Ordres' }).locator('[data-item]').filter({ hasText: name });
-  await sheet(page).or(one).first().waitFor();
   if (await back(page).count()) await up(page);
-  else if (await sheet(page).count()) await visit(page, 'Usine');
-  await one.click();
+  else if (await sheet(page).count()) await visit(page, 'Aujourd’hui');
+  const inProject = page.locator('[data-part=project]:visible [data-item]').filter({ hasText: name });
+  if (await inProject.count()) {
+    await inProject.first().click();
+    return;
+  }
+  const inDay = page.locator('[data-part=day] [data-item]').filter({ hasText: name });
+  if (await inDay.count()) {
+    await inDay.first().click();
+    return;
+  }
+  await page.locator('[data-part=lead] button').first().click();
 }
 /** What the owner can do of it beside its one act. */
 export async function other(page: Page, name: string) {
@@ -146,11 +165,21 @@ export async function links(page: Page) {
   });
   return browser;
 }
-/** The app on the sheet of this order. */
+/** The app on the sheet of this order, opened via its project page (or Travaux finis / Aujourd’hui when read-only). */
 export async function read(page: Page, one: FullOrder, more?: Parameters<typeof works>[2]) {
   const rig = await works(page, [one], more);
-  await visit(page, 'Usine');
-  await lineOf(page, one.id).click();
+  const projectLink = page.locator(`[data-part=day-projects] [data-project-link="${one.project}"]`);
+  if (await projectLink.count()) {
+    await toProject(page, one.project);
+    await lineOf(page, one.id).click();
+  } else if (one.closedAt !== null) {
+    await page.locator('[data-part=day-links]').getByRole('button', { name: 'Travaux finis' }).click();
+    await lineOf(page, one.id).click();
+  } else {
+    const row = page.locator('[data-part=day] [data-item]').filter({ hasText: one.title || one.slug }).first();
+    if (await row.count()) await row.click();
+    else await page.locator('[data-part=lead] button').first().click();
+  }
   await sheet(page).waitFor();
   return rig;
 }

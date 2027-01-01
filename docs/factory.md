@@ -24,7 +24,7 @@ No model decides where an order stands. The daemon reads the plan, the PR, the c
 
 ## Follow an order
 
-Start one with [`fleet order start`](cli.md#fleet-order-start-fleet-order-show-and-fleet-order-abandon), or with **Nouveau travail** in [**Usine**](desktop.md#usine). Write the request as you would write a ticket: what must be true once it is done, and what must not change. You can also say each in one sentence of its own: at the merge, both come back with what the review saw of them ([ADR 0065](adr/0065-an-order-shows-its-owner-what-they-expected.md)).
+Start one with [`fleet order start`](cli.md#fleet-order-start-fleet-order-show-and-fleet-order-abandon), or with **Nouveau travail** in [Fleet Desktop](desktop.md#orders). Write the request as you would write a ticket: what must be true once it is done, and what must not change. You can also say each in one sentence of its own: at the merge, both come back with what the review saw of them ([ADR 0065](adr/0065-an-order-shows-its-owner-what-they-expected.md)).
 
 Some files and folders are out of reach of an order, such as `.github`, even when the request allows the change: have it made outside an order. **Nouveau travail** lists them, and both ways to start say when your request names one. Neither holds the start back.
 
@@ -51,7 +51,7 @@ Adding the rule takes an administrator. Without it, every check and status that 
 
 ## What an order costs
 
-Fleet counts the tokens of an order that no cache gave, in the whole and in each step: those of its agent, from its transcripts, and those of its reviewers, from their reports ([ADR 0063](adr/0063-an-order-counts-the-tokens-it-used.md)). [**Usine**](desktop.md#usine) shows them, and `cost` in `fleet order show <id>`. The count of an open order is renewed every five minutes. Once the order closes, it stays on record.
+Fleet counts the tokens of an order that no cache gave, in the whole and in each step: those of its agent, from its transcripts, and those of its reviewers, from their reports ([ADR 0063](adr/0063-an-order-counts-the-tokens-it-used.md)). The [sheet of the order](desktop.md#the-sheet-of-an-order) shows them, and `cost` in `fleet order show <id>`. The count of an open order is renewed every five minutes. Once the order closes, it stays on record.
 
 - A correction counts in the step where the order is, as its time does: what a review sends back is in the review.
 - `whole: false` marks a least: a transcript is gone, or a reviewer did not say what it used or still runs.
@@ -81,8 +81,8 @@ Once ten closed orders have new evidence, a model reads what their agents did an
 
 ## Check whether an improvement helped
 
-1. **Record what happened.** On a closed order in **Usine**, use **Noter le résultat**. If a later PR corrects or reverts the change, give its number, the cause and, for an abandonment, any order that took over. A later PR or another order with the same request is a lead. Confirm the link yourself. An unevaluated delivery stays unknown.
-2. **Check the proposal.** In **Usine**, open **Projets**, select the project, and find **Analyse des traces**. Read the quotes alongside the trace coverage, the proposed remedy and the measure it should change. A quote can be accurate while the explanation is wrong. If you have a repeatable failure, ask for a test or a check in the brief. If you set a proposal aside, say why. Future studies see the decision in context.
+1. **Record what happened.** Open a closed order from **Travaux finis** or its [project page](desktop.md#the-page-of-a-project), and choose **Noter le résultat**. If a later PR corrects or reverts the change, give its number, the cause and, for an abandonment, any order that took over. A later PR or another order with the same request is a lead. Confirm the link yourself. An unevaluated delivery stays unknown.
+2. **Check the proposal.** Open the project from **Aujourd’hui** or search, and find **Analyse des traces**. Read the quotes alongside the trace coverage, the proposed remedy and the measure it should change. A quote can be accurate while the explanation is wrong. If you have a repeatable failure, ask for a test or a check in the brief. If you set a proposal aside, say why. Future studies see the decision in context.
 3. **Try the idea.** Optionally [compare variants on a synthetic task](cli.md#test-a-proposal). Inspect the failures and the independent control. This can suggest a variant to try. Keep a test of the actual failure in the affected repository. Edit the brief and start it when you are ready.
 4. **Distinguish merge from use.** A new rule may take effect days after its PR merges. Once you know it is in use, choose **Confirmer la mise en service**. If the agent stopped while its PR was open, Fleet can check the original PR on GitHub when you confirm. Only a verified merge can proceed. This records a date. It deploys nothing.
 5. **Come back to the result.** Compare later orders and cite the ones that support your conclusion. Look for more rework or weakened tests, even when the change saves tokens. If the evidence is thin, record an inconclusive finding. You can revise a finding. If it shows harm, decide whether to undo the change in its repository. Fleet never reverts it on its own.
@@ -164,7 +164,7 @@ the owner and the base recipe still applies.
 ## What it does not do
 
 - It takes one kind of change, at Etabli's `standard` tier. A change that needs a higher one stops.
-- It deploys nothing. An order ends when its PR is merged, and **Usine** then says **Fusionné**.
+- It deploys nothing. An order ends when its PR is merged, and its [sheet](desktop.md#the-sheet-of-an-order) then says **Fusionné**.
 - It deletes no order. Operations says [what is kept](operations.md#what-is-kept-of-an-order) and [what model providers receive](operations.md#what-an-order-sends-to-model-providers).
 - Steps marked `declared` are the agent's word, which never lifts what a review blocks on. A demand that a machine can check belongs in the CI of the project.
 - The first orders are a trial. The overview checks the first thirteen admissions and counts only orders that reached a plan. Two owner-attributed plan failures reopen the decision to build without approval. Where missing causes could change that result, the count is undecided. You still decide what to do ([ADR 0066](adr/0066-two-failed-plans-reopen-the-choice-to-build-without-approval.md)).

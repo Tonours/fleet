@@ -91,7 +91,7 @@ export const still = (page: Page) =>
     const animate = Element.prototype.animate;
     Element.prototype.animate = function (...how) {
       const move = animate.apply(this, how);
-      if (this.matches('[data-part=split], #day-pane, #factory-pane') || this.closest('[data-part=works]')) move.pause();
+      if (this.matches('[data-part=split], #day-pane, #order-pane') || this.closest('[data-part=works]')) move.pause();
       return move;
     };
   });
@@ -99,7 +99,7 @@ export const still = (page: Page) =>
 export const moves = (page: Page) =>
   page.evaluate(() =>
     document.getAnimations().flatMap(({ effect }) => {
-      if (!(effect instanceof KeyframeEffect) || effect.pseudoElement || !effect.target?.closest('#day-pane, #factory-pane') || effect.getComputedTiming().endTime === Infinity) return [];
+      if (!(effect instanceof KeyframeEffect) || effect.pseudoElement || !effect.target?.closest('#day-pane, #order-pane') || effect.getComputedTiming().endTime === Infinity) return [];
       const [{ opacity, translate }, end] = effect.getKeyframes();
       const what = effect.target.id || effect.target.querySelector('.font-medium')?.firstChild?.textContent;
       const how = end.opacity === '0' ? 'leaves' : opacity === '0' ? 'comes' : effect.target.id ? `from ${translate}` : 'glides';
@@ -148,49 +148,22 @@ export const places = (page: Page) => page.getByRole('navigation', { name: 'Trav
 export const here = (page: Page) => places(page).locator('[aria-current=page]');
 /** The day, first along the top. It says how many works wait there after its name. */
 export const today = (page: Page) => places(page).locator('[data-tab=day]');
-/** The views of before. One menu holds them. */
-export type View = 'Usine';
-export const viewOf = (page: Page, view: View) => page.getByRole('menuitem', { name: new RegExp(`^${view}`) });
 export const otherViews = (page: Page) => page.getByRole('button', { name: 'Autres vues' });
-/** Goes to the day, or to one of the other views. Without an order, Usine writes the first one. */
-export async function visit(page: Page, view: View | 'Aujourd’hui') {
-  if (view === 'Aujourd’hui') await today(page).click();
-  else {
-    await toTools(page);
-    await otherViews(page).click();
-    await viewOf(page, view).click();
-    /** It keeps the keys while it leaves. */
-    await expect(page.getByRole('menu')).toHaveCount(0);
-  }
-  if (view === 'Usine' && await projectPage(page).isVisible()) {
-    await expect(here(page)).toHaveText(await projectPage(page).getByRole('heading', { level: 1 }).innerText());
-    return;
-  }
-  await expect(here(page)).toHaveText(new RegExp(view === 'Usine' ? '^(Usine|Nouveau travail)' : `^${view}`));
+/** Goes to the day. */
+export async function visit(page: Page, view: 'Aujourd’hui') {
+  await today(page).click();
+  await expect(here(page)).toHaveText(new RegExp(`^${view}`));
 }
 export const projectPage = (page: Page) => page.locator('[data-part=project]:visible');
 
+/** Opens a project page from the project links at the foot of Aujourd’hui. */
 export async function toProject(page: Page, name = 'web') {
-  await page.getByRole('button', { name: /^Projets/ }).click();
-  await page.getByRole('menuitem').filter({ hasText: name }).click();
+  const link = page.locator(`[data-part=day-projects] [data-project-link="${name}"]`);
+  if (!(await link.isVisible())) await visit(page, 'Aujourd’hui');
+  await link.click();
   await expect(projectPage(page).getByRole('heading', { level: 1 })).toHaveText(name);
   return projectPage(page);
 }
-
-/** Reads the menu of the other views, then shuts it. */
-async function inViews(page: Page, read: () => Promise<void>) {
-  await toTools(page);
-  await otherViews(page).click();
-  await read();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('menu')).toHaveCount(0);
-}
-/** What it says of one of them after its name, and nothing without `words`. */
-export const viewSays = (page: Page, view: View, words = '') =>
-  inViews(page, () => expect(viewOf(page, view)).toHaveAccessibleName(`${view} ${words}`.trim()));
-/** The ones that it offers, in its order. */
-export const offered = (page: Page, views: View[]) =>
-  inViews(page, () => expect(page.getByRole('menuitem')).toHaveText(views.map((view) => new RegExp(`^${view}`))));
 
 // Playwright's clock advances the polls, but not Chromium's layout cycle.
 // Wait for one real delivery after the app's existing resize observers, even when a sheet hides the workspace.

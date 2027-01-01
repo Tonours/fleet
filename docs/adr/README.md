@@ -60,7 +60,7 @@ Decisions live in this directory. Run `/adr` to record one.
 - [0056](0056-a-project-may-only-strengthen-its-line.md) — A project may only strengthen its line [accepted]
 - [0057](0057-a-line-learns-only-by-its-owner.md) — A line learns only by its owner [accepted]
 - [0058](0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md) — A model reads the traces of orders and its owner picks [accepted]
-- [0059](0059-the-factory-is-a-space-of-the-desktop.md) — The factory is a space of the desktop [accepted]
+- [0059](0059-the-factory-is-a-space-of-the-desktop.md) — The factory is a space of the desktop [superseded by ADR-0069]
 - [0060](0060-the-chief-writes-an-order-and-the-owner-starts-it.md) — The Chief writes an order and the owner starts it [accepted]
 - [0061](0061-an-order-can-be-put-aside.md) — An order can be put aside [accepted]
 - [0062](0062-an-approved-ticket-can-become-an-order.md) — An approved ticket can become an order [accepted]

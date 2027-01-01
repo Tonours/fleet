@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
 import { every, news, subjects } from './beside';
 import { personal } from './personal';
-import { afterWorkspaceResize, choose, here, menu, open, places, plus, poll, seedMessages, source, stopped, viewSays, visit } from './rig';
+import { afterWorkspaceResize, choose, here, menu, open, places, plus, poll, seedMessages, source, stopped, visit } from './rig';
 
 // Scroll bars that take room, as macOS draws them beside a mouse. The runner hides them otherwise.
 test.use({
@@ -18,7 +18,6 @@ const agent = (page: Page) => page.getByRole('complementary', { name: 'Discussio
 function whole(page: Page, space: string) {
   const last: Record<string, Locator> = {
     'Aujourd’hui': page.locator('[data-part=ask-decision]').getByRole('button', { name: 'Continuer' }),
-    Usine: page.getByRole('region', { name: 'Usine', exact: true }),
   };
   return expect(last[space], space).toBeVisible();
 }

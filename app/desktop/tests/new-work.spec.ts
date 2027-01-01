@@ -1,12 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { order, type factoryPeer } from './factory';
 import { pocket, small } from './phone';
-import { here, open, otherViews, places, viewOf, visit } from './rig';
+import { here, menu, open, places, visit } from './rig';
 import { title } from './sheet';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
-const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
-const row = (page: Page, title: string) => view(page).getByRole('list', { name: 'Ordres' }).locator('[data-item]').filter({ hasText: title });
+const view = (page: Page) => page.locator('[data-part=day]');
+const newPage = (page: Page) => page.locator('[data-part=new-work-page]');
+const row = (page: Page, title: string) => view(page).locator('[data-item]').filter({ hasText: title });
 const form = (page: Page) => page.getByRole('form', { name: 'Nouveau travail' });
 const request = (page: Page) => form(page).getByRole('textbox', { name: 'Demande' });
 const project = (page: Page) => form(page).getByRole('combobox', { name: 'Projet' });
@@ -35,11 +36,11 @@ async function begin(page: Page, words: string) {
 
 test('N opens the page of a new work from every space, ready to be written', { tag: '@flow' }, async ({ page }) => {
   await start(page);
-  for (const from of ['Aujourd’hui', 'Usine'] as const) {
-    await visit(page, from);
+  for (const go of [() => visit(page, 'Aujourd’hui'), async () => { await visit(page, 'Aujourd’hui'); await page.keyboard.press('f'); }] as const) {
+    await go();
     await page.keyboard.press('n');
-    await expect(request(page), from).toBeFocused();
-    await expect(request(page), from).toHaveValue('');
+    await expect(request(page)).toBeFocused();
+    await expect(request(page)).toHaveValue('');
   }
   const box = request(page).locator('..');
   for (const one of [request(page), box]) await expect(one, 'its line alone tells it').toHaveCSS('outline-style', 'none');
@@ -47,16 +48,13 @@ test('N opens the page of a new work from every space, ready to be written', { t
   await expect(box, 'a whole ring for who asked for contrast').toHaveCSS('outline-style', 'solid');
 });
 
-test('« Usine » in the menu leads from a new work to the list, and what was written stays', { tag: '@flow' }, async ({ page }) => {
+test('Leaving a new work for Aujourd’hui and returning keeps what was written', { tag: '@flow' }, async ({ page }) => {
   await start(page);
-  await visit(page, 'Usine');
   await begin(page, 'Trier la liste');
   await expect(here(page)).toHaveText(/^Nouveau travail/);
-  await page.getByRole('button', { name: 'Autres vues' }).click();
-  await page.getByRole('menuitem', { name: /^Usine/ }).click();
-  await expect(page.getByRole('menu'), 'it keeps the keys while it leaves').toHaveCount(0);
-  await expect(here(page)).toHaveText(/^Usine/);
-  await expect(request(page)).toBeHidden();
+  await visit(page, 'Aujourd’hui');
+  await expect(here(page)).toHaveText(/^Aujourd’hui/);
+  await expect(request(page)).toHaveCount(0);
   await page.keyboard.press('n');
   await expect(request(page)).toHaveValue('Trier la liste');
 });
@@ -67,7 +65,7 @@ test('N pressed while the space before is still being drawn has the sentence rea
   /** Its first drawing is on screen, and the rest comes in another task. */
   await page.evaluate(async () => {
     const press = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-    press('u');
+    press('f');
     await null;
     press('n');
   });
@@ -76,10 +74,8 @@ test('N pressed while the space before is still being drawn has the sentence rea
 
 test('N pressed while a menu leaves has the sentence ready all the same', { tag: '@flow' }, async ({ page }) => {
   await start(page);
-  await visit(page, 'Usine');
-  await otherViews(page).click();
-  /** It is closed, still drawn, and still has the focus. In an object, the promise is not waited for: the watch is on before the click. */
-  const armed = await page.getByRole('menu').evaluateHandle((menu) => ({ pressed: new Promise<boolean>((done) => {
+  /** It is closed, still drawn, and still has the focus. In an object, the promise is not waited for: the watch is on before Escape. */
+  const armed = await (await menu(page)).evaluateHandle((menu) => ({ pressed: new Promise<boolean>((done) => {
     new MutationObserver((_, watch) => {
       if (!menu.matches('[data-closed]')) return;
       watch.disconnect();
@@ -88,7 +84,7 @@ test('N pressed while a menu leaves has the sentence ready all the same', { tag:
       done(held);
     }).observe(menu, { attributes: true });
   }) }));
-  await viewOf(page, 'Usine').click();
+  await page.keyboard.press('Escape');
   expect(await armed.evaluate(({ pressed }) => pressed), 'the menu had the focus').toBe(true);
   await expect(page.getByRole('menu')).toHaveCount(0);
   await expect(request(page)).toBeFocused();
@@ -97,12 +93,11 @@ test('N pressed while a menu leaves has the sentence ready all the same', { tag:
 test('N brings the sentence back in sight, from the end of a list and from the end of its page', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 420 });
   await start(page, { orders: Array.from({ length: 20 }, (_, i) => order(`o${i}`, 'building', now, { title: `Ordre ${i}`, project: 'api' })) });
-  await visit(page, 'Usine');
   await row(page, 'Ordre').last().focus();
   await begin(page, 'Trier la liste de api');
   await expect(request(page), 'from the list').toBeInViewport({ ratio: 1 });
   await name(page).focus();
-  await view(page).evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await newPage(page).evaluate((el) => el.scrollTo(0, el.scrollHeight));
   await expect(request(page)).not.toBeInViewport({ ratio: 1 });
   await page.keyboard.press('n');
   await expect(request(page)).toBeFocused();
@@ -249,7 +244,7 @@ async function launched(page: Page) {
 test('An order opened before its confirmation still leads there when the owner returns to the launch', { tag: '@flow' }, async ({ page }) => {
   const { held, arrives } = await launched(page);
   arrives();
-  await view(page).getByRole('button', { name: 'En cours' }).click();
+  await visit(page, 'Aujourd’hui');
   await row(page, 'Trier la liste').click();
   await leads(page, 'Trier la liste de api');
   await page.keyboard.press('n');
@@ -261,7 +256,6 @@ test('An order opened before its confirmation still leads there when the owner r
 test('A launch whose answer was lost has its page all the same, once Fleet has it', { tag: '@flow' }, async ({ page }) => {
   const { chat, held, arrives } = await launched(page);
   arrives();
-  await expect(view(page).getByRole('heading', { level: 1 }), 'the list has it before its answer').toContainText('2 ordres');
   await expect(act(page)).toHaveAccessibleName('Lancement…');
   await expect(form(page), 'nothing is said of the one that starts').not.toContainText('Déjà lancé');
   held.release('timeout');
@@ -306,7 +300,7 @@ test('A request that starts with a line of signs alone goes by the name that its
 
 test('Who comes back before the answer finds the launch on its way, then what came of it', { tag: '@flow' }, async ({ page }) => {
   const { chat, holdRequest } = await start(page);
-  const away = () => view(page).getByRole('button', { name: 'En cours' }).click();
+  const away = () => visit(page, 'Aujourd’hui');
   await begin(page, 'Trier la liste de api');
   let held = holdRequest('order');
   await page.keyboard.press('Control+Enter');
@@ -332,7 +326,7 @@ test('Who comes back before the answer finds the launch on its way, then what ca
   await away();
   await row(page, csv.title!).click();
   held.pass();
-  await expect(page.locator('[data-part=factory] h1'), 'behind its sheet').toContainText('2 ordres');
+  await expect(places(page).locator('[data-tab]').filter({ hasText: 'Trier la liste de api' })).toBeVisible();
   await leads(page, csv.title!);
   await page.keyboard.press('n');
   await expect(request(page)).toHaveValue('');
@@ -346,12 +340,12 @@ test('A work that starts takes no word away from who writes to the Chief meanwhi
   const held = holdRequest('order');
   await page.keyboard.press('Control+Enter');
   await expect.poll(held.waiting).toBe(true);
-  await view(page).evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await newPage(page).evaluate((el) => el.scrollTo(0, el.scrollHeight));
   const message = page.getByRole('textbox', { name: 'Message au Chief' });
   await message.click();
   held.pass();
-  await expect(row(page, 'Trier la liste'), 'it is one line of the list').toBeVisible();
-  expect(await view(page).evaluate((el) => el.scrollTop), 'which shows from its first line').toBe(0);
+  await expect(places(page).locator('[data-tab]').filter({ hasText: 'Trier la liste de api' })).toBeVisible();
+  await expect(view(page)).toBeVisible();
   await page.keyboard.type('Où en est la liste ?');
   await expect(message).toHaveValue('Où en est la liste ?');
 });
@@ -432,7 +426,6 @@ test('While it starts, the page stays as it was sent, and its request is there o
   chat.factory.projects = ['api'];
   chat.factory.orders.push(order('menu', 'building', now, { title: 'Garder le menu ouvert' }));
   await page.clock.runFor(2000);
-  await expect(view(page).getByRole('heading', { level: 1 })).toContainText('2 ordres');
   await expect(project(page)).toHaveValue('web');
   await expect(form(page)).toContainText(`Un travail proche avance déjà dans api : ${csv.title}`);
   await form(page).getByRole('button', { name: csv.title! }).click();

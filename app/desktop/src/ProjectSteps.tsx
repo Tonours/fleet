@@ -52,6 +52,7 @@ interface Editor {
 
 const keys = new WeakMap<Step, number>();
 let next = 0;
+const cachedLines = new Map<string, ProjectLine>();
 function keyOf(step: Step) {
   if (!keys.has(step)) keys.set(step, ++next);
   return keys.get(step)!;
@@ -202,7 +203,12 @@ interface Props {
 
 export function ProjectSteps({ project, scope, offline, children }: Props) {
   const kept = draftAt<Typed>(`${cachePrefix(scope)}line:${project}:draft`);
-  const [read, setRead] = useState<ProjectLine>();
+  const lineKey = `${cachePrefix(scope)}${scope.board.daemon?.pid ?? ''}:line:${project}`;
+  const [read, setRead] = useState<ProjectLine | undefined>(() => cachedLines.get(lineKey));
+  const remember = (line: ProjectLine) => {
+    cachedLines.set(lineKey, line);
+    setRead(line);
+  };
   const [error, fail] = useState<string>();
   const [sent, tell] = useState<string>();
   const [pending, wait] = useState<{ id?: string; wait: Wait }>();
@@ -211,6 +217,18 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
   const [review, compare] = useState(false);
   const [opened, open] = useState<Part[]>([]);
   const [undo, offer] = useState<Removal>();
+  const visit = useRef(0);
+  const [turn, setTurn] = useState(0);
+  useEffect(
+    () => () => {
+      visit.current++;
+      setTurn((n) => n + 1);
+      open([]);
+      compare(false);
+      wait(undefined);
+    },
+    [],
+  );
   const form = useRef<HTMLFormElement>(null);
   const saved = read && drafted(read.workflow);
   const current = () => kept.get()?.draft ?? saved!;
@@ -220,21 +238,21 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
     if (left && sameLine(line.workflow, written(left.draft, line.workflow.dismissed), line.recipe.wakes)) kept.set(null);
   };
   useEffect(() => {
-    if (offline || read) return;
+    if (offline) return;
     let live = true;
     exchange(scope, 'line', { project }).then(
       (line) => {
         if (!live) return;
         settle(line);
         fail(undefined);
-        setRead(line);
+        remember(line);
       },
-      (error) => live && fail(whyNot(error)),
+      (error) => live && !cachedLines.has(lineKey) && fail(whyNot(error)),
     );
     return () => {
       live = false;
     };
-  }, [offline, read]);
+  }, [offline, scope.target, scope.board.daemon?.pid, project]);
   const count = kept.useOf(() => (read ? changes(read.workflow, workflow(), read.recipe.wakes).length : 0));
   kept.useOf(() => {
     if (!read) return '';
@@ -292,6 +310,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
 
   async function save(line: ProjectLine, lesson?: Pick<Lesson, 'id'>) {
     if (pending) return;
+    const run = visit.current;
     fail(undefined);
     tell(undefined);
     miss(undefined);
@@ -301,7 +320,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
       const reply = await until(exchange(scope, 'line', { project, revision: line.revision ?? undefined, workflow: whole }), {
         says: lesson ? 'Fleet écarte cette proposition.' : 'Fleet écrit ces étapes.',
         certain: refusedBeforeSending,
-        told: (value) => value && wait({ id: lesson?.id, wait: value }),
+        told: (value) => value && visit.current === run && wait({ id: lesson?.id, wait: value }),
         async receipt() {
           const found = await exchange(scope, 'line', { project });
           /** What left can only take the place of the line that it was written over: over another one, Fleet refuses it. */
@@ -310,25 +329,33 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
           return !found.problem && sameLine(found.workflow, whole, found.recipe.wakes) ? found : { ...found, refused: `order workflow refused: the line of ${project} changed since it was read` };
         },
       });
-      setRead(reply);
-      compare(false);
+      cachedLines.set(lineKey, reply);
+      if (visit.current === run) {
+        setRead(reply);
+        compare(false);
+      }
       if (reply.refused) {
         settle(reply);
         const text = refusal(reply.refused) + '.';
         /** With a draft of the steps as they were, that is said over the page, with what to do. */
-        if (kept.get() && reply.revision !== line.revision) fail(text);
-        else miss({ id: lesson?.id, text });
+        if (visit.current === run) {
+          if (kept.get() && reply.revision !== line.revision) fail(text);
+          else miss({ id: lesson?.id, text });
+        }
       } else {
         const later = kept.get();
         if (!lesson && before === later) kept.set(null);
         else if (later && (!lesson || later.revision === line.revision)) kept.set({ ...later, revision: reply.revision });
-        fail(undefined);
-        tell(lesson ? 'Proposition écartée. Elle ne reviendra pas.' : 'Enregistré. Les prochains travaux suivront ces étapes.');
+        if (visit.current === run) {
+          fail(undefined);
+          tell(lesson ? 'Proposition écartée. Elle ne reviendra pas.' : 'Enregistré. Les prochains travaux suivront ces étapes.');
+        }
       }
     } catch (error) {
-      miss({ id: lesson?.id, text: unsent(error) ?? `Pas enregistré : ${inSentence(whyNot(error))}. ${lesson ? 'Rien n’a changé.' : 'Tes changements restent ici.'}` });
+      if (visit.current === run)
+        miss({ id: lesson?.id, text: unsent(error) ?? `Pas enregistré : ${inSentence(whyNot(error))}. ${lesson ? 'Rien n’a changé.' : 'Tes changements restent ici.'}` });
     } finally {
-      wait(undefined);
+      if (visit.current === run) wait(undefined);
     }
   }
 
@@ -544,6 +571,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
           {sends && (
             <>
               <Button
+                key={turn}
                 variant="default"
                 disabled={invalid || !!pending || (reviewing && offline)}
                 wait={!pending?.id ? pending?.wait : undefined}

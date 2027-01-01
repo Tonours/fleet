@@ -1,27 +1,25 @@
 import { expect, test, type Page } from '@playwright/test';
 import { afternoon, beside, cause, day, morning, name, now, place, portal, search } from './beside.ts';
 import { order } from './factory.ts';
-import { here, offered, open, otherViews, poll } from './rig.ts';
+import { here, open, otherViews, poll, toProject } from './rig.ts';
 
 const chiefComposer = (page: Page) => page.locator('#main-pane [data-part=composer] textarea');
 const agentField = (page: Page) => beside(page).getByRole('textbox');
 const openExchange = (page: Page) => page.locator('[data-part=open-exchange]');
 const closeExchange = (page: Page) => page.locator('[data-part=close-exchange]');
 
-test('Fleet leaves Autres vues and Palette, F opens Ce qu’il fait pour toi, 1-3 shift, and Help matches', { tag: '@flow' }, async ({ page }) => {
+test('Fleet leaves Autres vues and Palette, F opens Ce qu’il fait pour toi, and Help matches', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 2400, height: 1000 });
   await open(page, (b) => {
     b.desktop.orders = true;
     b.desktop.dialogue = true;
   }, true, true, { today: true });
 
-  await offered(page, ['Usine']);
+  await expect(otherViews(page)).toHaveCount(0);
   await expect(page.locator('#list-pane')).toHaveCount(0);
   await expect(page.locator('[data-part=edge]')).toHaveCount(0);
 
-  // `1` opens Usine; `F` opens Ce qu’il fait pour toi.
-  await page.keyboard.press('1');
-  await expect(here(page)).toHaveText(/^(Usine|Nouveau travail)/);
+  // `1` has no space now; `F` opens Ce qu’il fait pour toi.
   await page.keyboard.press('f');
   await expect(page.locator('[data-part=chief-page]')).toBeVisible();
   await expect(page.locator('[data-part=chief-page] h1')).toHaveText('Ce qu’il fait pour toi');
@@ -40,7 +38,7 @@ test('Fleet leaves Autres vues and Palette, F opens Ce qu’il fait pour toi, 1-
   await page.keyboard.press('ControlOrMeta+k');
   const dialog = page.getByRole('dialog', { name: 'Rechercher' });
   await expect(dialog.getByRole('option', { name: /^Fleet/ })).toHaveCount(0);
-  await expect(dialog.getByRole('option', { name: /^Usine/ })).toBeVisible();
+  await expect(dialog.getByRole('option', { name: /^Usine/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
 });
 
@@ -215,9 +213,9 @@ test('J, K and ArrowDown walk Tous les sujets right when it opens and Enter open
   await expect(name(page)).toHaveText('Nora');
 });
 
-test('Chief beside Usine announces what waits with Voir lesquelles, and hides it beside Aujourd’hui', { tag: '@flow' }, async ({ page }) => {
+test('Chief keeps its Le Chief opening beside Aujourd’hui and Project without Voir lesquelles', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const exporter = order('export', 'building', now, { title: 'Exporter', threadId: 't0' });
+  const exporter = order('export', 'building', now, { title: 'Exporter', project: 'portail', threadId: 't0' });
   await day(page, {
     ...afternoon(),
     today: true,
@@ -231,15 +229,11 @@ test('Chief beside Usine announces what waits with Voir lesquelles, and hides it
   await expect(opening.locator('h1')).toHaveText('Le Chief');
   await expect(opening.getByRole('button', { name: /^Voir la?es?quelles?$/ })).toHaveCount(0);
 
-  // Beside Usine: main's waiting sentence + « Voir lesquelles » leading back to the waiting question on Aujourd’hui.
-  await page.keyboard.press('u');
-  await expect(here(page)).toHaveText(/^Usine/);
-  await expect(opening.locator('h1')).toContainText(/t’attendent\.$/);
-  const see = opening.getByRole('button', { name: 'Voir lesquelles' });
-  await expect(see).toBeVisible();
-  await see.click();
-  await expect(page.locator('[data-part=day]')).toBeVisible();
-  await expect(page.locator('[data-part=day] [data-part=ask-decision]')).toBeVisible();
+  // Beside Project: same « Le Chief » opening with « Ce qu’il fait pour toi ».
+  await toProject(page, 'portail');
+  await expect(opening.locator('h1')).toHaveText('Le Chief');
+  await expect(opening.getByRole('button', { name: 'Ce qu’il fait pour toi' })).toBeVisible();
+  await expect(opening.getByRole('button', { name: /^Voir la?es?quelles?$/ })).toHaveCount(0);
 });
 
 test('Offline agent page on computer shows Hors connexion depuis HH:MM. with Réessayer and no second notice', { tag: '@flow' }, async ({ page }) => {
@@ -317,7 +311,7 @@ test('On an agent page asking a question with choices, a digit chooses that answ
   await expect(firstChoice).toBeChecked();
   await expect(firstChoice).toBeFocused();
 
-  // An agent without a waiting question -> pressing 1 switches to Usine.
+  // An agent without a waiting question -> pressing 1 does nothing, pressing 0 goes to Aujourd’hui.
   await page.keyboard.press('ControlOrMeta+k');
   await page.getByRole('searchbox').fill('Nora');
   await page.keyboard.press('Enter');
@@ -325,7 +319,9 @@ test('On an agent page asking a question with choices, a digit chooses that answ
   await expect(name(page)).toBeFocused();
 
   await page.keyboard.press('1');
-  await expect(here(page)).toHaveText(/^(Usine|Nouveau travail)/);
+  await expect(name(page)).toHaveText('Nora');
+  await page.keyboard.press('0');
+  await expect(here(page)).toHaveText(/^Aujourd’hui/);
 });
 
 const openAgent = async (page: Page, agent: string) => {
@@ -418,5 +414,7 @@ test('On an agent page asking a free-text question without choices, a digit stil
   await expect(name(page)).toBeFocused();
 
   await page.keyboard.press('1');
-  await expect(here(page)).toHaveText(/^(Usine|Nouveau travail)/);
+  await expect(name(page)).toHaveText('Iris');
+  await page.keyboard.press('0');
+  await expect(here(page)).toHaveText(/^Aujourd’hui/);
 });

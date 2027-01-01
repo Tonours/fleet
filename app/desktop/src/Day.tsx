@@ -79,6 +79,12 @@ interface Props {
   repair: () => void;
   /** Quiet links at the foot of the day (« À ton retour », « Ce soir », « Travaux finis »). */
   links?: readonly { label: string; open: () => void }[];
+  /** Project pages reachable from the foot of the day, with any pending proposal or due review count. */
+  projects?: readonly { name: string; count?: number; countLabel?: string; open: () => void }[];
+  /** Due improvement reviews shown in a read-only factory where project pages are unavailable. */
+  dueReviews?: readonly { id: string; title: string }[];
+  /** True when the daemon supports orders but no project currently accepts them. */
+  noProjects?: boolean;
   /** Writes a new work. */
   create?: () => void;
   /** Goes to the field for the Chief. */
@@ -517,7 +523,7 @@ export function Rows({ works, most, all, unfold, skew, offline, row, press }: {
     <>
       <ul>
         {(whole ? works : works.slice(0, most)).map((work) => (
-          <li key={work.key} data-work={work.key} data-left={work.left || undefined}>
+          <li key={work.key} data-work={work.key} data-order-id={work.order || undefined} data-left={work.left || undefined}>
             <button
               type="button"
               data-item
@@ -574,7 +580,7 @@ const Then = ({ works }: { works: readonly Work[] }) =>
  * What waits for the owner, by what they do of it, and what goes on without them. The first one stands open at the top.
  * Nothing changes place under a hand, so that a press never lands on another work.
  */
-export const Today = memo(function Today({ day, acts, skew, offline, reading, whole, atLeast, visit, unfolded, heading, tools, keys, request, strip, notes, requests, followedReviews, open, repair, links, create, write, shown: isShown = true, hidden }: Props) {
+export const Today = memo(function Today({ day, acts, skew, offline, reading, whole, atLeast, visit, unfolded, heading, tools, keys, request, strip, notes, requests, followedReviews, open, repair, links, projects, dueReviews, noProjects, create, write, shown: isShown = true, hidden }: Props) {
   const page = useRef<HTMLElement>(null);
   const over = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -698,9 +704,19 @@ export const Today = memo(function Today({ day, acts, skew, offline, reading, wh
           </h1>
         </header>
         {notes}
-        {!reading && (outage || asked || first || act) && (
+        {!reading && dueReviews && dueReviews.length > 0 && (
+          <section aria-label="Améliorations à suivre" className="my-3 text-sm">
+            <p className="m-0">Pour suivre ces décisions, lance <code>fleet order study</code> dans le terminal du propriétaire.</p>
+            <ul className="mt-2 list-disc pl-5">
+              {dueReviews.map(({ title, id }) => <li key={id}>{title} ({id})</li>)}
+            </ul>
+          </section>
+        )}
+        {!reading && (outage || asked || first || act || noProjects) && (
           <section
             data-part="lead"
+            data-lead-work={(!asked && first?.key) || undefined}
+            data-lead-order={(!asked && first?.order) || undefined}
             data-left={(!asked && (first ?? outage)?.left) || undefined}
             aria-label={asked ? asked.label : outage ? 'À réparer' : first ? gestures[first.gesture] : 'À commencer'}
             {...(asked ? {} : hand.list)}
@@ -717,8 +733,10 @@ export const Today = memo(function Today({ day, acts, skew, offline, reading, wh
                     <Line mark={outage.left ? 'resting' : 'destructive'} name="La commande de Fleet" offline={offline}>{!outage.left && waits(outage.since)}</Line>
                   ) : first ? (
                     <Line {...first} offline={offline}>{!first.left && waits(first.since)}</Line>
-                  ) : (
+                  ) : act ? (
                     'Une idée\u00a0?'
+                  ) : (
+                    'Aucun projet ne prend d’ordre'
                   )}
                 </h2>
                 <p>
@@ -728,15 +746,30 @@ export const Today = memo(function Today({ day, acts, skew, offline, reading, wh
                       : `Elle ne se lance plus\u00a0: ${worksOf(outage.held.length)} ${outage.held.length > 1 ? 'l’attendent' : 'l’attend'}.`
                     : first
                       ? row.says(first)
-                      : 'Écris-la, un agent peut commencer tout de suite.'}
+                      : act
+                        ? 'Écris-la, un agent peut commencer tout de suite.'
+                        : (
+                          <>
+                            Pour ouvrir un projet aux ordres, ajoute <code>orders: true</code> dans sa configuration, puis lance avec <code>fleet order start</code>.
+                          </>
+                        )}
                 </p>
                 {first && row.became(first)}
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-                  <Go able={!!act} onClick={act} className="aria-disabled:opacity-100">
-                    {outage ? 'Voir ce qui bloque' : first ? first.act : 'Nouveau travail'}
-                  </Go>
-                  <Then works={next} />
-                </div>
+                {(outage || first || act || next.length > 0) && (
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+                    {(outage || first || act) && (
+                      <Go able={!!act} onClick={act} className="aria-disabled:opacity-100">
+                        {outage ? 'Voir ce qui bloque' : first ? first.act : 'Nouveau travail'}
+                      </Go>
+                    )}
+                    <Then works={next} />
+                  </div>
+                )}
+                {!outage && !first && act && noProjects && (
+                  <p className="fact m-0">
+                    Aucun projet ne prend d’ordre. Ajoute <code>orders: true</code> dans sa configuration, puis lance avec <code>fleet order start</code>.
+                  </p>
+                )}
               </>
             )}
           </section>
@@ -760,13 +793,44 @@ export const Today = memo(function Today({ day, acts, skew, offline, reading, wh
       )}
       {!reading && requests?.(shown)}
       {!reading && followedReviews && <div {...hand.list}>{followedReviews(shown)}</div>}
-      {!reading && links && links.length > 0 && (
-        <div role="group" aria-label="Autres repères" data-part="day-links" className="mt-4 flex flex-wrap gap-x-5 gap-y-1 border-t border-border pt-3">
-          {links.map(({ label, open }) => (
-            <Button key={label} variant="link" className="border-0 px-0 py-1 font-normal no-underline phone:min-h-11" onClick={open}>
-              {label}
-            </Button>
-          ))}
+      {!reading && ((links && links.length > 0) || (projects && projects.length > 0) || (noProjects && (outage || asked || first))) && (
+        <div className="mt-4 grid gap-2 border-t border-border pt-3">
+          {links && links.length > 0 && (
+            <div role="group" aria-label="Autres repères" data-part="day-links" className="flex flex-wrap gap-x-5 gap-y-1">
+              {links.map(({ label, open }) => (
+                <Button key={label} variant="link" className="border-0 px-0 py-1 font-normal no-underline phone:min-h-11" onClick={open}>
+                  {label}
+                </Button>
+              ))}
+            </div>
+          )}
+          {projects && projects.length > 0 && (
+            <div role="group" aria-label="Projets" data-part="day-projects" className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+              <span className="fact">Projets</span>
+              {projects.map(({ name, count, countLabel, open }) => (
+                <Button
+                  key={name}
+                  variant="link"
+                  data-project-link={name}
+                  className="gap-1.5 border-0 px-0 py-1 font-normal no-underline phone:min-h-11"
+                  onClick={open}
+                >
+                  <span>{name}</span>
+                  {!!count && (
+                    <>
+                      <span aria-hidden="true" className="fact text-foreground">{count}</span>
+                      <span className="sr-only"> {countLabel}</span>
+                    </>
+                  )}
+                </Button>
+              ))}
+            </div>
+          )}
+          {noProjects && (outage || asked || first) && (
+            <p className="fact m-0">
+              Aucun projet ne prend d’ordre. Ajoute <code>orders: true</code> dans sa configuration, puis lance avec <code>fleet order start</code>.
+            </p>
+          )}
         </div>
       )}
       {row.menu}

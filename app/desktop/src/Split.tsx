@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
-/** The panes of the window: main conversation/lists, full-window agent/list page, factory, and day/machine/chief page. */
+/** The panes of the window: main conversation/PR sheets, full-window agent/list page, order sheet, and day/project/new-work/machine/chief pages. */
 export function Split({ children }: { children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
   /**
@@ -29,7 +29,7 @@ export function Split({ children }: { children: ReactNode }) {
     <div ref={root} data-part="split" className="relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]">
       {children}
       <div id="side-pane" />
-      <div id="factory-pane" />
+      <div id="order-pane" />
       <div id="day-pane" />
       <div id="back-shade" aria-hidden="true" />
     </div>

@@ -22,11 +22,10 @@ async function start(page: Page) {
       });
     },
   });
-  await visit(page, 'Usine');
   return { ...rig, project: await toProject(page) };
 }
 
-test('A project keeps its works together and leads back to Usine', { tag: '@flow' }, async ({ page }) => {
+test('A project keeps its works together and leads back to Aujourd’hui', { tag: '@flow' }, async ({ page }) => {
   const { project } = await start(page);
   await expect(here(page)).toHaveText('web');
   await expect(project.locator('[data-work]')).toHaveCount(2);
@@ -36,7 +35,7 @@ test('A project keeps its works together and leads back to Usine', { tag: '@flow
   await page.keyboard.press('Escape');
   await expect(project.getByRole('button', { name: /Navigation au clavier/ })).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: /^Projets/ })).toBeFocused();
+  await expect(page.locator('[data-part=day-projects] [data-project-link=web]')).toBeFocused();
 });
 
 test('The middle rule alone is tinted, and a paste of 5000 lines can be taken back', { tag: '@flow' }, async ({ page }) => {
@@ -146,7 +145,7 @@ test('Dismissing a lesson never rebases a draft over unseen edits', { tag: '@flo
   const { chat, project } = await start(page);
   await project.getByLabel('Changer · Code').click();
   await project.getByLabel('Consignes pour l’agent').fill('Utilise npm.');
-  await project.getByRole('button', { name: 'Usine' }).click();
+  await project.getByRole('button', { name: 'Aujourd’hui' }).click();
   chat.factory.lines.web = { revision: 'r2', workflow: { ...plain, keep: ['db'] } };
   chat.factory.lessons = [
     {
@@ -187,7 +186,7 @@ test('What another window wrote in the other fields stays', { tag: '@flow' }, as
 test('A proposal that another window put aside says so in sight of who is under it', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 560 });
   const { chat, project } = await start(page);
-  await project.getByRole('button', { name: 'Usine' }).click();
+  await project.getByRole('button', { name: 'Aujourd’hui' }).click();
   chat.factory.lessons = [{ id: 'stall', kind: 'stall', value: null, orders: ['menu'], of: 6, add: { guidance: null, threatAlways: false, step: null, wakes: 2 } }];
   await toProject(page);
   const aside = project.getByRole('button', { name: 'Écarter' });
@@ -243,7 +242,7 @@ test('A study can still be started when the last project has left', { tag: '@flo
       Object.assign(factory, { enabled: true, acts: true, projects: [], orders: [], study: { every: 10, unread: 2, last: null, improvements: [] } });
     },
   });
-  await visit(page, 'Usine');
+  await page.locator('[data-part=day-projects]').getByRole('button', { name: 'Analyse des traces' }).click();
   await page.getByRole('button', { name: 'Analyser maintenant' }).click();
   await expect(page.getByText('Analyse de 2 ordres en cours')).toBeVisible();
 });
@@ -251,7 +250,6 @@ test('A study can still be started when the last project has left', { tag: '@flo
 test('A new work that a held one asks for opens its form, from the page of its project too', { tag: '@flow' }, async ({ page }) => {
   const held = '2 open PRs come from its folder: #241 (fleet/a), #252 (fleet/b). Only #241 carries the order. Close any other on GitHub without merging it, since its merge would end the order. Its work can open again from a branch that this folder was never on';
   await works(page, [order('redirection', 'checking', now, { title: 'Corriger la redirection', project: 'portail', threadId: worker.id, who: 'owner', hold: held, action: held })]);
-  await visit(page, 'Usine');
   const project = await toProject(page, 'portail');
   await project.getByRole('button', { name: /Corriger la redirection/ }).click();
   await sheet(page).getByRole('button', { name: 'Nouveau travail' }).click();
@@ -264,7 +262,6 @@ test('An agent that gives no sign says so on the page of its project', { tag: '@
   await works(page, [order('redirection', 'building', now, { title: 'Corriger la redirection', project: 'portail', threadId: worker.id })], {
     subjects: [{ ...worker, activity: { tool: 'Bash', at, stalled: true } }],
   });
-  await visit(page, 'Usine');
   const project = await toProject(page, 'portail');
   await expect(project.getByRole('button', { name: /Corriger la redirection/ })).toContainText('Sans activité');
 });
@@ -293,7 +290,7 @@ test('The keys take back what was done last, then what came before', { tag: '@fl
   const shut = page.getByRole('button', { name: /^Fermer l’onglet Navigation au clavier/ });
   await shut.click();
   await expect(shut).toHaveCount(0);
-  await visit(page, 'Usine');
+  await toProject(page, 'web');
   await project.getByRole('button', { name: 'Changer · Code' }).click();
   await project.getByRole('button', { name: 'Ajouter une étape' }).click();
   await project.getByLabel('Nom de l’étape 1').fill('journal');
@@ -313,7 +310,7 @@ test('A hidden step undo does not block Ctrl Z elsewhere, and a field keeps its 
   const shut = page.getByRole('button', { name: /^Fermer l’onglet Navigation au clavier/ });
   await shut.click();
   await expect(shut).toHaveCount(0);
-  await visit(page, 'Usine');
+  await toProject(page, 'web');
   await project.getByRole('button', { name: 'Changer · Code' }).click();
   await project.getByRole('button', { name: 'Ajouter une étape' }).click();
   await project.getByLabel('Nom de l’étape 1').fill('journal');

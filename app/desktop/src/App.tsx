@@ -14,7 +14,7 @@ import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { pendingId, type Draft } from './decisions';
-import { spaces } from './desktop';
+import { isSheetLabel, spaces } from './desktop';
 import { useKeyboard } from './keyboard';
 import { Readings } from './Machine';
 import { phone, useMedia } from './media';
@@ -233,10 +233,9 @@ export default function App({ forgotten }: {
     ],
     [target, openMachine, again, pair, last],
   );
-  const factory = !!board?.desktop && space === spaces.factory;
   const agent = !!board?.desktop && space === spaces.agent;
-  const today = !!board?.desktop && (space === spaces.day || space === spaces.machine || space === spaces.settled);
-  const beside = useMedia('(min-width: 75rem)');
+  const orderSheet = !!board?.desktop && space === spaces.order;
+  const sheetPage = !!board?.desktop && isSheetLabel(space);
   const thumb = useMedia(phone);
   const typing = useKeyboard();
   /** Under a finger the bar holds the works alone: the tools stand in the head of the day. */
@@ -253,9 +252,8 @@ export default function App({ forgotten }: {
       tools={[again, ...pair, ...others, ...last]}
     />
   );
-  // A list has no field: what stops Fleet is said over it. That the owner cannot write says nothing against a list.
-  // The day, the page of the machine and an agent page say it themselves.
-  const over = board?.desktop && space && !today && !agent && !(factory && beside) && (error || board.paused) ? stopped : undefined;
+  /** A standalone PR sheet has no Chief field: what stops Fleet is said over it. Sheet pages, order sheets and agent pages say it themselves. */
+  const over = board?.desktop && space && !sheetPage && !agent && !orderSheet && (error || board.paused) ? stopped : undefined;
   return (
     <PollClock value={clock}>
       <header
@@ -322,7 +320,7 @@ export default function App({ forgotten }: {
             ref={feed}
             tabIndex={0}
             aria-busy={loading}
-            aria-label={factory || today ? 'Conversation avec Fleet' : board?.desktop && space ? 'Fleet · ' + space : 'Activité Fleet'}
+            aria-label={sheetPage ? 'Conversation avec Fleet' : board?.desktop && space ? 'Fleet · ' + space : 'Activité Fleet'}
             className="column scroller min-h-0 min-w-0 flex-1 wrap-anywhere [overflow-anchor:none]"
           >
             {board?.desktop && freshness ? (

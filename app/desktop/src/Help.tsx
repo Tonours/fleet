@@ -1,51 +1,25 @@
 import { Fragment } from 'react';
 import { Dialog } from '#components/ui/dialog';
 import { Kbd } from '#components/ui/kbd';
-import { keyOf, spaces, type InBar } from './desktop';
 import { setSingleKeys, useSingleKeys } from './singleKeys';
 
 /** `or` stands between two keys that do the same. */
 type Group = [string, [keys: string[], action: string, or?: boolean][]];
 
-const letters: Record<InBar, string> = { day: 'A', factory: 'U' };
-
-const groupsOf = (all: InBar[], dialogue: boolean): Group[] => [
+const groupsOf = (dialogue: boolean, orders: boolean): Group[] => [
   [
     'Travaux ouverts',
     [
-      [['0', letters.day, 'Alt 0'], 'Aujourd’hui', true],
+      [['0', 'A', 'Alt 0'], 'Aujourd’hui', true],
+      ...(dialogue ? [[['F'], 'Ce qu’il fait pour toi'] satisfies Group[1][number]] : []),
       [['Alt 1–9'], 'Le travail ouvert à cette place'],
       [['←', '→'], 'Place précédente, suivante'],
+      [['J', 'K'], 'Ligne suivante, précédente'],
       [['N'], 'Nouveau travail'],
       [['Suppr'], 'Fermer l’onglet qui a le focus'],
       [['Ctrl/⌘ Z'], 'Rouvrir le dernier onglet fermé'],
     ],
   ],
-  [
-    'Autres vues',
-    [
-      ...all.filter((space) => space !== 'day').map((space): Group[1][number] => [
-        [keyOf(space, all), letters[space]],
-        spaces[space],
-        true,
-      ]),
-      ...(dialogue ? [[['F'], 'Ce qu’il fait pour toi'] satisfies Group[1][number]] : []),
-      [['J', 'K'], 'Nom ou élément suivant, précédent'],
-    ],
-  ],
-  ...(all.includes('factory')
-    ? ([
-        [
-          'Usine',
-          [
-            [['↑', '↓'], 'Ordre précédent, suivant'],
-            [['→'], 'Ouvrir l’ordre'],
-            [['T'], 'Tout l’échange avec son agent, ou le fermer'],
-            [['Échap'], 'Revenir à la liste, puis à Aujourd’hui'],
-          ],
-        ],
-      ] satisfies Group[])
-    : []),
   [
     'Sujets',
     [
@@ -55,6 +29,7 @@ const groupsOf = (all: InBar[], dialogue: boolean): Group[] => [
       [['Ctrl/⌘ Entrée'], 'Renvoyer les corrections à l’agent'],
       [['Ctrl/⌘ Z'], 'Rétablir la correction retirée'],
       [['L'], 'Marquer lu un fichier d’une PR, puis aller au suivant'],
+      ...(orders ? [[['T'], 'Tout l’échange avec son agent, ou le fermer'] satisfies Group[1][number]] : []),
       [['Échap'], 'Fermer la dernière page ouverte'],
     ],
   ],
@@ -73,7 +48,7 @@ const groupsOf = (all: InBar[], dialogue: boolean): Group[] => [
       [['Entrée'], 'Envoyer le message'],
       [['Maj Entrée'], 'Sauter une ligne'],
       [['/'], 'Écrire au Chief. Dans le message, proposer une commande ou un skill'],
-      [['Ctrl/⌘ K'], 'Rechercher une décision, une PR ou un agent'],
+      [['Ctrl/⌘ K'], 'Rechercher un travail, un projet, une décision ou un agent'],
       [['Ctrl/⌘ .'], 'Arrêter la réponse du Chief'],
       [['?'], 'Afficher cette aide'],
     ],
@@ -88,7 +63,7 @@ const groupsOf = (all: InBar[], dialogue: boolean): Group[] => [
   ],
 ];
 
-export function Help({ all, dialogue = true, close }: { all: InBar[]; dialogue?: boolean; close: () => void }) {
+export function Help({ dialogue = true, orders = false, close }: { dialogue?: boolean; orders?: boolean; close: () => void }) {
   const letters = useSingleKeys();
   return (
     <Dialog
@@ -98,7 +73,7 @@ export function Help({ all, dialogue = true, close }: { all: InBar[]; dialogue?:
       className="w-[min(94vw,40rem)]"
     >
       <div className="columns-[15rem] gap-6">
-        {groupsOf(all, dialogue).map(([title, rows]) => (
+        {groupsOf(dialogue, orders).map(([title, rows]) => (
           <section key={title} className="mb-6 break-inside-avoid last:mb-0">
             <h2 className="m-0 mb-1 text-xs/5">{title}</h2>
             <dl className="text-sm">

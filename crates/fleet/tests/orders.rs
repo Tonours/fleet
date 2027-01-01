@@ -8417,12 +8417,42 @@ fn a_wake_of_an_earlier_fleet_told_only_of_the_checks_in_the_first_state() {
     });
 }
 
+/// Prunes the thread of an order, and its wakes with it: alone, or in the `whole` pass.
+fn prune(line: &Line, whole: bool) {
+    let env = &line.env;
+    let thread = line.thread().id;
+    let over = "UPDATE threads SET state = 'resolved', resolution = 'owner', resolved_at = '2020-01-01T00:00:00.000Z' WHERE id = ?1";
+    db(env).execute(over, [&thread]).expect("resolved");
+    let ended = "UPDATE sessions SET ended_at = started_at WHERE ended_at IS NULL";
+    db(env).execute(ended, []).expect("ended");
+    if whole {
+        let pruned = env.storage.prune("2021-01-01T00:00:00.000Z");
+        assert_eq!(pruned.expect("prune").threads, 1);
+    } else {
+        // This path keeps a thread with a wake on its way.
+        let started = "UPDATE wakes SET started_at = created_at WHERE started_at IS NULL";
+        db(env).execute(started, []).expect("started");
+        let known = [env.thread(&thread)];
+        let gone = [thread.clone()].into();
+        let pruned = env.storage.prune_threads(&known, &gone, i64::MAX, false);
+        let pruned = pruned.expect("prune");
+        assert_eq!(pruned.removed, [thread], "{:?}", pruned.retained);
+    }
+    assert!(wakes(env).is_empty());
+}
+
 /// A conflict came and went. Its agent got nothing new of it, unless the wake was typed
 /// or an earlier Fleet kept no key of it: that wake then ends the stall before it.
 #[test]
 fn a_wake_that_was_canceled_hides_no_stall_before_it() {
     run(async {
-        for wake in ["on its way", "typed", "without a key"] {
+        for (wake, whole) in [
+            ("on its way", false),
+            ("on its way", true),
+            ("typed", false),
+            ("typed", true),
+            ("without a key", false),
+        ] {
             let made = handed_to_macos().await;
             let env = &made.line.env;
             made.line.made.commit("other");
@@ -8462,20 +8492,7 @@ fn a_wake_that_was_canceled_hides_no_stall_before_it() {
             if wake != "on its way" {
                 assert!(shown["hold"].is_null(), "{wake}: {shown}");
                 assert_eq!(shown["next"]["who"], "agent", "{wake}");
-                // The wakes go with their thread, and the record of the order stays.
-                let thread = made.line.thread().id;
-                let over = "UPDATE threads SET state = 'resolved', resolution = 'owner', resolved_at = '2020-01-01T00:00:00.000Z' WHERE id = ?1";
-                db(env).execute(over, [&thread]).expect("resolved");
-                let ended = "UPDATE sessions SET ended_at = started_at WHERE ended_at IS NULL";
-                db(env).execute(ended, []).expect("ended");
-                let started = "UPDATE wakes SET started_at = created_at WHERE started_at IS NULL";
-                db(env).execute(started, []).expect("started");
-                let known = [env.thread(&thread)];
-                let gone = [thread.clone()].into();
-                let pruned = env.storage.prune_threads(&known, &gone, i64::MAX, false);
-                let pruned = pruned.expect("prune");
-                assert_eq!(pruned.removed, [thread], "{:?}", pruned.retained);
-                assert!(wakes(env).is_empty());
+                prune(&made.line, whole);
                 let shown = show(&made.orders, &made.line.id);
                 assert!(shown["hold"].is_null(), "{wake}, pruned: {shown}");
                 continue;
@@ -8502,6 +8519,10 @@ fn a_wake_that_was_canceled_hides_no_stall_before_it() {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
             held(3).await;
+            // Three wakes came and one was dropped: no row tells them apart any more.
+            prune(&made.line, whole);
+            let shown = show(&made.orders, &made.line.id);
+            assert_eq!(shown["hold"], json!(stall), "pruned: {shown}");
         }
     });
 }

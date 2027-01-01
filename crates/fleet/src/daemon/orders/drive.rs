@@ -261,22 +261,19 @@ fn canceled(
     let Some((key, at)) = key.and_then(|key| Some((key, key.rsplit_once(':')?.1))) else {
         return Ok(false);
     };
-    Ok(storage.wake(key)?.is_none_or(|wake| {
-        wake.started_at.is_none() && !still_due(order, facts, at.parse().unwrap_or(0))
-    }))
+    let Some(wake) = storage.wake(key)? else {
+        return Ok(!storage.pruned_order_wake(key)?);
+    };
+    Ok(wake.started_at.is_none() && !still_due(order, facts, at.parse().unwrap_or(0)))
 }
 
 /// The record without the wakes that its agent never got: they tell nothing of what it
-/// was asked, nor do they end a stall. Once its thread was pruned, and every wake with it,
-/// nothing tells them from the others: all count.
+/// was asked, nor do they end a stall.
 pub fn reached<'a>(
     storage: &Storage,
     order: &Order,
     facts: &'a [OrderFact],
 ) -> CallResult<Cow<'a, [OrderFact]>> {
-    if storage.thread(&order.thread)?.is_none() {
-        return Ok(Cow::Borrowed(facts));
-    }
     let mut lost = Vec::new();
     for (at, fact) in facts.iter().enumerate() {
         if canceled(storage, order, facts, fact)? {

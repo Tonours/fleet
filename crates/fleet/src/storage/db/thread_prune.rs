@@ -56,6 +56,15 @@ pub(super) fn delete_thread_rows(
     run(&format!(
         "DELETE FROM queued_starts WHERE state = 'started' AND thread IN ({gone})"
     ))?;
+    // The record of an order outlives its thread, and only the row of a wake tells that
+    // its agent got it.
+    run(&format!(
+        "INSERT INTO order_wakes (key, started_at)
+         SELECT key, started_at FROM wakes
+         WHERE thread IN ({gone}) AND started_at IS NOT NULL
+           AND key IN (SELECT json_extract(body, '$.key') FROM factory_facts WHERE kind = 'wake')
+         ON CONFLICT (key) DO NOTHING"
+    ))?;
     let wakes = run(&format!("DELETE FROM wakes WHERE thread IN ({gone})"))?;
     let threads = run(&format!("DELETE FROM threads WHERE id IN ({gone})"))?;
     Ok((threads, wakes, asks))

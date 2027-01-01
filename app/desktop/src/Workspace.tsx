@@ -81,6 +81,8 @@ import { takeBack } from './correction';
 import { Calling, CallRow, useCall, useVoice, type Seat } from './Call';
 import { useCorrectionCounts } from './corrections';
 import { Conversation } from './Conversation';
+import { ChiefPage } from './ChiefPage';
+import type { ChiefAttentionState, ChiefOps } from './Tracking';
 import { Stage, Today } from './Day';
 import { Machine } from './Machine';
 import { Tabs, ThumbTabs } from './Tabs';
@@ -335,6 +337,23 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [revealComposer, setRevealComposer] = useState(false);
   const [conversationAvailable, setConversationAvailable] = useState<boolean>();
   const [conversationDraft, setConversationDraft] = useState(false);
+  const [chiefAttention, setChiefAttention] = useState<ChiefAttentionState>({ data: undefined, error: false, busy: false, sending: false });
+  const reportAttention = useCallback(
+    (next: ChiefAttentionState) =>
+      setChiefAttention((was) =>
+        was.error === next.error &&
+        was.busy === next.busy &&
+        was.sending === next.sending &&
+        was.notice === next.notice &&
+        was.data?.quiet === next.data?.quiet &&
+        was.data?.watches === next.data?.watches &&
+        was.data?.reviews === next.data?.reviews
+          ? was
+          : next,
+      ),
+    [],
+  );
+  const chiefOps = useRef<ChiefOps | null>(null);
   const [place] = useState(createPlace);
   /** The opening comes after all that was said by then. */
   const [raised, raise] = useState({ answers: 0 });
@@ -389,7 +408,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const paneSlot = document.getElementById('side-pane');
   const factorySlot = document.getElementById('factory-pane');
   const daySlot = document.getElementById('day-pane');
-  const dayPage = () => daySlot?.querySelector(':is([data-part=day], [data-part=machine])');
+  const dayPage = () => daySlot?.querySelector(':is([data-part=day], [data-part=machine], [data-part=chief-page])');
   const listSlot = document.getElementById('list-pane');
   const entire = !!d.attention;
   useLayoutEffect(() => {
@@ -494,6 +513,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     ...entries,
     ...(blockages ? [{ label: 'Agents bloqués', detail: machines[props.target], open: () => acts.current.toMachine({ part: 'blockages' }, true), disabled: props.disabled }] : []),
     ...(checks ? [{ label: 'Accès par dépôt', detail: machines[props.target], open: () => acts.current.toMachine({ part: 'access' }, true), disabled: props.disabled }] : []),
+    ...(d.dialogue ? [{ label: 'Ce qu’il fait pour toi', detail: 'Le Chief', open: () => acts.current.toChiefPage(true) }] : []),
     ...tools.slice(2),
   ];
 
@@ -652,8 +672,8 @@ export const Workspace = memo(function Workspace(props: Props) {
 
   const news = useNews(props, space);
   useLayoutEffect(() => {
-    if (space === 'factory' && !orders) go('day');
-  }, [space, orders]);
+    if ((space === 'factory' && !orders) || (space === 'settled' && !d.dialogue)) go('day');
+  }, [space, orders, d.dialogue]);
 
   /** A title that takes the focus shows it once a key was used: not when the app opens, nor after a click. */
   const pointed = (on = true) => {
@@ -844,7 +864,7 @@ export const Workspace = memo(function Workspace(props: Props) {
           ? [...behind.filter((one) => one.space !== 'chief'), { space: 'chief' as const, tab: left }]
           : behind;
       const kept = origin.filter((one) => !(one.space === to && one.tab === work));
-      const stayed = from === 'chief' || (from === 'factory' && left !== work);
+      const stayed = from === 'chief' || from === 'settled' || (from === 'factory' && left !== work);
       setTrail([...kept, stayed ? { ...here, linked: true } : here]);
     } else {
       const exact = behind.findIndex((one) => one.space === to && one.tab === work);
@@ -874,7 +894,7 @@ export const Workspace = memo(function Workspace(props: Props) {
    * The day from its first line, even from the middle of it, and from under a dialog. The page of a machine too, or one
    * of its lists: its name has the focus, and comes to the top by itself (`ListSection.tsx`).
    */
-  function toSheet(to: 'day' | 'machine', quiet = false, list: Wanted = {}) {
+  function toSheet(to: 'day' | 'machine' | 'settled', quiet = false, list: Wanted = {}) {
     flushSync(() => {
       uncover();
       go(to, quiet, false);
@@ -886,6 +906,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   }
   const toDay = () => toSheet('day');
   const toMachine = (list?: Wanted, searched = false) => toSheet('machine', searched && unchecked, list);
+  const toChiefPage = (searched = false) => toSheet('settled', searched && unchecked);
 
   /** What waits shows from its first line, with its keys. On one page it comes after all that was said. */
   function toRequest(item?: Waiting, decision?: Held, quiet = false) {
@@ -1174,9 +1195,9 @@ export const Workspace = memo(function Workspace(props: Props) {
     } else if (d.dialogue) setRevealComposer(true);
   }
   /** A link and the menu keep the functions of an earlier drawing. */
-  const acts = useRef({ inspectAgent, openList, openOrder, openWork, reopen, toDay, toMachine });
+  const acts = useRef({ inspectAgent, openList, openOrder, openWork, reopen, toDay, toMachine, toChiefPage });
   useLayoutEffect(() => {
-    acts.current = { inspectAgent, openList, openOrder, openWork, reopen, toDay, toMachine };
+    acts.current = { inspectAgent, openList, openOrder, openWork, reopen, toDay, toMachine, toChiefPage };
   });
   /** An alert of the phone leads to the day of an app that is already open (`MainActivity.kt`). */
   useEffect(() => {
@@ -1359,13 +1380,18 @@ export const Workspace = memo(function Workspace(props: Props) {
         if (anew) place.start();
         else place.back();
         const left = anew ? undefined : was;
-        // The day is drawn again each time: its row is another element.
+        // The day and the Chief's page are drawn again each time: their rows are other elements.
         const row = sheet && left?.focus?.closest<HTMLElement>('[data-work]')?.dataset.work;
-        const last = row ? page.querySelector<HTMLElement>(`[data-work="${CSS.escape(row)}"] button`) : left?.focus;
+        const settledRow = sheet && !row && left?.focus?.closest<HTMLElement>('[data-decided]')?.dataset.decided;
+        const last = row
+          ? page.querySelector<HTMLElement>(`[data-work="${CSS.escape(row)}"] button`)
+          : settledRow
+            ? page.querySelector<HTMLElement>(`[data-decided="${CSS.escape(settledRow)}"] button`)
+            : left?.focus;
         const shows = takes(last) ? last : undefined;
         // Meanwhile the row can have moved, or left: the title then takes the focus.
-        if (sheet) page.scrollTo(0, row && !shows ? 0 : (left?.top ?? 0));
-        if (row) shows?.scrollIntoView({ block: 'nearest' });
+        if (sheet) page.scrollTo(0, (row || settledRow) && !shows ? 0 : (left?.top ?? 0));
+        if (row || settledRow) shows?.scrollIntoView({ block: 'nearest' });
         // Who sends a message from the day goes on writing in Fleet.
         if (!focus?.closest('main [data-part=composer]')) (shows ?? title.current)?.focus({ preventScroll: true });
       }
@@ -1385,7 +1411,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     came.current = space;
     if (from === space) return;
     const split = main.current?.closest('[data-part=split]');
-    const places: Space[] = [...all, 'machine'];
+    const places: Space[] = [...all, 'machine', 'settled'];
     arrive(sheet ? daySlot : space === 'factory' ? factorySlot : roomy ? split : split?.firstElementChild, places.indexOf(space) > places.indexOf(from));
   }, [space]);
   /** The keys of the answers act as soon as the app opens. */
@@ -1751,7 +1777,19 @@ export const Workspace = memo(function Workspace(props: Props) {
     </div>
   );
   const opening = sheet ? (
-    <Opening headline="Le Chief" heading={chiefTitle} keys={noKeys} write={d.dialogue ? writeToChief : undefined} />
+    <Opening
+      headline="Le Chief"
+      heading={chiefTitle}
+      keys={noKeys}
+      write={d.dialogue ? writeToChief : undefined}
+      end={
+        d.dialogue && space !== 'settled' ? (
+          <Button variant="link" data-part="open-chief-page" className="ml-auto min-w-0 shrink border-0 p-0 text-right text-muted-foreground phone:min-h-11" onClick={() => toChiefPage()}>
+            Ce qu’il fait pour toi
+          </Button>
+        ) : undefined
+      }
+    />
   ) : (
     <Opening
       headline={unread ? count : greeting.text}
@@ -1922,6 +1960,31 @@ export const Workspace = memo(function Workspace(props: Props) {
     />,
     daySlot,
   );
+  const chiefPage = space === 'settled' && d.dialogue && daySlot && createPortal(
+    <ChiefPage
+      scope={props}
+      decided={moved.decided ?? recap.decided}
+      decidedBoard={moved.decidedBoard ?? recap.decidedBoard ?? board}
+      decidedLate={recap.late}
+      decidedError={recap.decidedProblem}
+      reloadDecided={recap.reread}
+      attention={chiefAttention.data}
+      attentionError={chiefAttention.error}
+      watchBusy={chiefAttention.busy}
+      sending={chiefAttention.sending}
+      watchNotice={chiefAttention.notice}
+      reloadAttention={() => chiefOps.current?.reload()}
+      changeWatch={(input, onWait) => chiefOps.current?.change(input, onWait) ?? Promise.resolve(false)}
+      heading={dayTitle}
+      strip={strip}
+      takeBack={correct}
+      inspect={inspect}
+      consult={consult}
+      write={writeToChief}
+      unfolded={unfolded}
+    />,
+    daySlot,
+  );
   const atWork = !request && !sheet && !following && live.length > 0 && (
     <AtWork
       agents={live}
@@ -2080,6 +2143,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       )}
       {today}
       {machine}
+      {chiefPage}
       {factorySlot && orders && (complete || space === 'factory') && createPortal(
         <Tab active={space === 'factory'} from={from}>
           <Factory
@@ -2201,6 +2265,10 @@ export const Workspace = memo(function Workspace(props: Props) {
               onRevealed={() => setRevealComposer(false)}
               onMessageAvailabilityChange={setConversationAvailable}
               onDraftChange={setConversationDraft}
+              openChiefPage={() => toChiefPage()}
+              onChiefPage={space === 'settled'}
+              onAttention={space === 'settled' ? reportAttention : undefined}
+              chiefOps={chiefOps}
               stopped={sheet && halted ? <></> : halted}
               atWork={atWork}
               wake={wake}

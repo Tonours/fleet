@@ -55,7 +55,9 @@ interface Hint {
   text: string;
   /** Of the message that has it: sent again, it is the same one. */
   operation?: string;
-  /** Its agent has it. */
+  /** The agent that it went to. Another one has nothing of it. */
+  to?: string;
+  /** That agent has it. */
   sent?: boolean;
 }
 const hintAt = (scope: Scope, { id }: OrderRow) => draftAt<Hint>(`${cachePrefix(scope)}order:${id}:hint:draft`);
@@ -230,13 +232,17 @@ function Hinted({ scope, order, member, acts, offline, onSent, way: { name, says
   const heavy = limited(words, { bytes: 8192 });
   const limit = heavy.past ? heavy : limited(words, { characters: 4096 });
   const target = agentOf(scope, member);
+  const to = target ? JSON.stringify(target) : undefined;
+  /** What has left went to the agent that is there now. */
+  const went = (hint?: Hint | null) => !!hint?.operation && hint.to === to;
   const own = acts.about === 'retry' ? acts : undefined;
 
   /** The same words are always the same message: its agent never has them twice. */
   async function deliver(told: (wait?: Wait) => void) {
-    const { operation = operationId(), sent } = kept.get() ?? {};
-    if (sent) return;
-    kept.set({ text, operation });
+    const last = kept.get();
+    if (went(last) && last?.sent) return;
+    const operation = (went(last) && last?.operation) || operationId();
+    kept.set({ text, operation, to });
     const request = { target: target!, epoch: scope.board.desktop.feed.cursor.epoch, operation };
     const { message } = await until(exchange(scope, 'agent-message', { ...request, message: words }), {
       says: 'Fleet transmet ton indice. Tu peux aller ailleurs.',
@@ -248,13 +254,13 @@ function Hinted({ scope, order, member, acts, offline, onSent, way: { name, says
       },
     });
     if (!message || !matches(target!, message) || message.operation !== operation || message.message !== words) throw new Error();
-    kept.set({ text, operation, sent: true });
+    kept.set({ text, operation, to, sent: true });
     onSent();
   }
   const drop = () => kept.set(null);
   async function relaunch() {
     fail('');
-    const stays = () => (kept.get()?.sent ? 'Ton indice est arrivé, il ne partira pas deux fois.' : 'Ton indice reste ici.');
+    const stays = () => (went(kept.get()) && kept.get()?.sent ? 'Ton indice est arrivé, il ne partira pas deux fois.' : 'Ton indice reste ici.');
     if (await acts.send({ act: 'retry', id: order.id }, goesOn, words ? { call: deliver, stays } : undefined)) drop();
   }
   async function send() {
@@ -267,7 +273,7 @@ function Hinted({ scope, order, member, acts, offline, onSent, way: { name, says
     }
   }
   const paused = scope.board.paused || scope.disabled;
-  const said = offline || scope.disabled ? `${scope.lost ?? 'Hors connexion'} : ton indice reste ici.` : paused ? 'Fleet est en pause. Ton indice reste ici.' : hint?.sent ? 'Il a déjà ton indice, qui ne partira pas deux fois.' : late ? says : tip;
+  const said = offline || scope.disabled ? `${scope.lost ?? 'Hors connexion'} : ton indice reste ici.` : paused ? 'Fleet est en pause. Ton indice reste ici.' : went(hint) && hint?.sent ? 'Il a déjà ton indice, qui ne partira pas deux fois.' : late ? says : tip;
   const press = acts.during('retry', 'Relance…');
   /** The order can stop again before the reply to a message sent on its own. */
   const alone = late || sending;

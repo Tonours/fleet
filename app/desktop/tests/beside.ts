@@ -20,6 +20,8 @@ export interface Subject extends Partial<Pick<Member, 'state' | 'stage' | 'note'
   /** The last thing it said, and how many minutes ago. */
   said?: string;
   saidAgo?: number;
+  /** Changes when it starts again. */
+  run?: string;
 }
 
 /** A question, which is a decision of its own. */
@@ -121,7 +123,7 @@ export async function day(
         agentStream: true,
         agents: [],
         others: [],
-        missions: subjects.map(({ id, agent, slug, project, state, note = null, pr = null, activity = null, pane }, i) => ({
+        missions: subjects.map(({ id, agent, slug, project, state, note = null, pr = null, activity = null, pane, run = '' }, i) => ({
           id: 'thread:' + id,
           name: slug,
           fact: asked(id) ? 'Answer question' : thread(subjects[i]).fact,
@@ -130,7 +132,7 @@ export async function day(
             {
               ...{ id, project, slug, note, pr },
               ...thread(subjects[i]),
-              generation: createHash('sha256').update(id).digest('hex'),
+              generation: createHash('sha256').update(id + run).digest('hex'),
               privateRoot: 'parent',
               session: pane === null ? null : 'session-' + id,
               pane: pane === undefined ? { agent, state: state === 'blocked' ? 'blocked' : 'working', harness: 'Codex' } : pane,

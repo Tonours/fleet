@@ -54,12 +54,8 @@ impl Threads {
             if self.reads_stopped()? {
                 continue;
             }
-            for (known, shared) in self.read_together(known, gh).await? {
-                let id = known.id.clone();
-                if self.settle_shared(&known, shared, gh).await? {
-                    settled.insert(id);
-                }
-            }
+            let answers = self.read_together(known, gh).await?;
+            settled.extend(self.settle_shared(answers).await?);
             if settled.contains(&thread.id) || self.reads_stopped()? || !self.due(thread)? {
                 continue;
             }
@@ -177,15 +173,51 @@ impl Threads {
     /// read of the thread, from the database after a start: it is read alone
     /// again for anything else. An outage that the shared call met also counts
     /// as the read of the thread.
-    async fn settle_shared(
-        self: &Rc<Self>,
-        thread: &ThreadRecord,
-        shared: Shared,
-        gh: &str,
-    ) -> CallResult<bool> {
-        if !self.still_followed(&shared.known).await || shared.is_old() {
-            return Ok(false);
+    async fn settle_shared(&self, answers: Vec<(ThreadRecord, Shared)>) -> CallResult<Vec<String>> {
+        let mut followed = Vec::new();
+        for (thread, shared) in answers {
+            if self.still_followed(&shared.known).await {
+                followed.push((thread, shared));
+            }
         }
+        if followed.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let recorded = self.storage.snapshot(true, || {
+            let mut recorded = Vec::new();
+            if followed[0].1.is_old() {
+                return Ok(recorded);
+            }
+            for (thread, shared) in followed {
+                if self.accepts_shared(&thread, &shared)?
+                    && let Some(observed) =
+                        self.record_pr(&thread, &shared.reading, &shared.answer)?
+                {
+                    recorded.push((thread, shared, observed));
+                }
+            }
+            Ok::<_, CallError>(recorded)
+        })?;
+
+        let mut settled = Vec::new();
+        for (thread, shared, recorded) in recorded {
+            self.report_pr_read(&thread, &shared.answer);
+            if recorded {
+                self.note_read(&thread.id, shared.started);
+                if let Ok(Some(pr)) = shared.answer {
+                    self.last_answer
+                        .borrow_mut()
+                        .entry(thread.id.clone())
+                        .or_insert(pr);
+                }
+            }
+            settled.push(thread.id);
+        }
+        Ok(settled)
+    }
+
+    fn accepts_shared(&self, thread: &ThreadRecord, shared: &Shared) -> CallResult<bool> {
         let Shared {
             known,
             reading,
@@ -193,13 +225,13 @@ impl Threads {
             started,
             ..
         } = shared;
-        if let Ok(Some(pr)) = &answer {
+        if let Ok(Some(pr)) = answer {
             let last = self.last_answer.borrow().get(&thread.id).cloned();
             let confirms = match last {
                 Some(last) => same_answer(&last, pr),
                 None => self.same_as_stored(&reading.current, pr)?,
             };
-            if !confirms || self.acts_on(&reading, Some(pr))? {
+            if !confirms || self.acts_on(reading, Some(pr))? {
                 return Ok(false);
             }
         }
@@ -207,31 +239,13 @@ impl Threads {
             .pr_reads
             .borrow()
             .get(&thread.id)
-            .is_some_and(|read| *read > started);
-        if read_since
-            || self.halted()
-            || self.storage.paused()?
-            || self.engaged(&thread.id)
-            || !self.still_asks(thread, &known, &reading)?
-        {
-            return Ok(false);
-        }
-        self.held(&thread.id, async {
-            let unreachable = answer.is_err();
-            let confirmed = answer.as_ref().ok().cloned().flatten();
-            let settled = self
-                .settle_pr(thread, &known.branch, gh, reading, answer, true)
-                .await?;
-            if settled {
-                self.note_read(&thread.id, started);
-                if let Some(pr) = confirmed {
-                    let mut known = self.last_answer.borrow_mut();
-                    known.entry(thread.id.clone()).or_insert(pr);
-                }
-            }
-            Ok(settled || unreachable)
-        })
-        .await
+            .is_some_and(|read| read > started);
+        Ok(!read_since
+            && !self.halted()
+            && !self.storage.paused()?
+            && !self.engaged(&thread.id)
+            && self.still_asks(thread, known, reading)?
+            && (answer.is_err() || !self.storage.ci_read_after(&thread.id, &reading.read_at)?))
     }
 
     /// Whether the answer says what the last daemon stored of the thread's PR.
@@ -319,10 +333,7 @@ impl Threads {
             let reading = self.pr_reading(thread)?;
             let answer = self.ask_alone(&branch, &reading, gh).await;
             let alone = answer.as_ref().ok().cloned().flatten();
-            if self
-                .settle_pr(thread, &branch, gh, reading, answer, false)
-                .await?
-            {
+            if self.settle_pr(thread, &branch, gh, reading, answer).await? {
                 self.note_read(&thread.id, now_ms());
                 let mut known = self.last_answer.borrow_mut();
                 match alone {

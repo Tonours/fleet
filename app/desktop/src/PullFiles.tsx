@@ -652,6 +652,11 @@ export function FileChanges({
           if (pointerType === 'touch' || !('still' in currentTarget.dataset)) came.current.hand = is;
           else if (hand?.file !== is.file) came.current.hand = led?.file === is.file ? led : undefined;
         }}
+        /** A hand that moves on what came under it is there for it. For the same file, it came to what it was before. */
+        onPointerMove={({ currentTarget }) => {
+          const is = now(file);
+          if (!('still' in currentTarget.dataset) && came.current.hand?.file !== is.file) came.current.hand = is;
+        }}
         onClick={firstClick(({ detail }) => press(file, detail ? 'hand' : 'keys'))}
       >
         {done ? <Undo2 aria-hidden className="size-4" /> : <Check aria-hidden className="size-4" />}

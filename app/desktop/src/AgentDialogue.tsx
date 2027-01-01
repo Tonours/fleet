@@ -42,6 +42,18 @@ function saved(key: string) {
 
 const threadKey = (scope: Scope, target: AgentTarget) => cachePrefix(scope) + 'agent:' + JSON.stringify(target);
 
+/** The agent of this key. */
+function targetAt(scope: Scope, key: string): AgentTarget | undefined {
+  const prefix = cachePrefix(scope) + 'agent:';
+  if (!key.startsWith(prefix)) return;
+  try {
+    const { thread, generation, root } = JSON.parse(key.slice(prefix.length)) as Record<string, unknown>;
+    if (typeof thread === 'string' && typeof generation === 'string' && typeof root === 'string') return { thread, generation, root };
+  } catch {
+    return;
+  }
+}
+
 /** Where the owner writes to this agent, if this host lets them. */
 export const targetOf = ({ board }: Scope, ref?: Pick<AgentExactRef, 'memberId' | 'generation' | 'privateRoot'> | null): AgentTarget | null =>
   ref?.privateRoot && board.desktop.agentDialogue
@@ -54,6 +66,20 @@ function waiting(key: string): Writing {
     return memory.get(key) ?? readWriting(key);
   } catch {
     return { own: '', proposals: [] };
+  }
+}
+
+/** Keeps it there, or until the app closes when this device refuses. */
+function keep(key: string, next: Writing) {
+  try {
+    keepWriting(key, next);
+    if (next.own || next.proposals.length > 0) localStore.setItem(key + ':rev', operationId());
+    else localStore.removeItem(key + ':rev');
+    memory.delete(key);
+    return true;
+  } catch {
+    memory.set(key, next);
+    return false;
   }
 }
 
@@ -348,16 +374,7 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
 
   function write(next: Writing) {
     change(next);
-    try {
-      keepWriting(key, next);
-      if (next.own || next.proposals.length > 0) localStore.setItem(key + ':rev', operationId());
-      else localStore.removeItem(key + ':rev');
-      memory.delete(key);
-      markUnsaved(false);
-    } catch {
-      memory.set(key, next);
-      markUnsaved(true);
-    }
+    markUnsaved(!keep(key, next));
   }
   useLayoutEffect(() => {
     /** Another view of this agent can be sending even while this one is at rest. */
@@ -374,16 +391,18 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
     onReferenced();
   }, [reference, pending, ahead, returns]);
   function settle({ operation, message }: AgentMessage) {
-    const kept = waiting(key);
     const back = desk.kept.get().leaving;
     if (back?.operation === operation)
       return inPlace(() => {
         desk.kept.change((state) => {
           if (state.leaving?.operation !== operation) return state;
-          write(delivered(kept, message, back.told));
+          const left = delivered(waiting(back.to), message, back.told);
+          if (back.to === key) write(left);
+          else keep(back.to, left);
           return handed(state);
         });
       });
+    const kept = waiting(key);
     if (pendingOperation(receipt) === operation) write(delivered(kept, message));
     else change(kept);
     forget(operation);
@@ -460,17 +479,17 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
     }
   }
 
-  /** A receipt that another window has left in its place belongs to that window. */
   function release(operation: string) {
     desk.kept.change((state) => state.leaving?.operation === operation ? { items: state.items, words: state.words } : state);
   }
-  /** The corrections that leave on `call`. Without it, what is known of them is the receipt that Fleet may have. */
+  /** The corrections that leave on `call`, or whose receipt Fleet may have. They go to the agent that they left for. */
   async function follow(call: Promise<{ message: AgentMessage | null }>, says: string, body?: string) {
     const back = desk.kept.get().leaving;
-    if (!target || !pull || !back) return;
+    const to = back && targetAt(scope, back.to);
+    if (!to || !pull) return;
     const { operation, ids } = back;
     const read = ({ message }: { message: AgentMessage | null }) => {
-      if (message && (!matches(target, message) || message.operation !== operation)) throw new Error('Invalid receipt');
+      if (message && (!matches(to, message) || message.operation !== operation)) throw new Error('Invalid receipt');
       return message ?? undefined;
     };
     desk.failed.set(undefined);
@@ -484,19 +503,20 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
         }),
         {
           told: (wait) => wait && desk.flight.set({ says, wait }),
-          receipt: () => exchange(scope, 'agent-message', { target, epoch, operation }).then(read),
+          receipt: () => exchange(scope, 'agent-message', { target: to, epoch, operation }).then(read),
           certain: (error) => error === 'rejected' || unsent(error) !== undefined,
         },
       );
       settle(message);
       if (body) onSent();
-      show((items) => [...items.filter((m) => m.seq !== message.seq), message].sort((a, b) => a.seq - b.seq));
+      if (back.to === key) show((items) => [...items.filter((m) => m.seq !== message.seq), message].sort((a, b) => a.seq - b.seq));
     } catch (error) {
       release(operation);
-      const what = (state: Corrections) => letterBack(state, waiting(key), pull.number, back.head)?.body;
+      const what = (state: Corrections) => letterBack(state, waiting(back.to), pull.number, back.head)?.body;
       const now = desk.kept.get();
       desk.failed.set({
         operation,
+        to: back.to,
         body: body ?? what({ ...now, items: now.items.filter(({ id }) => ids.includes(id)) }),
         still: contents(now, waiting(key)),
         why: unsent(error) ?? `Pas parti : ${error === unheard ? 'Fleet ne l’a pas reçu' : inSentence(whyNot(error))}. ${ids.length > 1 ? 'Tes corrections restent' : 'Ta correction reste'} ici.`,
@@ -520,7 +540,7 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
     if (!letter?.ids.length) return;
     const { body, told, ids } = letter;
     const last = desk.failed.get();
-    const operation = last?.body === body ? last.operation : operationId();
+    const operation = last?.body === body && last.to === key ? last.operation : operationId();
     /** Never replace another window's receipt, or send on its behalf what it just changed. */
     const leaving = { operation, to: key, ids, told, head };
     desk.kept.change((state) => state.leaving || state !== seen ? state : { ...state, leaving });
@@ -532,21 +552,21 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
     return follow(exchange(scope, 'agent-message', { target, epoch, operation, message: body }), 'Envoi…', body);
   }
   /** The app has started again before its reply came: Fleet is asked what it has, and nothing leaves again. */
-  const lost = !!returns && !flight && reads && !disabled;
-  const elsewhere = shown && !!leaving && !returns && !flight;
+  const lost = !!leaving && !flight && !disabled && !!board.desktop.agentDialogue && (target ? reads : shown && !board.paused);
   useEffect(() => {
-    if (!leaving || !(lost || elsewhere)) return;
+    if (!lost) return;
     let active = true;
     void desk.exclusive(() => {
       if (!active) return;
       /** Another window can still have been sending when we opened this page. */
       desk.kept.change((state) => state);
       if (desk.kept.get().leaving?.operation !== leaving.operation) return;
-      if (elsewhere) return release(leaving.operation);
+      /** It names no agent: nobody can say what became of it. */
+      if (!targetAt(scope, leaving.to)) return release(leaving.operation);
       return follow(Promise.reject(unheard), 'Lecture du reçu…');
     });
     return () => { active = false; };
-  }, [desk, lost, elsewhere, leaving?.operation]);
+  }, [desk, lost, leaving?.operation]);
   /** Fleet answers again: it can say what it has. */
   useEffect(() => {
     const wait = desk.flight.get()?.wait;

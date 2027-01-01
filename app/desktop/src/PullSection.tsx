@@ -16,7 +16,7 @@ import { capital, pullHeading } from './names';
 import { away } from './phone';
 import { usePoll } from './pollClock';
 import { presses } from './presses';
-import { checksLine, madeByTool, rowsOf, versionOf } from './pull';
+import { checksLine, madeByTool, rowsOf, stripBidi, versionOf } from './pull';
 import { Adrift, AdriftPoints, FileChanges, NextFiles, type Came, type Holder } from './PullFiles';
 import { identity } from './requests';
 import { usePull } from './usePull';
@@ -170,7 +170,7 @@ function KnownPull({
    * What was read stays in its place until all that replaces it has come, and as long as the owner writes there. Another
    * commit takes it away at once.
    */
-  const [{ page: before, files: shown }, show] = useState({ page, files });
+  const [{ page: before, files: shown, at: shownAt }, show] = useState({ page, files, at: raw.fileTime || page?.at });
   const stays = writes && !!before;
   const told = stays ? before : (page ?? before);
   const detail = told?.detail;
@@ -179,8 +179,10 @@ function KnownPull({
   /** The base moved twice while they were read: the ones of before would hide the way to the new ones. */
   const lost = !!page?.detail && !busy && !files.length && tries > 1 && !!counted && shown.length >= counted.changed;
   if (!writes && (!short || problem === 'changed' || lost) && (page !== before || files !== shown)) {
-    show({ page, files });
+    show({ page, files, at: raw.fileTime || page?.at });
     if (!lost) setTries(0);
+  } else if (files === shown && raw.fileTime && raw.fileTime !== shownAt) {
+    show({ page: before, files: shown, at: raw.fileTime });
   }
 
   const id = identity(pull);
@@ -278,12 +280,14 @@ function KnownPull({
   const handled = shown.length > 0 && past.length > 0 && <Handled items={past} desk={desk} pull={pull} head={known.head} files={shown} all={all} />;
   const adriftPoints = !holder ? own.filter(isPoint) : [];
   const when = told?.at && Date.parse(now) - Date.parse(told.at) > fresh ? dated('à', told.at, now) : '';
+  const cleanTitle = stripBidi(known.title);
+  const staleFilesAt = shown.length > 0 && before && page && before.base !== page.base && !reading ? (shownAt || before.at) : undefined;
   return (
     <>
       <div className={cn('px-(--inset) text-base wrap-anywhere text-muted-foreground *:max-w-(--line) empty:hidden', holder ? 'pb-3' : 'pt-1 pb-4')}>
         {!holder && (
-          <p title={known.title} className="m-0 text-base font-medium text-foreground first-letter:uppercase">
-            {pullHeading(known.title).subject}
+          <p title={cleanTitle} className="m-0 text-base font-medium text-foreground first-letter:uppercase">
+            {pullHeading(cleanTitle).subject}
           </p>
         )}
         {problem && !stays && !source ? (
@@ -292,7 +296,7 @@ function KnownPull({
               {problem === 'changed' ? (
                 'Un nouveau commit vient d’arriver. Il sera lu au prochain relevé.'
               ) : problem === 'refused' ? (
-                'Cette relecture ne t’est plus demandée en ton nom.'
+                'Cette PR n’est plus accessible ici.'
               ) : (
                 <>
                   La lecture de cette PR a échoué.{' '}
@@ -312,7 +316,7 @@ function KnownPull({
                 </>
               )}
             </p>
-            {holder && stale && <ToFiles pull={pull} />}
+            {(problem === 'refused' || (holder && stale)) && <ToFiles pull={pull} />}
           </>
         ) : detail ? (
           !holder ? (
@@ -353,6 +357,11 @@ function KnownPull({
         />
       )}
       {(shown.length > 0 || !reading) && <Adrift items={own.filter((one): one is LineCorrection => !isPoint(one) && !found.has(one.id))} files={shown} all={all} desk={desk} />}
+      {staleFilesAt && (
+        <p role="status" data-part="stale-files" className="m-0 px-(--inset) pb-2 text-xs text-muted-foreground">
+          Fichiers de la base précédente, lus {dated('à', staleFilesAt, now)}.
+        </p>
+      )}
       {shown.length > 0 && (
         <FileChanges
           ref={change}
@@ -396,7 +405,12 @@ function KnownPull({
                   return more.wait();
                 }}
               />
-              {shown.length > 0 && (
+              {staleFilesAt && (
+        <p role="status" data-part="stale-files" className="m-0 px-(--inset) pb-2 text-xs text-muted-foreground">
+          Fichiers de la base précédente, lus {dated('à', staleFilesAt, now)}.
+        </p>
+      )}
+      {shown.length > 0 && (
                 <span className="text-sm text-muted-foreground">
                   {shown.length} fichiers sur {counted.changed}
                 </span>

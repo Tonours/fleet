@@ -1,7 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { Attempt, Reading } from '../src/desktop';
+import type { Reading } from '../src/desktop';
+import type { Attempt } from '../src/desktop';
 import { goBack, pocket, small } from './phone';
 import { open, poll, seedMessages, visit } from './rig';
+import { read as readOrder, ready as readyOrder, sheet as orderSheet } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -1456,3 +1458,467 @@ test('Review content P6 · scrolled reader in single-column layout stays put whe
   const topAfter = (await outcome.boundingBox())!.y;
   expect(Math.abs(topAfter - topBefore)).toBeLessThanOrEqual(2);
 });
+
+for (const [label, width, height, phone] of [
+  ['1024x600', 1024, 600, false],
+  ['390x844', 390, 844, true],
+] as const) {
+  test(`Review repair 1 · reading a comment in one column does not jump when a new comment arrives above off-screen tracking (${label})`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    if (phone) await pocket(page);
+    const head = sha('a');
+    let extra = false;
+    let atMs = now - 3 * 60_000;
+    await open(
+      page,
+      (board) => {
+        setupReview(board, { head, personalDetail: true });
+        board.desktop.watch[0].seenAt = new Date(atMs).toISOString();
+        board.desktop.history.items[0].at = new Date(atMs).toISOString();
+      },
+      true,
+      false,
+      {
+        now,
+        today: true,
+        prepare: (chat) => {
+          const handle = chat.handle;
+          chat.handle = (q) => {
+            if (!q.personal) return handle(q);
+            if (q.personal.files) return colleaguePage(q.personal.head, { files: true }) as ReturnType<typeof handle>;
+            const p = colleaguePage(q.personal.head) as { detail: { comments: { partial: boolean; items: unknown[] }; threads: unknown[] } };
+            p.detail.threads = [];
+            const count = extra ? 9 : 8;
+            p.detail.comments.items = Array.from({ length: count }, (_, i) => ({
+              author: 'tom',
+              at: new Date(now - (20 - i) * 60_000).toISOString(),
+              text: `Commentaire numéro ${i + 1}. ` + 'Un long paragraphe de relecture à lire calmement. '.repeat(8),
+              url: `https://github.com/atelier/docs/pull/17#issuecomment-${i + 1}`,
+            }));
+            return p as ReturnType<typeof handle>;
+          };
+        },
+      },
+    );
+    if (phone) {
+      await page.locator('[data-part=day]').getByRole('button', { name: /Corriger les exemples/ }).click();
+    } else {
+      await visit(page, 'Reviews');
+      await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+    }
+    const sheet = reviewSheet(page);
+    await expect(sheet.locator('[data-part=pr-comment]')).toHaveCount(8);
+    // Centre on the 3rd comment so reviewing starts above the viewport and outcome:att-1 is below the viewport.
+    const third = sheet.locator('[data-part=pr-comment]').nth(2);
+    await third.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    const outcomeTop = await sheet.locator('[data-target="outcome:att-1"]').evaluate((el) => el.getBoundingClientRect().top);
+    expect(outcomeTop).toBeGreaterThan(height);
+    const beforeY = (await third.boundingBox())!.y;
+
+    extra = true;
+    atMs = now - 60_000;
+    await poll(page);
+    await expect(sheet.locator('[data-part=pr-comment]')).toHaveCount(9);
+    const afterY = (await third.boundingBox())!.y;
+    expect(Math.abs(afterY - beforeY)).toBeLessThanOrEqual(2);
+  });
+}
+
+test('Review repair 1 · order building section with off-screen file rows does not jump when content grows below what is read', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 480 });
+  await readOrder(page, readyOrder(), {
+    prepare(chat) {
+      chat.factory.orders[0].pr!.head = '1'.repeat(40);
+    },
+  });
+  const s = orderSheet(page);
+  const building = s.locator('[data-step=building]');
+  await expect(building.locator('[data-row]').first()).toBeVisible();
+  // Create a tall intro block inside building above the file rows, scroll so building starts above edge and file rows are below viewport,
+  // then grow the intro below what is read: the reader must not jump to track the off-screen file row.
+  const drift = await building.evaluate((el) => {
+    const scroller = el.closest<HTMLElement>('.scroller')!;
+    const firstFile = el.querySelector<HTMLElement>('[data-row]')!;
+    const marker = document.createElement('div');
+    marker.dataset.testMarker = '1';
+    marker.style.height = '260px';
+    const filler = document.createElement('div');
+    filler.style.height = '520px';
+    firstFile.parentElement!.insertBefore(marker, firstFile);
+    firstFile.parentElement!.insertBefore(filler, firstFile);
+    scroller.scrollTop = marker.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop + 40;
+    return {
+      beforeTop: marker.getBoundingClientRect().top,
+      fileTop: firstFile.getBoundingClientRect().top,
+    };
+  });
+  expect(drift.fileTop).toBeGreaterThan(480);
+  // Wait for scroll listener to snapshot anchor, then grow filler below the visible marker.
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const afterTop = await building.evaluate(async (el) => {
+    const filler = el.querySelector<HTMLElement>('[data-test-marker]')!.nextElementSibling as HTMLElement;
+    filler.style.height = '820px';
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return el.querySelector<HTMLElement>('[data-test-marker]')!.getBoundingClientRect().top;
+  });
+  expect(Math.abs(afterTop - drift.beforeTop)).toBeLessThanOrEqual(2);
+});
+
+test('Review repair 2 · bidirectional marks are stripped from detail text, isolated in <bdi> hosts, and made visible in paths and code (colleague and own PR)', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const head = sha('a');
+  const bidiRe = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
+  const bidiPath = 'src/\u202Egpj.ts';
+  await open(
+    page,
+    (board) => {
+      setupReview(board, { head, personalDetail: true });
+      board.prs!.requests![0].title = 'Corriger \u202Eles exemples';
+      board.prs!.requests![0].author = 'lea\u202E';
+      board.prs!.groups = [
+        {
+          key: 'merge',
+          items: [
+            {
+              repo: 'atelier/portail',
+              number: 42,
+              title: 'Ma PR \u202Epropre',
+              fact: 'Ready to merge',
+              head,
+              updatedAt: new Date(now).toISOString(),
+              forYou: true,
+            },
+          ],
+        },
+      ];
+    },
+    true,
+    false,
+    {
+      now,
+      today: true,
+      prepare: (chat) => {
+        const handle = chat.handle;
+        chat.handle = (q) => {
+          if (!q.personal) return handle(q);
+          if (q.personal.files) {
+            return {
+              version: 1,
+              state: 'ok',
+              at: new Date(now - 2 * 60_000).toISOString(),
+              head: q.personal.head,
+              base: sha('c'),
+              files: [
+                {
+                  path: bidiPath,
+                  status: 'modified',
+                  partial: false,
+                  patch: '@@ -1,2 +1,2 @@\n-const role = "user";\n+const role = "\u202Eadmin";',
+                },
+              ],
+            } as ReturnType<typeof handle>;
+          }
+          return {
+            version: 1,
+            state: 'ok',
+            at: new Date(now - 2 * 60_000).toISOString(),
+            head: q.personal.head,
+            base: sha('c'),
+            detail: {
+              author: 'lea\u202E',
+              branch: 'docs/\u202Eexemples',
+              baseBranch: 'main\u200F',
+              changed: 1,
+              body: '[\u202Evoir la doc](https://moc.buhtig.evil.example/x) et مرحبا بالعالم et שלום',
+              checks: {
+                partial: false,
+                summary: 'SUCCESS',
+                items: [{ name: 'build\u202Echeck', status: 'SUCCESS', url: 'https://github.com/atelier/docs/runs/1' }],
+              },
+              comments: {
+                partial: false,
+                items: [
+                  {
+                    author: 'tom\u202E',
+                    at: new Date(now - 5 * 60_000).toISOString(),
+                    text: 'Note \u202Eavec مرحبا',
+                    url: 'https://github.com/atelier/docs/pull/17#issuecomment-1',
+                  },
+                ],
+              },
+              threads: [
+                {
+                  path: bidiPath,
+                  line: 2,
+                  resolved: false,
+                  outdated: false,
+                  discussion: {
+                    partial: false,
+                    items: [
+                      {
+                        author: 'lea\u200E',
+                        at: new Date(now - 10 * 60_000).toISOString(),
+                        text: 'Vérifier \u2066cette ligne\u2069',
+                        url: 'https://github.com/atelier/docs/pull/17#discussion_r1',
+                      },
+                    ],
+                  },
+                },
+              ],
+              partial: false,
+            },
+          } as ReturnType<typeof handle>;
+        };
+      },
+    },
+  );
+
+  for (const [space, rowName, regionName] of [
+    ['Reviews', /Corriger/, 'Détail de la review'],
+    ['Mes PR', /Ma PR/, 'Détail GitHub'],
+  ] as const) {
+    await visit(page, space);
+    const list = page.locator(space === 'Reviews' ? '[data-part=reviews-desk]' : '[data-part=personal-desk]');
+    await list.getByRole('button', { name: rowName }).click();
+    const sheet = page.getByRole('region', { name: regionName });
+    await expect(sheet.locator('[data-step=building]')).toContainText('U+202E');
+
+    // No raw bidi marks left anywhere in visible sheet text.
+    const visibleText = await sheet.innerText();
+    expect(bidiRe.test(visibleText)).toBe(false);
+
+    // Host is wrapped in <bdi> and not reversed; real RTL text is preserved.
+    const bdi = sheet.locator('[data-step=description] bdi');
+    await expect(bdi).toHaveText('moc.buhtig.evil.example');
+    expect(visibleText).toContain('مرحبا بالعالم');
+    expect(visibleText).toContain('שלום');
+
+    // Check name, branch, author stripped cleanly; path and code make U+202E visible.
+    expect(visibleText).toContain('buildcheck');
+    expect(visibleText).toContain('docs/exemples');
+    await expect(sheet.locator('[data-step=building]')).toContainText('src/[U+202E]gpj.ts');
+    await expect(sheet.locator('[data-step=building] pre')).toContainText('[U+202E]admin');
+    await expect(sheet.locator('[data-step=reviewing]')).toContainText('src/[U+202E]gpj.ts');
+
+    // Raw path stays the DOM key for read-tracking with L.
+    const rawRow = sheet.locator('[data-row]').first();
+    expect(await rawRow.getAttribute('data-row')).toBe(bidiPath);
+  }
+});
+
+test('Review repair 3 & 5 · refresh Lecture en cours is sr-only with 0px shift, and refused neither moves the reader nor contradicts its header', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const head = sha('a');
+  let mode: 'ok' | 'hold' | 'refused' = 'ok';
+  let releaseHold!: () => void;
+  await open(
+    page,
+    (board) => {
+      setupReview(board, { head, personalDetail: true });
+      board.prs!.groups = [
+        {
+          key: 'merge',
+          items: [
+            {
+              repo: 'atelier/portail',
+              number: 42,
+              title: 'Ma PR personnelle',
+              fact: 'Ready to merge',
+              head,
+              updatedAt: new Date(now).toISOString(),
+              forYou: true,
+            },
+          ],
+        },
+      ];
+    },
+    true,
+    false,
+    {
+      now,
+      today: true,
+      prepare: (chat) => {
+        const handle = chat.handle;
+        chat.handle = (q) => {
+          if (!q.personal) return handle(q);
+          if (mode === 'hold') {
+            return new Promise((resolve) => {
+              releaseHold = () => resolve(colleaguePage(q.personal!.head, { files: !!q.personal!.files }));
+            }) as unknown as ReturnType<typeof handle>;
+          }
+          if (mode === 'refused') return { version: 1, state: 'refused' } as ReturnType<typeof handle>;
+          return colleaguePage(q.personal.head, { files: !!q.personal.files }) as ReturnType<typeof handle>;
+        };
+      },
+    },
+  );
+
+  // Check 0px shift during refresh on BOTH own PR and colleague PR.
+  for (const [space, rowName, regionName] of [
+    ['Mes PR', /Ma PR personnelle/, 'Détail GitHub'],
+    ['Reviews', /Corriger les exemples/, 'Détail de la review'],
+  ] as const) {
+    mode = 'ok';
+    await visit(page, space);
+    await page.locator(space === 'Reviews' ? '[data-part=reviews-desk]' : '[data-part=personal-desk]').getByRole('button', { name: rowName }).click();
+    const sheet = page.getByRole('region', { name: regionName });
+    await expect(sheet.locator('[data-step=building]')).toContainText('exemples/connexion.md');
+    const bodyBefore = (await sheet.locator('.order-body').boundingBox())!.y;
+
+    mode = 'hold';
+    await sheet.getByRole('button', { name: 'Actualiser le détail' }).click();
+    const loading = sheet.locator('header [role=status]').filter({ hasText: 'Lecture en cours…' });
+    await expect(loading).toHaveClass(/\bsr-only\b/);
+    const bodyDuring = (await sheet.locator('.order-body').boundingBox())!.y;
+    expect(Math.abs(bodyDuring - bodyBefore)).toBeLessThanOrEqual(1);
+    releaseHold();
+    await expect(loading).toHaveCount(0);
+    const bodyAfter = (await sheet.locator('.order-body').boundingBox())!.y;
+    expect(Math.abs(bodyAfter - bodyBefore)).toBeLessThanOrEqual(1);
+  }
+
+  // Now on colleague PR: refused must not move the files being read, and must not contradict its header.
+  const sheet = reviewSheet(page);
+  const filesYBefore = (await sheet.locator('[data-step=building]').boundingBox())!.y;
+  mode = 'refused';
+  await sheet.getByRole('button', { name: 'Actualiser le détail' }).click();
+  await expect(sheet.locator('[data-part=review-refused]')).toBeVisible();
+  const filesYAfter = (await sheet.locator('[data-step=building]').boundingBox())!.y;
+  expect(Math.abs(filesYAfter - filesYBefore)).toBeLessThanOrEqual(2);
+
+  // Repair 5: no contradiction with the refused header anywhere on the sheet.
+  await expect(sheet).not.toContainText('Une relecture t’est demandée.');
+  await expect(sheet).not.toContainText('Relecture demandée');
+  await expect(sheet).not.toContainText('Ta relecture comptera');
+  await expect(sheet.locator('[data-part=name] p b')).not.toHaveText('À relire');
+});
+
+test('Review repair 4 · refused on an order sheet says PR not accessible here with GitHub link, never colleague review copy', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await readOrder(page, readyOrder(), {
+    prepare(chat) {
+      const orig = chat.handle;
+      chat.handle = (q) => (q.personal ? ({ version: 1, state: 'refused' } as ReturnType<typeof orig>) : orig(q));
+    },
+  });
+  const s = orderSheet(page);
+  const building = s.locator('[data-step=building]');
+  await expect(building).toContainText('Cette PR n’est plus accessible ici.');
+  await expect(building).not.toContainText('en ton nom');
+  await expect(building.getByRole('link', { name: /Lire les fichiers de la PR 241 sur GitHub/ })).toBeVisible();
+});
+
+for (const failState of ['refused', 'unavailable'] as const) {
+  test(`Review repair 6 · base moves and files return ${failState}: old files stay dated under new description`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const head = sha('a');
+    let phase: 'first' | 'moved' = 'first';
+    await open(
+      page,
+      (board) => setupReview(board, { head, personalDetail: true }),
+      true,
+      false,
+      {
+        now,
+        today: true,
+        prepare: (chat) => {
+          const handle = chat.handle;
+          chat.handle = (q) => {
+            if (!q.personal) return handle(q);
+            if (phase === 'first') {
+              return colleaguePage(q.personal.head, { files: !!q.personal.files }) as ReturnType<typeof handle>;
+            }
+            if (q.personal.files) {
+              return { version: 1, state: failState } as ReturnType<typeof handle>;
+            }
+            const next = colleaguePage(q.personal.head, { files: false }) as { base: string; at: string; detail: { body: string } };
+            next.base = sha('d');
+            next.at = new Date(now).toISOString();
+            next.detail.body = 'Nouvelle description après changement de base.';
+            return next as ReturnType<typeof handle>;
+          };
+        },
+      },
+    );
+    await visit(page, 'Reviews');
+    await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+    const sheet = reviewSheet(page);
+    await expect(sheet.locator('[data-step=building]')).toContainText('exemples/connexion.md');
+
+    phase = 'moved';
+    await sheet.getByRole('button', { name: 'Actualiser le détail' }).click();
+    await expect(sheet.locator('[data-step=description]')).toContainText('Nouvelle description après changement de base.');
+    await expect(sheet.locator('[data-step=building]')).toContainText('exemples/connexion.md');
+    await expect(sheet.locator('[data-part=stale-files]')).toBeVisible();
+    await expect(sheet.locator('[data-part=stale-files]')).toContainText(/10:58/);
+  });
+}
+
+for (const [label, width, height, phone] of [
+  ['1440x900', 1440, 900, false],
+  ['390x844', 390, 844, true],
+] as const) {
+  test(`Review repair 7 · Contrôles aligns status with check name when copy button is present while keeping 32x32 hit target (${label})`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    if (phone) await pocket(page);
+    const head = sha('a');
+    await open(
+      page,
+      (board) => {
+        setupReview(board, { head, personalDetail: true });
+        board.prs!.groups = [
+          {
+            key: 'merge',
+            items: [
+              {
+                repo: 'atelier/portail',
+                number: 42,
+                title: 'Ma PR contrôles',
+                fact: 'Ready to merge',
+                head,
+                updatedAt: new Date(now).toISOString(),
+                forYou: true,
+              },
+            ],
+          },
+        ];
+      },
+      true,
+      false,
+      {
+        now,
+        today: true,
+        prepare: (chat) => {
+          const handle = chat.handle;
+          chat.handle = (q) =>
+            q.personal ? (colleaguePage(q.personal.head, { files: !!q.personal.files }) as ReturnType<typeof handle>) : handle(q);
+        },
+      },
+    );
+
+    const targets = phone
+      ? ([['Reviews', /Corriger les exemples/, 'Détail de la review']] as const)
+      : ([
+          ['Reviews', /Corriger les exemples/, 'Détail de la review'],
+          ['Mes PR', /Ma PR contrôles/, 'Détail GitHub'],
+        ] as const);
+
+    for (const [space, rowName, regionName] of targets) {
+      if (phone) {
+        await page.locator('[data-part=day]').getByRole('button', { name: rowName }).click();
+      } else {
+        await visit(page, space);
+        await page.locator(space === 'Reviews' ? '[data-part=reviews-desk]' : '[data-part=personal-desk]').getByRole('button', { name: rowName }).click();
+      }
+      const sheet = page.getByRole('region', { name: regionName });
+      const row = sheet.locator('[data-step=checking] .order-facts > li').first();
+      await expect(row).toBeVisible();
+      const nameBox = (await row.locator('[data-part=name]').boundingBox())!;
+      const statusBox = (await row.locator('[data-part=says] > span > span').first().boundingBox())!;
+      const copyBox = (await row.getByRole('button', { name: /Copier le lien de build/ }).boundingBox())!;
+      expect(Math.abs(statusBox.y - nameBox.y)).toBeLessThanOrEqual(1);
+      expect(copyBox.width).toBeGreaterThanOrEqual(32);
+      expect(copyBox.height).toBeGreaterThanOrEqual(32);
+    }
+  });
+}

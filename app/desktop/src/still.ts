@@ -78,7 +78,11 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
         (row) => !(row.getBoundingClientRect().top < edge && under.some((other) => other !== row && row.contains(other))),
       );
       const wanted = reads?.();
-      const first = field ?? ((wanted !== undefined && under.find((row) => row.dataset.target === wanted)) || leaf[0] || under[0]);
+      const first =
+        field ??
+        ((wanted !== undefined && under.find((row) => row.dataset.target === wanted)) ||
+          leaf.find((row) => row.getBoundingClientRect().top < bottom) ||
+          under[0]);
       /** When it leaves, the next one that shows holds the view. */
       const rows = first ? [first, ...under.filter((row) => row !== first && row.getBoundingClientRect().top < bottom)] : [];
       place.current = { top: el.scrollTop, end: end(), rows: rows.map((row) => ({ row: row.dataset.target!, at: offset(el, row) })), writes: !!field };

@@ -437,6 +437,19 @@ test('reviewFoot never offers merge, states what is owed or to check, and dates 
   });
   assert.equal(keptAfterRefusal.canMerge, false);
   assert.equal(keptAfterRefusal.datedAt, '2026-07-16T06:08:00Z');
+
+  // Refused review never claims À relire or green Relue even when done was true from an earlier run.
+  const refusedFoot = reviewFoot({
+    requested: { title: 'Corriger les exemples', author: 'lea' },
+    causes: [],
+    failed: false,
+    done: true,
+    board: freshBoard,
+    offline: false,
+    refused: true,
+  });
+  assert.equal(refusedFoot.word, 'Plus demandée');
+  assert.equal(refusedFoot.mark, 'resting');
 });
 
 test('reviewSteps starts with La demande, tracks unread files and checks, and never includes Fusion', () => {

@@ -3,7 +3,12 @@ use super::*;
 impl Threads {
     async fn listed(&self, repo: &str, dir: &str) -> Result<bool, String> {
         let list = self
-            .git(&["-C", repo, "worktree", "list", "--porcelain"])
+            .git_at(
+                repo,
+                &["worktree", "list", "--porcelain"],
+                false,
+                GIT_TIMEOUT_MS,
+            )
             .await?;
         let wanted = format!("worktree {dir}");
         Ok(list.split('\n').any(|line| line == wanted))
@@ -22,27 +27,69 @@ impl Threads {
             return Ok(false);
         }
         if self.listed(repo, dir).await? {
-            self.git(&["-C", repo, "worktree", "remove", dir]).await?;
+            self.git_at(repo, &["worktree", "remove", dir], false, GIT_TIMEOUT_MS)
+                .await?;
         }
         Ok(true)
     }
 
-    async fn move_aside(&self, repo: &str, dir: &str) -> Option<String> {
+    #[allow(clippy::too_many_arguments)]
+    async fn move_aside(
+        &self,
+        repo: &str,
+        dir: &str,
+        gitdir: &Path,
+        common: &Path,
+        expected_status: &str,
+        index_file: &str,
+        index_before: Option<(u64, u64, u64, i64, i64, i64, i64)>,
+        disposable: &worktree::IgnoredDisposal,
+    ) -> Option<String> {
         let stamp = now_ms();
         let removing = format!("{dir}.{stamp}.removing");
         if let Err(error) = fs::rename(dir, &removing) {
             return Some(format!("{CLEANUP_FAILED}cannot move it aside: {error}"));
         }
-        if let Err(error) = self.git(&["-C", repo, "worktree", "remove", dir]).await
+        let restore = |reason: String| -> Option<String> {
+            Some(match fs::rename(&removing, dir) {
+                Ok(()) => reason,
+                Err(back) => format!("{reason}; left at {removing}: {back}"),
+            })
+        };
+        let moved_ok = match fs::canonicalize(&removing) {
+            Ok(moved_root) if worktree::contains_mount(&moved_root) => {
+                return restore("worktree kept: contains a mount point".into());
+            }
+            Err(error) => {
+                return restore(format!(
+                    "{CLEANUP_FAILED}cannot inspect moved worktree: {error}"
+                ));
+            }
+            Ok(_) => {
+                self.worktree_status_moved(gitdir, common, &removing, GIT_TIMEOUT_MS)
+                    .await
+            }
+        };
+        match moved_ok {
+            Ok(moved_status) => {
+                if moved_status.has_submodule {
+                    return restore("worktree kept: contains a submodule".into());
+                }
+                if moved_status.porcelain != expected_status
+                    || file_stamp(index_file) != index_before
+                    || !disposable.unchanged(repo, &removing)
+                {
+                    return restore("worktree kept: worktree changed during cleanup".into());
+                }
+            }
+            Err(error) => return restore(format!("{CLEANUP_FAILED}{}", why(&error))),
+        }
+        if let Err(error) = self
+            .git_at(repo, &["worktree", "remove", dir], false, GIT_TIMEOUT_MS)
+            .await
             && !matches!(self.listed(repo, dir).await, Ok(false))
         {
-            return Some(match fs::rename(&removing, dir) {
-                Ok(()) => format!("{CLEANUP_FAILED}{}", why(&error)),
-                Err(back) => format!(
-                    "{CLEANUP_FAILED}{}; left at {removing}: {back}",
-                    why(&error)
-                ),
-            });
+            return restore(format!("{CLEANUP_FAILED}{}", why(&error)));
         }
         self.delete_aside(&removing, dir);
         None
@@ -76,7 +123,12 @@ impl Threads {
             return None;
         }
         let owner = match self
-            .git(&["-C", &clone, "config", "--default", "", "--get", REVIEW_KEY])
+            .git_at(
+                &clone,
+                &["config", "--default", "", "--get", REVIEW_KEY],
+                false,
+                GIT_TIMEOUT_MS,
+            )
             .await
         {
             Ok(owner) => owner,
@@ -124,6 +176,9 @@ impl Threads {
                     return Ok(None);
                 }
             }
+            if let Some(aside) = left_aside(dir) {
+                return Ok(Some(format!("worktree kept: worktree left at {aside}")));
+            }
 
             self.worktree_identity(repo, dir, GIT_TIMEOUT_MS).await?;
             let root = fs::canonicalize(dir).map_err(|error| error.to_string())?;
@@ -169,22 +224,26 @@ impl Threads {
             }
 
             let policy = self.worktree_policy(thread);
-            let mut status = self
-                .git_at(dir, worktree::STATUS_ARGS, true, GIT_TIMEOUT_MS)
+            let mut status_info = self
+                .worktree_status_info(repo, dir, GIT_TIMEOUT_MS)
                 .await?;
             if let Some(names) =
-                reports(worktree::dirty_status(&status)).filter(|names| !names.is_empty())
+                reports(worktree::dirty_status(&status_info.porcelain)).filter(|names| !names.is_empty())
             {
                 if let Err(why) = save_reports(dir, &names) {
                     return Ok(Some(format!("worktree kept: {why}")));
                 }
-                status = self
-                    .git_at(dir, worktree::STATUS_ARGS, true, GIT_TIMEOUT_MS)
+                status_info = self
+                    .worktree_status_info(repo, dir, GIT_TIMEOUT_MS)
                     .await?;
             }
-            if worktree::dirty_status(&status).next().is_some() {
+            if worktree::dirty_status(&status_info.porcelain).next().is_some() {
                 return Ok(Some("worktree kept: uncommitted changes".to_string()));
             }
+            if status_info.has_submodule {
+                return Ok(Some("worktree kept: contains a submodule".to_string()));
+            }
+            let status = status_info.porcelain;
             let plan_names = plan_archive_names(dir).map_err(|error| format!("docs/plan: {error}"))?;
             let mut saved_plans = Vec::new();
             if let Some(kept) = self.keep_plans(repo, dir, &mut saved_plans).await? {
@@ -212,6 +271,9 @@ impl Threads {
             if self.gone(repo, dir).await? {
                 return Ok(None);
             }
+            if let Some(aside) = left_aside(dir) {
+                return Ok(Some(format!("worktree kept: worktree left at {aside}")));
+            }
             if reclaim && self.inflight.borrow().contains(&thread.id) {
                 return Ok(Some(
                     "worktree kept: worktree changed during cleanup".to_string(),
@@ -237,10 +299,13 @@ impl Threads {
                 None
             };
             let current_status = self
-                .git_at(dir, worktree::STATUS_ARGS, true, GIT_TIMEOUT_MS)
+                .worktree_status_info(repo, dir, GIT_TIMEOUT_MS)
                 .await?;
+            if current_status.has_submodule {
+                return Ok(Some("worktree kept: contains a submodule".to_string()));
+            }
             if current_head.trim() != head
-                || current_status != status
+                || current_status.porcelain != status
                 || !disposable.unchanged(repo, dir)
                 || !plan_archive_names(dir).is_ok_and(|current| current == plan_names)
                 || !saved_plans.iter().all(|(local, archived)| {
@@ -279,8 +344,6 @@ impl Threads {
                     "worktree kept: a job still uses the worktree".to_string(),
                 ));
             }
-            let can_move_aside = fs::symlink_metadata(format!("{dir}/.gitmodules"))
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
             if let Some(path) = branch_head_file {
                 let file = open_nofollow(path.trim_end_matches(['\n', '\r']))
                     .map_err(|error| format!("cannot read worktree HEAD: {error}"))?;
@@ -288,7 +351,8 @@ impl Threads {
                     return Err("worktree HEAD is not a regular file".into());
                 }
                 let mut current = String::new();
-                file.take(4096).read_to_string(&mut current)
+                file.take(4096)
+                    .read_to_string(&mut current)
                     .map_err(|error| format!("cannot read worktree HEAD: {error}"))?;
                 if thread.branch.as_ref().is_none_or(|name| {
                     current.trim_end() != format!("ref: refs/heads/{name}")
@@ -301,11 +365,19 @@ impl Threads {
                     "worktree kept: worktree changed during cleanup".to_string(),
                 ));
             }
-            if can_move_aside {
-                return Ok(self.move_aside(repo, dir).await);
-            }
-            self.git(&["-C", repo, "worktree", "remove", dir]).await?;
-            Ok::<Option<String>, String>(None)
+            Ok::<Option<String>, String>(
+                self.move_aside(
+                    repo,
+                    dir,
+                    &current_status.gitdir,
+                    &current_status.common,
+                    &status,
+                    &index_file,
+                    index_before,
+                    &disposable,
+                )
+                .await,
+            )
         }
         .await;
         match run {
@@ -410,8 +482,15 @@ impl Threads {
         let args: Vec<String> = [
             "-C",
             dir,
+            "--no-pager",
             "-c",
             "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.pager=cat",
+            "-c",
+            "protocol.allow=never",
             "check-ignore",
             "--stdin",
             "-z",
@@ -419,12 +498,22 @@ impl Threads {
         .iter()
         .map(|arg| (*arg).to_string())
         .collect();
+        let mut env = prune::git_env(dir, true);
+        env.extend([
+            ("GIT_NO_LAZY_FETCH".into(), "1".into()),
+            ("GIT_ALLOW_PROTOCOL".into(), "fleet-none".into()),
+            ("GIT_TERMINAL_PROMPT".into(), "0".into()),
+            ("GIT_ASKPASS".into(), "/usr/bin/false".into()),
+            ("SSH_ASKPASS_REQUIRE".into(), "never".into()),
+            ("GIT_PAGER".into(), "cat".into()),
+            ("PAGER".into(), "cat".into()),
+        ]);
         let options = ExecOptions {
             health: self.storage.health_recorder(),
             timeout_ms: GIT_TIMEOUT_MS,
             max_buffer: READ_COMMAND_BYTES,
             stdin: Some(paths.join("\0").into_bytes()),
-            env: Some(prune::git_env(dir, true)),
+            env: Some(env),
             ..ExecOptions::default()
         };
         let stdout = match exec_file(&self.git, &args, &options).await {
@@ -542,13 +631,16 @@ impl Threads {
         let run = async {
             let _turn = git_turns::worktrees(repo).await;
             let current = self
-                .git(&[
-                    "-C",
+                .git_at(
                     repo,
-                    "for-each-ref",
-                    "--format=%(objectname)",
-                    &format!("refs/heads/{branch}"),
-                ])
+                    &[
+                        "for-each-ref",
+                        "--format=%(objectname)",
+                        &format!("refs/heads/{branch}"),
+                    ],
+                    false,
+                    GIT_TIMEOUT_MS,
+                )
                 .await?;
             let current = js_trim(&current).to_string();
             if current.is_empty() {
@@ -557,7 +649,8 @@ impl Threads {
             if Some(current.as_str()) != head {
                 return Ok(keep("local commits after the PR head"));
             }
-            self.git(&["-C", repo, "branch", "-D", branch]).await?;
+            self.git_at(repo, &["branch", "-D", branch], false, GIT_TIMEOUT_MS)
+                .await?;
             Ok::<(String, Option<String>), String>((format!("branch {branch} deleted"), None))
         }
         .await;

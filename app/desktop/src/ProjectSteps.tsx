@@ -1,7 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Disclosure } from '#components/disclosure';
-import { Notice } from '#components/undo-line';
 import { MenuChoice, ToolMenu } from '#components/tool-menu';
 import { Button, firstClick, type Wait } from '#components/ui/button';
 import { Input, verbatim } from '#components/ui/input';
@@ -36,6 +35,7 @@ import {
 } from './line';
 import { moving } from './motion';
 import { onToField } from './phone';
+import { UndoLine } from './undo';
 import { until, WaitingLine, whyNot } from './waiting-line';
 import { inOne, limited } from './writing';
 
@@ -533,9 +533,9 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
         {sent && <p role="status">{sent}</p>}
         <div data-part="sends" className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 bg-background empty:hidden">
           {undo && !enough && (
-            <Notice key={keyOf(undo.step)} undo={restore} forget={() => offer(undefined)}>
+            <UndoLine key={keyOf(undo.step)} undo={restore} forget={() => offer(undefined)}>
               Étape retirée
-            </Notice>
+            </UndoLine>
           )}
           {sends && (
             <>

@@ -2364,7 +2364,7 @@ export const Workspace = memo(function Workspace(props: Props) {
                 settle={() => defer(false)}
                 place={place}
                 opening={opening}
-                pinned={sided || exchangeOpen || flanked || exchangeBehind}
+                pinned={((sided || flanked) && (tall || thumb)) || exchangeOpen || exchangeBehind}
                 alone={sheet && !sided && !exchangeOpen}
                 openExchange={sheet && !sided && !exchangeOpen ? openExchange : undefined}
                 raised={raised}

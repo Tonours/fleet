@@ -750,15 +750,15 @@ for (const [way, height] of [
 
 const kept = ['Classe le dossier.', 'Préviens-moi', 'quand c’est fait,', 'puis reprends l’export.'].join('\n');
 
-test('A kept draft of several lines does not move the page when Fleet opens', { tag: '@flow' }, async ({ page }) => {
+test('A kept draft of several lines does not move the page when Aujourd’hui opens', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 420 });
   await open(page, personal, true, true, { prepare: (chat) => seedMessages(chat, 10) });
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });
   await input.fill(kept);
   await page.reload();
   await expect(input).toHaveValue(kept);
-  await expect(input).not.toBeInViewport();
-  expect(await page.getByRole('main').evaluate((el) => el.scrollTop)).toBe(0);
+  await expect(input).not.toBeFocused();
+  expect(await page.locator('[data-part=day]').evaluate((el) => el.scrollTop)).toBe(0);
 });
 
 test('A longer draft from another window does not move a reader who left the field', { tag: '@flow' }, async ({ page }) => {

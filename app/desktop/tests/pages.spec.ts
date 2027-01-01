@@ -281,7 +281,7 @@ test('An agent that has another session while nobody reads its page is read from
   session = 'session-new';
   rig.asks.push(cause);
   await poll(page);
-  await expect(page.locator('[data-part=ask-decision]'), 'this reading is in').toBeVisible();
+  await expect(headline(page), 'this reading is in').toContainText('dont une question');
   says(rig, 't2', 'Je reprends les filtres.');
   await opens(page, 'Filtres de recherche');
   await expect(top).toHaveText('Je reprends les filtres.');
@@ -566,7 +566,7 @@ test('An agent chosen in a search that is late is not replaced by the session th
   session = 'session-new';
   rig.asks.push(cause);
   await poll(page);
-  await expect(page.locator('[data-part=ask-decision]'), 'this reading is in').toBeVisible();
+  await expect(headline(page), 'this reading is in').toContainText('dont une question');
   await line.click();
   await expect(gone).toBeVisible();
   await expect(beside(page).getByRole('button', { name: 'Détails' })).toHaveCount(0);

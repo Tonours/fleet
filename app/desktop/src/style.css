@@ -38,10 +38,13 @@
 /* Where what waits stays over the conversation: with two columns, beside the day/factory, and in phone « Échange ». */
 @custom-variant overhead {
   @media (min-width: 75rem) and (min-height: 30rem) { @slot }
-  @media (min-width: 75rem) {
+  @media (min-width: 75rem) and (min-height: 30rem) {
     &[data-factory]:not([data-sheet]) { @slot }
   }
-  @media (min-width: 56.25rem), (min-width: 40rem) and (max-height: 35rem) {
+  @media (min-width: 56.25rem) and (min-height: 30rem) {
+    &[data-day] { @slot }
+  }
+  @media (pointer: coarse) and (min-width: 40rem) and (max-height: 35rem) {
     &[data-day] { @slot }
   }
   &[data-day][data-exchange] { @slot }
@@ -737,7 +740,8 @@
       :is(ul, ol, blockquote, hr, div, section):last-child:not(.reading-copy :not(:last-child) *) { margin-bottom: 0 !important }
   }
   [data-part=strut] { flex: none; height: 0; visibility: hidden }
-  [data-part=room] { float: left; width: 0; height: calc(100cqh - var(--composer, 10.75rem) - 1.5rem); margin-left: calc(-1 * var(--inset)) }
+  [data-part=room] { display: none }
+  [data-part=room]:has(+ [data-part=opening] [data-part=priority]) { display: block; float: left; width: 0; height: calc(100cqh - var(--composer, 10.75rem) - 1.5rem); margin-left: calc(-1 * var(--inset)) }
   [data-part=opening] { margin-inline: calc(-1 * var(--inset)); background: var(--background) }
   [data-part=opening] h1 { white-space: normal }
   /* The day has a title already: a question that stands open in it is smaller. */
@@ -839,18 +843,13 @@
   }
   main:has([data-day] section:not([hidden]) [data-part=opening]) {
     @media (min-width: 56.25rem) and (min-height: 30rem) { @apply under-opening }
+    @media (pointer: coarse) and (min-width: 40rem) and (max-height: 35rem) { @apply under-opening }
   }
   main:has([data-day][data-exchange] section:not([hidden]) [data-part=opening]) {
     @apply under-opening;
   }
   main:has([data-factory]:not([data-sheet]) section:not([hidden]) [data-part=opening]) {
     @media (min-width: 75rem) and (min-height: 30rem) { @apply under-opening }
-  }
-  main:has([data-day][data-exchange] section:not([hidden]) [data-part=opening]) {
-    @apply under-opening;
-  }
-  main:has([data-factory]:not([data-sheet]) section:not([hidden]) [data-part=opening]) {
-    @media (min-width: 75rem) { @apply under-opening }
   }
   [data-part=workspace] {
     @variant overhead {
@@ -1013,8 +1012,8 @@
         }
       }
     }
-    /* The list keeps its own room there: the field stays in a low window too. */
-    @variant beside { .foot { position: sticky; bottom: 0; z-index: 10 } }
+    /* The list keeps its own room there: the field stays in a low phone window too. */
+    @variant phone { @variant beside { .foot { position: sticky; bottom: 0; z-index: 10 } } }
     &[data-exchange] { .foot { position: sticky; bottom: 0; z-index: 10 } }
   }
   /* A desk goes from one edge of the window to the other, and each of its columns has its own insets. */

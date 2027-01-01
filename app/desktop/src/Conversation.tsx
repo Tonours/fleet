@@ -2288,6 +2288,9 @@ export function Conversation({
                 pasted.onBlur();
                 completion.field.onBlur();
               }}
+              onFocus={(e) => {
+                if (!pinned && !alone) e.currentTarget.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
+              }}
               onInput={(e) => {
                 pasted.onInput(e);
                 completion.field.onInput(e);

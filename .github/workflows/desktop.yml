@@ -61,6 +61,11 @@ jobs:
       - name: Check wide layouts in the system WKWebView
         if: runner.os == 'macOS'
         run: swift tests/layout.swift
+      - name: Check diff reading in WebKit
+        if: runner.os == 'macOS'
+        run: |
+          npx playwright install webkit
+          npx playwright test tests/pull.spec.ts --browser=webkit --grep @diff
       - run: npm run test:built -- --shard=1/2
       - name: Keep what the failed tests left
         if: failure()

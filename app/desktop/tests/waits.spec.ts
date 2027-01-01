@@ -20,7 +20,7 @@ const form = (page: Page) => view(page).getByRole('form', { name: 'Nouveau trava
 /** The page of the factory, or the order that stands in its place. */
 const here = (page: Page) => view(page).or(sheet(page));
 const button = (page: Page, name: string) => here(page).getByRole('button', { name, exact: true });
-const line = (page: Page) => here(page).locator('[data-part=waiting-line]');
+const line = (page: Page) => here(page).locator('[data-part=waiting-line]:not(:empty)');
 /** A question hides the page from who reads its roles. */
 const behind = (page: Page) => page.getByRole('region', { name: 'Ordre', exact: true, includeHidden: true });
 const ask = (page: Page) => page.getByRole('alertdialog');
@@ -233,10 +233,10 @@ test('An order of before is not the receipt of a new one', { tag: '@flow' }, asy
 test('A restart of before is not the receipt of a new one', { tag: '@flow' }, async ({ page }) => {
   const at = now - 500;
   const { holdRequest } = await onSheet(page, [{ ...stopped(), movedAt: at, facts: [{ kind: 'retry', by: 'owner', at }] }]);
-  await expect(button(page, 'Relancer')).toBeVisible();
+  await expect(button(page, 'Relancer la relecture')).toBeVisible();
   await stop(page);
   const held = holdRequest('order');
-  await button(page, 'Relancer').click();
+  await button(page, 'Relancer la relecture').click();
   await expect.poll(held.calls).toBe(1);
   const reads = holdRequest('orders');
   await lose(page, held, reads.calls);
@@ -314,10 +314,10 @@ for (const [what, says] of [
 ])
   test(`A receipt that is read after the reply changes nothing, when Fleet ${what}`, { tag: '@flow' }, async ({ page }) => {
     const { chat, holdRequest } = await onSheet(page);
-    await expect(button(page, 'Relancer')).toBeVisible();
+    await expect(button(page, 'Relancer la relecture')).toBeVisible();
     await stop(page);
     const held = holdRequest('order');
-    await button(page, 'Relancer').click();
+    await button(page, 'Relancer la relecture').click();
     await page.clock.runFor(15_000);
     const early = holdRequest('orders');
     await button(page, check).press('Enter');
@@ -327,13 +327,16 @@ for (const [what, says] of [
     if (says) held.release('rejected');
     else held.pass();
     await offers(page, 'Abandonner');
-    await expect(line(page)).toHaveText(says);
+    if (says) await expect(line(page)).toHaveText(says);
+    else await expect(line(page)).toBeHidden();
     await page.clock.runFor(3000);
-    await expect(line(page)).toHaveText(says);
+    if (says) await expect(line(page)).toHaveText(says);
+    else await expect(line(page)).toBeHidden();
     early.release(before);
     await page.clock.runFor(1000);
     await offers(page, 'Abandonner');
-    await expect(line(page)).toHaveText(says);
+    if (says) await expect(line(page)).toHaveText(says);
+    else await expect(line(page)).toBeHidden();
     expect(held.calls()).toBe(1);
   });
 
@@ -343,8 +346,8 @@ for (const [what, did] of [
 ] as const)
   test(`An act keeps its place until its receipt is read, whatever its order offers since: ${what}`, { tag: '@flow' }, async ({ page }) => {
     const { chat, holdRequest } = await onSheet(page);
-    await expect(sheet(page)).toContainText('Relecture en panne');
-    const sends = did.act === 'suspend' ? await asks(page, 'Suspendre', did.reason) : button(page, 'Relancer');
+    await expect(sheet(page)).toContainText('La relecture n’a pas pu se faire, deux fois');
+    const sends = did.act === 'suspend' ? await asks(page, 'Suspendre', did.reason) : button(page, 'Relancer la relecture');
     await stop(page);
     const held = holdRequest('order');
     await sends.press('Enter');
@@ -355,7 +358,7 @@ for (const [what, did] of [
     await expect.poll(held.calls).toBe(1);
     chat.factory.act(did);
     await page.clock.runFor(21_000);
-    await expect(sheet(page)).not.toContainText('Relecture en panne');
+    await expect(sheet(page)).not.toContainText('La relecture n’a pas pu se faire, deux fois');
     const place = await button(page, check).boundingBox();
     chat.factory.failure = 'offline';
     await lose(page, held, () => chat.factory.calls.length);
@@ -373,16 +376,16 @@ for (const [what, did] of [
 
 test('An act that is done takes no second press before the list is read again', { tag: '@flow' }, async ({ page }) => {
   const { chat, holdRequest } = await onSheet(page);
-  await expect(button(page, 'Relancer')).toBeVisible();
+  await expect(button(page, 'Relancer la relecture')).toBeVisible();
   await stop(page);
   const held = holdRequest('order');
-  await button(page, 'Relancer').click();
+  await button(page, 'Relancer la relecture').click();
   await expect.poll(held.calls).toBe(1);
   /** Its order moves meanwhile, for a reason of its own. */
-  await expect(agent(page)).toContainText('20 min');
-  chat.factory.orders = chat.factory.orders.map((one) => ({ ...one, movedAt: now + 1000 }));
+  await expect(sheet(page).locator('[data-part=name] > p')).not.toContainText('depuis');
+  chat.factory.orders = chat.factory.orders.map((one) => ({ ...one, movedAt: now + 1000, waitsSince: now + 1000 }));
   await page.clock.runFor(21_000);
-  await expect(agent(page)).not.toContainText('20 min');
+  await expect(sheet(page).locator('[data-part=name] > p')).toContainText('depuis 11:00');
   const done = chat.factory.act({ act: 'retry', id: 'export' });
   /** The list, the order and what else is read again once it is done: none of them comes. */
   chat.factory.failure = 'timeout';
@@ -406,7 +409,7 @@ test('The order that one acts on stays on the page, however the list ranks it si
   await expect(first).toContainText('Exporter');
   await stop(page);
   const held = holdRequest('order');
-  await button(page, 'Relancer').click();
+  await button(page, 'Relancer la relecture').click();
   await expect.poll(held.calls).toBe(1);
   chat.factory.act({ act: 'retry', id: 'export' });
   await page.clock.runFor(21_000);
@@ -420,10 +423,10 @@ test('The order that one acts on stays on the page, however the list ranks it si
 
 test('An order that one leaves and comes back to still waits for what it was asked', { tag: '@flow' }, async ({ page }) => {
   const { chat, holdRequest } = await onSheet(page, [stopped(), order('menu', 'building', now, { title: 'Ouvrir le menu' })]);
-  await expect(button(page, 'Relancer')).toBeVisible();
+  await expect(button(page, 'Relancer la relecture')).toBeVisible();
   await stop(page);
   const held = holdRequest('order');
-  await button(page, 'Relancer').click();
+  await button(page, 'Relancer la relecture').click();
   await expect(button(page, 'Relance…')).toBeVisible();
   await look(page, 'Ouvrir le menu');
   await expect(button(page, 'Relance…')).toHaveCount(0);
@@ -431,7 +434,7 @@ test('An order that one leaves and comes back to still waits for what it was ask
   await page.clock.runFor(4000);
   await expect(line(page)).toBeHidden();
   await look(page, 'Exporter');
-  await expect(line(page)).toHaveText(/^4 s ?Fleet relance cet ordre\. Tu peux aller ailleurs\.$/);
+  await expect(line(page)).toHaveText(/^4 s ?Fleet relance la relecture\. Tu peux aller ailleurs\.$/);
   await expect(button(page, 'Relance…')).toBeVisible();
   await offers(page, 'Abandonner', false);
   await button(page, 'Relance…').click({ force: true });
@@ -444,17 +447,17 @@ test('An order that one leaves and comes back to still waits for what it was ask
   await expect(line(page)).toHaveText('Pas parti : Fleet l’a refusé. Rien n’a changé.');
   await look(page, 'Ouvrir le menu');
   await look(page, 'Exporter');
-  await expect(button(page, 'Relancer')).toBeEnabled();
+  await expect(button(page, 'Relancer la relecture')).toBeEnabled();
   await expect(line(page), 'a failure is told once').toBeHidden();
   expect(chat.factory.acted).toEqual([]);
 });
 
 test('An act that takes the place of another one by itself lets a press fall for a moment', { tag: '@flow' }, async ({ page }) => {
   const { chat, holdRequest } = await onSheet(page);
-  await expect(button(page, 'Relancer')).toBeVisible();
+  await expect(button(page, 'Relancer la relecture')).toBeVisible();
   await stop(page);
   const held = holdRequest('order');
-  await button(page, 'Relancer').click();
+  await button(page, 'Relancer la relecture').click();
   await page.clock.runFor(15_000);
   const reads = holdRequest('orders');
   await button(page, check).click();
@@ -465,12 +468,12 @@ test('An act that takes the place of another one by itself lets a press fall for
   await button(page, check).click();
   await expect.poll(reads.calls).toBe(1);
   held.release('rejected');
-  await expect(button(page, 'Relancer')).toBeEnabled();
-  await button(page, 'Relancer').click();
+  await expect(button(page, 'Relancer la relecture')).toBeEnabled();
+  await button(page, 'Relancer la relecture').click();
   await page.clock.runFor(299);
-  await button(page, 'Relancer').click();
+  await button(page, 'Relancer la relecture').click();
   expect(chat.factory.acted, 'a press meant for the receipt sends nothing').toEqual([]);
-  await button(page, 'Relancer').press('Enter');
+  await button(page, 'Relancer la relecture').press('Enter');
   await expect.poll(() => chat.factory.acted.length, 'the keyboard is not concerned').toBe(1);
 });
 
@@ -503,7 +506,7 @@ test('A question that is open has not moved, and takes its press', { tag: '@flow
   const aside = { act: 'suspend', id: 'export', reason: 'Demain' } as const;
   chat.factory.act(aside);
   const read = chat.factory.calls.length;
-  await expect.poll(async () => (await page.clock.runFor(250), chat.factory.calls.length), { intervals: [10] }).toBeGreaterThan(read);
+  await expect.poll(async () => (await page.clock.runFor(2000), chat.factory.calls.length), { intervals: [10] }).toBeGreaterThan(read);
   await expect(page.getByRole('button', { name: 'Reprendre', includeHidden: true })).toHaveCount(1);
   await sends.click();
   await expect.poll(() => chat.factory.acted).toEqual([aside, { act: 'abandon', id: 'export', reason: 'Plus utile' }]);
@@ -548,9 +551,9 @@ for (const [how, leave] of [
   test(`A question that one closes with ${how} leaves its wait to its page`, { tag: '@flow' }, async ({ page }) => {
     const { held } = await asked(page);
     await page.clock.runFor(4000);
-    const says = behind(page).locator('[data-part=waiting-line]');
-    await expect(says, 'the page behind it does not repeat it').toHaveText('');
-    await expect(behind(page).locator('[data-part=does]')).toHaveText('Relancer');
+    const says = behind(page).locator('[data-part=waiting-line]:not(:empty)');
+    await expect(says, 'the page behind it does not repeat it').toHaveCount(0);
+    await expect(behind(page).locator('[data-part=does]')).toHaveCount(0);
     await leave(page);
     await expect(says, 'nor does it wait for the next second').toHaveText(/^4 s ?Fleet n’a pas encore répondu\. Tu peux aller ailleurs\.$/);
     await closed(page);
@@ -567,15 +570,16 @@ for (const [how, leave] of [
 test('What is done in a question changes its page once, when the list has it', { tag: '@flow' }, async ({ page }) => {
   const { held } = await asked(page);
   await page.clock.runFor(4000);
-  const said = await behind(page).locator('[data-part=act]').evaluateHandle((stands) => {
-    const all = [stands.textContent];
-    new MutationObserver(() => all.at(-1) !== stands.textContent && all.push(stands.textContent)).observe(stands, { subtree: true, childList: true, characterData: true });
+  const said = await behind(page).evaluateHandle((stands) => {
+    const act = () => stands.querySelector('[data-part=act] [data-part=does]')?.textContent ?? '';
+    const all = [act()];
+    new MutationObserver(() => all.at(-1) !== act() && all.push(act())).observe(stands, { subtree: true, childList: true, characterData: true });
     return all;
   });
   held.pass();
   await closed(page);
   await expect(button(page, 'Reprendre')).toBeEnabled();
-  expect((await said.jsonValue()).map((words) => words!.match(/Relancer$|Suspen[^.]*…$|Reprendre$/)?.[0])).toEqual(['Relancer', 'Reprendre']);
+  expect(await said.jsonValue()).toEqual(['', 'Reprendre']);
 });
 
 test('A list that comes late after a question is waited for on the page', { tag: '@flow' }, async ({ page }) => {
@@ -585,7 +589,7 @@ test('A list that comes late after a question is waited for on the page', { tag:
   chat.factory.failure = 'timeout';
   held.release(done);
   await closed(page);
-  await expect(button(page, 'Relancer')).toBeDisabled();
+  await expect(button(page, 'Relancer la relecture')).toBeDisabled();
   await page.clock.runFor(300);
   await expect(button(page, 'Suspension…')).toBeVisible();
   await offers(page, 'Abandonner', false);
@@ -692,10 +696,10 @@ for (const [how, says, lost] of [
 ] as const)
   test(`An act that ${how} frees its button in the update that says so: the next press counts`, { tag: '@flow' }, async ({ page }) => {
     const { chat, holdRequest } = await onSheet(page);
-    await expect(button(page, 'Relancer')).toBeVisible();
+    await expect(button(page, 'Relancer la relecture')).toBeVisible();
     await stop(page);
     const held = holdRequest('order');
-    await button(page, 'Relancer').click();
+    await button(page, 'Relancer la relecture').click();
     await expect.poll(held.waiting).toBe(true);
     if (lost) {
       chat.factory.failure = 'offline';
@@ -707,7 +711,7 @@ for (const [how, says, lost] of [
     if (lost) await button(page, check).press('Enter');
     else held.release({ version: 1, order: null, refused: 'order retry refused: order export is closed' });
     await expect(line(page)).toHaveText(says);
-    await button(page, 'Relancer').press('Enter');
+    await button(page, 'Relancer la relecture').press('Enter');
     await expect.poll(() => chat.factory.acted).toEqual([{ act: 'retry', id: 'export' }]);
   });
 
@@ -734,22 +738,40 @@ test('A reason that did not leave is kept, and says so', { tag: '@flow' }, async
   await expect(reason(page)).toHaveValue('Après la livraison.');
 });
 
+test('An act that is refused under an open menu is offered again there in the update that says so', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await onSheet(page);
+  const sends = await asks(page, 'Suspendre', 'Après la livraison.');
+  await stop(page);
+  const held = holdRequest('order');
+  await sends.click();
+  await expect.poll(held.waiting).toBe(true);
+  await page.keyboard.press('Escape');
+  await closed(page);
+  const again = await other(page, 'Suspendre…');
+  await page.clock.runFor(50);
+  await expect(again).toBeDisabled();
+  await behind(page);
+  held.release({ version: 1, order: null, refused: 'order suspend refused: order export is closed' });
+  await expect(line(page)).toHaveText('Cet ordre est déjà terminé.');
+  await expect(again).toBeEnabled();
+});
+
 test('A check ends with what it was about', { tag: '@flow' }, async ({ page }) => {
   const { chat, holdRequest } = await onSheet(page);
-  await expect(button(page, 'Relancer')).toBeVisible();
+  await expect(button(page, 'Relancer la relecture')).toBeVisible();
   await stop(page);
   const first = holdRequest('order');
-  await button(page, 'Relancer').press('Enter');
+  await button(page, 'Relancer la relecture').press('Enter');
   await page.clock.runFor(15_000);
   const slow = holdRequest('orders');
   await button(page, check).press('Enter');
   await expect.poll(slow.calls).toBe(1);
   first.release('rejected');
-  await expect(button(page, 'Relancer')).toBeEnabled();
+  await expect(button(page, 'Relancer la relecture')).toBeEnabled();
   holdRequest('orders').release();
   chat.factory.failure = 'offline';
   const second = holdRequest('order');
-  await button(page, 'Relancer').press('Enter');
+  await button(page, 'Relancer la relecture').press('Enter');
   await expect.poll(second.calls).toBe(1);
   await lose(page, second, () => chat.factory.calls.length);
   await expect(line(page)).toHaveText(`Hors connexion. ${unsure}`);
@@ -761,10 +783,10 @@ test('A check ends with what it was about', { tag: '@flow' }, async ({ page }) =
 
 test('A clock that comes late counts no second too many', { tag: '@flow' }, async ({ page }) => {
   const { holdRequest } = await onSheet(page);
-  await expect(button(page, 'Relancer')).toBeVisible();
+  await expect(button(page, 'Relancer la relecture')).toBeVisible();
   await stop(page);
   holdRequest('order');
-  await button(page, 'Relancer').press('Enter');
+  await button(page, 'Relancer la relecture').press('Enter');
   await page.clock.runFor(4000);
   await expect(line(page)).toHaveText(/^4 s/);
   await page.clock.fastForward(1600);
@@ -775,10 +797,10 @@ test('A clock that comes late counts no second too many', { tag: '@flow' }, asyn
 
 test('Each second changes the line alone', { tag: '@flow' }, async ({ page }) => {
   const { holdRequest } = await onSheet(page);
-  await expect(button(page, 'Relancer')).toBeVisible();
+  await expect(button(page, 'Relancer la relecture')).toBeVisible();
   await stop(page);
   holdRequest('order');
-  await button(page, 'Relancer').press('Enter');
+  await button(page, 'Relancer la relecture').press('Enter');
   await page.clock.runFor(3000);
   await expect(line(page)).toHaveText(/^3 s/);
   /** The page makes room for the line that has just come. */
@@ -803,25 +825,27 @@ test('Each second changes the line alone', { tag: '@flow' }, async ({ page }) =>
 
 test('On a desk the line comes without moving the act that waits, nor any other', { tag: '@flow' }, async ({ page }) => {
   const { holdRequest } = await onSheet(page);
-  const hint = act(page).getByText(/a échoué 2 fois/);
+  const hint = sheet(page).getByText(/Une fois la cause réparée/);
   await expect(hint).toBeVisible();
   await stop(page);
   const places = async () => Promise.all((await sheet(page).getByRole('button').all()).map((one) => one.boundingBox()));
   const before = await places();
   expect(before.length).toBeGreaterThan(6);
   const held = holdRequest('order');
-  await button(page, 'Relancer').click();
+  await button(page, 'Relancer la relecture').click();
   await page.clock.runFor(4000);
   await expect(line(page)).toBeVisible();
   await expect(hint, 'it stands in the place of the hint').toBeHidden();
-  expect(await places()).toEqual(before);
-  const [pressed, said] = [before.at(-1)!, (await line(page).boundingBox())!];
-  expect(said.x).toBe(pressed.x);
-  expect(said.y + said.height).toBeLessThanOrEqual(pressed.y);
+  await expect.poll(places).toEqual(before);
+  await expect.poll(async () => {
+    const pressed = (await button(page, 'Relance…').boundingBox())!;
+    const said = (await line(page).boundingBox())!;
+    return said.x + said.width < pressed.x && said.y < pressed.y + pressed.height;
+  }).toBe(true);
   held.release('rejected');
-  await expect(hint).toBeVisible();
+  await expect(hint).toBeHidden();
   await expect(line(page)).toContainText('Pas parti');
-  expect(await places()).toEqual(before);
+  await expect.poll(places).toEqual(before);
 
   await up(page);
   await button(page, 'Nouveau travail').click();
@@ -2104,7 +2128,7 @@ test.describe('a phone', () => {
         const rig = await onSheet(page);
         await stop(page);
         const press = async () => (await asks(page, 'Suspendre', 'Demain')).tap();
-        return { ...{ rig, by: 'order', stands: behind(page), place: behind(page).locator('[data-part=does]'), press }, refused: 'Pas parti : Fleet l’a refusé. Ta raison est gardée.', says: `${short} Tu peux aller ailleurs.` };
+        return { ...{ rig, by: 'order', stands: behind(page), place: behind(page).locator('button', { hasText: 'Relancer la relecture' }), press }, refused: 'Pas parti : Fleet l’a refusé. Ta raison est gardée.', says: `${short} Tu peux aller ailleurs.` };
       },
     ],
     [

@@ -336,46 +336,32 @@ impl Threads {
         Ok(Some((done, report)))
     }
 
-    /// Records what a PR read answered and acts on it. False when nothing was
-    /// recorded: the read failed, or the thread changed while it ran. A `shared`
-    /// answer is only recorded: a push can have come since it was read.
-    pub(super) async fn settle_pr(
-        self: &Rc<Self>,
+    /// Store the answer inside the caller's write transaction. None means it
+    /// was discarded, and false means only the incomplete-read fence was set.
+    pub(super) fn record_pr(
+        &self,
         thread: &ThreadRecord,
-        branch: &str,
-        gh: &str,
-        reading: PrReading,
-        answer: Result<Option<GhPr>, String>,
-        shared: bool,
-    ) -> CallResult<bool> {
-        let PrReading {
-            current,
-            awake_now,
-            cwd,
-            read_at,
-            ..
-        } = reading;
+        reading: &PrReading,
+        answer: &Result<Option<GhPr>, String>,
+    ) -> CallResult<Option<bool>> {
+        let read_at = reading.read_at.as_str();
+        let Some(stored) = self
+            .storage
+            .thread(&thread.id)?
+            .filter(|stored| stored.state != ThreadState::Resolved)
+        else {
+            return Ok(None);
+        };
         let found = match answer {
             Ok(found) => found,
-            Err(error) => {
-                self.storage.mark_ci_unobserved(&thread.id, &read_at)?;
-                let text = short(&error);
-                self.once(
-                    &self.pr_errors,
-                    &thread.id,
-                    &text,
-                    &format!("thread {}: cannot read its PR: {text}", thread.id),
-                );
-                return Ok(false);
+            Err(_) => {
+                self.storage.mark_ci_unobserved(&thread.id, read_at)?;
+                return Ok(Some(false));
             }
         };
-        self.pr_errors.borrow_mut().remove(&thread.id);
-        if self.storage.thread(&thread.id)?.is_some_and(|stored| {
-            stored.state == ThreadState::Resolved
-                || stored.state != current.state
-                || stored.session_id != current.session_id
-        }) {
-            return Ok(false);
+        let current = &reading.current;
+        if stored.state != current.state || stored.session_id != current.session_id {
+            return Ok(None);
         }
         let observed = found.as_ref().and_then(|pr| {
             let key = ci_key(pr)?;
@@ -415,56 +401,99 @@ impl Threads {
                 },
             ))
         });
-        let pr = self.storage.snapshot(true, || -> CallResult<_> {
-            match observed {
-                Some((key, head, checks, successes)) => self
-                    .storage
-                    .observe_ci_results(&thread.id, &key, head, checks, &read_at, &successes)?,
-                None if found.as_ref().is_some_and(|pr| pr.state != PrState::Open) => self
-                    .storage
-                    .observe_ci(&thread.id, "", "", CiChecks::Unknown, &read_at)?,
-                None => self.storage.mark_ci_unobserved(&thread.id, &read_at)?,
-            }
-            let pr = found.as_ref().map(|found| ThreadPr {
-                number: found.number,
-                url: found.url.clone(),
-                state: found.state,
-                waiting: waiting_after(thread.pr.as_ref(), found),
-            });
-            if thread.pr != pr {
-                self.storage.set_thread_pr(&thread.id, pr.as_ref())?;
-            }
-            let same_pr =
-                thread.pr.as_ref().map(|pr| pr.number) == found.as_ref().map(|f| f.number);
-            self.storage.set_thread_ready(
-                &thread.id,
-                ready_head(
-                    found.as_ref(),
-                    if same_pr {
-                        current.pr_ready.as_deref()
-                    } else {
-                        None
-                    },
-                )
-                .as_deref(),
-            )?;
-            Ok(pr)
-        })?;
-        if let Some(pr) = &pr
-            && (thread.pr.as_ref().map(|old| old.number) != Some(pr.number)
-                || thread.pr.as_ref().map(|old| old.state) != Some(pr.state))
-        {
-            self.log(&format!(
-                "thread {}: PR #{} {}",
-                thread.id, pr.number, pr.state
-            ));
+        match observed {
+            Some((key, head, checks, successes)) => self
+                .storage
+                .observe_ci_results(&thread.id, &key, head, checks, read_at, &successes)?,
+            None if found.as_ref().is_some_and(|pr| pr.state != PrState::Open) => self
+                .storage
+                .observe_ci(&thread.id, "", "", CiChecks::Unknown, read_at)?,
+            None => self.storage.mark_ci_unobserved(&thread.id, read_at)?,
         }
-        let Some(found) = found else {
+        let pr = found.as_ref().map(|found| ThreadPr {
+            number: found.number,
+            url: found.url.clone(),
+            state: found.state,
+            waiting: waiting_after(thread.pr.as_ref(), found),
+        });
+        if thread.pr != pr {
+            self.storage.set_thread_pr(&thread.id, pr.as_ref())?;
+        }
+        let same_pr = thread.pr.as_ref().map(|pr| pr.number) == found.as_ref().map(|f| f.number);
+        self.storage.set_thread_ready(
+            &thread.id,
+            ready_head(
+                found.as_ref(),
+                if same_pr {
+                    current.pr_ready.as_deref()
+                } else {
+                    None
+                },
+            )
+            .as_deref(),
+        )?;
+        Ok(Some(true))
+    }
+
+    pub(super) fn report_pr_read(
+        &self,
+        thread: &ThreadRecord,
+        answer: &Result<Option<GhPr>, String>,
+    ) {
+        match answer {
+            Err(error) => {
+                let text = short(error);
+                self.once(
+                    &self.pr_errors,
+                    &thread.id,
+                    &text,
+                    &format!("thread {}: cannot read its PR: {text}", thread.id),
+                );
+            }
+            Ok(found) => {
+                self.pr_errors.borrow_mut().remove(&thread.id);
+                if let Some(pr) = found
+                    && (thread.pr.as_ref().map(|old| old.number) != Some(pr.number)
+                        || thread.pr.as_ref().map(|old| old.state) != Some(pr.state))
+                {
+                    self.log(&format!(
+                        "thread {}: PR #{} {}",
+                        thread.id, pr.number, pr.state
+                    ));
+                }
+            }
+        }
+    }
+
+    /// Commit the answer before taking any action based on it.
+    pub(super) async fn settle_pr(
+        self: &Rc<Self>,
+        thread: &ThreadRecord,
+        branch: &str,
+        gh: &str,
+        reading: PrReading,
+        answer: Result<Option<GhPr>, String>,
+    ) -> CallResult<bool> {
+        let recorded = self
+            .storage
+            .snapshot(true, || self.record_pr(thread, &reading, &answer))?;
+        if recorded.is_some() {
+            self.report_pr_read(thread, &answer);
+        } else if answer.is_ok() {
+            self.pr_errors.borrow_mut().remove(&thread.id);
+        }
+        if recorded != Some(true) {
+            return Ok(false);
+        }
+        let Ok(Some(found)) = answer else {
             return Ok(true);
         };
-        if shared {
-            return Ok(true);
-        }
+        let PrReading {
+            current,
+            awake_now,
+            cwd,
+            ..
+        } = reading;
         if found.state != PrState::Open {
             let cause = if found.state == PrState::Merged {
                 ThreadResolution::Merged

@@ -210,6 +210,33 @@ const faded = (page: Page) =>
     });
   });
 
+test('A launch read in the background leaves the active agent tab alone', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { chat } = await start(page, [], { subjects: [{ ...search }], prepare: ({ factory }) => void (factory.expects = true) });
+  await row(page, 'Filtres de recherche').click();
+  await expect(name(page)).toHaveText('Nora');
+  let read = () => {};
+  const held = new Promise<void>((done) => (read = done));
+  const { handle } = chat.factory;
+  chat.factory.handle = async (q) => {
+    await held;
+    return handle(q);
+  };
+  await page.keyboard.press('n');
+  await page.getByRole('textbox', { name: 'Demande' }).fill('Trier la liste de portail');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.getByText('Lecture de l’ordre…')).toBeVisible();
+  await place(page, 'Filtres de recherche').click();
+  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await field.fill('La suite');
+  await expect(field).toBeFocused();
+  await expect(lit(page)).toContainText('Filtres de recherche');
+  read();
+  await expect(page.locator('[data-part=factory] [data-order]')).toHaveCount(1);
+  await expect(lit(page)).toContainText('Filtres de recherche');
+  await expect(field).toBeFocused();
+});
+
 test.describe('bar', () => {
   test('A work that one opens stays in hand, where it was opened', { tag: '@flow' }, async ({ page }) => {
     await start(page, several());
@@ -689,13 +716,19 @@ test.describe('bar', () => {
     };
   }
 
-  test('An order that one closed before its launch was confirmed stays closed', { tag: '@flow' }, async ({ page }) => {
-    const confirm = await unconfirmed(page);
-    await cross(page, 'Relire le guide').click();
-    await expect.poll(() => names(page)).toEqual([]);
-    await confirm();
-    expect(await names(page)).toEqual([]);
-  });
+  for (const next of ['the day', 'a new work'] as const)
+    test(`An order that one closed before its launch was confirmed stays closed, over ${next}`, { tag: '@flow' }, async ({ page }) => {
+      const confirm = await unconfirmed(page);
+      await cross(page, 'Relire le guide').click();
+      await expect.poll(() => names(page)).toEqual([]);
+      if (next === 'a new work') {
+        await bar(page).getByRole('button', { name: 'Nouveau travail' }).click();
+        await expect(inUsine(page).getByRole('button', { name: 'Lancement…' })).toBeVisible();
+      }
+      await confirm();
+      expect(await names(page)).toEqual([]);
+      await expect(sheet(page)).toHaveCount(0);
+    });
 
   test('An order that one reads before its launch is confirmed stays on its step', { tag: '@flow' }, async ({ page }) => {
     const confirm = await unconfirmed(page);
@@ -889,7 +922,7 @@ test.describe('place', () => {
     const old = one('oabcdefgh1', 'abandoned', 'Retirer l’ancien menu', { closedAt: now - 9e6 });
     await kept(page, [{ id: old.id, name: 'Retirer l’ancien menu' }]);
     const recent = Array.from({ length: 8 }, (_, i) => one(`d${i}`, 'delivered', `Livré ${i}`, { closedAt: now - i * 60_000 }));
-    const { chat } = await start(page, [...several(), ...recent, old], { prepare: ({ factory }) => void Object.assign(factory, { size: 5, lost: old.id }) });
+    const { chat, holdRequest } = await start(page, [...several(), ...recent, old], { prepare: ({ factory }) => void Object.assign(factory, { size: 5, lost: old.id }) });
     await place(page, 'Retirer l’ancien menu').click();
     /** What tells it comes under the name of its work with what can be done, and is all that shows of an order. */
     const missing = async () => {
@@ -913,8 +946,11 @@ test.describe('place', () => {
     await place(page, 'Aujourd’hui').click();
     await expect(pane(page)).toBeVisible();
     await expect(place(page, 'Retirer l’ancien menu')).toHaveText('Retirer l’ancien menuIntrouvable');
+    const again = holdRequest('orders');
     await place(page, 'Retirer l’ancien menu').click();
+    await expect.poll(again.waiting).toBe(true);
     await missing();
+    again.pass();
     chat.factory.lost = undefined;
     await sheet(page).getByRole('button', { name: 'Lire à nouveau' }).click();
     await expect(article(page, 'Retirer l’ancien menu')).toBeVisible();
@@ -1185,7 +1221,7 @@ test.describe('place', () => {
 
   test('A control that has left meanwhile leaves the keyboard to its page, and not to another one', { tag: '@flow' }, async ({ page }) => {
     const { chat } = await start(page, several().map((order) => ({ ...order, ...halted })));
-    const restarts = act(page).getByRole('button', { name: 'Relancer' });
+    const restarts = sheet(page).getByRole('button', { name: 'Relancer' });
     await visit(page, 'Usine');
     await look(page, 'Garder la session');
     await look(page, 'Thème sombre');
@@ -1993,7 +2029,7 @@ test.describe('place', () => {
     await before.focus();
     await visit(page, 'Usine');
     await look(page, 'Garder la session');
-    const restarts = act(page).getByRole('button', { name: 'Relancer' });
+    const restarts = sheet(page).getByRole('button', { name: 'Relancer' });
     await restarts.focus();
     await visit(page, 'Mes PR');
     await pullRow(page, 'Partager un lien').click();

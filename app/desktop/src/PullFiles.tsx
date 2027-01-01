@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type KeyboardEvent as Pressed,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -19,9 +20,12 @@ import { Button, firstClick } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
 import { codeParts } from './code';
+import { became, foundAt, isLine, numberOf, type Correction } from './correction';
+import type { Desk } from './corrections';
 import { composing } from './dialogue';
 import { filesRead, markRead, useFilesRead } from './filesRead';
-import { inView } from './inView';
+import { inView, lineOf, showLine } from './inView';
+import { levels } from './level';
 import { behindModal } from './modal';
 import {
   byFolder,
@@ -37,7 +41,11 @@ import {
   versionOf,
   type ChangedFile,
   type Group,
+  type Line,
+  type Same,
 } from './pull';
+import { host } from './phone';
+import { Figure, Remark, writeIn } from './Remark';
 import { singleKeys, useSingleKeys } from './singleKeys';
 import { named } from './useWalk';
 import { WebLink } from './WebLink';
@@ -46,6 +54,124 @@ import { WebLink } from './WebLink';
 export const taken = (at: Element) =>
   !!at.closest('input, textarea, select, [role=combobox], [role=listbox], [role=menu], [contenteditable=true]') ||
   (!!at.closest('[data-part=ask-decision]') && !at.matches('h2, h3') && !at.closest(named));
+
+type DiffPosition = (view: DOMRectReadOnly) => (() => void) | undefined;
+const diffPanes = new WeakMap<Element, { positions: Set<DiffPosition>; scroll: () => void }>();
+
+/** Read the positions of all diffs in a pane before changing any of them. */
+function followsDiffs(pane: Element, position: DiffPosition) {
+  let watching = diffPanes.get(pane);
+  if (!watching) {
+    const positions = new Set<DiffPosition>();
+    const scroll = () => {
+      const view = pane.getBoundingClientRect();
+      const writes = [...positions].map((read) => read(view));
+      for (const apply of writes) apply?.();
+    };
+    watching = { positions, scroll };
+    diffPanes.set(pane, watching);
+    pane.addEventListener('scroll', scroll, { passive: true });
+  }
+  const { positions, scroll } = watching;
+  positions.add(position);
+  return () => {
+    positions.delete(position);
+    if (positions.size) return;
+    pane.removeEventListener('scroll', scroll);
+    diffPanes.delete(pane);
+  };
+}
+
+let diffText: { measures: Set<() => void>; remove: () => void } | undefined;
+
+/** A rem can change with the width fixed. Re-read the code and its scrollbar at that size. */
+function followsDiffText(measure: () => void) {
+  if (!diffText) {
+    const measures = new Set<() => void>();
+    const again = () => { for (const read of measures) read(); };
+    const probe = document.createElement('span');
+    probe.ariaHidden = 'true';
+    probe.style.cssText = 'position:fixed;width:0;height:1rem;visibility:hidden';
+    document.body.append(probe);
+    let height = 0;
+    const sizes = new ResizeObserver(([{ contentRect }]) => {
+      if (height && contentRect.height !== height) again();
+      height = contentRect.height;
+    });
+    sizes.observe(probe);
+    document.fonts.addEventListener('loadingdone', again);
+    diffText = { measures, remove: () => {
+      document.fonts.removeEventListener('loadingdone', again);
+      sizes.disconnect();
+      probe.remove();
+    } };
+  }
+  const { measures, remove } = diffText;
+  measures.add(measure);
+  return () => {
+    measures.delete(measure);
+    if (measures.size) return;
+    remove();
+    diffText = undefined;
+  };
+}
+
+/** Keeps the horizontal fade and the measured height of each unfolded diff. */
+function watchDiff(lines: HTMLPreElement) {
+  const block = lines.parentElement!;
+  const pane = lines.closest('.scroller');
+  const skips = CSS.supports('content-visibility', 'auto') && CSS.supports('contain-intrinsic-block-size', '1px');
+  let measured: DOMRectReadOnly | undefined;
+  let keep = 0;
+  let visibility = '';
+  const read = () => lines.toggleAttribute('data-after', lines.scrollWidth - lines.clientWidth - lines.scrollLeft > 1);
+  const sizes = new ResizeObserver((changed) => {
+    const box = changed.find(({ target }) => target === block)?.contentRect;
+    if (box?.height && measured && box.width !== measured.width) return measure();
+    read();
+    if (!box?.height || box.height === measured?.height) return;
+    measured = box;
+    cancelAnimationFrame(keep);
+    /** Let every block's observer read before any block starts skipping. */
+    keep = requestAnimationFrame(() => {
+      keep = 0;
+      block.style.containIntrinsicBlockSize = `${box.height}px`;
+      block.style.contentVisibility = visibility;
+    });
+    if (pane) show(pane.getBoundingClientRect());
+  });
+  const measure = () => {
+    cancelAnimationFrame(keep);
+    keep = 0;
+    measured = undefined;
+    block.style.contentVisibility = '';
+    sizes.unobserve(block);
+    sizes.observe(block);
+  };
+  /** Keep visible lines drawn for the next paint and for a key that reads their position before then. */
+  const show: DiffPosition = (view) => {
+    if (!measured) return;
+    const { top, bottom } = block.getBoundingClientRect();
+    visibility = bottom <= view.top || top >= view.bottom ? 'auto' : '';
+    if (!keep && block.style.contentVisibility !== visibility) return () => { block.style.contentVisibility = visibility; };
+  };
+  const stopText = skips ? followsDiffText(measure) : undefined;
+  const stopScroll = skips && pane ? followsDiffs(pane, show) : undefined;
+  sizes.observe(skips ? block : lines);
+  sizes.observe(lines.firstElementChild!);
+  lines.addEventListener('scroll', read, { passive: true });
+  return () => {
+    sizes.disconnect();
+    lines.removeEventListener('scroll', read);
+    if (skips) {
+      cancelAnimationFrame(keep);
+      stopText?.();
+      stopScroll?.();
+      block.style.contentVisibility = '';
+      block.style.containIntrinsicBlockSize = '';
+    }
+  };
+}
 
 /** Says where the lines go on past the right edge, so that they fade there. */
 function goesOn(lines: HTMLElement | null) {
@@ -76,36 +202,169 @@ function shows(file: HTMLElement | null) {
   });
 }
 
+/** What the owner writes on the lines of a pull request. */
+interface Corrects {
+  /** The commit that is read. */
+  head: string;
+  desk: Desk;
+  /** Whether what they write can leave: without that, no line is a way to it. */
+  corrects: boolean;
+  /** The margin where it stands, level with its line. Without one it is under it. */
+  margin?: HTMLElement | null;
+}
+
 type Version = { file: string; version: string };
 /**
  * The file that the hand is on, by its button, and the one that the keyboard is in, each in the version that was there
- * when it came.
+ * when it came. `led` is the one that an act of the owner has just led to, until the hand moves.
  */
-export type Came = { hand?: Version; keys?: Version };
+export type Came = { hand?: Version; keys?: Version; led?: Version };
 
-/** A snapshot draws the page again every few seconds, and the changes of a commit stay the same. */
-const Lines = memo(({ path, patch }: { path: string; patch: string }) =>
-  patchLines(patch).map((line, i) =>
-    'same' in line ? (
-      <span key={i} data-part="same">
-        <span>
-          {figure(line.same)} {line.same > 1 ? 'lignes inchangées' : 'ligne inchangée'}
-        </span>
+/** What holds the place of these corrections on the page, when it is their line. */
+const targetOf = (here: readonly Correction[]) => (here.length ? 'remark:' + (here.find((one) => !one.sent) ?? here[0]).id : undefined);
+
+/** One line, with the numbers of what is asked there. One that can be corrected takes the focus. */
+const drawn = (path: string, corrects: boolean, line: Line | Same, i: number, here: readonly Correction[] = [], target?: string) =>
+  'same' in line ? (
+    <span key={i} data-part="same">
+      <span>
+        {figure(line.same)} {line.same > 1 ? 'lignes inchangées' : 'ligne inchangée'}
       </span>
-    ) : (
-      <span key={i} data-part="code-line" data-sign={line.sign?.trim() || undefined}>
-        <span data-part="number">
-          <span>{line.was}</span>
-          <span>{line.now}</span>
-          <span>{line.sign === '-' ? '−' : line.sign}</span>
-        </span>
-        {line.sign
-          ? codeParts(line.text, path).map(({ kind, text }, i) => (kind ? <span key={i} data-code={kind}>{text}</span> : <Fragment key={i}>{text}</Fragment>))
-          : line.text}
+    </span>
+  ) : (
+    <span
+      key={i}
+      data-part="code-line"
+      data-sign={line.sign?.trim() || undefined}
+      data-line={isLine(line) ? i : undefined}
+      data-target={target}
+      data-corrected={here.length ? '' : undefined}
+      tabIndex={corrects && isLine(line) ? -1 : undefined}
+    >
+      <span data-part="number">
+        <span>{line.was}</span>
+        <span>{line.now}</span>
+        <span>{line.sign === '-' ? '−' : line.sign}</span>
+        {here.length > 0 && (
+          <span data-part="figures">
+            {here.map(({ id, n }) => (
+              <Figure key={id} n={n} />
+            ))}
+          </span>
+        )}
       </span>
-    ),
-  ),
-);
+      {line.sign
+        ? codeParts(line.text, path).map(({ kind, text }, i) => (kind ? <span key={i} data-code={kind}>{text}</span> : <Fragment key={i}>{text}</Fragment>))
+        : line.text}
+    </span>
+  );
+
+/**
+ * A snapshot draws the page again every few seconds, and the changes of a commit stay the same. A correction draws its line
+ * alone, and its box under it.
+ */
+const Lines = memo(function Lines({ path, patch, head, desk, corrects, margin }: { path: string; patch: string } & Corrects) {
+  const lines = useMemo(() => patchLines(patch), [patch]);
+  const all = useMemo(() => lines.map((line, i) => drawn(path, corrects, line, i)), [path, lines, corrects]);
+  const own = desk.useFile(path, head);
+  const under = useMemo(() => {
+    const found = new Map<number, Correction[]>();
+    for (const one of own) {
+      const at = foundAt(lines, one);
+      if (at !== undefined) found.set(at, [...(found.get(at) ?? []), one]);
+    }
+    return found;
+  }, [lines, own]);
+  return all.flatMap((line, i) => {
+    const here = under.get(i);
+    if (!here) return line;
+    return margin
+      ? drawn(path, corrects, lines[i], i, here, targetOf(here))
+      : [drawn(path, corrects, lines[i], i, here), ...here.map((one) => <Remark key={one.id} desk={desk} one={one} />)];
+  });
+});
+
+/** The changes of a file that is unfolded, with what is asked on its lines. */
+function Diff({ path, patch, ...corrects }: { path: string; patch: string } & Corrects) {
+  const ref = useRef<HTMLPreElement>(null);
+  useLayoutEffect(() => watchDiff(ref.current!), [patch]);
+  return (
+    <div className="lines">
+      <pre ref={ref} role="group" tabIndex={0} aria-label={'Changements de ' + path}>
+        <code>
+          <Lines path={path} patch={patch} {...corrects} />
+        </code>
+      </pre>
+    </div>
+  );
+}
+
+/** What stands in a margin over the boxes, the words of the agent, and under them, the foot of the page. */
+const around = (margin: HTMLElement) =>
+  ['.order-notes > div:not([data-part=strut])', '.foot'].map((part) => margin.parentElement!.querySelector<HTMLElement>(part)!);
+
+/** Puts each box of a margin level with its line, over the foot of the page and under the words that stand at its top. */
+function setLevels(margin: HTMLElement) {
+  if (!margin.getClientRects().length) return;
+  const { top, height } = margin.getBoundingClientRect();
+  const [words, foot] = around(margin);
+  const all = [...margin.children].map((room) => {
+    const card = room.firstElementChild as HTMLElement;
+    const figure = card.firstElementChild as HTMLElement;
+    const line = lineOf(card)!.getBoundingClientRect();
+    return { at: line.top + (line.height - figure.offsetHeight) / 2 - figure.offsetTop - top, end: line.bottom - top, height: card.offsetHeight };
+  });
+  const gap = 12;
+  const covered = foot.offsetHeight + gap;
+  levels(all, words.getBoundingClientRect().bottom - top + gap, covered, gap, height - covered).forEach(({ from, room, raise }, i) => {
+    const { style } = margin.children[i] as HTMLElement;
+    style.top = `${from}px`;
+    style.height = `${room}px`;
+    style.setProperty('--over', `${covered + raise}px`);
+  });
+}
+
+/** The corrections of these files, in the margin of the page: the files are unfolded, and their lines are there. */
+function Levels({ files, head, desk, margin }: { files: ChangedFile[]; margin: HTMLElement } & Pick<Corrects, 'head' | 'desk'>) {
+  const own = desk.useAll(head);
+  const all = files.flatMap(({ path, patch }) => {
+    const lines = patchLines(patch ?? '');
+    const here = own.filter(({ file }) => file === path).map((one) => ({ one, at: foundAt(lines, one) ?? -1 }));
+    return here.filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at).map(({ one, at }) => ({ one, target: targetOf(here.filter((other) => other.at === at).map(({ one }) => one)) }));
+  });
+  useLayoutEffect(() => {
+    const place = () => setLevels(margin);
+    place();
+    const sizes = new ResizeObserver(place);
+    for (const part of [margin, ...around(margin), ...margin.querySelectorAll('[data-part=remark]')]) sizes.observe(part);
+    return () => sizes.disconnect();
+  });
+  return createPortal(
+    all.map(({ one, target }) => (
+      <span key={one.id}>
+        <Remark desk={desk} one={one} level={target} />
+      </span>
+    )),
+    margin,
+  );
+}
+
+/** The corrections of these files, while they are folded. */
+function Asked({ files, head, desk }: { files: ChangedFile[] } & Pick<Corrects, 'head' | 'desk'>) {
+  const all = desk.useAll(head).filter(({ file }) => files.some(({ path }) => path === file));
+  return (
+    all.length > 0 && (
+      <span data-part="figures">
+        <span className="sr-only">
+          {all.length} correction{all.length > 1 && 's'}
+        </span>
+        {all.map(({ id, n }) => (
+          <Figure key={id} n={n} />
+        ))}
+      </span>
+    )
+  );
+}
 
 /** Lines added, then removed. A total says when lines are missing, or files (`all`). Images have none. */
 function Size({ files, all = true, className }: { files: ChangedFile[]; all?: boolean; className?: string }) {
@@ -145,7 +404,8 @@ function Fold({ row, open, fold, head, state, inside, children }: {
   children: ReactNode;
 }) {
   return (
-    <li data-row={row} className={cn('border-t', !inside && 'appear')}>
+    /** A file holds the page at its place. The row of a folder holds those of its files: it says nothing of theirs. */
+    <li data-row={row} data-target={row.endsWith('/') ? undefined : 'file:' + row} className={cn('border-t', !inside && 'appear')}>
       <details
         open={open}
         /** The keyboard folds it in the page itself. */
@@ -217,6 +477,10 @@ export interface Holder {
   said: HTMLElement | null;
   /** How many are left to read, once some are there. */
   left: (files?: number) => void;
+  /** Where the corrections of their lines stand, level with them, when it has the room beside. */
+  margin: HTMLElement | null;
+  /** Where what became of those of a version before is told, under the words of their agent. */
+  handled: HTMLElement | null;
 }
 
 /**
@@ -238,6 +502,10 @@ export function FileChanges({
   next,
   holder,
   ref,
+  head,
+  desk,
+  corrects,
+  margin,
 }: {
   /** The pull request: a file of another one with the same changes is another file to read. */
   id: string;
@@ -260,7 +528,7 @@ export function FileChanges({
   next?: RefObject<HTMLElement | null>;
   holder?: Holder;
   ref?: Ref<HTMLElement>;
-}) {
+} & Corrects) {
   const heading = useId();
   const letters = useSingleKeys();
   const read = useFilesRead();
@@ -292,7 +560,7 @@ export function FileChanges({
     const row = shown.querySelector('summary')!;
     if (!shown.querySelector('details')!.open) flushSync(() => row.click());
     (shown.querySelector('pre') ?? row).focus({ preventScroll: true });
-    came.current.keys = now(file);
+    came.current.keys = came.current.led = now(file);
     if (inView(row) && inView(shown.querySelector<HTMLElement>('[data-part=mark]')!)) return;
     const previous = shown.previousElementSibling;
     const over = previous?.matches('[data-row]') ? previous : shown.parentElement!.closest('[data-row], section[aria-labelledby]')!;
@@ -317,11 +585,14 @@ export function FileChanges({
     (next?.current ?? (at(last.path) ?? at(folderRow(group)))!.querySelector('summary')!).focus();
   }
 
-  /** A press counts for the version that was there when the hand or the keyboard came. What took its place since shows first. */
+  /**
+   * A press counts for the version that was there when the hand or the keyboard came. What took its place since shows
+   * first. `L` also marks a file that the keyboard is not in.
+   */
   function press(file: ChangedFile, by: 'hand' | 'keys') {
     const [was, is] = [came.current[by], now(file)];
     came.current[by] = is;
-    if (was?.file === is.file && was.version !== is.version) return lead(file);
+    if (was?.version !== is.version && (by === 'hand' || was?.file === is.file)) return lead(file);
     if (isRead(file)) markRead([is.version], false);
     else goOn([file]);
   }
@@ -351,6 +622,47 @@ export function FileChanges({
     return () => document.removeEventListener('keydown', key);
   }, []);
 
+  /**
+   * Opens the box of this line, to write there at once. The line stays under the hand, whatever leaves over it. The press
+   * that lets go of a text, or that takes a word, does only that.
+   */
+  const pressed = useRef(false);
+  function correct(line: HTMLElement) {
+    const { path, patch } = files.find((file) => at(file.path)?.contains(line))!;
+    const one = desk.on(path, patchLines(patch!), Number(line.dataset.line), head);
+    const was = desk.open.get();
+    const { top } = line.getBoundingClientRect();
+    flushSync(() => {
+      if (was && was.id !== one.id) desk.leave(was);
+      desk.open.set(one);
+    });
+    const page = line.closest('.scroller')!;
+    page.scrollTop += line.getBoundingClientRect().top - top;
+    writeIn(page.querySelector<HTMLElement>(`[data-remark="${one.id}"]`)!);
+  }
+
+  /** From one line that changed to the next, in the files that are unfolded. */
+  function step(from: Element, back: boolean) {
+    const way = back ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+    const all = [...list.current!.querySelectorAll<HTMLElement>('[data-line][data-sign]')].filter((line) => from.compareDocumentPosition(line) & way);
+    const line = all.at(back ? -1 : 0);
+    if (!line) return;
+    line.focus({ preventScroll: true });
+    showLine(line);
+  }
+
+  const letter = (e: Pressed) => {
+    const { target, key, altKey, ctrlKey, metaKey, nativeEvent } = e;
+    const letter = key.toLowerCase();
+    if (!corrects || !/^[jkc]$/.test(letter) || altKey || ctrlKey || metaKey || !singleKeys()) return;
+    if (composing(nativeEvent) || behindModal(nativeEvent) || !(target instanceof Element) || taken(target)) return;
+    e.preventDefault();
+    const line = target.closest<HTMLElement>('[data-line]') ?? lineOf(target.closest('[data-part=remark]') ?? target);
+    /** As a hand does: a page that follows its end stops there too. */
+    if (letter === 'c') line?.click();
+    else step((target.closest('[data-level]') && line) || target, letter === 'k');
+  };
+
   const mark = (file: ChangedFile) => {
     const done = isRead(file);
     const words = done ? 'Remettre à lire' : 'Marquer lu';
@@ -361,10 +673,19 @@ export function FileChanges({
         aria-label={`${words}, ${file.path}`}
         aria-keyshortcuts={letters && !done ? 'L' : undefined}
         className="-ml-3 phone:min-h-11"
-        onPointerEnter={({ pointerType, currentTarget }) => {
-          /** Another commit puts the same button under a hand at rest: it did not come again. A finger always does. */
-          const rests = pointerType !== 'touch' && 'still' in currentTarget.dataset && came.current.hand?.file === now(file).file;
-          if (!rests) came.current.hand = now(file);
+        /** React tells of no `pointerenter` when what was under the pointer has left the page. */
+        onPointerOver={({ pointerType, currentTarget, relatedTarget }) => {
+          if (currentTarget.contains(relatedTarget as Node | null)) return;
+          const { hand, led } = came.current;
+          const is = now(file);
+          /** What the page puts under a hand at rest is not where it came, unless an act led there. A finger always comes. */
+          if (pointerType === 'touch' || !('still' in currentTarget.dataset)) came.current.hand = is;
+          else if (hand?.file !== is.file) came.current.hand = led?.file === is.file ? led : undefined;
+        }}
+        /** A hand that moves on what came under it is there for it. For the same file, it came to what it was before. */
+        onPointerMove={({ currentTarget }) => {
+          const is = now(file);
+          if (!('still' in currentTarget.dataset) && came.current.hand?.file !== is.file) came.current.hand = is;
         }}
         onClick={firstClick(({ detail }) => press(file, detail ? 'hand' : 'keys'))}
       >
@@ -393,19 +714,12 @@ export function FileChanges({
               {path.slice(base)}
             </Name>
             {lineCount(file) ? <Size files={[file]} /> : <span>{partly(file)}</span>}
+            {!open.has(path) && <Asked files={[file]} head={head} desk={desk} />}
           </>
         }
         state={group.made ? !inside && <State left={false}>écrit par un outil</State> : <State left={!done}>{done ? 'lu' : 'à lire'}</State>}
       >
-        {patch && (
-          <div className="lines">
-            <pre ref={goesOn} role="group" tabIndex={0} aria-label={'Changements de ' + path}>
-              <code>
-                <Lines path={path} patch={patch} />
-              </code>
-            </pre>
-          </div>
-        )}
+        {patch && <Diff path={path} patch={patch} head={head} desk={desk} corrects={corrects} margin={margin} />}
         {!isWhole(file) && (
           <p className={cn('m-0 px-(--inset) py-2', !patch && 'border-t')}>
             <Rest file={file} url={url} />
@@ -450,10 +764,24 @@ export function FileChanges({
         ref={list}
         aria-label="Fichiers changés"
         onFocus={({ target }) => {
-          const row = target.closest<HTMLElement>('[data-row]')!.dataset.row;
+          const row = target.closest<HTMLElement>('[data-row]')?.dataset.row;
           const file = own.find(({ path }) => path === row);
           came.current.keys = file && now(file);
         }}
+        onPointerMove={() => {
+          came.current.led = undefined;
+        }}
+        onMouseDown={(e) => {
+          const { isCollapsed, anchorNode } = getSelection()!;
+          pressed.current = isCollapsed || !list.current!.contains(anchorNode);
+          /** The keyboard of a phone would go, then come back for another box. */
+          if (host && (e.target as Element).closest('[data-line]')) e.preventDefault();
+        }}
+        onClick={({ target, detail }) => {
+          const line = (target as Element).closest<HTMLElement>('[data-line]');
+          if (corrects && line && (!detail || ((host || detail === 1) && pressed.current && getSelection()!.isCollapsed))) correct(line);
+        }}
+        onKeyDown={letter}
         className="m-0 list-none border-b p-0"
       >
         {groups.map((group) => {
@@ -474,6 +802,7 @@ export function FileChanges({
                     {figure(length)} fichier{length > 1 && 's'}
                   </span>
                   <Size files={group.files} all={all} />
+                  {!open.has(name) && <Asked files={group.files} head={head} desk={desk} />}
                 </>
               }
               state={<State left={rest.length > 0}>{group.made ? 'ne se relisent pas' : rest.length ? figure(rest.length) + ' à lire' : 'lu'}</State>}
@@ -490,6 +819,78 @@ export function FileChanges({
                 {group.files.map(row(group))}
               </ul>
             </Fold>
+          );
+        })}
+        {margin && (
+          <Levels
+            files={groups.filter((group) => group.folder === undefined || open.has(folderRow(group))).flatMap(({ files }) => files).filter(({ path }) => open.has(path))}
+            head={head}
+            desk={desk}
+            margin={margin}
+          />
+        )}
+      </ul>
+    </section>
+  );
+}
+
+/** Why a line is not there. */
+const lost = { same: 'pas affichée ici', unknown: 'pas affichée ici', changed: 'changée depuis', gone: 'disparue depuis' };
+
+/**
+ * The corrections whose line does not show, over the files. Each one has the code that it is about, and is written and sent
+ * as under its line.
+ */
+export function Adrift({ items, files, all, desk }: {
+  items: readonly Correction[];
+  files: readonly ChangedFile[];
+  /** Every file is there. */
+  all: boolean;
+  desk: Desk;
+}) {
+  const heading = useId();
+  if (!items.length) return null;
+  const many = items.length > 1;
+  return (
+    <section aria-labelledby={heading} className="@container pb-6">
+      <div className="flex flex-wrap items-baseline gap-x-3 px-(--inset) pb-2">
+        <h4 id={heading} className="m-0 text-base font-semibold">
+          {many ? `${items.length} corrections sans leur ligne` : 'Une correction sans sa ligne'}
+        </h4>
+        {items.some(({ sent }) => !sent) && <p className="m-0">{many ? 'Elles partent quand même, avec leur code.' : 'Elle part quand même, avec son code.'}</p>}
+      </div>
+      <ul className="m-0 list-none border-b p-0">
+        {items.map((one) => {
+          const { id, file, line } = one;
+          const base = file.lastIndexOf('/') + 1;
+          const { state } = became(one, files.find(({ path }) => path === file), all);
+          return (
+            <li key={id} className="border-t">
+              <p className="m-0 flex flex-wrap items-baseline gap-x-2.5 bg-(--band) px-(--inset) py-1.5 text-sm wrap-anywhere text-muted-foreground">
+                <Name folder={file.slice(0, base)}>{file.slice(base)}</Name>
+                <span>
+                  ligne {numberOf(line)}
+                  {line.now === undefined && ' retirée'}, {lost[state]}
+                </span>
+              </p>
+              <div className="lines">
+                <pre
+                  ref={goesOn}
+                  role="group"
+                  tabIndex={0}
+                  aria-label={'Ligne corrigée de ' + file}
+                  onClick={({ target, currentTarget }) => {
+                    const card = (target as Element).closest('[data-line]') && currentTarget.querySelector<HTMLElement>('[data-part=remark]:not([data-sent])');
+                    if (card) writeIn(card);
+                  }}
+                >
+                  <code>
+                    {drawn(file, true, line, 0, [one])}
+                    <Remark desk={desk} one={one} />
+                  </code>
+                </pre>
+              </div>
+            </li>
           );
         })}
       </ul>

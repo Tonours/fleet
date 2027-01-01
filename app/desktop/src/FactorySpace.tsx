@@ -4,7 +4,7 @@ import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { ToolLine, ToolMenu } from '#components/tool-menu';
 import { cn } from '#lib/utils';
-import { useBack } from './back';
+import { useBack, type BackGesture } from './back';
 import { threadOf } from './beside';
 import { dateLabel, dated } from './board';
 import { CallRow, Hearing } from './Call';
@@ -228,7 +228,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
     if (turned.current) chose();
     else begins(came);
   }, [shown, whole, came, begins]);
-  /** The sheets that are drawn: the one that shows, and those of the works in hand that their owner opened. */
+  /** The sheets that are drawn: the one that shows and those of the works in hand that their owner opened. */
   const [drawn, draw] = useState<readonly string[]>([]);
   const sheets = drawn.filter((id) => held.includes(id));
   if (row && !sheets.includes(row.id)) sheets.push(row.id);
@@ -256,7 +256,22 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
     flushSync(() => setLine(undefined));
     (root.current?.querySelector<HTMLButtonElement>('[data-projects]') ?? heading.current)?.focus();
   };
-  useBack(shown && !!project, fromProject);
+  /** Leaves over the plain ground of `#factory-pane` without building a hidden list or project at gesture start (M4). */
+  const innerPeek = (frontSelector: string): BackGesture => ({
+    kind: 'page',
+    peek: () => ({
+      open() {
+        if (matchMedia('(min-width: 75rem)').matches) return null;
+        const container = root.current?.parentElement;
+        if (!container) return null;
+        const front = container.querySelector<HTMLElement>(frontSelector);
+        if (!front) return null;
+        return { container, front, under: null };
+      },
+      close() {},
+    }),
+  });
+  useBack(shown && !!project, fromProject, false, innerPeek('[data-part=project]'));
   useLayoutEffect(() => creates(writes), [writes]);
   useBack(shown && writes, () => show('open'));
   const heading = useRef<HTMLHeadingElement>(null);
@@ -603,15 +618,17 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
         </Activity>
       )}
       {whole && !row && <CallRow here="sheet" />}
-      {sheets.map((id) => (
-        <Kept key={id} shows={id === row?.id}>
-          {row && id === row.id && (
+      {sheets.map((id) => {
+        const active = id === row?.id;
+        return (
+        <Kept key={id} shows={active}>
+          {active && row && listing && (
             <Sheet
               scope={scope}
               order={row}
               full={read?.order}
               crossed={crossed ?? row}
-              listing={listing!}
+              listing={listing}
               state={stateOf(row, byOf(row), memberOf(row))}
               member={memberOf(row)}
               by={byOf(row)}
@@ -627,6 +644,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
               work={work(threadOfOrder(row))}
               start={own ? () => (setLine(undefined), show('new')) : undefined}
               up={back}
+              upGesture={back ? innerPeek(`[data-sheet-id="${CSS.escape(row.id)}"]`) : undefined}
               onward={onward}
               aim={came}
               arrived={arrived}
@@ -638,7 +656,8 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
             </Sheet>
           )}
         </Kept>
-      ))}
+        );
+      })}
       {gone && missing && (
         <section aria-label="Ordre" data-part="sheet" className="scroller h-full min-w-0 bg-none wrap-anywhere">
           <article ref={lacks} aria-label="Ordre introuvable" className="order-one grid-cols-1">

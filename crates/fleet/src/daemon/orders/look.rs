@@ -25,7 +25,7 @@ const MORE: &str = "query($owner:String!,$name:String!,$number:Int!,$after:Strin
 /// A PR with more pages of checks than this has none that is read.
 const MORE_PAGES: usize = 9;
 /// What reports on a commit, asked only when its base requires no check, or when one
-/// that it requires is absent and no other runs.
+/// that it requires is absent and no listed one that runs can give it.
 const SUITES: &str = "query($owner:String!,$name:String!,$head:GitObjectID!){repository(owner:$owner,name:$name){object(oid:$head){... on Commit{checkSuites(first:100){totalCount nodes{databaseId status conclusion app{databaseId} workflowRun{runNumber event workflow{databaseId name}}}}}}}}";
 /// How long the checks that no rule asks for have to stay the same before Fleet
 /// takes them for all there is.
@@ -472,6 +472,16 @@ fn unruled(seen: Option<Pull>, pull: &Pull, running: bool, now: i64) -> Unruled 
         since,
         waits: running || (pull.state == "OPEN" && early),
     }
+}
+
+/// Whether what comes from `app` can still give a check of `all` that is absent or was
+/// not read. GitHub does not always tell the app of a run, nor the one a rule asks for:
+/// only two known ones that differ rule it out.
+fn can_give(app: &Value, all: &[Check]) -> bool {
+    let from = app["databaseId"].as_i64();
+    all.iter()
+        .filter(|check| matches!(check.state, CheckState::Missing | CheckState::Unread))
+        .any(|check| from.is_none() || check.app.is_none() || from == check.app)
 }
 
 /// The names in `runs` that have not ended, each once, the first ones alone. Those of
@@ -1062,7 +1072,9 @@ impl Orders {
         // A list cut short still names some that run.
         let listed = commit["statusCheckRollup"]["contexts"]["nodes"].as_array();
         let listed = listed.into_iter().flatten();
-        let listed = listed.filter(|run| ended(run) == CheckState::Running);
+        let listed = listed.filter(|run| {
+            ended(run) == CheckState::Running && can_give(&run["checkSuite"]["app"], &pull.checks)
+        });
         let required: Vec<&str> = pull.checks.iter().map(|check| &*check.name).collect();
         let names = listed.flat_map(|run| [&run["name"], &run["context"]]);
         let left = unended(names, &required);
@@ -1078,7 +1090,11 @@ impl Orders {
         let answer = self.ask(gh, SUITES, &fields).await.ok()?;
         let suites = whole(&answer["data"]["repository"]["object"]["checkSuites"])?.iter();
         // An app that runs nothing here leaves its suite open for ever.
-        let left = suites.filter(|suite| turn(suite).is_some() && suite["status"] != "COMPLETED");
+        let left = suites.filter(|suite| {
+            turn(suite).is_some()
+                && suite["status"] != "COMPLETED"
+                && can_give(&suite["app"], &pull.checks)
+        });
         let left = unended(
             left.map(|suite| &suite["workflowRun"]["workflow"]["name"]),
             &[],

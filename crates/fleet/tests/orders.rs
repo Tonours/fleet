@@ -7848,6 +7848,122 @@ fn a_required_check_is_missing_once_every_run_of_its_commit_ended() {
 }
 
 #[test]
+fn only_what_can_come_from_the_app_of_an_absent_check_is_awaited() {
+    run(async {
+        let of = |app: Value| {
+            let mut queued = suite(1, 1, "");
+            queued["app"] = app;
+            queued
+        };
+        let over = ("lint", 15, "SUCCESS");
+        let (ours, other) = (json!({"databaseId": 15}), json!({"databaseId": 99}));
+        let two = json!([{"context": "macos", "integrationId": 15}, {"context": "scan", "integrationId": 99}]);
+        let any = json!([{"context": "macos"}]);
+        let macos = json!([{"context": "macos", "integrationId": 15}]);
+        let listed = ("scan", 99, "");
+        for (case, asked, all, suites, waits) in [
+            (
+                "its app",
+                &macos,
+                vec![over],
+                vec![of(ours.clone())],
+                Some("ci"),
+            ),
+            (
+                "another app",
+                &macos,
+                vec![over],
+                vec![of(other.clone())],
+                None,
+            ),
+            (
+                "an app not told",
+                &macos,
+                vec![over],
+                vec![of(Value::Null)],
+                Some("ci"),
+            ),
+            (
+                "a rule without app",
+                &any,
+                vec![over],
+                vec![of(other.clone())],
+                Some("ci"),
+            ),
+            (
+                "one of two absent",
+                &two,
+                vec![over],
+                vec![of(other.clone())],
+                Some("ci"),
+            ),
+            (
+                "another app, listed",
+                &macos,
+                vec![over, listed],
+                vec![],
+                None,
+            ),
+            (
+                "its name, another app",
+                &macos,
+                vec![("macos", 99, "")],
+                vec![],
+                None,
+            ),
+            (
+                "its suite behind another",
+                &macos,
+                vec![over, listed],
+                vec![of(other), of(ours)],
+                Some("ci"),
+            ),
+            (
+                "listed, a rule without app",
+                &any,
+                vec![over, listed],
+                vec![],
+                Some("scan"),
+            ),
+        ] {
+            let made = handed_to_macos().await;
+            let mut pull = needs_macos(&made.line, &all);
+            pull["baseRef"]["rules"]["nodes"][0]["parameters"]["requiredStatusChecks"] =
+                asked.clone();
+            made.line.shows(pull, &suites);
+            let woken = usize::from(waits.is_none());
+            let shown = made.asleep(|_| wakes(&made.line.env).len() == woken).await;
+            assert_eq!(wakes(&made.line.env).len(), woken, "{case}: {shown}");
+            let who = if waits.is_some() { "github" } else { "agent" };
+            assert_eq!(shown["next"]["who"], who, "{case}: {shown}");
+            match waits {
+                Some(name) => assert!(
+                    action(&shown).contains(&format!("on this commit: {name}; awaited")),
+                    "{case}: {shown}"
+                ),
+                None => assert!(
+                    wakes(&made.line.env)[0].contains("macos has not run on this commit"),
+                    "{case}"
+                ),
+            }
+        }
+
+        // A required check that runs is awaited, whatever its app can give of the others.
+        let made = handed_to_macos().await;
+        let mut pull = needs_macos(&made.line, &[listed]);
+        pull["baseRef"]["rules"]["nodes"][0]["parameters"]["requiredStatusChecks"] = two;
+        made.line.shows(pull, &[]);
+        let shown = made.asleep(|_| true).await;
+        assert_eq!(shown["next"]["who"], "github", "{shown}");
+        assert!(
+            action(&shown).contains("scan runs; awaited since"),
+            "{shown}"
+        );
+        assert!(wakes(&made.line.env).is_empty());
+    });
+}
+
+#[test]
 fn runs_that_cannot_be_read_leave_a_required_check_missing() {
     run(async {
         for broken in [
@@ -8271,14 +8387,14 @@ fn only_the_head_of_the_orders_own_pr_can_hold_the_wait() {
 }
 
 #[test]
-fn a_check_of_another_app_holds_the_turn_and_never_passes() {
+fn a_check_of_another_app_neither_holds_the_turn_nor_passes() {
     run(async {
         let made = handed_to_macos().await;
         let other = [("macos", 99, "SUCCESS"), ("lint", 99, "")];
         made.line.answer(&[needs_macos(&made.line, &other)]);
-        let shown = made.asleep(|_| true).await;
-        assert_eq!(shown["next"]["who"], "github", "{shown}");
-        assert_eq!(state_of(&shown, "checks.required"), "waiting");
+        let shown = made.asleep(|_| wakes(&made.line.env).len() == 1).await;
+        assert_eq!(shown["next"]["who"], "agent", "{shown}");
+        assert_eq!(state_of(&shown, "checks.required"), "missing");
         assert_eq!(made.read("logic"), 0);
         let own = [("macos", 15, "SUCCESS"), ("lint", 99, "")];
         made.line.answer(&[needs_macos(&made.line, &own)]);

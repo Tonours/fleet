@@ -5,16 +5,17 @@ import { mac } from '#components/spaces';
 import { Button, firstClick } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import type { Dialogue } from './AgentDialogue';
-import { mostCharacters, unsentOf } from './correction';
+import { isPoint, mostCharacters, unsentOf, type PointCorrection } from './correction';
 import { launches } from './dialogue';
 import { leadTo } from './lead';
 import { behindModal } from './modal';
 import { Figure, placeOf } from './Remark';
+import { livePictureFor, pointMoved } from './result';
 import { WaitingLine } from './waiting-line';
 import { limited } from './writing';
 
 /** The corrections that an agent has not heard: each one is a press away, and one act sends them all with the word over it. */
-export function SendBack({ dialogue, name, act, word, held, off, leave }: {
+export function SendBack({ dialogue, name, act, word, held, off, staleVersion, onReadLatest, leave }: {
   dialogue: Dialogue;
   name: string;
   act: RefObject<HTMLButtonElement | null>;
@@ -24,14 +25,24 @@ export function SendBack({ dialogue, name, act, word, held, off, leave }: {
   held?: boolean;
   /** Nothing leaves for now. */
   off: boolean;
+  /** A newer version arrived on the sheet: read it before sending corrections. */
+  staleVersion?: boolean;
+  onReadLatest?: () => void;
   /** They have left, and what had the focus here with them. */
   leave: () => void;
 }) {
-  const { desk, pull, small, foldsWord, waits, letterBack, sendBack, limit, said, later, shown } = dialogue;
+  const { desk, pull, head, small, foldsWord, waits, letterBack, sendBack, limit, said, later, shown } = dialogue;
   const flight = desk.flight.use();
   const failed = desk.failed.use();
   const behind = desk.behind.use();
+  const pictures = desk.pictures.use();
   const count = desk.kept.useOf((state) => state.leaving?.ids.length ?? unsentOf(state).length);
+  const moved = desk.kept.useOf(({ items, words }) =>
+    items.find(
+      (one): one is PointCorrection =>
+        isPoint(one) && !one.sent && !!words[one.id]?.trim() && pointMoved(one, head, livePictureFor(one, head, pictures)),
+    ),
+  );
   const long = desk.kept.useOf(({ items, words }) =>
     items.find(({ id, sent }) => !sent && limited(words[id] ?? '', { characters: mostCharacters }).past),
   );
@@ -51,23 +62,31 @@ export function SendBack({ dialogue, name, act, word, held, off, leave }: {
     const page = root.current!.closest('.scroller');
     if (e.target !== document.body && !page?.contains(e.target) && !e.target.closest('[data-part=agent-pull]')) return;
     e.preventDefault();
-    if (!e.repeat) act.current!.click();
+    if (!e.repeat) {
+      if (stalePoint) act.current!.focus();
+      else act.current!.click();
+    }
   });
   useLayoutEffect(() => {
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, []);
 
+  const stalePoint = !!staleVersion && waits.some(isPoint);
   const many = waits.length > 1;
   const trouble = flight
     ? undefined
-    : long
-      ? { says: `Correction ${long.n} trop longue`, to: () => leadTo(long, pull!) }
-      : full
-        ? limit.past
-          ? { says: 'Mot trop long', to: word }
-          : { says: 'Trop long pour un message' }
-        : undefined;
+    : stalePoint
+      ? { says: 'Lire la nouvelle version', to: onReadLatest }
+      : moved
+        ? { says: `Correction ${moved.n} : image changée`, to: () => leadTo(moved, pull!) }
+        : long
+          ? { says: `Correction ${long.n} trop longue`, to: () => leadTo(long, pull!) }
+          : full
+            ? limit.past
+              ? { says: 'Mot trop long', to: word }
+              : { says: 'Trop long pour un message' }
+            : undefined;
   return (
     <div ref={root} data-part="send-back" className="@container">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-2">

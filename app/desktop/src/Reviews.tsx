@@ -37,6 +37,7 @@ import {
   type ReviewRun,
 } from './reviewState';
 import { githubDate } from './Work';
+import type { Work } from './works';
 import { useHand } from './Day';
 import { ReviewTracking } from './ReviewTracking';
 
@@ -182,7 +183,7 @@ export function useReviewArchive(
       number: group.number,
       title: group.requested?.title,
       author: group.requested?.author,
-      state: [headline, opinion, ...causes, ...current.map((run) => run.github)].filter(Boolean).join(' '),
+      state: [headline, opinion, ...causes, ...current.flatMap((run) => [run.github, run.post, run.reactions])].filter(Boolean).join(' '),
     }));
   }, [items, loaded]);
 
@@ -250,8 +251,8 @@ export function FollowedReviews({
 }: {
   scope: Scope;
   data: ReviewArchive;
-  /** PR keys (`personal:repo#n`) already listed on Aujourd’hui. */
-  shown: ReadonlySet<string>;
+  /** The works that Aujourd’hui shows, as it shows them. */
+  shown: readonly Work[];
   unfolded: RefObject<readonly string[]>;
   open: (pr: { repo: string; number: number }) => void;
 }) {
@@ -260,13 +261,13 @@ export function FollowedReviews({
   const { items, archive, next, gaps, busy, error, load } = data;
   const requestsUnavailable = !board.prs?.requests;
   const capped = reviewRequestsCapped(board);
-  const followed = useMemo(
-    () =>
-      items
-        .filter((item) => item.causes.length > 0 || (!item.group.requested && !shown.has(pullKey('personal', item.group))))
-        .sort((a, b) => Number(b.causes.length > 0) - Number(a.causes.length > 0)),
-    [items, shown],
-  );
+  const pulls = shown.flatMap(({ pr }) => pr ?? []).join(' ');
+  const followed = useMemo(() => {
+    const above = new Set(pulls.split(' '));
+    return items
+      .filter((item) => item.causes.length > 0 || (!item.group.requested && !above.has(pullKey('personal', item.group))))
+      .sort((a, b) => Number(b.causes.length > 0) - Number(a.causes.length > 0));
+  }, [items, pulls]);
   const alertedCount = followed.filter((item) => item.causes.length > 0).length;
   const [expanded, setExpanded] = useState(() => unfolded.current.includes('followed-reviews'));
   const [showAll, setShowAll] = useState(false);
@@ -467,10 +468,13 @@ export function Reviews({
   const chosen = picked ? items.find((item) => pullKey('reviews', item.group) === picked) : undefined;
   const known = drawn.map(({ item }) => item).find((item) => pullKey('reviews', item.group) === picked);
   const sheetOpen = !!tab;
-  /** A partial or unavailable snapshot cannot prove an open review left GitHub; a review dropped by a complete reading must not return on a later null. */
-  const selected = !tab
-    ? undefined
-    : (chosen ?? (partial && known && (!requestsUnavailable || knownRequests.current.has(picked) || known.group.runs.length > 0 || known.group.observations.length > 0) ? known : undefined));
+  /** The reviews that a complete reading no longer had: a partial or unavailable one cannot bring them back. */
+  const [gone, lose] = useState<readonly string[]>([]);
+  const listed = new Set(items.map((item) => pullKey('reviews', item.group)));
+  const followed = partial ? gone : [...gone, ...drawn.map(({ item }) => pullKey('reviews', item.group)), ...(picked ? [picked] : [])];
+  const absent = [...new Set(followed)].filter((key) => !listed.has(key));
+  if (absent.join() !== gone.join()) lose(absent);
+  const selected = !tab ? undefined : (chosen ?? (partial && !absent.includes(picked) ? known : undefined));
   const removed = sheetOpen && !!picked && !selected;
   const showing = sheetOpen && selected ? pullKey('personal', selected.group) : undefined;
   useLayoutEffect(() => {

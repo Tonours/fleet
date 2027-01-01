@@ -15,7 +15,7 @@ import {
   unavailable,
   unknownOrder,
 } from '../src/reviewState.ts';
-import { dayOf, titleOf } from '../src/works.ts';
+import { dayOf, titleOf, worksIn } from '../src/works.ts';
 
 function boardOf(overrides = {}) {
   return {
@@ -293,8 +293,19 @@ test('fresh keeps the remembered title of a review tab when only a fallback PR i
   });
   const day = dayOf({ board, agents: [], waits: [], orders: [] });
   const tabs = [{ id: 'pr:personal:atelier/docs#20', pr: 'personal:atelier/docs#20', name: 'Traduire le menu', page: { to: 'pull', space: 'reviews' } }];
-  const updated = fresh(tabs, day.waits, false);
-  assert.equal(updated[0].name, 'Traduire le menu');
+  const row = { ...worksIn(dayOf({ board: boardOf({ prs: { total: 0, read: 0, groups: [], requests: [{ repo: 'atelier/docs', number: 20, title: 'Autre titre', author: 'Nora' }] } }), agents: [], waits: [], orders: [] }))[0], at: 3 };
+  assert.equal(row.pr, 'personal:atelier/docs#20');
+  assert.equal(fresh(tabs, [row], false)[0].name, 'Autre titre');
+  const [updated] = fresh(tabs, [...worksIn(day), { ...row, name: 'atelier/docs#20' }], false);
+  assert.deepEqual([updated.name, updated.at], ['Traduire le menu', 3]);
+});
+
+test('a review without a conclusion is followed still, and never said done', () => {
+  const run = { id: 'r1', repo: 'atelier/docs', number: 20, head: 'a'.repeat(40), at: '2026-12-12T09:05:00Z', state: 'done', approved: false, posted: true, delivery: 'done', verifying: false, attempts: null, note: null };
+  const followed = (verdict) =>
+    followedReviews(boardOf({ desktop: { ...boardOf().desktop, history: { epoch: 'demo', total: 1, next: null, items: [{ ...run, verdict }] } } })).get('personal:atelier/docs#20');
+  assert.equal(followed('inconclusive'), false);
+  assert.equal(followed('commented'), true);
 });
 
 test('N3 · failed automatic review on a waiting-for-others own PR promotes it once to waits and never leaves Rien ne t’attend', () => {

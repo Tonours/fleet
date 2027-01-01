@@ -368,6 +368,7 @@ for (const mode of ['scrolled-mouse', 'scrolled-touch', 'unscrolled-mouse', 'uns
       await row.dispatchEvent('touchstart', {
         changedTouches: [{ identifier: 1, clientX: at.x, clientY: at.y }],
       });
+      await expect(page.locator('[data-part=day]')).toHaveAttribute('data-hand');
     } else {
       await page.mouse.move(at.x, at.y);
     }
@@ -730,7 +731,7 @@ test('N2 · answering a scrolled decision never slides under mouse, typing, phon
         readAt: '2026-12-12T09:05:00Z',
         requests: [],
         groups: more
-          ? [{ key: 'merge', items: [{ repo: 'atelier/web', number: 900, title: 'Arrivée 0', fact: 'Ready to merge', head: 'c'.repeat(40), updatedAt: '2026-12-12T09:04:00Z', forYou: true }] }]
+          ? [{ key: 'merge', items: Array.from({ length: more }, (_, i) => ({ repo: 'atelier/web', number: 900 + i, title: `Arrivée ${i}`, fact: 'Ready to merge', head: 'c'.repeat(40), updatedAt: '2026-12-12T09:04:00Z', forYou: true })) }]
           : [],
       };
       b.desktop.history = {
@@ -750,7 +751,8 @@ test('N2 · answering a scrolled decision never slides under mouse, typing, phon
   const day = page.locator('[data-part=day]');
   await page.locator('[data-part=followed-reviews] summary').click();
   const choice = day.locator('.choice-row').first();
-  await choice.click();
+  await day.locator('.choice-row').nth(1).click();
+  await expect(choice.locator('input')).not.toBeChecked();
   await day.evaluate((el) => (el.scrollTop = 60));
   await expect(day).not.toHaveAttribute('data-hand');
   const box = (await choice.boundingBox())!;
@@ -772,8 +774,84 @@ test('N2 · answering a scrolled decision never slides under mouse, typing, phon
   const beforeY = (await field.boundingBox())!.y;
   more = 2;
   await poll(page);
+  await expect(day.getByText('Arrivée 1').first()).toBeAttached();
   expect(Math.abs((await field.boundingBox())!.y - beforeY)).toBeLessThan(2);
   await expect(field).toBeInViewport();
+});
+
+test('The closed fold stays under the pointer when a review comes over it', { tag: '@flow' }, async ({ page }) => {
+  let more = 0;
+  await page.setViewportSize({ width: 1440, height: 420 });
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions = { items: [], more: 0 };
+      b.desktop.missions = [];
+      b.desktop.agents = [];
+      b.desktop.watch = [];
+      b.prs!.groups = [];
+      b.prs!.requests = Array.from({ length: 8 + more }, (_, i) => ({ repo: 'atelier/docs', number: 200 + i, title: `Demande ${i}`, author: 'Camille' }));
+      b.desktop.history = {
+        version: 1, epoch: 'demo', reset: false, total: 1, next: null,
+        items: [attempt('q1', 'atelier/portail', 100, 'b'.repeat(40), '2026-12-12T08:10:00Z')],
+      };
+    },
+    true,
+    true,
+  );
+  const day = page.locator('[data-part=day]');
+  const summary = page.locator('[data-part=followed-reviews] summary');
+  await summary.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await expect.poll(() => day.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  const box = (await summary.boundingBox())!;
+  await page.mouse.move(box.x + 60, box.y + box.height / 2);
+  more = 2;
+  await poll(page);
+  await page.waitForTimeout(200);
+  expect(Math.abs((await summary.boundingBox())!.y - box.y)).toBeLessThanOrEqual(1);
+  await page.mouse.click(box.x + 60, box.y + box.height / 2);
+  await expect(page.locator('[data-part=followed-reviews] button[data-pull="atelier/portail#100"]')).toBeVisible();
+});
+
+test('A row that a hand keeps on the day is not said again in the fold', { tag: '@flow' }, async ({ page }) => {
+  let ready = true;
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions = { items: [], more: 0 };
+      b.desktop.missions = [];
+      b.desktop.agents = [];
+      b.desktop.watch = [];
+      b.prs!.requests = [];
+      b.prs!.groups = [
+        {
+          key: 'merge',
+          items: (ready ? [87, 88] : [87]).map((number) => ({ repo: 'atelier/portail', number, title: `Travail ${number}`, fact: 'Ready to merge', head: 'a'.repeat(40), updatedAt: '2026-12-12T09:04:00Z', forYou: true })),
+        },
+      ];
+      b.desktop.history = {
+        version: 1, epoch: 'demo', reset: false, total: 2, next: null,
+        items: [88, 89].map((number) => attempt(`q${number}`, 'atelier/portail', number, 'a'.repeat(40), '2026-12-12T09:05:00Z')),
+      };
+    },
+    true,
+    true,
+  );
+  const fold = page.locator('[data-part=followed-reviews]');
+  await fold.locator('summary').click();
+  const again = fold.locator('button[data-pull="atelier/portail#88"]');
+  await expect(fold.locator('button[data-pull="atelier/portail#89"]')).toBeVisible();
+  await expect(again).toHaveCount(0);
+  const row = page.locator('[data-part=works] .work').filter({ hasText: 'Travail 88' });
+  await row.hover();
+  await expect(page.locator('[data-part=day]')).toHaveAttribute('data-hand');
+  ready = false;
+  await poll(page);
+  await expect(row).toBeVisible();
+  await expect(again).toHaveCount(0);
+  await page.mouse.move(2, 2);
+  await expect(again).toBeVisible();
+  await expect(row).toHaveCount(0);
 });
 
 test('M3 · 50-request cap agrees between headline and tab', { tag: '@flow' }, async ({ page }) => {

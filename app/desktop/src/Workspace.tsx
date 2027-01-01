@@ -1928,7 +1928,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     const row: HTMLElement | null =
       (found && (found.querySelector<HTMLElement>(':scope > :is(summary, h1, h2)') ?? found)) || null;
     if (row) {
-      const target = row.matches('[data-part=sheet]') ? row.querySelector<HTMLElement>('h1') ?? row : row;
+      const target = row.matches('[data-part=sheet]') ? row.querySelector<HTMLElement>('h1, [data-part=missing-pull]') ?? row : row;
       if (!target.matches('button, summary') && target.tabIndex < 0) target.tabIndex = -1;
       if (!target.closest('[data-part=sheet]')) target.scrollIntoView({ block: 'center' });
       target.focus({ preventScroll: true });
@@ -2376,10 +2376,6 @@ export const Workspace = memo(function Workspace(props: Props) {
       const match = work.pr && /^personal:(.+)#(\d+)$/.exec(work.pr);
       return match ? [{ repo: match[1], number: Number(match[2]) }] : [];
     });
-  const shownPulls = useMemo(
-    () => new Set([...works.waits, ...works.going, ...works.halted].flatMap((work) => (work.pr ? [work.pr] : []))),
-    [works],
-  );
   const ofOrders: WorkActs = {
     scope: props,
     orders: d.lines ? openOrders : undefined,
@@ -2431,15 +2427,15 @@ export const Workspace = memo(function Workspace(props: Props) {
         </>
       }
       requests={consult && ((rows) => <Requests scope={props} active={day && !result} listed={listedIn(rows)} consult={consult} />)}
-      followedReviews={
+      followedReviews={(rows) => (
         <FollowedReviews
           scope={props}
           data={reviewArchive}
-          shown={shownPulls}
+          shown={rows}
           unfolded={unfolded}
           open={openReview}
         />
-      }
+      )}
       open={openWork}
       repair={() => openOrder({})}
       links={[

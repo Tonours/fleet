@@ -399,6 +399,7 @@ test('an empty read-only screen says what happens and recovers from offline', { 
     board.desktop.missions = [];
     board.desktop.watch = [];
     board.desktop.history.items = [];
+    board.desktop.history.next = null;
     board.prs = { total: 0, read: 0, groups: [], requests: [] };
     board.desktop.feed = { ...board.desktop.feed, events: [], older: false, newer: false };
   });

@@ -728,6 +728,35 @@ test('Point D1 & A · requests-only review keeps tab word on null, and once remo
   await expect(page.getByText('Une relecture t’est demandée.')).not.toBeVisible();
 });
 
+test('A tracked review that a complete reading lost does not come back when GitHub stops answering', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  let mode: 'whole' | 'lost' | 'null' = 'whole';
+  await open(
+    page,
+    (board) => {
+      setupReview(board);
+      if (mode === 'whole') return;
+      board.desktop.watch = [];
+      board.desktop.history.items = [];
+      board.prs!.requests = mode === 'null' ? null : [];
+    },
+    true,
+    false,
+    { now, today: true },
+  );
+  await openReview(page);
+  await expect(reviewSheet(page)).toBeVisible();
+  const missing = page.locator('[data-part=missing-pull]');
+  for (mode of ['lost', 'null'] as const) {
+    await poll(page);
+    await expect(missing, mode).toBeVisible();
+    await expect(reviewSheet(page), mode).toBeHidden();
+  }
+  mode = 'whole';
+  await poll(page);
+  await expect(reviewSheet(page)).toBeVisible();
+});
+
 test('A review tab that comes back before GitHub gave any request does not claim that the request is gone', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   let given = true;

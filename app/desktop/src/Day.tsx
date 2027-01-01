@@ -73,7 +73,7 @@ interface Props {
   /** Existing review requests not already reachable from a PR row on this page, given the rows that it shows. */
   requests?: (rows: readonly Work[]) => ReactNode;
   /** Quiet tracked reviews, GitHub completeness gaps, and archive pagination kept folded on the day. */
-  followedReviews?: ReactNode;
+  followedReviews?: (rows: readonly Work[]) => ReactNode;
   open: (work: Work) => void;
   /** Leads to what puts Fleet's own command back. */
   repair: () => void;
@@ -759,7 +759,7 @@ export const Today = memo(function Today({ day, acts, skew, offline, reading, wh
         </div>
       )}
       {!reading && requests?.(shown)}
-      {!reading && followedReviews && <div {...hand.list}>{followedReviews}</div>}
+      {!reading && followedReviews && <div {...hand.list}>{followedReviews(shown)}</div>}
       {!reading && links && links.length > 0 && (
         <div role="group" aria-label="Autres repères" data-part="day-links" className="mt-4 flex flex-wrap gap-x-5 gap-y-1 border-t border-border pt-3">
           {links.map(({ label, open }) => (

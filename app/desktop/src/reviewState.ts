@@ -126,7 +126,7 @@ export function assess(group: ReviewGroup) {
               : 'Suivi automatique';
   const done =
     !failed &&
-    (current.some((r) => r.approved || (!!r.verdict && r.verdict !== 'failed')) ||
+    (current.some((r) => r.approved || (!!r.verdict && r.verdict !== 'failed' && r.verdict !== 'inconclusive')) ||
       group.observations.some((w) => w.state === 'done' || w.state === 'reviewed'));
   return { group, latest, candidates: [...candidates], current, causes, headline, opinion, observationFailed, done };
 }

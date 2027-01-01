@@ -1558,8 +1558,8 @@ for (const [name, setup, heading, words, waiting] of [
     if (heading) await expect(dayPane).toContainText('Le détail est dans fleet control, sur ce poste.');
     if (heading) expect(await filled(page)).toEqual([]);
 
-    await headline(page).focus();
-    await page.keyboard.press('f');
+    await page.getByRole('button', { name: 'Travaux finis' }).click();
+    await expect(here(page)).not.toHaveText(/^Aujourd’hui/);
     await expect(today(page)).toHaveAccessibleName(`Aujourd’hui ${waiting} pour toi`);
     await expect(today(page)).toHaveAccessibleDescription(heading ? 'Touche 0' : `Touche 0 ${words}`);
   });

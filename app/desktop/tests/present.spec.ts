@@ -431,9 +431,9 @@ test('A blocked agent has its name where the daemon only knows the id of its thr
   await expect(request(page)).toContainText('Export csv, à vérifier\u00a0:');
   await expect(request(page).getByText('Export csv', { exact: true })).toHaveAttribute('title', 'Export csv · PRD-1234');
   await request(page).getByRole('button', { name: 'Voir les agents bloqués' }).click();
-  const blocked = page.getByRole('dialog', { name: 'Agents bloqués' }).locator('[data-reference]');
+  const blocked = page.getByRole('region', { name: 'Terminaux', exact: true }).locator('[data-reference]');
   await expect(blocked).toContainText('Export csv');
-  await expect(blocked).toContainText('Vu à 10:00');
+  await expect(blocked).toContainText('Vu bloqué à 10:00');
   await expect(blocked).toContainText('Session ouverte hier, 08:00');
 });
 

@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useState } from 'react';
+import { Fragment, useLayoutEffect } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button, useFalls } from '#components/ui/button';
@@ -82,20 +82,22 @@ export function ProjectLearnt({
   agent,
   hold,
 }: StudyProps & { hold?: (waiting: boolean) => void }) {
-  const { wait, send, of } = useAct(scope, (work, act) => {
-    acted();
-    const one = act.act === 'improve' && read.improvements.find(({ id }) => id === act.id);
-    if (one && isOrder(work)) started(work, titleOf(one.request) || one.title);
-  });
-  const off = offline || !!wait;
+  /** It stays as it was pressed until what was asked of it is over: what is read since would move the act that waits. */
+  const { wait, busy, send, of, study = read } = useAct(
+    scope,
+    (work, act) => {
+      acted();
+      const one = act.act === 'improve' && read.improvements.find(({ id }) => id === act.id);
+      if (one && isOrder(work)) started(work, titleOf(one.request) || one.title);
+    },
+    { study: read },
+  );
+  const off = offline || busy || !!wait;
   useLayoutEffect(() => {
     if (!wait || !hold) return;
     hold(true);
     return () => hold(false);
   }, [!!wait, hold]);
-  /** It stays as it was pressed until what was asked of it is over: what is read since would move the act that waits. */
-  const [study, show] = useState(read);
-  if (!wait && study !== read) show(read);
   const { last, unread, every, earlier = [] } = study;
   const running = last?.status === 'running';
   const waiting = study.improvements.filter(({ state, target }) => target === project && state === 'open');
@@ -121,7 +123,7 @@ export function ProjectLearnt({
         {unread > 0 && !running && (
           <>
             <p className="m-0 text-muted-foreground">{ordersOf(unread)} à lire.</p>
-            <Button variant="outline" disabled={off} during="Lancement…" wait={of('study').wait} onClick={() => send({ act: 'study' })}>
+            <Button variant="outline" disabled={off} waiting={of('study').busy && 'Lancement…'} wait={of('study').wait} onClick={() => send({ act: 'study' })}>
               Analyser maintenant
             </Button>
           </>
@@ -153,13 +155,13 @@ export function ProjectLearnt({
                           variant="default"
                           disabled={off}
                           atOnce
-                          during="Lancement…"
+                          waiting={of('improve', one.id).busy && 'Lancement…'}
                           wait={of('improve', one.id).wait}
                           onClick={() => send({ act: 'improve', id: one.id })}
                         >
                           Lancer sur {one.target}
                         </Button>
-                        <Button variant="ghost" disabled={off} wait={of('dismiss', one.id).wait} onClick={() => send({ act: 'dismiss', id: one.id })}>
+                        <Button variant="ghost" disabled={off} waiting={of('dismiss', one.id).busy && 'Un instant…'} wait={of('dismiss', one.id).wait} onClick={() => send({ act: 'dismiss', id: one.id })}>
                           Écarter
                         </Button>
                         <WaitingLine {...of(one.id)} />

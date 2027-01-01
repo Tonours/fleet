@@ -1,13 +1,13 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { StatusMark } from '#components/status-label';
 import { AlertDialog } from '#components/ui/alert-dialog';
-import { Button, type Wait } from '#components/ui/button';
+import { Button, useLate, type Wait } from '#components/ui/button';
 import { Textarea } from '#components/ui/textarea';
 import { inSentence, unsent } from './board';
 import type { Scope } from './desktop';
 import { cachePrefix, exchange } from './dialogue';
 import { draftAt, Unkept } from './draft';
-import { type OrderRow } from './factory';
+import { type OrderRow, type Study } from './factory';
 import { objections } from './flow';
 import { receiptOf, refusal, type Act, type ProjectLine } from './line';
 import { until, WaitingLine, whyNot } from './waiting-line';
@@ -35,7 +35,7 @@ const goesOn: Partial<Record<Act['act'], string>> = {
 /** What is still there when it did not leave. */
 const stays: Partial<Record<Act['act'], string>> = { start: 'Ta demande reste ici.', suspend: 'Ta raison est gardée.', abandon: 'Ta raison est gardée.' };
 /** The failures that tell that Fleet did nothing. After any other, only its receipt says. */
-export const certain = ['locked', 'canceled', 'invalidated', 'refused', 'incompatible', 'rejected'];
+export const refusedBeforeSending = (error: unknown) => !!unsent(error) || error === 'refused' || error === 'incompatible' || error === 'rejected';
 
 /** The act that was sent, what it waits for, and why it did not leave. */
 interface Sent {
@@ -44,10 +44,11 @@ interface Sent {
   problem?: string;
   /** Fleet answered that it did not do it. */
   refused?: boolean;
-  /** The line of the order that it is done to, as it was pressed. */
+  /** The line of the order that it is done to, or the study, as it was pressed. */
   row?: OrderRow;
-  /** Fleet has done it, and this is still the line that the list had then. */
-  done?: OrderRow;
+  study?: Study;
+  /** Fleet has done it, and this is still what the list had then. */
+  done?: object;
   /** Whether it goes on, for sure. */
   busy?: boolean;
 }
@@ -61,19 +62,20 @@ const watch = (watcher: () => void) => {
 };
 
 /** What is still to be said of what was sent: once it is done, nothing as soon as the list is read again. */
-const left = (key: string, listed?: OrderRow) => {
+const left = (key: string, listed?: object) => {
   const sent = sends.get(key) ?? nothing;
   return sent.done && sent.done !== listed ? nothing : sent;
 };
 
 /**
  * Sends one act, and says what came of it. Without a reply, the receipt tells. With the `row` of the order that it is
- * done to, who comes back to it finds what it still waits for, and cannot ask it twice. `listed` is its line in the list,
- * another object at each reading.
+ * done to, or with the study, who comes back to it finds what it still waits for, and cannot ask it twice. `listed` is
+ * what the list has of that order, another object at each reading, as the study is.
  */
-export function useAct(scope: Scope, done: (order: string, act: Act) => void, row?: OrderRow, listed = row) {
+export function useAct(scope: Scope, done: (order: string, act: Act) => void, { row, study, listed = study }: { row?: OrderRow; study?: Study; listed?: OrderRow | Study } = {}) {
   const own = useId();
-  const key = row ? cachePrefix(scope) + row.id : own;
+  /** No order can have the name of the study. */
+  const key = row || study ? cachePrefix(scope) + (row?.id ?? ':study') : own;
   const last = useSyncExternalStore(watch, () => left(key, listed));
   const busy = !!last.done || last.wait?.since !== undefined;
   const sent: Sent = { ...last, busy };
@@ -85,26 +87,28 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, ro
     else sends.delete(key);
     for (const watcher of watchers) watcher();
   };
-  /** Whether it is done, for sure. */
-  async function send(act: Act, says = goesOn[act.act]) {
+  /** Whether it is done, for sure. What goes `before` it leaves with it, and says what is still there when either fails. */
+  async function send(act: Act, says = goesOn[act.act], before?: { call: (told: (wait?: Wait) => void) => Promise<void>; stays: () => string }) {
     const { wait, done: did } = left(key, listed);
     if (wait || did) return false;
+    const told = (wait?: Wait) => wait && set({ act, row, wait });
     try {
+      if (before) await before.call(told);
       const { order, refused } = await until(exchange(scope, 'order', act), {
         says,
-        told: (wait) => wait && set({ act, row, wait }),
-        certain: (error) => certain.includes(String(error)),
+        told,
+        certain: refusedBeforeSending,
         async receipt(since) {
           const read = await exchange(scope, 'orders', row ? { order: row.id } : {});
           const order = receiptOf(act, read, row?.movedAt ?? Date.parse(read.at) - (Date.now() - since));
           return order ? { version: 1 as const, order, refused: null } : undefined;
         },
       });
-      set(order ? (row ? { act, row, done: now.current } : nothing) : { act, problem: `${refusal(refused ?? 'Fleet a refusé')}.`, refused: true });
+      set(order ? (now.current ? { act, row, study, done: now.current } : nothing) : { act, problem: [`${refusal(refused ?? 'Fleet a refusé')}.`, before?.stays()].filter(Boolean).join(' '), refused: true });
       if (order) done(order, act);
       return !!order;
     } catch (error) {
-      set({ act, problem: unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. ${stays[act.act] ?? 'Rien n’a changé.'}` });
+      set({ act, problem: unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. ${before?.stays() ?? stays[act.act] ?? 'Rien n’a changé.'}` });
       return false;
     }
   }
@@ -114,21 +118,28 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, ro
   return { ...sent, busy, send, of, forget: () => void (sends.get(key)?.problem && set(nothing)) };
 }
 
-/** What ends or stops an order asks why first. The reason, kept at `at`, stays until it is done. */
-function Ends({ name, at, open, toggled, back, variant, off, confirm, children }: { name: string; at: string; open: boolean; toggled: (open: boolean) => void; back: () => HTMLElement | null; variant?: 'default'; off: boolean; confirm: (reason: string) => Promise<boolean>; children: ReactNode }) {
+/** What ends or stops an order asks why first. The reason, `given` or written, is kept at `at` until it is done. */
+function Ends({ name, during, sent, title = `${name} ce travail ?`, given = '', at, open, toggled, back, variant, off, confirm, children }: { name: string; during: string; sent: Sent; title?: string; given?: string; at: string; open: boolean; toggled: () => void; back: () => HTMLElement | null; variant?: 'default'; off: boolean; confirm: (reason: string) => Promise<boolean>; children: ReactNode }) {
   const draft = draftAt<string>(at);
-  const reason = draft.use() ?? '';
+  const reason = draft.use() ?? given;
   const limit = limited(reason.trim(), { bytes: 1000 });
   return (
     <AlertDialog
       open={open}
       toggled={toggled}
       back={back}
-      title={`${name} cet ordre ?`}
+      title={title}
       action={name}
       variant={variant}
       disabled={!reason.trim() || !!limit.past || off}
-      confirm={() => confirm(reason.trim()).then((done) => done && draft.get() === reason && draft.set(null))}
+      during={during}
+      wait={sent.wait}
+      problem={sent.problem}
+      confirm={async () => {
+        const done = await confirm(reason.trim());
+        if (done && draft.get() === reason) draft.set(null);
+        return done;
+      }}
     >
       <p className="m-0 text-muted-foreground">{children}</p>
       <label className={`${label} mt-3`}>
@@ -144,42 +155,64 @@ const stops = [
   { act: 'suspend', name: 'Suspendre', during: 'Suspension…' },
   { act: 'abandon', name: 'Abandonner', during: 'Abandon…' },
 ] as const;
+type Stop = (typeof stops)[number]['act'];
 
 /**
  * What the owner can do of an order that goes on: the act that frees it, and those that stop it, which a menu asks for.
- * The one that was pressed has the place of the first until it is over, with what it waits for.
+ * The one that was pressed, once its question has closed, has the place of the first until it is over, with what it waits for.
  */
 export function useActs({ scope, order, listed, offline, recalled, acted }: { scope: Scope; order: OrderRow; listed: OrderRow; offline: boolean; recalled: boolean; acted: () => void }) {
-  const { wait, busy, problem, row = order, send, of } = useAct(scope, acted, order, listed);
-  const [asked, ask] = useState<(typeof stops)[number]['act']>();
+  const { wait, busy, problem, row = order, send, of } = useAct(scope, acted, { row: order, listed });
+  /** What is asked about, and the `problem` that the page told then: behind its question the page stays as it was. `over` once it was done there, until the list is read again. */
+  const [asked, put] = useState<{ act: Stop | 'over'; problem?: string }>();
+  /** With the `reason` that its page gives, or for a work that goes on `alone`. A question keeps its words as it leaves. */
+  const [words, say] = useState<{ reason?: string; alone?: boolean }>({});
+  const ask = (act: Stop, as: typeof words = {}) => {
+    say(as);
+    put({ act, problem });
+  };
+  const late = useLate(asked?.act === 'over');
   const stopping = useRef<HTMLButtonElement>(null);
   const id = useId();
-  const waits = busy || !!wait;
-  const off = offline || waits;
+  const waits = (!asked || late) && (busy || !!wait);
+  const off = offline || busy || !!wait || recalled;
   /** While one of them waits they stay as it was pressed: what the order offers since would take its place. */
   const goes = row.closedAt === null && !recalled && !!scope.board.desktop.lines;
   const can = (act: string) => goes && !!row.acts?.includes(act);
+  const may = { suspend: can('suspend'), abandon: goes, over: busy };
   /** Somebody else did it meanwhile. */
-  if (asked === 'suspend' && !can('suspend')) ask(undefined);
+  if (asked && !wait && !may[asked.act]) put(undefined);
   const contested = objections(row) > 0;
   /** What held it says so still while Fleet reads it again, or once it is put aside: it is not its owner's to lift then. */
   const stuck = goes && row.who === 'owner' && !!row.hold?.includes('`fleet order retry ');
   const stop = stops.find(({ act }) => waits && of(act).act);
-  const during = (act: string, word: string) => ({ disabled: off, waiting: of(act).busy && word, wait: of(act).wait });
-  const ends = (act: (typeof stops)[number]['act']) => ({
+  const during = (act: string, word: string) => ({ disabled: off, waiting: waits && of(act).busy && word, wait: waits ? of(act).wait : undefined });
+  const ends = ({ act, ...words }: (typeof stops)[number]) => ({
+    ...words,
+    sent: of(act),
     at: `${cachePrefix(scope)}order:${order.id}:${act}:draft`,
-    open: asked === act,
-    toggled: (open: boolean) => ask(open ? act : undefined),
+    open: asked?.act === act,
+    toggled: () => put((was) => (was?.act === 'over' ? was : undefined)),
     back: () => stopping.current,
     off,
-    confirm: (reason: string) => send({ act, id: order.id, reason }),
+    async confirm(reason: string) {
+      const done = await send({ act, id: order.id, reason });
+      if (done) put((was) => was && { ...was, act: 'over' });
+      return done;
+    },
   });
   return {
     wait,
-    problem,
+    problem: asked ? asked.problem : problem,
     waits,
+    send,
+    ask,
+    stopping,
+    during,
+    /** The one that waits, or did not leave. */
+    about: asked && !late && !asked.problem ? undefined : stops.find(({ act }) => of(act).act)?.act ?? (of('retry').act && ('retry' as const)),
     frees: stop ? (
-      <Button key={stop.act} ref={stopping} variant="outline" {...during(stop.act, stop.during)}>
+      <Button key={stop.act} ref={stopping} variant="outline" atOnce {...during(stop.act, stop.during)}>
         {stop.name}…
       </Button>
     ) : stuck ? (
@@ -193,14 +226,16 @@ export function useActs({ scope, order, listed, offline, recalled, acted }: { sc
     ) : undefined,
     /** What the first of them does. */
     says: stuck && contested ? <span id={id}>Faire vérifier lance une relecture de plus, sur la version actuelle, par un autre modèle que celui de son agent.</span> : undefined,
-    tools: stops.filter(({ act }) => (act === 'abandon' ? goes : can(act))).map(({ act, name }) => ({ label: `${name}…`, open: () => ask(act), disabled: off })),
-    asks: goes && (
+    tools: stops.filter(({ act }) => may[act]).map(({ act, name }) => ({ label: `${name}…`, open: () => ask(act), disabled: off })),
+    asks: (goes || !!wait) && (
       <>
-        <Ends name="Suspendre" variant="default" {...ends('suspend')}>
-          Fleet ne réveille plus son agent et ne lance plus de relecture. Ce qui tourne déjà va à son terme. Tu le reprends quand tu veux.
+        <Ends variant="default" {...ends(stops[0])}>
+          Fleet ne relance plus son agent, ni aucune relecture. Ce qui tourne déjà va à son terme. Tu le reprends quand tu veux.
         </Ends>
-        <Ends name="Abandonner" {...ends('abandon')}>
-          Fleet cesse de le suivre. Son agent, sa branche et sa PR restent comme ils sont.
+        <Ends title={words.alone ? 'Continuer sans Fleet ?' : undefined} given={words.reason} {...ends(stops[1])}>
+          {words.alone
+            ? 'Fleet cesse de suivre ce travail, et note pourquoi. Son agent, sa branche et sa PR restent. La relecture et la fusion sont alors à toi.'
+            : 'Fleet cesse de le suivre. Son agent, sa branche et sa PR restent comme ils sont.'}
         </Ends>
       </>
     ),

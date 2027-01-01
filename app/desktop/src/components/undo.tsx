@@ -1,60 +1,73 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react';
+import { command } from '#components/spaces';
+import { Button } from '#components/ui/button';
+import { behindModal } from '../modal';
 import { moving } from '../motion';
-import { Button } from './ui/button';
 
-/** One undo at a time. Its six seconds run only while the hand and the keyboard are away. */
-export function Notice({ children, undo, forget }: { children: ReactNode; undo: () => void; forget: () => void }) {
+/** Something that the owner has just done, and can take back. */
+export interface Undoable {
+  /** Names it: another one takes its place without coming in again. */
+  of: string;
+  says: string;
+  /** Puts it back where it was. The button leaves first: the focus goes with what comes back. */
+  act: () => void;
+}
+
+/**
+ * The way back from what is done at once, on the page where it was done: six seconds, which stop while one points at it or
+ * has the keyboard in it. It stands over the foot of its page and takes no room there. It stays drawn, empty, so that a
+ * screen reader hears what comes in it. `Ctrl Z` presses it from anywhere but a field.
+ */
+export function Undo({ done, over, shown }: {
+  done?: Undoable;
+  /** Nothing is offered any more. */
+  over: () => void;
+  /** Its page is on screen. */
+  shown: boolean;
+}) {
   const box = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
+  const leaving = useRef<Animation>(undefined);
+  useLayoutEffect(() => leaving.current?.cancel(), [done?.of]);
+  const gone = useEffectEvent(over);
+  useEffect(() => () => gone(), []);
+  function fade() {
     const timed = moving();
-    if (timed) box.current!.animate([{ opacity: 0, translate: '0 8px' }, {}], timed('settle', 'out'));
-  }, []);
-  const restore = useEffectEvent(undo);
-  useEffect(() => {
-    const el = box.current!;
-    let left = 6000;
-    let since: number | undefined;
-    let timer: ReturnType<typeof setTimeout>;
-    const run = () => {
-      if ((matchMedia('(hover: hover)').matches && el.matches(':hover')) || el.matches(':focus-within')) {
-        if (since !== undefined) left -= performance.now() - since;
-        clearTimeout(timer);
-        since = undefined;
-      } else if (since === undefined) {
-        since = performance.now();
-        timer = setTimeout(forget, left);
-      }
-    };
-    const key = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'z' || e.defaultPrevented) return;
-      if (
-        !el.getClientRects().length ||
-        !(e.target instanceof HTMLElement) ||
-        e.target.closest('input, textarea, [contenteditable], [role=dialog], [role=menu]')
-      )
-        return;
-      e.preventDefault();
-      if (!e.repeat) restore();
-    };
-    const events = ['pointerenter', 'pointerleave', 'focusin', 'focusout'];
-    for (const event of events) el.addEventListener(event, run);
+    if (!timed) return over();
+    leaving.current = box.current!.animate([{}, { opacity: 0 }], { ...timed('leave', 'in'), fill: 'forwards' });
+    leaving.current.onfinish = over;
+  }
+  function back() {
+    over();
+    done!.act();
+  }
+  const key = useEffectEvent((e: KeyboardEvent) => {
+    if (!shown || e.key.toLowerCase() !== 'z' || e.shiftKey || e.altKey || !(e.ctrlKey || e.metaKey)) return;
+    if (e.defaultPrevented || behindModal(e) || (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable=true]'))) return;
+    /** Outside a field the browser would undo the last edit in a field that has lost focus. */
+    e.preventDefault();
+    if (!done) return;
+    /** One press takes one thing back: a closed tab waits for the next one. */
+    e.stopImmediatePropagation();
+    if (!e.repeat) back();
+  });
+  useLayoutEffect(() => {
     document.addEventListener('keydown', key);
-    run();
-    return () => {
-      clearTimeout(timer);
-      for (const event of events) el.removeEventListener(event, run);
-      document.removeEventListener('keydown', key);
-    };
+    return () => document.removeEventListener('keydown', key);
   }, []);
   return (
-    <div ref={box} role="status" className="flex flex-wrap items-center gap-2 text-sm/5">
-      {children}
-      <Button variant="outline" onClick={undo}>
-        Annuler{' '}
-        <kbd aria-hidden className="font-sans phone:hidden">
-          {/Mac|iP/.test(navigator.userAgent) ? '⌘' : 'Ctrl+'}Z
-        </kbd>
-      </Button>
+    <div aria-live="polite" className="undo">
+      {done && (
+        <div ref={box}>
+          <span>{done.says}</span>
+          <Button variant="ghost" aria-keyshortcuts="Control+Z Meta+Z" onClick={back}>
+            Annuler
+            <kbd aria-hidden className="font-sans font-normal opacity-70 phone:hidden">
+              {command('Z')}
+            </kbd>
+          </Button>
+          <i key={done.of} aria-hidden onAnimationEnd={fade} />
+        </div>
+      )}
     </div>
   );
 }

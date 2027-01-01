@@ -21,23 +21,66 @@ export const rowOf = (control: HTMLElement) => control.closest('label') ?? contr
 /** Bring a control back when it was wholly out of view. A key must not act on what one cannot see. */
 export function broughtBack(target: HTMLElement) {
   const row = rowOf(target);
-  if (inView(row)) return false;
+  if (inView(row)) return 'visible';
   row.closest('[data-part=ask-decision]')?.scrollIntoView({ block: 'nearest' });
   row.scrollIntoView({ block: 'nearest' });
-  // Still out of view: something covers it, and no key would ever reach it.
-  return inView(row);
+  return inView(row) ? 'revealed' : 'covered';
 }
 
 /** What shows of the reading area, between what is pinned at its top and the field pinned at its foot. */
 export function clearing(main: HTMLElement) {
   let { top, bottom } = main.getBoundingClientRect();
-  for (const part of main.querySelectorAll<HTMLElement>('[data-part=head], [data-part=factory-head], .foot')) {
+  for (const part of main.querySelectorAll<HTMLElement>('[data-part=head], [data-part=factory-head], .order-steps, .order-who, .foot')) {
     if (!part.getClientRects().length || getComputedStyle(part).position !== 'sticky') continue;
     const box = part.getBoundingClientRect();
     if (part.matches('.foot')) bottom = Math.min(bottom, box.top);
     else top = Math.max(top, box.bottom);
   }
   return { top, bottom };
+}
+
+/** Brings what stands from `first` to `last` on the screen into what shows of its page, which goes no further than that. */
+function brings(page: HTMLElement, first: number, last: number) {
+  const { top, bottom } = clearing(page);
+  page.scrollTop += Math.min(first - top, Math.max(0, last - bottom));
+}
+
+/** A line of code that a key goes to shows with two others over it and under it. */
+export function showLine(line: HTMLElement) {
+  const { top, bottom, height } = line.getBoundingClientRect();
+  brings(line.closest<HTMLElement>('.scroller')!, top - 2 * height, bottom + 2 * height);
+}
+
+/** The line that a correction is about: it stands over it, or is level with it. */
+export function lineOf(card: Element) {
+  const level = card.getAttribute('data-level');
+  if (level) return card.closest('.scroller')!.querySelector<HTMLElement>(`[data-line][data-target="${CSS.escape(level)}"]`) ?? undefined;
+  let over = card.previousElementSibling;
+  while (over?.matches('[data-part=remark]')) over = over.previousElementSibling;
+  return over instanceof HTMLElement && over.matches('[data-line]') ? over : undefined;
+}
+
+/**
+ * The box of a correction shows whole with its line, 12 px from the edge of the page, or over what fades above a foot that is
+ * pinned there. With no room for both it is the box, and its end in a page that is lower yet.
+ */
+export function showRemark(card: HTMLElement) {
+  const page = card.closest<HTMLElement>('.scroller')!;
+  const { top, bottom } = clearing(page);
+  const beside = card.matches('[data-level]') && lineOf(card)?.getBoundingClientRect();
+  /** In the margin the foot covers no line, and the box goes up over it as far as it can. */
+  if (beside) {
+    page.scrollTop += Math.min(beside.top - top, Math.max(0, beside.bottom - page.getBoundingClientRect().bottom));
+    const { top: first, bottom: last } = card.getBoundingClientRect();
+    return brings(page, first, last);
+  }
+  const box = card.getBoundingClientRect();
+  const first = lineOf(card)?.getBoundingClientRect().top ?? box.top;
+  const room = bottom - top;
+  /** Give up the space over the foot before letting the header cover the line. */
+  const gap = bottom < page.getBoundingClientRect().bottom ? 24 : 12;
+  const last = box.bottom + Math.min(gap, Math.max(0, room - (box.bottom - first)));
+  brings(page, Math.max(first, last - room), last);
 }
 
 /**
@@ -110,12 +153,11 @@ export function says(request: Element) {
 export const isRead = (request: Element) =>
   asks(request) || [...request.querySelectorAll<HTMLElement>('[data-part=request-acts] button')].some(inView);
 
-/** The room of what leaves once a request is back: the line over its button, on a phone, and the one over the message box. */
+/** The room that the line over the button gives back once its question is in view. */
 function lent(request: Element, button: Element) {
   const again = request.querySelector('[data-part=asked-again]');
   const over = again?.getClientRects().length ? button.getBoundingClientRect().top - again.getBoundingClientRect().top : 0;
-  const recall = document.querySelector('[data-part=recall]')?.closest<HTMLElement>('.foot-line');
-  return Math.max(0, over) + (recall?.offsetHeight ?? 0);
+  return Math.max(0, over);
 }
 
 /** Where a request stands: its first line, the end of what it asks first, and its button, or what this button stays under.

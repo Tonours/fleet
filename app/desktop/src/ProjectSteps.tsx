@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Disclosure } from '#components/disclosure';
-import { Notice } from '#components/undo';
+import { Notice } from '#components/undo-line';
 import { MenuChoice, ToolMenu } from '#components/tool-menu';
 import { Button, firstClick, type Wait } from '#components/ui/button';
 import { Input, verbatim } from '#components/ui/input';
@@ -11,7 +11,7 @@ import type { Scope } from './desktop';
 import { cachePrefix, composing, exchange, launches } from './dialogue';
 import { draftAt, Unkept } from './draft';
 import { pieceName } from './factory';
-import { certain } from './FactoryLine';
+import { refusedBeforeSending } from './FactoryLine';
 import {
   adds,
   calls,
@@ -294,7 +294,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
     try {
       const reply = await until(exchange(scope, 'line', { project, revision: line.revision ?? undefined, workflow: whole }), {
         says: lesson ? 'Fleet écarte cette proposition.' : 'Fleet écrit ces étapes.',
-        certain: (error) => certain.includes(String(error)),
+        certain: refusedBeforeSending,
         told: (value) => value && wait({ id: lesson?.id, wait: value }),
         async receipt() {
           const found = await exchange(scope, 'line', { project });

@@ -270,6 +270,20 @@ export function startOf(text: string, past: string) {
   return start;
 }
 
+/** How the words of another end, without their marks nor their code: the last sentence, and those before it that fit in two short lines. */
+export function endOf(body: string) {
+  const sentences = body
+    .replace(/^ *(```|~~~)[^]*?^ *\1.*$/gm, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^ *(?:#+|[-+>]|\d+[.)]) +/gm, '')
+    .replace(/[*`]/g, '')
+    .trim()
+    .split(/(?<=[.?!…]) +|\s*\n\s*/);
+  let end = sentences.pop()!;
+  while (sentences.length && sentences.at(-1)!.length + end.length < 104) end = `${sentences.pop()} ${end}`;
+  return sentences.length ? `… ${end}` : end;
+}
+
 /** The most that a message holds, for the Chief as for an agent. */
 const bytes = 8192;
 const weight = (text: string) => encoder.encode(text).length;
@@ -301,11 +315,14 @@ export function surplus(about: Pick<Proposal, 'canonical'> | undefined, words: s
   return limited(words, { bytes }, weight(rest && rest + '\n\n'));
 }
 
-/** An agent has a message, and its receipt holds nothing else: the text that made it has left. */
-export function delivered({ own, proposals }: Writing, message: string): Writing {
-  const left = proposals.find((one) => letter(one, one.text) === message);
+/**
+ * An agent has a message, and its receipt holds nothing else: the text that made it has left. What was `told` over it, as
+ * the corrections that it goes with, is no text of its field.
+ */
+export function delivered({ own, proposals }: Writing, message: string, told = ''): Writing {
+  const left = proposals.find((one) => letter(one, told, one.text) === message);
   if (left) return { own, proposals: proposals.filter((one) => one !== left) };
-  return { own: own === message ? '' : own, proposals };
+  return { own: letter(undefined, told, own) === message ? '' : own, proposals };
 }
 
 /**

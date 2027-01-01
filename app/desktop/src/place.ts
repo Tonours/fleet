@@ -1,6 +1,7 @@
 import { hand } from './hand';
 import { along, clearing, inView, isPinned, rowOf, says } from './inView';
 import { offscreen } from './offscreen';
+import { rises, spare } from './softKeyboard';
 import { strut } from './strut';
 
 /** What the page does not show, that a line or a button above the field leads to. */
@@ -195,12 +196,27 @@ export function createPlace() {
     }
   }
 
+  /** How far up `reach` will take what is read once `by` less of the page shows. Under its last line it can have some room. */
+  function lifts(by: number) {
+    if (hidden() || writes() || follows === 'lines' || (follows === 'request' && !pinned)) return 0;
+    const last = news();
+    const { top: first, bottom } = clearing(main);
+    if (last && follows === 'last' && !pinned) {
+      const box = last.getBoundingClientRect();
+      return Math.max(0, Math.min(box.top - first, box.bottom + 24 - bottom + by));
+    }
+    return Math.max(0, by - spare(foot));
+  }
+
   /** The page got shorter than where it was: nobody scrolled it. */
   const cut = () => main.scrollTop < put && main.scrollTop + main.clientHeight >= main.scrollHeight - 1;
   /** A scroll begun before what they sent left still goes on: the view stays where that message led it. */
   const drifts = () => owner.holds && follows !== 'lines';
-  /** Scrolled a moment ago, its event is still to come. */
-  const unread = () => Math.abs(main.scrollTop - put) > 1 && !cut() && !drifts();
+  /** A phone can scroll an answer by just one pixel to clear its buttons before the scroll event arrives. */
+  const unread = () => {
+    const by = Math.abs(main.scrollTop - put);
+    return (by > 1 || (by === 1 && held instanceof HTMLTextAreaElement && !!held.style.scrollMarginBottom)) && !cut() && !drifts();
+  };
   /** Where they read from. */
   const from = () => (unread() ? main.scrollTop : put);
   /** They went up to read since they sent something. `away` does not count yet what is still to come. */
@@ -412,6 +428,7 @@ export function createPlace() {
       /** Before the observers of this place: they read the heights that it corrects. */
       messages = offscreen(main, list);
       start();
+      rises.set(main, lifts);
       const sizes = new ResizeObserver(hold);
       for (const el of [list, main, foot, opening()]) sizes.observe(el);
       /** Something can leave and come back within a frame, at its size: the browser has cut the scroll in between. */

@@ -8,7 +8,7 @@ import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Absent, type Gone } from './Absent';
 import { exactAgent, exactSubjectKey, type AgentExactRef, type ObservedRoster } from './agents';
-import { agentDraft, targetOf } from './AgentDialogue';
+import { targetOf, waitsFor } from './AgentDialogue';
 import { follow, turn, type Asking, type AtRest, type Known } from './beside';
 import { DecidedPage } from './Decided';
 import type { AnswerKeys } from './Decision';
@@ -127,6 +127,7 @@ export function usePages(
   waits: readonly Waiting[],
   /** Nothing else takes the third column. */
   spare: boolean,
+  closed?: string,
 ) {
   const columns = useMedia('(min-width: 75rem)');
   const three = useMedia('(min-width: 137.5rem)');
@@ -293,7 +294,7 @@ export function usePages(
   const recent = [...used.filter((key) => key !== shows), ...(shows ? [shows] : [])].filter((key) => wanted.some((page) => page.key === key));
   const isKept = (key: string) => {
     const thread = wanted.find((page) => page.key === key)?.ref?.memberId;
-    return inHands.some((tab) => tab.thread === thread);
+    return (!!thread && thread === closed) || inHands.some((tab) => tab.thread === thread);
   };
   const old = recent.filter((key) => key !== subject?.key && key !== rest && !isKept(key)).slice(0, -most);
   const left = wanted.filter(({ key }) => !old.includes(key));
@@ -446,8 +447,8 @@ export function usePages(
     count: [open.subject, open.list].filter(Boolean).length,
     /** Closing one of them leads back to where it was opened. */
     leads: !!(open.subject?.from ?? open.list?.from),
-    /** The owner left words for the agent that shows. Its field can be at rest. */
-    drafted: () => !!to && !!agentDraft(scope, to),
+    /** The owner left words for the agent that shows, or corrections. Its field can be at rest. */
+    drafted: () => !!to && waitsFor(scope, to),
     writes,
     clear,
     bring,

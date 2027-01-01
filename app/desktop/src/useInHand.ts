@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useState } from 'react';
-import { calling, fresh, open, same, told, type Calls, type Late, type Tab } from './inHand';
+import { calling, fresh, hushed, open, restore, same, told, type Called, type Calls, type Closed, type Late, type Tab } from './inHand';
 import { inHand } from './kept';
 import type { Hand } from './Tabs';
 import { worksIn, type Day } from './works';
@@ -12,6 +12,7 @@ export function useInHand(
     today,
     tab: read,
     shows,
+    visible,
     orders,
     ...known
   }: {
@@ -21,6 +22,8 @@ export function useInHand(
     tab?: string;
     /** Whether its page is the one that shows. */
     shows: (tab: Tab) => boolean;
+    /** A work that the owner reads without opening a tab. */
+    visible?: string;
     /** The orders that they launched, and the one that its page could not read. */
     launched: ReadonlySet<string>;
     unknown?: string;
@@ -31,6 +34,8 @@ export function useInHand(
     /** The hour of the last reading, once nothing is read any more, and the one of the orders. */
     late?: Late;
     stale?: Late;
+    /** Whether they wrote to this agent and sent nothing. */
+    drafted: (thread: string) => boolean;
   },
 ) {
   const store = inHand(target);
@@ -45,9 +50,9 @@ export function useInHand(
   const says = tabs.map((tab) => ({ tab, ...told(tab, day, { orders, ...known, shown: on?.id }) }));
   const [was, call] = useState<Calls>();
   const seen = says.find(({ tab }) => tab === on)?.work?.key;
-  const now = orders === 'reading' ? was : calling(was, day.waits, (key) => today || key === seen);
+  const now = orders === 'reading' ? was : calling(was, day.waits, (key) => today || key === seen || key === visible);
   if (now !== was) call(now);
-  const calls = now?.calls ?? new Set<string>();
+  const calls = now?.calls ?? new Map<string, number>();
 
   return {
     tabs,
@@ -56,7 +61,11 @@ export function useInHand(
     on,
     hands: says.map(({ tab: { id, name }, work, ...one }): Hand => ({ ...one, id, name, calls: !!work && calls.has(work.key) })),
     /** A work without a tab began to wait: the day tells it. */
-    calls: [...calls].some((key) => !says.some(({ work }) => work?.key === key)),
+    calls: [...calls.keys()].some((key) => !says.some(({ work }) => work?.key === key)),
+    /** The works that began to wait elsewhere, the first one first. */
+    calling: [...calls].flatMap(([key, turn]) => day.waits.filter((work) => work.key === key).map((work): Called => ({ ...work, turn }))),
+    /** Its owner has opened it, or puts it off. */
+    hush: (key: string) => call((now) => now && hushed(now, key)),
     find: (id?: string) => (id === undefined ? undefined : store.get().find((tab) => tab.id === id)),
     /** Takes a work in hand, or another page of one that is there. Returns its tab. */
     take(work: Omit<Tab, 'id'>) {
@@ -67,12 +76,21 @@ export function useInHand(
     turn(id: string, page: Tab['page']) {
       store.set(store.get().map((tab) => (tab.id === id && tab.page !== page ? { ...tab, page } : tab)));
     },
-    close(id: string) {
-      const { order } = store.get().find((tab) => tab.id === id) ?? {};
-      if (order) store.closed.add(order);
-      store.set(store.get().filter((tab) => tab.id !== id));
+    /** Returns what puts it back where it was. */
+    close(id: string): Closed | undefined {
+      const at = store.get().findIndex((tab) => tab.id === id);
+      const tab = store.get()[at];
+      if (!tab) return;
+      if (tab.order) store.closed.add(tab.order);
+      store.set(store.get().filter((one) => one !== tab));
+      return { tab, at };
+    },
+    /** With what this reading says of it: another one can come much later. */
+    restore(closed: Closed) {
+      store.set(fresh(restore(store.get(), closed), works, !!orders, read));
+      return same(store.get(), closed.tab)!.id;
     },
     /** Whether its owner has this order in hand, or closed its tab. */
-    met: (order: string) => store.closed.has(order) || !!same(store.get(), { order }),
+    met: (order: string) => same(store.get(), { order }) ? 'open' : store.closed.has(order) ? 'closed' : undefined,
   };
 }

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { personal } from './personal';
-import { about, appWindow, draftChoices, journal, open, recall, seedMessages } from './rig';
+import { about, appWindow, draftChoices, journal, open, seedMessages } from './rig';
 
 const here = (page: Page) => page.locator('nav [aria-current]');
 const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
@@ -233,21 +233,6 @@ test('a review out of reach goes at once, even behind another space', { tag: '@f
   const kept = await page.evaluate(() => (window as unknown as { kept: boolean[] }).kept);
   expect(kept.length).toBeGreaterThan(0);
   expect(kept).not.toContain(true);
-});
-
-test('the line that says what waits leaves with Fleet', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 650 });
-  await open(page, undefined, true, true, { prepare: (chat) => seedMessages(chat, 9) });
-  const main = page.getByRole('main');
-  await expect(main.locator('[data-part=message]')).toHaveCount(9);
-  await main.evaluate((main) => (main.scrollTop = 0));
-  await expect(recall(page)).toBeVisible();
-  const kept = await page.evaluate(async () => {
-    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true }));
-    await Promise.resolve();
-    return !!document.querySelector('[data-part=recall]')?.getClientRects().length;
-  });
-  expect(kept).toBe(false);
 });
 
 test('a short conversation followed to its end does not scroll the next space', { tag: '@flow' }, async ({ page }) => {

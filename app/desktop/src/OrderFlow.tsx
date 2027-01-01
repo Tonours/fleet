@@ -1,14 +1,14 @@
 import { ArrowUpRight, Check, Minus, X } from 'lucide-react';
 import { useId, useState, type ReactNode, type Ref, type SVGProps } from 'react';
-import { Disclosure } from '#components/disclosure';
 import { StatusLabel, StatusMark, type Tone } from '#components/status-label';
-import { Button, type Variant } from '#components/ui/button';
+import { Running } from '#components/turning';
+import { Button, usePast, type Variant } from '#components/ui/button';
 import { cn } from '#lib/utils';
-import { dateLabel } from './board';
 import type { Member } from './desktop';
-import { age, axes, contestedIn, expectationNames, factText, fails, isContested, isGiven, pieceName, say, severity, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
-import { objections, owedOf, sameVersion, type Flow, type Heard, type Mark, type Step, type StepPhase } from './flow';
+import { age, axes, contestedIn, expectationNames, factText, fails, isContested, isGiven, isStarting, pieceName, say, severity, sinceOf, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
+import { objections, owedOf, sameVersion, waived, type Flow, type Heard, type Mark, type Place, type Step, type StepPhase } from './flow';
 import { Exactly } from './ProposalDetail';
+import { ToFiles } from './PullSection';
 import { shortRevision } from './Revision';
 import { useSecond } from './useOrders';
 import { useWebLink, WebLink } from './WebLink';
@@ -43,16 +43,45 @@ export function Since({ at, skew, ago }: { at: number | null; skew: number; ago?
   );
 }
 
-/** Opens the PR on GitHub. The merge itself stays there. */
+/** Fleet has looked at a PR three times by then: its owner left it as it was. */
+const patience = 60_000;
+
+/**
+ * Opens the PR on GitHub. The merge itself stays there: where the act has room for words, it says that it waits for it.
+ * It is not off meanwhile, and opens the PR again.
+ */
 export function PullButton({ pr, merge, variant = 'outline', short, className }: { pr: Pick<NonNullable<OrderRow['pr']>, 'number' | 'url'>; merge: boolean; variant?: Variant; short?: boolean; className?: string }) {
   const { activate, failure } = useWebLink(pr.url);
+  const [asked, ask] = useState<{ since: number; last: number }>();
+  const lasts = usePast(asked?.since, 300);
+  const over = usePast(asked?.last, patience);
+  const waits = merge && !short && lasts && !over && !failure;
   return (
     <>
-      <Button variant={variant} role="link" className={cn('whitespace-nowrap', short && 'py-0.25', className)} onClick={activate}>
-        <span>
-          {merge ? 'Fusionner' : 'Ouvrir'}
-          <span className={short ? 'sr-only' : undefined}> #{pr.number}</span>
-        </span>
+      <Button
+        variant={variant}
+        role="link"
+        className={cn('whitespace-nowrap', short && 'py-0.25', className)}
+        onClick={() => {
+          const now = Date.now();
+          ask({ since: waits ? asked!.since : now, last: now });
+          activate();
+        }}
+      >
+        {waits ? (
+          <>
+            <Running className="[--rest:color-mix(in_srgb,currentColor_30%,transparent)] [--running:currentColor]" />
+            <span>
+              Attend GitHub…<span className="sr-only"> Ouvrir à nouveau la PR #{pr.number}</span>
+            </span>
+          </>
+        ) : (
+          <span>
+            {merge ? 'Fusionner' : 'Ouvrir'}
+            <span className={short ? 'sr-only' : undefined}> #{pr.number}</span>
+            {!short && <span data-part="where"> sur GitHub</span>}
+          </span>
+        )}
         <ArrowUpRight aria-hidden className="size-4" />
       </Button>
       {failure}
@@ -102,7 +131,7 @@ const toneOf = (piece: Piece, mark: Mark): Look =>
   fails(piece) ? 'destructive' : isGiven(piece) ? 'success' : piece.state === 'unread' ? 'muted' : mark === 'mine' && isContested(piece) ? 'warning' : / runs$/.test(piece.why ?? '') ? 'running' : 'next';
 
 /** One line of a part: its sign, its name, what is said of it at the right, and under them what is longer. */
-function Fact({ tone, name, says, children }: { tone: Look; name: ReactNode; says?: ReactNode; children?: ReactNode }) {
+export function Fact({ tone, name, says, children }: { tone: Look; name: ReactNode; says?: ReactNode; children?: ReactNode }) {
   return (
     <li>
       <Sigil tone={tone} />
@@ -114,7 +143,7 @@ function Fact({ tone, name, says, children }: { tone: Look; name: ReactNode; say
 }
 
 /** A part of the page of an order, where one of its steps leads. What it holds can say more itself in the `slot` beside its title. */
-function Part({ step, name, says, slot, children }: { step?: Place; name: string; says?: ReactNode; slot?: Ref<HTMLDivElement>; children?: ReactNode }) {
+export function Part({ step, name, says, slot, children }: { step?: Place; name: string; says?: ReactNode; slot?: Ref<HTMLDivElement>; children?: ReactNode }) {
   const id = useId();
   return (
     <section data-part="order-part" data-step={step} data-target={step ?? name} aria-labelledby={id}>
@@ -127,8 +156,6 @@ function Part({ step, name, says, slot, children }: { step?: Place; name: string
     </section>
   );
 }
-/** What a step leads to: what the owner asked to see, or what one of the five steps of an order gives. */
-export type Place = 'result' | StepPhase;
 
 const stands: Record<Expectation['state'], [Look, string]> = { shown: ['success', 'montré'], contradicted: ['destructive', 'contredit'], unchecked: ['warning', 'non vérifié'] };
 const unheard: Record<Exclude<Heard, 'read'>, [Look, string]> = { next: ['next', 'à venir'], again: ['muted', 'à relire'], never: ['muted', 'sans réponse'] };
@@ -236,12 +263,48 @@ const said = ({ phase, mark }: Step) => leads[phase][mark] ?? leads[phase].next;
 /** Before a step starts, all that it owes is said in one sentence. */
 const quiet = ({ mark, pieces }: Step) => mark === 'next' && pieces.every((piece) => !isGiven(piece) && !isContested(piece) && !fails(piece));
 
-/** The plan, as long as no version follows from it. */
-export const Plan = ({ step }: { step: Step }) => (
-  <Part step="planning" name={step.name} says={said(step)}>
-    {!quiet(step) && <Proofs pieces={step.pieces} mark={step.mark} />}
-  </Part>
-);
+/** Its agent is there, as far as the daemon says. */
+const isThere = ({ thread }: OrderRow) => !!thread && !['starting', 'failed'].includes(thread);
+/** Which of its two steps the plan is at: its agent starts, then writes it. */
+export const planAt = ({ mark }: Step, order: OrderRow) => (mark === 'now' || mark === 'mine' ? `étape ${isThere(order) ? 2 : 1} sur 2` : undefined);
+
+/** A start that goes on longer than most of them. */
+function Slow({ since, skew }: { since: number; skew: number }) {
+  return useSecond() + skew - since < 30_000 ? null : (
+    <p role="status" className="arrive m-0 text-muted-foreground">
+      Plus long que d’habitude. Fleet essaie encore tout seul, tu n’as rien à faire.
+    </p>
+  );
+}
+
+/** The plan, as long as no version follows from it: its agent, that Fleet starts, then what it writes. The one that it is at has the `look` of its step. */
+export function Plan({ step, look, order, by, skew, offline }: Shown & { look: Look; by: string; skew: number; offline: boolean }) {
+  const starts = !offline && isStarting(order);
+  const agent = by === 'Son agent' ? 'son agent' : by;
+  const there = isThere(order) || step.mark === 'done';
+  const asked = 'Lire le code concerné et écrire le plan';
+  return (
+    <Part step="planning" name={step.name} says={step.mark === 'now' ? 'pas encore écrit' : said(step)}>
+      <ul aria-label="Étapes du plan" className="order-facts">
+        <Fact
+          tone={there ? 'success' : look}
+          name={there ? `${by} lancé` : <b>{starts ? 'Fleet lance' : 'Lancer'} {agent}</b>}
+          says={starts && <Since at={sinceOf(order)} skew={skew} />}
+        />
+        {step.pieces.map((piece) => (
+          <Fact
+            key={piece.name}
+            tone={isGiven(piece) || fails(piece) ? toneOf(piece, step.mark) : there ? look : 'next'}
+            name={isGiven(piece) ? pieceName(piece.name) : there ? <b>{asked}</b> : asked}
+          >
+            {!isGiven(piece) && piece.why && say(piece.why)}
+          </Fact>
+        ))}
+      </ul>
+      {starts && <Slow since={sinceOf(order)} skew={skew} />}
+    </Part>
+  );
+}
 
 /** The files of the version, as `children`, which count themselves in the `slot`, and the commit that they are of. What it still owes comes over them. */
 export function Change({ step, order, head, slot, children }: Shown & { head?: string; slot: Ref<HTMLDivElement>; children?: ReactNode }) {
@@ -253,7 +316,7 @@ export function Change({ step, order, head, slot, children }: Shown & { head?: s
     <Part step="building" name={pr || order.tally.versions > 0 ? 'Changement' : step.name} says={children || (pr && step.mark === 'done') ? undefined : said(step)} slot={slot}>
       {pr && <Proofs pieces={owed} mark={step.mark} />}
       {apart && <p className="m-0">Ces fichiers sont ceux de {shortRevision(head, [pr.head])}. Les contrôles et la relecture portent sur {shortRevision(pr.head!, [head])}.</p>}
-      {children ?? (pr && <p className="m-0"><WebLink href={`${pr.url}/files`} text="Lire ses fichiers sur GitHub" label={`Lire les fichiers de la PR ${pr.number} sur GitHub`} /></p>)}
+      {children ?? (pr && <ToFiles pull={pr} />)}
     </Part>
   );
 }
@@ -374,13 +437,15 @@ function Found({ axis, round: n, head, findings, questions, notReviewed, omitted
   );
 }
 
+/** The round of a review that runs. */
+const goesOn = ({ why = '' }: Piece) => /^round (\d+) runs$/.exec(why)?.[1];
 /** What became of a review, in a few words: its line. */
 function reviewSays(piece: Piece, round?: number | null) {
   const n = contestedIn(piece);
   if (n) return n > 1 ? `${n} objections contestées` : 'une objection contestée';
   if (piece.state === 'declared') return 'dit par l’agent';
   if (piece.state === 'unread') return 'à relire';
-  if (!isGiven(piece)) return;
+  if (!isGiven(piece)) return goesOn(piece) && `tour ${goesOn(piece)}, en cours`;
   return round ? `tour ${round}, rien de bloquant` : 'acquis';
 }
 
@@ -402,16 +467,22 @@ export function Reviews({ step, order, full }: Shown & { full?: FullOrder }) {
       ? 'Cette étape vient quand les contrôles passent.'
       : leads.reviewing[read ? 'done' : mark === 'mine' && owed === 'unsure' ? 'stopped' : mark] ?? leads.reviewing.next;
   const rest = reviews.map((one) => <Found key={one.axis} {...one} refused={mark === 'bad'} rest={contested.includes(one)} />);
+  const lifted = waived(order);
   return (
     <Part step="reviewing" name={step.name} says={mark === 'done' ? 'par un autre modèle' : lead}>
       {!quiet(step) && (
         <ul aria-label="Relectures" className="order-facts">
           {pieces.map((piece) => (
             <Fact key={piece.name} tone={toneOf(piece, mark)} name={axes[piece.name.replace('review.', '')] ?? pieceName(piece.name)} says={reviewSays(piece, roundOf(piece))}>
-              {!isGiven(piece) && !isContested(piece) && piece.why && say(piece.why)}
+              {!isGiven(piece) && !isContested(piece) && !goesOn(piece) && piece.why && say(piece.why)}
             </Fact>
           ))}
         </ul>
+      )}
+      {lifted > 0 && (
+        <StatusLabel as="p" tone="warning" className="m-0 max-w-(--line) text-pretty">
+          Le Chief a levé {lifted > 1 ? `${lifted} objections graves` : 'une objection grave'} à ta place, en répondant à son agent.
+        </StatusLabel>
       )}
       {contested.map((one) => <Found key={one.axis} {...one} notReviewed={null} refused pr={full?.pr} />)}
       {[...new Set(contested.map(({ head }) => head))].map((head) => <Changed key={head} head={head} pr={full?.pr} />)}
@@ -421,41 +492,14 @@ export function Reviews({ step, order, full }: Shown & { full?: FullOrder }) {
   );
 }
 
-/** How the order went: what came before its version, what it took, and its journal. */
-export function Course({ flow: { steps: [plan, code] }, order, full, now, started }: { flow: Flow; order: OrderRow; full?: FullOrder; now: string; started: boolean }) {
+/** How the order went: what came before its version, and what it took. What happened is told in its talk. */
+export function Course({ flow: { steps: [plan, code] }, order, started }: { flow: Flow; order: OrderRow; started: boolean }) {
   const counts = took(order.tally);
-  if (!started && !counts.length && !full?.facts.length) return null;
+  if (!started && !counts.length) return null;
   return (
     <Part step={started ? 'planning' : undefined} name="Parcours" says={counts.length ? `En tout : ${counts.join(', ')}.` : undefined}>
       {started && <Proofs pieces={[...plan.pieces, ...code.pieces.filter(isGiven)]} mark={plan.mark} />}
-      {!!full?.facts.length && <Journal order={full} now={now} />}
     </Part>
-  );
-}
-
-function Journal({ order, now }: { order: FullOrder; now: string }) {
-  // A look that changed nothing is no step of the order.
-  const facts = order.facts.filter(({ kind, phase }) => kind !== 'pull' || phase);
-  const [known] = useState(facts.length);
-  const rows = facts.map((fact, i) => (
-    <li key={i} className={i >= known ? 'arrive' : undefined}>
-      <time className="fact">{fact.at !== null && dateLabel(fact.at, now)}</time>
-      <span>{factText(fact)}</span>
-    </li>
-  ));
-  const latest = rows.slice(-8).reverse();
-  const older = rows.slice(0, -8).reverse();
-  return (
-    <section aria-label="Journal de l’ordre" className="order-journal">
-      <h3>Journal de l’ordre</h3>
-      <ol>{latest}</ol>
-      {(older.length > 0 || order.earlier > 0) && (
-        <Disclosure summary="Plus ancien" className="border-0">
-          <ol>{older}</ol>
-          {order.earlier > 0 && <p className="text-muted-foreground">Le début du journal n’est pas affiché.</p>}
-        </Disclosure>
-      )}
-    </section>
   );
 }
 

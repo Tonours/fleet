@@ -75,6 +75,7 @@ for (const [action, { trigger, title, says, yes, during, prepare }] of Object.en
     const held = rig.holdRequest('review');
     await opener.click();
     await confirm(page, yes);
+    await confirm(page, 'Fermer');
     // What asked waits in its place, with the keyboard, for as long as the answer takes.
     const waits = panel.locator('button[data-waiting]');
     await expect(waits).toHaveAccessibleName(during);
@@ -83,7 +84,7 @@ for (const [action, { trigger, title, says, yes, during, prepare }] of Object.en
     expect(held.calls()).toBe(1);
     held.pass();
     await expect.poll(sent).toEqual([action]);
-    await expect(panel.getByText('Vérification en cours…')).toHaveCount(0);
+    await expect(waits).toHaveCount(0);
     expect(sent()).toEqual([action]);
     // The keyboard never falls behind the dialog.
     await expect
@@ -309,7 +310,7 @@ test('The message for a review goes on while Fleet reads, and nothing is prepare
     await page.keyboard.type(' vite');
     if (refused) held.release({ version: 1, state: 'invalid' });
     else held.pass();
-    await expect(panel.getByText('Vérification en cours…')).toHaveCount(0);
+    await expect(panel.locator('button[data-waiting]')).toHaveCount(0);
     await expect(message).toBeFocused();
   }
   await expect(message).toHaveValue('Peux-tu relire vite vite vite');

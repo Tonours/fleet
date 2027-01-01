@@ -6,6 +6,8 @@ import { ToolLine, ToolMenu } from '#components/tool-menu';
 import { cn } from '#lib/utils';
 import { useBack } from './back';
 import { dateLabel, dated } from './board';
+import { CallRow, Hearing } from './Call';
+import { useLeftToSend } from './corrections';
 import type { Member, Scope } from './desktop';
 import { providerLabel, type DiscussionAction } from './Conversation';
 import { improvementsOf, improvingOf, isHalted, isMine, ordersOf, outageOf, ranked, sinceOf, waitingIn, type OrderRow } from './factory';
@@ -13,11 +15,16 @@ import { Improvements } from './FactoryImproving';
 import { OutagePage, OutageRow } from './FactoryOutage';
 import { Project } from './Project';
 import { ProjectLearnt } from './ProjectLearnt';
-import { asks, detailed, flowOf, markSays, optionalOf, remarksLeft, stateOf, type Step, type StepPhase } from './flow';
+import { asks, briefly, detailed, flowOf, leftOf, markSays, optionalOf, stateOf, type Step, type StepPhase } from './flow';
+import type { Onward } from './Margin';
 import { NewWork, useLaunch } from './NewWork';
 import { Marks, PullButton, Since } from './OrderFlow';
 import { Sheet } from './Sheet';
 import { useOrder, type Orders } from './useOrders';
+
+function Merge({ scope, pr }: { scope: Scope; pr: NonNullable<OrderRow['pr']> }) {
+  return useLeftToSend(scope, pr.url) ? <span>À renvoyer</span> : <PullButton pr={pr} merge short />;
+}
 
 type View = 'open' | 'closed' | 'new';
 
@@ -56,6 +63,8 @@ interface Props {
   started: (id: string, name: string, left: boolean) => void;
   /** The owner leaves the order that shows for the others. */
   chose: () => void;
+  /** Where they go from the one that shows, once it is merged. */
+  onward: Onward;
   /** The page of an order shows. */
   arrived: (page: HTMLElement) => void;
   /** Whether the page of a new order shows. */
@@ -68,7 +77,7 @@ interface Props {
   /** Speaks of an order to the Chief. */
   talk?: DiscussionAction;
   /** The one that has just started is read: its sheet takes the whole window. */
-  begins: (id: string) => void;
+  begins: (aim: Aim) => void;
   /** Fleet has what the owner wrote to an agent. */
   onSent: () => void;
 }
@@ -97,11 +106,15 @@ function useSlide(ids: string, shown: boolean) {
 function Kept({ shows, children }: { shows: boolean; children: ReactNode }) {
   const [last, keep] = useState(children);
   if (shows && children !== last) keep(children);
-  return <Activity mode={shows ? 'visible' : 'hidden'}>{shows ? children : last}</Activity>;
+  return (
+    <Activity mode={shows ? 'visible' : 'hidden'}>
+      <Hearing hears={shows}>{shows ? children : last}</Hearing>
+    </Activity>
+  );
 }
 
 /** The factory: every order on one line, and each one on its sheet. The daemon alone moves an order, and this space follows it. */
-export function Factory({ scope, connection, orders, shown, answer, work, order, held, aim, open: opens, started, chose, arrived, creates, names, loses, missing, talk, begins, onSent }: Props) {
+export function Factory({ scope, connection, orders, shown, answer, work, order, held, aim, open: opens, started, chose, onward, arrived, creates, names, loses, missing, talk, begins, onSent }: Props) {
   const { page, past, skew } = orders;
   const [chosen, setView] = useState<View>('open');
   const [line, setLine] = useState<string>();
@@ -173,11 +186,16 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
   }, [gone]);
   const listing = its ?? (older ? read?.order : undefined);
   const row = listing && detailed(listing, read?.order);
+  /** The hour of its line, once the reading that gives it is not the last one. */
+  const late = older ? (recalled ? read?.at : undefined) : offline || orders.failure ? page?.at : undefined;
   /** Until the one that has just started is read, the page around its sentence stays. */
   const whole = !!(row || gone || (awaited && !came?.starts));
   useLayoutEffect(() => {
-    if (whole && came?.starts && on) begins(on);
-  }, [whole, came, on, begins]);
+    if (!shown || !whole || !came?.starts) return;
+    /** Who turned to the Chief while it was read keeps their page. */
+    if (document.activeElement?.closest('#main-pane')) chose();
+    else begins(came);
+  }, [shown, whole, came, begins]);
   /** The sheets that are drawn: the one that shows, and those of the works in hand that their owner opened. */
   const [drawn, draw] = useState<readonly string[]>([]);
   const sheets = drawn.filter((id) => held.includes(id));
@@ -220,7 +238,6 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
   };
   /** Who comes from elsewhere goes back there. */
   const back = came?.here ? up : undefined;
-  useBack(shown && !!row && !!back, up);
   const root = useRef<HTMLElement>(null);
   const launch = useLaunch(scope, (id, name) => {
     orders.act();
@@ -365,25 +382,24 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
           {/* One array for both: an order that goes from one part to the other keeps the focus on its name. */}
           {[...lines.map((one) => {
             const flow = flowOf(one);
-            const { word, mark } = stateOf(one, byOf(one));
+            const { word, mark, act } = stateOf(one, byOf(one), memberOf(one));
             const mine = one.who === 'owner';
             const reach = mine && asks(one) ? answer(one.threadId) : undefined;
-            const optional = optionalOf(one);
-            const left = remarksLeft(one);
+            const left = leftOf(one);
+            const note = one.closedAt === null ? left.length > 0 && { tone: left[0].tone, words: briefly(left) } : optionalOf(one);
             return (
               <li key={one.id} data-order={one.id} className="order-row">
                 {named(one, flow.steps[Math.min(flow.at, 4)])}
-                {optional && (
-                  <StatusLabel tone={optional.tone} className={cn('order-optional', !optional.tone && 'text-muted-foreground')}>
-                    {optional.words}
+                {note && (
+                  <StatusLabel tone={note.tone} className={cn('order-optional', !note.tone && 'text-muted-foreground')}>
+                    {note.words}
                   </StatusLabel>
                 )}
-                {left && <span className="order-optional text-muted-foreground">{left}</span>}
                 <Marks flow={flow} ask={asks(one)} />
                 <span className="order-doing">
                   {/* What the owner can do at once says more than the state. */}
-                  {mine && one.phase === 'ready' && one.pr ? (
-                    <PullButton pr={one.pr} merge short />
+                  {act === 'Fusionner' && one.pr ? (
+                    <Merge scope={scope} pr={one.pr} />
                   ) : reach ? (
                     <Button variant="outline" className="py-0.25" onClick={reach}>
                       Répondre
@@ -542,6 +558,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
           </Project>
         </Activity>
       )}
+      {whole && !row && <CallRow here="sheet" />}
       {sheets.map((id) => (
         <Kept key={id} shows={id === row?.id}>
           {row && id === row.id && (
@@ -550,18 +567,21 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
               order={row}
               full={read?.order}
               listing={listing!}
-              state={stateOf(row, byOf(row))}
+              state={stateOf(row, byOf(row), memberOf(row))}
               member={memberOf(row)}
               by={byOf(row)}
               now={now}
               skew={skew}
               offline={offline}
+              late={late}
               shown={shown}
               recalled={recalled}
               answer={answer(row.threadId)}
               blocked={failure && isHalted(row) ? toOutage : undefined}
               work={work(row.threadId)}
+              start={own ? () => show('new') : undefined}
               up={back}
+              onward={onward}
               aim={came}
               arrived={arrived}
               talk={talk}

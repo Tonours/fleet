@@ -3,56 +3,86 @@ import { readTabs, writeTabs, type Tabs } from './inHand';
 import { localKeys, localStore } from './localKeys';
 import { host } from './phone';
 
-/** A choice of this machine. Writing `null` takes it back. */
-export function saved<T>(name: string, read: (text: string | null) => T, write: (value: T) => string | null) {
+/** Who draws a value that several parts of the page share. `useOf` draws again for what it takes of it alone. */
+function watched<T>(get: () => T) {
   const watchers = new Set<() => void>();
-  let held: { value: T } | undefined;
-  let refused = false;
-  function stored() {
-    try {
-      return read(localStorage.getItem(name));
-    } catch {
-      return read(null);
-    }
-  }
-  const get = () => (held ??= { value: stored() }).value;
   const watch = (watcher: () => void) => {
     watchers.add(watcher);
     return () => watchers.delete(watcher);
   };
+  return {
+    watch,
+    tell: () => watchers.forEach((watcher) => watcher()),
+    use: () => useSyncExternalStore(watch, get),
+    useOf: <P>(of: (value: T) => P) => useSyncExternalStore(watch, () => of(get())),
+  };
+}
+
+/** The same value for all the page, until the app closes. */
+export function shared<T>(value: T) {
+  const get = () => value;
+  const { tell, use, useOf } = watched(get);
+  return {
+    get,
+    set(next: T) {
+      value = next;
+      tell();
+    },
+    use,
+    useOf,
+  };
+}
+
+/** A choice of this machine. Writing `null` takes it back. */
+export function saved<T>(name: string, read: (text: string | null) => T, write: (value: T) => string | null) {
+  /** With the text that this device had of it then. */
+  let held: { value: T; text?: string | null } | undefined;
+  let refused = false;
+  function stored() {
+    try {
+      const text = localStorage.getItem(name);
+      return { value: read(text), text };
+    } catch {
+      return { value: read(null) };
+    }
+  }
+  const get = () => (held ??= stored()).value;
+  const { watch, tell, use, useOf } = watched(get);
   const store = {
+    watch,
     get,
     set(value: T) {
-      held = { value };
+      const was = held?.text;
+      held = { value, text: was };
       refused = false;
       try {
         const text = write(value);
         if (text === null) localStore.removeItem(name);
         else localStore.setItem(name, text);
+        held.text = text;
       } catch {
         // Refused or full storage: the choice still holds until the app closes.
         refused = true;
       }
-      for (const watcher of watchers) watcher();
+      tell();
     },
     /** Changes what is stored now: another window can have written since. What cannot be read is not written over. */
     change(by: (value: T) => T) {
       let now: T;
       try {
-        now = read(localStorage.getItem(name));
+        const text = localStorage.getItem(name);
+        now = held && held.text === text ? held.value : read(text);
       } catch {
-        held = { value: by(get()) };
+        held = { ...held, value: by(get()) };
         refused = true;
-        for (const watcher of watchers) watcher();
-        return;
+        return tell();
       }
       store.set(by(now));
     },
     /** Whether this machine has not kept the last one. */
     refused: () => refused,
-    use: () => useSyncExternalStore(watch, get),
-    /** What `pick` finds in it: a word, a count, or what it gave before. Who reads that is drawn again when it changes, and not at each letter. */
-    useOf: <Part>(pick: (value: T) => Part) => useSyncExternalStore(watch, () => pick(get())),
+    use,
+    useOf,
   };
   return store;
 }

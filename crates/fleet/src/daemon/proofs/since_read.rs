@@ -472,7 +472,7 @@ impl Proofs {
         else {
             return Ok(state("unavailable"));
         };
-        let (remote, pr) = match classify_readable_pull(&reply, k) {
+        let (remote, pr) = match classify_readable_pull(&reply, k, false) {
             ReadPull::Allowed(remote, pr) => (remote, pr),
             ReadPull::Refused => return Ok(state("refused")),
             ReadPull::Unavailable => return Ok(state("unavailable")),
@@ -615,7 +615,7 @@ impl Proofs {
         else {
             return Ok(state("unavailable"));
         };
-        let after = match classify_readable_pull(&after_reply, k) {
+        let after = match classify_readable_pull(&after_reply, k, false) {
             ReadPull::Allowed(after, _) => after,
             ReadPull::Refused => return Ok(state("refused")),
             ReadPull::Unavailable => return Ok(state("unavailable")),

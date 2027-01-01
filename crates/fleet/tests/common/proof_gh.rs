@@ -101,6 +101,17 @@ pub fn answer(root: &Path, call: &Call) -> Reply {
                     json!({ "pageInfo": { "hasNextPage": false }, "nodes": [] });
                 save(root, "pull", &pull.to_string());
             }
+            if has("base_on_files") {
+                pull["baseRefOid"] = json!("d".repeat(40));
+                save(root, "pull", &pull.to_string());
+            }
+            if has("id_on_files") {
+                pull["id"] = json!("pr-7-replaced");
+                save(root, "pull", &pull.to_string());
+            }
+            if has("files_json") {
+                return send(&parsed(root, "files_json"));
+            }
             let menu = |size: usize| json!({ "filename": "menu.tsx", "status": "modified", "patch": "é".repeat(size) });
             if has("large") && !given("--jq") {
                 return send(&json!([menu(250_000)]));
@@ -234,15 +245,18 @@ fn graphql(root: &Path, call: &Call, mut pull: Value, body: &Value) -> Reply {
             .is_some_and(|filter| filter.contains("[:65537]"));
         pull["body"] = json!("é".repeat(if short { 65_537 } else { 250_000 }));
     }
-    let answer = json!({ "data": {
+    let mut answer = json!({ "data": {
         "viewer": { "login": if has("viewer") { "other" } else { "owner" } },
         "repository": {
             "id": "repo-1",
             "visibility": if has("visibility") { "PUBLIC" } else { "PRIVATE" },
-            "nameWithOwner": "Acme/App",
+            "nameWithOwner": if has("wrong_repo") { "Other/App" } else { "Acme/App" },
             "pullRequest": pull,
         },
     } });
+    if has("graphql_error_with_data") {
+        answer["errors"] = json!([{ "message": "partial error" }]);
+    }
     if !large {
         return send(&answer);
     }

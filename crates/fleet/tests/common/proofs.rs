@@ -1330,3 +1330,287 @@ fn a_fork_cannot_back_a_linked_proof() {
         );
     });
 }
+
+#[test]
+fn own_pull_keeps_main_answers_without_colleague_bounds() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let mut pr = read(&f);
+        let head = pr["headRefOid"].clone();
+        let long_branch = "b".repeat(513);
+        let long_body = "é".repeat(65_540);
+        let long_check = "n".repeat(1025);
+        let long_thread = "p".repeat(1025);
+        let long_file = "d".repeat(1025);
+        pr["baseRefName"] = json!("main");
+        pr["changedFiles"] = json!(2);
+        pr["headRefName"] = json!(long_branch);
+        pr["body"] = json!(long_body);
+        pr["commits"] = json!({"nodes":[{"commit":{"oid":head,"statusCheckRollup":{
+            "state":"SUCCESS",
+            "contexts":{"pageInfo":{"hasNextPage":false},"nodes":[
+                {"name":long_check,"status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"http://ci.example.org/1"}
+            ]}
+        }}}]});
+        pr["comments"] = json!({"pageInfo":{"hasPreviousPage":false},"nodes":[
+            {"author":{"login":"owner"},"createdAt":"2026-12-15T10:00:00Z","body":"note","url":"http://comments.example.org/1"}
+        ]});
+        pr["reviewThreads"] = json!({"pageInfo":{"hasNextPage":false},"nodes":[
+            {"path":long_thread,"line":1,"originalLine":1,"isResolved":false,"isOutdated":false,
+             "comments":{"pageInfo":{"hasNextPage":false},"nodes":[
+                {"author":{"login":"owner"},"createdAt":"2026-12-15T10:01:00Z","body":"reply","url":"http://comments.example.org/2"}
+             ]}}
+        ]});
+        write(&f, &pr);
+        fs::write(
+            f.bin.join("files_json"),
+            json!([
+                {"filename":"keep.rs","status":"modified","patch":"ok"},
+                {"filename":long_file,"status":"modified","patch":"ok"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+
+        let req = json!({
+            "epoch": f.storage.journal_epoch().unwrap(),
+            "repo": "Acme/App",
+            "number": 7,
+            "head": pr["headRefOid"]
+        });
+        let view = api
+            .call("desktop-personal", None, Some(req.clone()))
+            .await
+            .unwrap();
+        assert_eq!(view["state"], "ok", "{view}");
+        assert_eq!(view["detail"]["branch"], long_branch);
+        assert_eq!(view["detail"]["body"], long_body);
+        assert_eq!(view["detail"]["partial"], false);
+        assert_eq!(view["detail"]["checks"]["summary"], "SUCCESS");
+        assert_eq!(view["detail"]["checks"]["partial"], false);
+        assert_eq!(view["detail"]["checks"]["items"][0]["name"], long_check);
+        assert_eq!(
+            view["detail"]["checks"]["items"][0]["url"],
+            "http://ci.example.org/1"
+        );
+        assert_eq!(
+            view["detail"]["comments"]["items"][0]["url"],
+            "http://comments.example.org/1"
+        );
+        assert_eq!(view["detail"]["threads"][0]["path"], long_thread);
+        assert_eq!(
+            view["detail"]["threads"][0]["discussion"]["items"][0]["url"],
+            "http://comments.example.org/2"
+        );
+
+        let mut files_req = req;
+        files_req["files"] = json!(1);
+        files_req["base"] = pr["baseRefOid"].clone();
+        let page = api
+            .call("desktop-personal", None, Some(files_req))
+            .await
+            .unwrap();
+        assert_eq!(page["state"], "ok", "{page}");
+        assert_eq!(page["files"].as_array().unwrap().len(), 2);
+        assert_eq!(page["files"][0]["path"], "keep.rs");
+        assert_eq!(page["files"][0]["partial"], false);
+        assert_eq!(page["files"][1]["path"], long_file);
+        assert_eq!(page["files"][1]["partial"], false);
+    });
+}
+
+#[test]
+fn colleague_bounds_preserve_siblings_and_reject_oversized_header() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let mut pr = read(&f);
+        let head = pr["headRefOid"].clone();
+        let raw_branch = "feat/\u{202e}keep\nraw";
+        let raw_check = "ci\u{202e}raw\n\x1b[31m";
+        let raw_path = "src/\u{202e}file.rs";
+        pr["author"] = json!({"login": "colleague"});
+        pr["baseRefName"] = json!("main");
+        pr["changedFiles"] = json!(2);
+        pr["headRefName"] = json!(raw_branch);
+        pr["reviewRequests"] = json!({
+            "pageInfo": { "hasNextPage": false },
+            "nodes": [{ "requestedReviewer": { "__typename": "User", "login": "owner" } }]
+        });
+        pr["commits"] = json!({"nodes":[{"commit":{"oid":head,"statusCheckRollup":{
+            "state":"SUCCESS",
+            "contexts":{"pageInfo":{"hasNextPage":false},"nodes":[
+                {"name":raw_check,"status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com@evil.example/x"},
+                {"name":"n".repeat(1025),"status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://ci.example.org/2"}
+            ]}
+        }}}]});
+        pr["comments"] = json!({"pageInfo":{"hasPreviousPage":false},"nodes":[
+            {"author":{"login":"colleague"},"createdAt":"2026-12-15T10:00:00Z","body":"hi","url":"https://ci.example.org/\u{202e}a\nb"}
+        ]});
+        pr["reviewThreads"] = json!({"pageInfo":{"hasNextPage":false},"nodes":[
+            {"path":raw_path,"line":1,"originalLine":1,"isResolved":false,"isOutdated":false,
+             "comments":{"pageInfo":{"hasNextPage":false},"nodes":[]}},
+            {"path":"p".repeat(1025),"line":2,"originalLine":2,"isResolved":false,"isOutdated":false,
+             "comments":{"pageInfo":{"hasNextPage":false},"nodes":[]}}
+        ]});
+        write(&f, &pr);
+        fs::write(
+            f.bin.join("files_json"),
+            json!([
+                {"filename":raw_path,"status":"modified","patch":"ok"},
+                {"filename":"d".repeat(1025),"status":"modified","patch":"ok"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+
+        let req = json!({
+            "epoch": f.storage.journal_epoch().unwrap(),
+            "repo": "Acme/App",
+            "number": 7,
+            "head": pr["headRefOid"]
+        });
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        // Detail: names/branches/paths passed verbatim; long check/thread dropped with partial; bad links nulled.
+        let view = get(req.clone()).await.unwrap();
+        assert_eq!(view["state"], "ok", "{view}");
+        assert_eq!(view["detail"]["branch"], raw_branch);
+        assert_eq!(
+            view["detail"]["checks"]["items"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(view["detail"]["checks"]["items"][0]["name"], raw_check);
+        assert!(view["detail"]["checks"]["items"][0]["url"].is_null());
+        assert_eq!(view["detail"]["checks"]["partial"], true);
+        assert!(view["detail"]["checks"]["summary"].is_null());
+        assert!(view["detail"]["comments"]["items"][0]["url"].is_null());
+        assert_eq!(view["detail"]["threads"].as_array().unwrap().len(), 1);
+        assert_eq!(view["detail"]["threads"][0]["path"], raw_path);
+        assert_eq!(view["detail"]["partial"], true);
+
+        // Files: long path cut with partial: true, sibling kept intact and verbatim.
+        let mut files_req = req.clone();
+        files_req["files"] = json!(1);
+        files_req["base"] = pr["baseRefOid"].clone();
+        let page = get(files_req).await.unwrap();
+        assert_eq!(page["state"], "ok", "{page}");
+        assert_eq!(page["files"].as_array().unwrap().len(), 2);
+        assert_eq!(page["files"][0]["path"], raw_path);
+        assert_eq!(page["files"][0]["partial"], false);
+        assert_eq!(page["files"][1]["path"].as_str().unwrap().len(), 1024);
+        assert_eq!(page["files"][1]["partial"], true);
+
+        // Colleague branch > 512 bytes -> unavailable.
+        let mut bad_branch = pr.clone();
+        bad_branch["headRefName"] = json!("b".repeat(513));
+        write(&f, &bad_branch);
+        assert_eq!(get(req.clone()).await.unwrap()["state"], "unavailable");
+
+        // Colleague author > 256 bytes -> unavailable.
+        let mut bad_author = pr;
+        bad_author["author"] = json!({"login": "a".repeat(257)});
+        write(&f, &bad_author);
+        assert_eq!(get(req).await.unwrap()["state"], "unavailable");
+    });
+}
+
+#[test]
+fn requested_colleague_pull_guards_revisions_errors_identity_and_body_partial() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let mut pr = read(&f);
+        pr["author"] = json!({"login": "colleague"});
+        pr["baseRefName"] = json!("main");
+        pr["changedFiles"] = json!(2);
+        pr["reviewRequests"] = json!({
+            "pageInfo": { "hasNextPage": false },
+            "nodes": [{ "requestedReviewer": { "__typename": "User", "login": "owner" } }]
+        });
+        pr["comments"] = json!({"pageInfo":{"hasPreviousPage":false},"nodes":[]});
+        pr["reviewThreads"] = json!({"pageInfo":{"hasNextPage":false},"nodes":[]});
+        write(&f, &pr);
+
+        let epoch = f.storage.journal_epoch().unwrap();
+        let head = pr["headRefOid"].clone();
+        let base = pr["baseRefOid"].clone();
+        let other = json!("c".repeat(40));
+        let get = |q| api.call("desktop-personal", None, Some(q));
+        let base_req = json!({
+            "epoch": epoch,
+            "repo": "Acme/App",
+            "number": 7,
+            "head": head,
+        });
+
+        // Asked head mismatch -> changed without detail/files.
+        let mut bad_head = base_req.clone();
+        bad_head["head"] = other.clone();
+        let v = get(bad_head.clone()).await.unwrap();
+        assert_eq!(v["state"], "changed");
+        assert!(v.get("detail").is_none());
+        bad_head["files"] = json!(1);
+        bad_head["base"] = base.clone();
+        let v = get(bad_head).await.unwrap();
+        assert_eq!(v["state"], "changed");
+        assert!(v.get("files").is_none());
+
+        // Asked base mismatch -> changed without detail/files.
+        let mut bad_base = base_req.clone();
+        bad_base["base"] = other;
+        let v = get(bad_base.clone()).await.unwrap();
+        assert_eq!(v["state"], "changed");
+        assert!(v.get("detail").is_none());
+        bad_base["files"] = json!(1);
+        let v = get(bad_base).await.unwrap();
+        assert_eq!(v["state"], "changed");
+        assert!(v.get("files").is_none());
+
+        // Base changed between pre-check and post-check during files -> changed without files.
+        let mut files_req = base_req.clone();
+        files_req["files"] = json!(1);
+        files_req["base"] = base.clone();
+        fs::write(f.bin.join("base_on_files"), "").unwrap();
+        let v = get(files_req.clone()).await.unwrap();
+        assert_eq!(v["state"], "changed", "{v}");
+        assert!(v.get("files").is_none());
+        fs::remove_file(f.bin.join("base_on_files")).unwrap();
+        write(&f, &pr);
+
+        // PR id changed between pre-check and post-check during files -> changed without files.
+        fs::write(f.bin.join("id_on_files"), "").unwrap();
+        let v = get(files_req).await.unwrap();
+        assert_eq!(v["state"], "changed", "{v}");
+        assert!(v.get("files").is_none());
+        fs::remove_file(f.bin.join("id_on_files")).unwrap();
+        write(&f, &pr);
+
+        // GraphQL response carrying BOTH valid data AND errors -> unavailable.
+        fs::write(f.bin.join("graphql_error_with_data"), "").unwrap();
+        assert_eq!(get(base_req.clone()).await.unwrap()["state"], "unavailable");
+        fs::remove_file(f.bin.join("graphql_error_with_data")).unwrap();
+
+        // Wrong PR number in GraphQL response -> unavailable.
+        let mut wrong_num = pr.clone();
+        wrong_num["number"] = json!(8);
+        write(&f, &wrong_num);
+        assert_eq!(get(base_req.clone()).await.unwrap()["state"], "unavailable");
+        write(&f, &pr);
+
+        // Wrong repository nameWithOwner in GraphQL response -> unavailable.
+        fs::write(f.bin.join("wrong_repo"), "").unwrap();
+        assert_eq!(get(base_req.clone()).await.unwrap()["state"], "unavailable");
+        fs::remove_file(f.bin.join("wrong_repo")).unwrap();
+
+        // Cut colleague body ALONE sets detail.partial = true (threads and comments are clean).
+        let mut cut = pr;
+        cut["body"] = json!("😀".repeat(65_537));
+        write(&f, &cut);
+        let v = get(base_req).await.unwrap();
+        assert_eq!(v["state"], "ok", "{v}");
+        assert_eq!(
+            v["detail"]["body"].as_str().unwrap().chars().count(),
+            65_536
+        );
+        assert_eq!(v["detail"]["partial"], true);
+    });
+}

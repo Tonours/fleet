@@ -24,6 +24,7 @@ pub(super) struct Remote {
 /// tracking and retirement cannot accept a colleague's pull request by mistake.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct ReadablePull {
+    pub own: bool,
     pub pull: Option<String>,
     pub head: String,
     pub base: String,
@@ -216,8 +217,6 @@ impl Proofs {
         };
         if !sha(head)
             || !sha(base)
-            || !bounded(author, 256)
-            || !bounded(branch, 512)
             || pr["number"].as_i64() != Some(k.number)
             || !repo["nameWithOwner"]
                 .as_str()
@@ -225,7 +224,11 @@ impl Proofs {
         {
             return ReadPull::Unavailable;
         }
-        if !author.eq_ignore_ascii_case(viewer) {
+        let own = author.eq_ignore_ascii_case(viewer);
+        if !own {
+            if !bounded(author, 256) || !bounded(branch, 512) {
+                return ReadPull::Unavailable;
+            }
             let Some(is_draft) = pr["isDraft"].as_bool() else {
                 return ReadPull::Unavailable;
             };
@@ -240,11 +243,12 @@ impl Proofs {
         }
         ReadPull::Allowed(
             Box::new(ReadablePull {
+                own,
                 pull: pr["id"].as_str().map(str::to_owned),
                 head: head.into(),
                 base: base.into(),
                 branch: branch.into(),
-                author: author.into(),
+                author: if own { viewer.into() } else { author.into() },
                 body: pr["body"].as_str().map(str::to_owned),
             }),
             pr.clone(),

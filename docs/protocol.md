@@ -173,13 +173,30 @@ performs no write. Demo lookups, proof, publication, review-request, tracking
 and retirement operations remain restricted to the viewer's own pull requests
 (and same-repository branches where required).
 
-The default response includes the description (cut at 65,536 characters),
-actual PR author, last 20 comments, first 20 review threads with up to 5
-comments each and first 50 check contexts. Comments are limited to 750
-characters, and check or comment addresses keep only bounded `https://` URLs.
-Partial sections report their coverage. The CLI bounds description, comment and
-file excerpts before returning its output to Fleet. An incomplete check list
-has no overall success label.
+The default response includes the description, author, last 20 comments, first
+20 review threads with up to 5 comments each and first 50 check contexts.
+Comments are limited to 750 characters. Partial sections report their
+coverage. The CLI bounds comment and file excerpts before returning its output
+to Fleet. An incomplete check list has no overall success label.
+
+For the viewer's own pull requests, these fields keep their original bounds
+and links unchanged. For another author's pull request, additional bounds apply
+while names, branches and paths are passed verbatim without rewriting:
+
+- Author login over 256 bytes or branch name over 512 bytes: returns
+  `unavailable`.
+- Description over 65,536 characters: cut at 65,536 characters (capped before
+  the command buffer by `--jq`), marking `detail.partial` true.
+- Check name over 1,024 bytes or check status over 128 bytes: that check is
+  dropped, marking `checks.partial` true and clearing `checks.summary`.
+- Review thread path over 1,024 bytes: that thread is dropped, marking
+  `detail.partial` true.
+- File path over 1,024 bytes or file status over 64 bytes: cut on a UTF-8
+  boundary, marking that file's `partial` true without dropping the file or
+  failing the page.
+- Check and comment links: parsed as `https://` URIs up to 2,048 bytes with a
+  non-empty host and no user info, control characters, whitespace, line breaks
+  or bidirectional marks; any other link becomes `null`.
 
 A file request reads 20 paths per page and up to 4,000 characters of patch per
 path from the pull request's repository (including for forks), checking both

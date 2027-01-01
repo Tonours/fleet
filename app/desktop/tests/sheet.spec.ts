@@ -1474,7 +1474,10 @@ test.describe('on a phone', () => {
     await pocket(page);
     await read(page, ready());
     const order = ['h1', '.order-who', '.order-steps', '.order-notes', '[data-step=result]', '.order-foot'];
-    await expect.poll(() => tops(page, order)).toEqual((await tops(page, order)).sort((a, b) => a - b));
+    await expect.poll(async () => {
+      const y = await tops(page, order);
+      return y.every((one, i) => i === 0 || y[i - 1] <= one);
+    }, 'one under the other').toBe(true);
     await expect.poll(() => sheet(page).locator('.order-foot').evaluate((el) => Math.round(document.querySelector('header:has(#bar)')!.getBoundingClientRect().top - el.getBoundingClientRect().bottom)), 'on the works in hand').toBe(0);
     await expect(part(page, 'Changement').getByText('more login'), 'its files are folded').toBeHidden();
 

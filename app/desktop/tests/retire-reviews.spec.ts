@@ -614,3 +614,186 @@ test('M4 · quiet review held by a finished agent remains findable in Suivi des 
   await fold.locator('summary').click();
   await expect(fold.locator('button[data-pull="atelier/portail#88"]')).toBeVisible();
 });
+
+test('N3 · failed automatic review on an own PR in Sans toi and archive failures on shown PRs stay visible without double counting', { tag: '@flow' }, async ({ page }) => {
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions = { items: [], more: 0 };
+      b.desktop.missions = [];
+      b.desktop.agents = [];
+      b.prs = {
+        total: 14,
+        read: 14,
+        readAt: '2026-12-12T09:05:00Z',
+        requests: [],
+        groups: [
+          {
+            key: 'waiting',
+            items: Array.from({ length: 14 }, (_, i) => ({
+              repo: 'atelier/web',
+              number: 50 + i,
+              title: `Attend ${i}`,
+              fact: 'Awaiting review',
+              head: 'c'.repeat(40),
+              updatedAt: '2026-12-12T09:00:00Z',
+              forYou: false,
+            })),
+          },
+        ],
+      };
+      b.desktop.watch = [
+        { repo: 'atelier/web', number: 63, sha: 'c'.repeat(40), seenSha: 'c'.repeat(40), seenAt: '2026-12-12T09:05:00Z', updatedAt: '2026-12-12T09:05:00Z', state: 'failed' },
+      ];
+      b.desktop.history = { version: 1, epoch: 'demo', reset: false, total: 0, items: [], next: null };
+    },
+    true,
+    true,
+  );
+  const day = page.locator('[data-part=day]');
+  await expect(day.locator('h1')).toHaveText('Un travail t’attend');
+  await expect(today(page)).toHaveAccessibleName('Aujourd’hui 1 pour toi');
+  await expect(day.locator('[data-part=lead]')).toContainText(/Échec de la relecture/);
+  const fold = page.locator('[data-part=followed-reviews]');
+  await expect(fold).toBeVisible();
+  await expect(fold.locator('summary')).toContainText('1 alerte');
+  await fold.locator('summary').click();
+  await expect(fold.locator('button[data-pull="atelier/web#63"]')).toContainText('Échec de la relecture');
+
+  // Archive failures on already-shown own PR and requested PR stay visible in Suivi des relectures.
+  const page2 = await page.context().newPage();
+  await open(
+    page2,
+    (b) => {
+      b.needsYou.questions = { items: [], more: 0 };
+      b.desktop.missions = [];
+      b.desktop.agents = [];
+      b.prs = {
+        total: 1,
+        read: 1,
+        readAt: '2026-12-12T09:05:00Z',
+        requests: [{ repo: 'atelier/docs', number: 70, title: 'À relire', author: 'Camille' }],
+        groups: [
+          {
+            key: 'feedback',
+            items: [{ repo: 'atelier/web', number: 63, title: 'Mon changement', fact: 'Changes requested', head: 'c'.repeat(40), updatedAt: '2026-12-12T09:00:00Z', forYou: true }],
+          },
+        ],
+      };
+      b.desktop.watch = [];
+      b.desktop.history = {
+        version: 1,
+        epoch: 'demo',
+        reset: false,
+        total: 1,
+        items: [attempt('x', 'atelier/portail', 20, 'b'.repeat(40), '2026-12-12T08:00:00Z')],
+        next: { epoch: 'demo', at: '2026-12-12T08:00:00Z', id: 'x' },
+      };
+    },
+    true,
+    true,
+  );
+  await page2.evaluate((items) => {
+    const t = (window as unknown as { __TAURI_INTERNALS__: { invoke: (n: string, q: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const { invoke } = t;
+    t.invoke = async (n: string, q: unknown) =>
+      n === 'reviews' ? { version: 1, epoch: 'demo', reset: false, total: 3, items, next: null } : invoke(n, q);
+  }, [
+    { ...attempt('o1', 'atelier/web', 63, 'b'.repeat(40), '2026-12-12T07:30:00Z', { verdict: 'failed', state: 'failed' }) },
+    { ...attempt('o2', 'atelier/docs', 70, 'b'.repeat(40), '2026-12-12T07:20:00Z', { verdict: 'failed', state: 'failed' }) },
+  ]);
+  const fold2 = page2.locator('[data-part=followed-reviews]');
+  await fold2.locator('summary').click();
+  await fold2.getByRole('button', { name: 'Charger les anciens essais' }).click();
+  await expect(fold2.locator('summary')).toContainText('2 alertes');
+  await expect(fold2.locator('button[data-pull="atelier/web#63"]')).toContainText('Échec de la relecture');
+  await expect(fold2.locator('button[data-pull="atelier/docs#70"]')).toContainText('Échec de la relecture');
+  await expect(today(page2)).toHaveAccessibleName('Aujourd’hui 2 pour toi');
+  await page2.close();
+});
+
+test('N2 · answering a scrolled decision never slides under mouse, typing, phone fold, or keyboard when works arrive below', { tag: '@flow' }, async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  let more = 0;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions.items = b.needsYou.questions.items.slice(0, 1);
+      b.needsYou.questions.more = 0;
+      b.desktop.missions = [];
+      b.desktop.agents = [];
+      b.desktop.watch = [];
+      b.prs = {
+        total: more,
+        read: more,
+        readAt: '2026-12-12T09:05:00Z',
+        requests: [],
+        groups: more
+          ? [{ key: 'merge', items: [{ repo: 'atelier/web', number: 900, title: 'Arrivée 0', fact: 'Ready to merge', head: 'c'.repeat(40), updatedAt: '2026-12-12T09:04:00Z', forYou: true }] }]
+          : [],
+      };
+      b.desktop.history = {
+        version: 1,
+        epoch: 'demo',
+        reset: false,
+        total: 12,
+        next: null,
+        items: Array.from({ length: 12 }, (_, i) =>
+          attempt('q' + i, 'atelier/portail', 100 + i, 'b'.repeat(40), `2026-12-12T08:${String(10 + i).padStart(2, '0')}:00Z`),
+        ),
+      };
+    },
+    true,
+    true,
+  );
+  const day = page.locator('[data-part=day]');
+  await page.locator('[data-part=followed-reviews] summary').click();
+  const choice = day.locator('.choice-row').first();
+  await choice.click();
+  await day.evaluate((el) => (el.scrollTop = 60));
+  await expect(day).not.toHaveAttribute('data-hand');
+  const box = (await choice.boundingBox())!;
+  const at = { x: box.x + 40, y: box.y + box.height / 2 };
+  await page.mouse.move(at.x, at.y);
+  more = 1;
+  await poll(page);
+  await expect(day.getByText('Arrivée 0').first()).toBeAttached();
+  expect(Math.abs((await choice.boundingBox())!.y - box.y)).toBeLessThan(2);
+  await page.mouse.click(at.x, at.y);
+  await expect(choice.locator('input')).toBeChecked();
+
+  // Phone with keyboard open (short viewport) while typing in free-text answer field: field stays in view.
+  await day.locator('[data-option-other], .choice-row').last().click();
+  const field = day.getByRole('textbox').first();
+  await field.fill('Une réponse');
+  await field.focus();
+  await page.setViewportSize({ width: 390, height: 430 });
+  const beforeY = (await field.boundingBox())!.y;
+  more = 2;
+  await poll(page);
+  expect(Math.abs((await field.boundingBox())!.y - beforeY)).toBeLessThan(2);
+  await expect(field).toBeInViewport();
+});
+
+test('M3 · 50-request cap agrees between headline and tab', { tag: '@flow' }, async ({ page }) => {
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions = { items: [], more: 0 };
+      b.desktop.missions = [];
+      b.desktop.agents = [];
+      b.prs!.groups = [];
+      b.prs!.requests = Array.from({ length: 50 }, (_, i) => ({
+        repo: 'atelier/docs',
+        number: 200 + i,
+        title: `Demande ${i}`,
+        author: 'Camille',
+      }));
+    },
+    true,
+    true,
+  );
+  await expect(page.locator('[data-part=day] h1')).toHaveText(/^Au moins 50 travaux t’attendent/);
+  await expect(today(page)).toHaveAccessibleName('Aujourd’hui au moins 50 pour toi');
+});

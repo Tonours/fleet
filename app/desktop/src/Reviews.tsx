@@ -263,7 +263,7 @@ export function FollowedReviews({
   const followed = useMemo(
     () =>
       items
-        .filter((item) => !item.group.requested && !shown.has(pullKey('personal', item.group)))
+        .filter((item) => item.causes.length > 0 || (!item.group.requested && !shown.has(pullKey('personal', item.group))))
         .sort((a, b) => Number(b.causes.length > 0) - Number(a.causes.length > 0)),
     [items, shown],
   );

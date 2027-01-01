@@ -296,3 +296,79 @@ test('fresh keeps the remembered title of a review tab when only a fallback PR i
   const updated = fresh(tabs, day.waits, false);
   assert.equal(updated[0].name, 'Traduire le menu');
 });
+
+test('N3 · failed automatic review on a waiting-for-others own PR promotes it once to waits and never leaves Rien ne t’attend', () => {
+  const board = boardOf({
+    prs: {
+      total: 14,
+      read: 14,
+      requests: [],
+      groups: [
+        {
+          key: 'waiting',
+          items: Array.from({ length: 14 }, (_, i) => ({
+            repo: 'atelier/web',
+            number: 50 + i,
+            title: `Attend ${i}`,
+            fact: 'Awaiting review',
+            forYou: false,
+          })),
+        },
+      ],
+    },
+    desktop: {
+      ...boardOf().desktop,
+      watch: [
+        {
+          repo: 'atelier/web',
+          number: 63,
+          sha: 'c'.repeat(40),
+          seenSha: 'c'.repeat(40),
+          seenAt: '2026-12-12T09:05:00Z',
+          updatedAt: '2026-12-12T09:05:00Z',
+          state: 'failed',
+        },
+      ],
+    },
+  });
+  const day = dayOf({ board, agents: [], waits: [], orders: [] });
+  assert.equal(day.waits.length, 1);
+  assert.equal(day.waits[0].pr, 'personal:atelier/web#63');
+  assert.match(day.waits[0].says, /Échec de la relecture/);
+  assert.equal(day.going.some((w) => w.pr === 'personal:atelier/web#63'), false);
+  assert.notEqual(titleOf(day, true), 'Rien ne t’attend');
+  assert.equal(titleOf(day, true), 'Un travail t’attend');
+});
+
+test('M5 · unsent corrections preserve a review failure alert on the same PR row', () => {
+  const board = boardOf({
+    prs: {
+      total: 1,
+      read: 1,
+      requests: [],
+      groups: [
+        {
+          key: 'feedback',
+          items: [{ repo: 'atelier/web', number: 5, title: 'Mienne', fact: 'Changes requested', forYou: true }],
+        },
+      ],
+    },
+    desktop: {
+      ...boardOf().desktop,
+      watch: [
+        {
+          repo: 'atelier/web',
+          number: 5,
+          sha: 'x',
+          seenSha: 'x',
+          seenAt: '2026-12-12T09:00:00Z',
+          state: 'failed',
+        },
+      ],
+    },
+  });
+  const day = dayOf({ corrections: new Map([['personal:atelier/web#5', 2]]), board, agents: [], waits: [], orders: [] });
+  assert.equal(day.waits.length, 1);
+  assert.match(day.waits[0].says, /2 corrections non envoyées/);
+  assert.match(day.waits[0].says, /Échec de la relecture/);
+});

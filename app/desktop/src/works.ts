@@ -359,7 +359,6 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
     threads.add(member.id);
     if (item.pull) pulls.add(prOf(item.pull));
     const listed = listedPull(item.pull, board);
-    if (listed) pulls.add(prOf(listed.row));
     const review = reviewOf(item.pull);
     const work = review ? { ...review, thread: member.id } : row;
     const toRead = listed ? { leads: rowOf('personal', listed.row).leads } : {};
@@ -417,15 +416,6 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
     });
   }
 
-  if (reviewAlerts.size) {
-    for (const work of [...day.waits, ...day.going, ...day.halted]) {
-      if (!work.pr || work.key.startsWith('pull:reviews:')) continue;
-      const alert = reviewAlerts.get(work.pr.replace(/^personal:/, 'reviews:'));
-      if (!alert) continue;
-      const note = alert.causes.join(' · ');
-      if (!work.says.includes(note)) work.says = work.says ? `${work.says} · ${note}` : note;
-    }
-  }
   if (corrections?.size) {
     for (const work of worksIn(day)) {
       const n = work.pr && corrections.get(work.pr);
@@ -435,6 +425,30 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
       work.says = n === 1 ? '1 correction non envoyée' : `${n} corrections non envoyées`;
       if ('gesture' in work && 'act' in work && work.gesture === 'merge') work.act = 'Relire les corrections';
     }
+  }
+  if (reviewAlerts.size) {
+    const appendAlert = (work: Work) => {
+      if (!work.pr || work.key.startsWith('pull:reviews:')) return undefined;
+      const alert = reviewAlerts.get(work.pr.replace(/^personal:/, 'reviews:'));
+      if (!alert) return undefined;
+      const note = alert.causes.join(' · ');
+      if (!work.says.includes(note)) work.says = work.says ? `${work.says} · ${note}` : note;
+      return alert;
+    };
+    for (const work of [...day.waits, ...day.halted]) appendAlert(work);
+    day.going = day.going.filter((work) => {
+      const alert = appendAlert(work);
+      if (!alert) return true;
+      const failed = alert.observationFailed || alert.current.some((r) => r.failed);
+      day.waits.push({
+        ...work,
+        gesture: 'read',
+        act: 'Voir la PR',
+        mark: failed ? 'destructive' : 'attention',
+        asks: [],
+      });
+      return false;
+    });
   }
   const turns = Object.keys(gestures);
   const since = ({ since }: Mine) => since ?? Number.MAX_SAFE_INTEGER;

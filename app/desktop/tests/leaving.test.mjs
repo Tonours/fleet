@@ -8,10 +8,10 @@ import {
   sheetCancelSteps,
   sheetDrop,
   swipeCommits,
-  swipeResist,
   swipeSteps,
   transformOf,
 } from '../src/leaving.ts';
+import { resists } from '../src/motion.ts';
 
 test('shade is zero at both ends so rounded corners come and go smoothly', () => {
   assert.equal(shadeOf(0), 0);
@@ -70,10 +70,10 @@ test('sheet cancel spring returns monotonically from drop to 0', () => {
 });
 
 test('bar swipe resists boundaries, commits past 40 % or on a quick throw, and springs without bouncing', () => {
-  assert.equal(swipeResist(0), 0);
-  assert.equal(swipeResist(100), 16);
-  assert.equal(swipeResist(-100), -16);
-  assert.equal(swipeResist(Number.NaN), 0);
+  assert.equal(resists(0), 0);
+  assert.equal(resists(100), 16);
+  assert.equal(resists(-100), -16);
+  assert.equal(resists(Number.NaN), 0);
 
   // Past 40 % commits unless thrown back; quick throw commits from anywhere; 38 % slow drag returns.
   assert.equal(swipeCommits(-148, 390, -0.05, 1), false);

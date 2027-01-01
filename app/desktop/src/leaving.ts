@@ -47,9 +47,6 @@ export const sheetCancelSteps = (p: number) => spring(sheetDrop(p), 0, 0, 0.03);
 /** Where Android starts a back gesture, in pixels from each side. */
 const edgeWidth = 30;
 
-/** Damped resistance at the first or last work in the bar, shared with `drag.ts` (`stiff = 1.6`). */
-export const swipeResist = resists;
-
 /** Whether a horizontal swipe on the phone bar commits: past 40 % of width (unless thrown back) or a quick throw. */
 export const swipeCommits = (dx: number, wide: number, speed: number, side: 1 | -1) => {
   const toward = -side * finite(speed);
@@ -74,6 +71,8 @@ export interface BarSwipeLayers {
   fromDay?: boolean;
   /** True when `Aujourd'hui` stays warm behind the destination on Android, so its live panes can glide out without cloning. */
   keepWarmDay?: boolean;
+  /** Holds `daySnapshot` on while a warm `Aujourd'hui` with an active question glides out, then releases it. */
+  freezeDay?: (on: boolean) => void;
   close: () => void;
 }
 
@@ -87,9 +86,6 @@ export interface BarSwipeSpec {
   blocked: () => boolean;
 }
 
-const alreadyInert = (el: HTMLElement) =>
-  el.inert || (el.children.length > 0 && Array.from(el.children).every((c) => !(c instanceof HTMLElement) || c.inert || c.hidden));
-
 const veilOf = (box: Element) =>
   box.closest('[data-base-ui-portal]')?.querySelector<HTMLElement>(':scope > .veil') ?? null;
 
@@ -97,8 +93,11 @@ const veilOf = (box: Element) =>
 const scrollers =
   '.scroller, [data-part=subject], [data-part=sheet], [data-part=day], [data-part=machine], [data-part=chief-page], [data-sheet-page], [data-part=factory], [data-part=project], main, .order-notes, pre';
 
+/** Monotonic tag identifying the exit pictures created by one gesture so cleanup never removes another gesture's picture. */
+let nextPictureTag = 0;
+
 /** Clones only the visible branch of the leaving surface as an inert exit picture, stripping `name`/`id`/`role`. */
-function takePicture(front: HTMLElement, container: HTMLElement, layer: 'front' | 'swipe-card' = 'front') {
+function takePicture(front: HTMLElement, container: HTMLElement, layer: 'front' | 'swipe-card' = 'front', tag = '') {
   const style = getComputedStyle(front);
   const paneHost = front.id === 'factory-pane' || front.id === 'day-pane';
   const picture = (paneHost ? front.cloneNode(false) : front.cloneNode(true)) as HTMLElement;
@@ -124,7 +123,7 @@ function takePicture(front: HTMLElement, container: HTMLElement, layer: 'front' 
 
   picture.inert = true;
   picture.setAttribute('aria-hidden', 'true');
-  picture.setAttribute('data-back-leave', '');
+  picture.setAttribute('data-back-leave', tag);
   picture.dataset.layer = layer;
   picture.style.pointerEvents = 'none';
   picture.style.display = style.display;
@@ -368,6 +367,9 @@ export function listenToLeaving() {
     if (isSplit) container.setAttribute('data-leaving', day ? 'day' : side ? 'side' : exchange ? 'exchange' : '');
     else container.setAttribute('data-stack', under ? '' : 'plain');
 
+    const alreadyInert = (el: HTMLElement) =>
+      el.inert || (el.children.length > 0 && Array.from(el.children).every((c) => !(c instanceof HTMLElement) || c.inert || c.hidden));
+
     let addedUnderInert = false;
     if (under) {
       under.setAttribute('data-layer', 'under');
@@ -525,37 +527,47 @@ export function listenToLeaving() {
     const duration = (steps.length - 1) * 16;
 
     if (session.container.getAttribute('data-stack') === 'plain') session.container.setAttribute('data-stack', '');
-    const picture = takePicture(session.front, session.container);
-    picture.style.transform = `translate(${round(from)}px, ${y}px) scale(${scale})`;
-
-    // Keep the behind page mounted and the real front hidden until the render after `popstate` finishes (H1).
-    session.front.style.transform = '';
-    session.front.setAttribute('data-layer', 'gone');
-    session.container.setAttribute('data-flying', '');
-    pendingCommit = session;
-    window.clearTimeout(pendingTimer);
-    pendingTimer = window.setTimeout(releasePendingCommit, 2000);
-
-    suppressArrive = true;
-    suppressScrollIntoView = true;
-    window.clearTimeout(resetTimer);
-    resetTimer = window.setTimeout(() => {
-      suppressArrive = false;
-      suppressScrollIntoView = false;
-    }, 2500);
-
-    const a = picture.animate(
-      steps.map((x) => ({ transform: `translate(${round(x)}px, ${y}px) scale(${scale})` })),
-      { duration, fill: 'forwards' },
-    );
-    const b = session.shade?.animate([{ opacity: shadeOf(session.p) }, { opacity: 0 }], { duration, fill: 'forwards' });
+    const tag = String(++nextPictureTag);
+    let a: Animation | undefined;
+    let b: Animation | undefined;
     const finish = () => {
-      a.cancel();
+      a?.cancel();
       b?.cancel();
-      picture.remove();
+      for (const pic of session.container.querySelectorAll(`[data-back-leave="${tag}"]`)) pic.remove();
       releaseShade(session);
       session.container.removeAttribute('data-flying');
     };
+    try {
+      const picture = takePicture(session.front, session.container, 'front', tag);
+      picture.style.transform = `translate(${round(from)}px, ${y}px) scale(${scale})`;
+
+      // Keep the behind page mounted and the real front hidden until the render after `popstate` finishes (H1).
+      session.front.style.transform = '';
+      session.front.setAttribute('data-layer', 'gone');
+      session.container.setAttribute('data-flying', '');
+      pendingCommit = session;
+      window.clearTimeout(pendingTimer);
+      pendingTimer = window.setTimeout(releasePendingCommit, 2000);
+
+      suppressArrive = true;
+      suppressScrollIntoView = true;
+      window.clearTimeout(resetTimer);
+      resetTimer = window.setTimeout(() => {
+        suppressArrive = false;
+        suppressScrollIntoView = false;
+      }, 2500);
+
+      a = picture.animate(
+        steps.map((x) => ({ transform: `translate(${round(x)}px, ${y}px) scale(${scale})` })),
+        { duration, fill: 'forwards' },
+      );
+      b = session.shade?.animate([{ opacity: shadeOf(session.p) }, { opacity: 0 }], { duration, fill: 'forwards' });
+    } catch (err) {
+      finish();
+      if (pendingCommit === session) releasePendingCommit();
+      else releasePage(session);
+      throw err;
+    }
     settling = finish;
     void a.finished.catch(() => {}).finally(() => {
       if (settling === finish) {
@@ -631,12 +643,12 @@ export function listenToLeaving() {
 }
 
 /** Pins cloned exit pictures at their exact boxes inside `container`, reading all rects before any DOM mutation. */
-function pinPictures(srcs: HTMLElement[], container: HTMLElement) {
+function pinPictures(srcs: HTMLElement[], container: HTMLElement, tag: string) {
   const base = container.getBoundingClientRect();
   const boxes = srcs.map((src) => src.getBoundingClientRect());
   return srcs.map((src, i) => {
     const box = boxes[i];
-    const pic = takePicture(src, container, 'swipe-card');
+    const pic = takePicture(src, container, 'swipe-card', tag);
     Object.assign(pic.style, {
       position: 'absolute',
       inset: 'auto',
@@ -658,14 +670,7 @@ function pinPictures(srcs: HTMLElement[], container: HTMLElement) {
 export function attachBarSwipe(bar: HTMLElement, getSpec: () => BarSwipeSpec | undefined) {
   let finger = new AbortController();
   let settling: (() => void) | undefined;
-  let activeLayers:
-    | {
-        layers: BarSwipeLayers;
-        wide: number;
-        addedUnderInert: boolean;
-        addedExtraInert: boolean;
-      }
-    | undefined;
+  let activeLayers: { layers: BarSwipeLayers; wide: number } | undefined;
 
   function flushSettling() {
     const done = settling;
@@ -675,20 +680,18 @@ export function attachBarSwipe(bar: HTMLElement, getSpec: () => BarSwipeSpec | u
 
   function releaseLayers() {
     if (!activeLayers) return;
-    const { layers, addedUnderInert, addedExtraInert } = activeLayers;
+    const { layers } = activeLayers;
     activeLayers = undefined;
     layers.front.style.transform = '';
     if (layers.frontExtra) layers.frontExtra.style.transform = '';
     if (layers.under) {
       layers.under.style.transform = '';
       layers.under.style.opacity = '';
-      if (addedUnderInert) layers.under.inert = false;
     }
     if (layers.underPage) layers.underPage.style.opacity = '';
     if (layers.extra) {
       layers.extra.style.transform = '';
       layers.extra.style.opacity = '';
-      if (addedExtraInert) layers.extra.inert = false;
     }
     layers.close();
   }
@@ -703,20 +706,13 @@ export function attachBarSwipe(bar: HTMLElement, getSpec: () => BarSwipeSpec | u
       if (!part) continue;
       for (const anim of part.getAnimations()) anim.cancel();
     }
-    let addedUnderInert = false;
-    let addedExtraInert = false;
+    // Warm behind panes (`#day-pane` and `#main-pane` strip) are already kept `inert` by `Workspace`.
     if (layers.under) {
       layers.under.style.opacity = '1';
-      addedUnderInert = !alreadyInert(layers.under);
-      if (addedUnderInert) layers.under.inert = true;
       if (layers.underPage) layers.underPage.style.opacity = '1';
-      if (layers.extra) {
-        layers.extra.style.opacity = '1';
-        addedExtraInert = !alreadyInert(layers.extra);
-        if (addedExtraInert) layers.extra.inert = true;
-      }
+      if (layers.extra) layers.extra.style.opacity = '1';
     }
-    activeLayers = { layers, wide, addedUnderInert, addedExtraInert };
+    activeLayers = { layers, wide };
     return layers;
   }
 
@@ -797,7 +793,7 @@ export function attachBarSwipe(bar: HTMLElement, getSpec: () => BarSwipeSpec | u
 
       if (!moves || !activeLayers) return;
       const { layers, wide } = activeLayers;
-      at = to ? dx : swipeResist(dx);
+      at = to ? dx : resists(dx);
       const tf = `translateX(${round(at)}px)`;
       layers.front.style.transform = tf;
       if (layers.frontExtra) layers.frontExtra.style.transform = tf;
@@ -823,12 +819,14 @@ export function attachBarSwipe(bar: HTMLElement, getSpec: () => BarSwipeSpec | u
       if (!moves) {
         releaseLayers();
         if (shouldCommit && to && curSpec) {
+          suppressScrollIntoView = to === 'day';
           swipingCommit = true;
           try {
             curSpec.go(to);
             restoreFocus();
           } finally {
             swipingCommit = false;
+            suppressScrollIntoView = false;
           }
         }
         return;
@@ -849,22 +847,26 @@ export function attachBarSwipe(bar: HTMLElement, getSpec: () => BarSwipeSpec | u
         if (layers.frontExtra) layers.frontExtra.style.transform = '';
         if (layers.under) layers.under.style.transform = '';
         if (layers.extra) layers.extra.style.transform = '';
-        const anims: Animation[] = [
-          layers.front.animate(steps.map((x) => ({ transform: `translateX(${round(x)}px)` })), { duration }),
-        ];
-        if (layers.frontExtra?.isConnected) {
-          anims.push(layers.frontExtra.animate(steps.map((x) => ({ transform: `translateX(${round(x)}px)` })), { duration }));
-        }
-        if (layers.under?.isConnected) {
-          anims.push(layers.under.animate(steps.map((x) => ({ transform: `translateX(${round(x + dir * wide)}px)` })), { duration }));
-        }
-        if (layers.extra?.isConnected) {
-          anims.push(layers.extra.animate(steps.map((x) => ({ transform: `translateX(${round(x + dir * wide)}px)` })), { duration }));
-        }
+        const anims: Animation[] = [];
         const finish = () => {
           for (const a of anims) a.cancel();
           releaseLayers();
         };
+        try {
+          anims.push(layers.front.animate(steps.map((x) => ({ transform: `translateX(${round(x)}px)` })), { duration }));
+          if (layers.frontExtra?.isConnected) {
+            anims.push(layers.frontExtra.animate(steps.map((x) => ({ transform: `translateX(${round(x)}px)` })), { duration }));
+          }
+          if (layers.under?.isConnected) {
+            anims.push(layers.under.animate(steps.map((x) => ({ transform: `translateX(${round(x + dir * wide)}px)` })), { duration }));
+          }
+          if (layers.extra?.isConnected) {
+            anims.push(layers.extra.animate(steps.map((x) => ({ transform: `translateX(${round(x + dir * wide)}px)` })), { duration }));
+          }
+        } catch (err) {
+          finish();
+          throw err;
+        }
         settling = finish;
         void anims[0].finished.catch(() => {}).finally(() => {
           if (settling === finish) {
@@ -875,34 +877,41 @@ export function attachBarSwipe(bar: HTMLElement, getSpec: () => BarSwipeSpec | u
         return;
       }
 
-      // Commit: keep cleanup in one place so no exit picture or `data-flying` state can ever outlive the gesture.
+      // Commit: tag every exit picture with this gesture's ID so cleanup always removes all of them and never another gesture's.
       const container = layers.container;
+      const tag = String(++nextPictureTag);
       const steps = swipeSteps(at, -dir * wide, speed);
       const duration = (steps.length - 1) * 16;
-      const pictures: HTMLElement[] = [];
       const anims: Animation[] = [];
       let warmDayPage: HTMLElement | null = null;
+      let frozeDay = false;
       const finish = () => {
         for (const a of anims) a.cancel();
-        for (const pic of pictures) pic.remove();
+        for (const pic of container.querySelectorAll(`[data-back-leave="${tag}"]`)) pic.remove();
         if (warmDayPage) warmDayPage.style.opacity = '';
+        if (frozeDay) {
+          frozeDay = false;
+          layers.freezeDay?.(false);
+        }
         container.removeAttribute('data-flying');
       };
 
       try {
         if (!layers.keepWarmDay) {
           const taken = layers.fromDay
-            ? pinPictures([layers.front, ...(layers.frontExtra ? [layers.frontExtra] : [])], container)
-            : [takePicture(layers.front, container, 'swipe-card')];
-          for (const pic of taken) {
-            pic.style.transform = `translateX(${round(at)}px)`;
-            pictures.push(pic);
-          }
+            ? pinPictures([layers.front, ...(layers.frontExtra ? [layers.frontExtra] : [])], container, tag)
+            : [takePicture(layers.front, container, 'swipe-card', tag)];
+          for (const pic of taken) pic.style.transform = `translateX(${round(at)}px)`;
         }
 
         releaseLayers();
-        container.setAttribute('data-flying', 'swipe');
+        container.setAttribute('data-flying', '');
+        if (layers.keepWarmDay && layers.freezeDay) {
+          layers.freezeDay(true);
+          frozeDay = true;
+        }
         suppressArrive = true;
+        suppressScrollIntoView = to === 'day';
         swipingCommit = true;
         try {
           curSpec.go(to);
@@ -910,6 +919,7 @@ export function attachBarSwipe(bar: HTMLElement, getSpec: () => BarSwipeSpec | u
         } finally {
           swipingCommit = false;
           suppressArrive = false;
+          suppressScrollIntoView = false;
         }
 
         if (layers.keepWarmDay && container.querySelector('[data-part=workspace][data-warm-day="strip"]')) {
@@ -920,7 +930,7 @@ export function attachBarSwipe(bar: HTMLElement, getSpec: () => BarSwipeSpec | u
             if (el?.isConnected) anims.push(el.animate(outKeyframes, { duration }));
           }
         } else {
-          for (const pic of pictures) {
+          for (const pic of container.querySelectorAll<HTMLElement>(`[data-back-leave="${tag}"]`)) {
             anims.push(pic.animate(steps.map((x) => ({ transform: `translateX(${round(x)}px)` })), { duration, fill: 'forwards' }));
           }
         }

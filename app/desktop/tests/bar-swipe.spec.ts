@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { afternoon, day, portal } from './beside';
+import { afternoon, cause, day, portal } from './beside';
 import { order } from './factory';
 import { goBack, pocket, small } from './phone';
 import { here, open, poll } from './rig';
@@ -241,6 +241,259 @@ test.describe('bar swipe on a phone (motion on)', () => {
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
     await expect(page.locator('[data-layer]')).toHaveCount(0);
     await expect(page.locator('[data-back-leave]')).toHaveCount(0);
+    // Chief pane and day pane must both settle cleanly back to x = 0 with no stray inline transform.
+    expect(
+      await page.evaluate(() => ({
+        dayTransform: document.getElementById('day-pane')!.style.transform,
+        mainTransform: document.getElementById('main-pane')!.style.transform,
+        dayLeft: Math.round(document.getElementById('day-pane')!.getBoundingClientRect().left),
+        mainLeft: Math.round(document.getElementById('main-pane')!.getBoundingClientRect().left),
+      })),
+    ).toEqual({ dayTransform: '', mainTransform: '', dayLeft: 0, mainLeft: 0 });
+  });
+
+  test('release animates both the leaving and arriving surfaces and settles Chief pane transform', { tag: '@flow' }, async ({ page }) => {
+    await setupPhone(page);
+    await openWorksFromDay(page, ['Exporter les factures', 'Thème sombre']);
+
+    const installProbe = () =>
+      page.evaluate(() => {
+        const w = window as any;
+        w.animTargets = [] as { id: string; leave: boolean; part: string | null }[];
+        if (w.probeInstalled) return;
+        w.probeInstalled = true;
+        const orig = Element.prototype.animate;
+        Element.prototype.animate = function (...args: any[]) {
+          w.animTargets.push({
+            id: (this as HTMLElement).id || '',
+            leave: (this as HTMLElement).hasAttribute('data-back-leave'),
+            part: (this as HTMLElement).getAttribute('data-part'),
+          });
+          return orig.apply(this, args as any);
+        };
+      });
+
+    // 1. day -> order: both leaving (#day-pane + #main-pane or [data-back-leave]) and arriving (#factory-pane) animate.
+    await installProbe();
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16 });
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
+    const dayToOrder = await page.evaluate(() => (window as any).animTargets as { id: string; leave: boolean }[]);
+    expect(dayToOrder.some((t) => t.leave || t.id === 'day-pane')).toBe(true);
+    expect(dayToOrder.some((t) => t.id === 'factory-pane')).toBe(true);
+    await expect(page.locator('[data-flying]')).toHaveCount(0);
+    expect(await page.evaluate(() => document.getElementById('main-pane')!.style.transform)).toBe('');
+
+    // 2. order -> order: leaving picture ([data-back-leave]) and arriving (#factory-pane) both animate.
+    await page.evaluate(() => ((window as any).animTargets = []));
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16 });
+    await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
+    const orderToOrder = await page.evaluate(() => (window as any).animTargets as { id: string; leave: boolean }[]);
+    expect(orderToOrder.some((t) => t.leave)).toBe(true);
+    expect(orderToOrder.some((t) => t.id === 'factory-pane')).toBe(true);
+
+    // 3. order -> day: leaving picture ([data-back-leave]) and arriving (#day-pane + #main-pane) animate, and Chief settles at x = 0.
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 190, steps: 5, stepMs: 16 });
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
+    await page.evaluate(() => ((window as any).animTargets = []));
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 190, steps: 5, stepMs: 16 });
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+    await expect(page.locator('[data-flying]')).toHaveCount(0);
+    const orderToDay = await page.evaluate(() => (window as any).animTargets as { id: string; leave: boolean }[]);
+    expect(orderToDay.some((t) => t.leave)).toBe(true);
+    expect(orderToDay.some((t) => t.id === 'day-pane')).toBe(true);
+    expect(orderToDay.some((t) => t.id === 'main-pane')).toBe(true);
+    expect(
+      await page.evaluate(() => ({
+        mainTransform: document.getElementById('main-pane')!.style.transform,
+        mainLeft: Math.round(document.getElementById('main-pane')!.getBoundingClientRect().left),
+      })),
+    ).toEqual({ mainTransform: '', mainLeft: 0 });
+  });
+
+  for (const vp of [
+    { width: 390, height: 844 },
+    { width: 844, height: 390 },
+  ]) {
+    test(`a question on Aujourd’hui stays on the leaving page throughout the slide towards an order and an agent (${vp.width}x${vp.height})`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize(vp);
+      await pocket(page);
+      await day(page, {
+        today: true,
+        ...afternoon(),
+        asks: [cause],
+        subjects: [
+          { ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'En cours.' },
+          ...afternoon().subjects,
+        ],
+        prepare(chat) {
+          Object.assign(chat.factory, {
+            enabled: true,
+            acts: true,
+            projects: ['portail'],
+            orders: [order('export', 'building', now, { title: 'Exporter les factures', threadId: 't-export' })],
+          });
+        },
+      });
+      // Open an order and an agent so both are in the bar, then test leaving Aujourd'hui towards each.
+      for (const target of ['Exporter les factures', 'Calendrier partage']) {
+        await page.locator('[data-part=day] [data-work]').filter({ hasText: target }).getByRole('button').first().tap();
+        await page.locator('nav[data-part=thumb] [data-tab=day]').tap();
+        await expect(here(page)).toHaveText(/^Aujourd’hui/);
+      }
+
+      const freeze = async (on: boolean) =>
+        page.evaluate((on) => {
+          const w = window as any;
+          if (!w.frzWrapped) {
+            w.frzWrapped = true;
+            w.heldAnims = [];
+            const orig = Element.prototype.animate;
+            Element.prototype.animate = function (...args: any[]) {
+              const a = orig.apply(this, args as any);
+              if (w.frzOn) {
+                a.pause();
+                a.currentTime = 0;
+                w.heldAnims.push(a);
+              }
+              return a;
+            };
+          }
+          w.frzOn = on;
+          if (!on) {
+            for (const a of w.heldAnims) a.play();
+            w.heldAnims = [];
+          }
+        }, on);
+
+      const dx = -Math.round(vp.width * 0.46);
+      for (const destIndex of [0, 1]) {
+        if (destIndex === 1) {
+          // Put the agent tab first so swiping left from Aujourd'hui goes directly to the agent.
+          await mutateStoredTabs(page, (tabs) => [tabs[1], tabs[0]]);
+        }
+        const restHeight = await page.locator('#day-pane [data-part=day]').evaluate((el) => el.scrollHeight);
+        expect(await page.locator('#day-pane [data-part=ask-decision]').count()).toBe(1);
+
+        await touchSwipe(page, 'nav[data-part=thumb]', { dx, steps: 6, stepMs: 16, release: false });
+        await freeze(true);
+        await releaseTouch(page, 'nav[data-part=thumb]', dx);
+        await page.waitForTimeout(50);
+
+        const duringFly = await page.evaluate(() => {
+          const dayEl = document.querySelector<HTMLElement>('[data-back-leave] [data-part=day], #day-pane [data-part=day]');
+          return {
+            height: dayEl?.scrollHeight ?? 0,
+            hasAsk: !!dayEl?.querySelector('[data-part=ask-decision]'),
+          };
+        });
+        await freeze(false);
+        await page.waitForTimeout(350);
+
+        expect(duringFly.hasAsk).toBe(true);
+        expect(Math.abs(duringFly.height - restHeight)).toBeLessThanOrEqual(4);
+
+        await page.locator('nav[data-part=thumb] [data-tab=day]').tap();
+        await expect(here(page)).toHaveText(/^Aujourd’hui/);
+      }
+    });
+  }
+
+  test('swiping back to Aujourd’hui keeps its scroll position without jumping on arrival', { tag: '@flow' }, async ({ page }) => {
+    const many = [
+      order('export', 'building', now, { title: 'Exporter les factures', threadId: 't-export' }),
+      ...Array.from({ length: 24 }, (_, i) => order(`pad${i}`, 'building', now - (i + 1) * 60_000, { title: `Travail ${i + 1}`, threadId: `t-p${i}` })),
+    ];
+    await setupPhone(page, many);
+
+    // Open Exporter les factures from its row, then return so focus rests on that row button.
+    await page.locator('[data-part=day] [data-work]').filter({ hasText: 'Exporter les factures' }).getByRole('button').first().tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
+    await page.locator('nav[data-part=thumb] [data-tab=day]').tap();
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+
+    // Scroll Aujourd'hui to the bottom while focus stays on the top row button (well above the viewport), then swipe left to the order.
+    await page.locator('[data-part=day]').evaluate((el) => {
+      const btn = el.querySelector<HTMLElement>('[data-work] button');
+      btn?.focus({ preventScroll: true });
+      el.scrollTop = el.scrollHeight;
+    });
+    const wantedTop = await page.locator('[data-part=day]').evaluate((el) => Math.round(el.scrollTop));
+    expect(wantedTop).toBeGreaterThan(200);
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16 });
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
+
+    // Drag right halfway: warm Aujourd'hui behind is at wantedTop; releasing must NOT let scrollIntoView jump it back up.
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 190, steps: 6, stepMs: 16, release: false });
+    const midTop = await page.locator('#day-pane [data-part=day]').evaluate((el) => Math.round(el.scrollTop));
+    await releaseTouch(page, 'nav[data-part=thumb]', 190);
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+    const landedTop = await page.locator('#day-pane [data-part=day]').evaluate((el) => Math.round(el.scrollTop));
+    expect(landedTop).toBe(midTop);
+    expect(landedTop).toBe(wantedTop);
+  });
+
+  test('a failure while cloning, appending, or animating never leaves a picture or data-flying behind, and never touches another gesture’s picture', { tag: '@flow' }, async ({ page }) => {
+    const errs: string[] = [];
+    page.on('pageerror', (e) => errs.push(e.message));
+    await setupPhone(page);
+    // Open a personal PR so leaving Aujourd'hui towards it uses pinPictures (2 panes: #day-pane and #main-pane).
+    await page.locator('[data-part=day] [data-work]').filter({ hasText: 'Affiner les droits' }).getByRole('button').first().tap();
+    await page.locator('nav[data-part=thumb] [data-tab=day]').tap();
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+
+    // Place a sentinel picture from another gesture in flight: our failure cleanup must NEVER remove it.
+    await page.evaluate(() => {
+      const split = document.querySelector('[data-part=split]')!;
+      const sentinel = document.createElement('div');
+      sentinel.setAttribute('data-back-leave', 'foreign-gesture');
+      sentinel.dataset.sentinel = '1';
+      split.append(sentinel);
+
+      const w = window as any;
+      w.fault = null;
+      w.n = {};
+      const wrap = (obj: any, key: string, name: string) => {
+        const orig = obj[key];
+        obj[key] = function (...args: any[]) {
+          if (w.fault?.startsWith(name)) {
+            w.n[name] = (w.n[name] ?? 0) + 1;
+            if (w.fault === name + w.n[name]) {
+              w.fault = null;
+              throw new Error('injected ' + name + w.n[name]);
+            }
+          }
+          return orig.apply(this, args);
+        };
+      };
+      wrap(Node.prototype, 'cloneNode', 'clone');
+      wrap(Element.prototype, 'append', 'append');
+      wrap(Element.prototype, 'animate', 'anim');
+    });
+
+    for (const fault of ['clone2', 'clone3', 'append2', 'append3', 'anim1', 'anim2']) {
+      await page.locator('nav[data-part=thumb] [data-tab=day]').tap();
+      await expect(here(page)).toHaveText(/^Aujourd’hui/);
+      await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16, release: false });
+      await page.evaluate((fault) => {
+        const w = window as any;
+        w.n = {};
+        w.fault = fault;
+      }, fault);
+      await releaseTouch(page, 'nav[data-part=thumb]', -190);
+      await page.waitForTimeout(350);
+
+      // Zero pictures belonging to this gesture, zero data-flying, and the foreign sentinel is untouched.
+      await expect(page.locator('[data-back-leave]:not([data-sentinel])')).toHaveCount(0);
+      await expect(page.locator('[data-flying]')).toHaveCount(0);
+      await expect(page.locator('[data-sentinel]')).toHaveCount(1);
+    }
+
+    // A normal swipe still succeeds right afterwards.
+    await page.locator('nav[data-part=thumb] [data-tab=day]').tap();
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16 });
+    await expect(page.locator('nav[data-part=thumb] [data-lit]')).toContainText('Affiner les droits');
+    await expect(page.locator('[data-back-leave]:not([data-sentinel])')).toHaveCount(0);
   });
 
   test('slow swipe returns at 38 % of width and commits at 42 % of width', { tag: '@flow' }, async ({ page }) => {
@@ -378,9 +631,10 @@ test.describe('bar swipe on a phone (motion on)', () => {
     await expect(page.locator('[data-back-leave]')).toHaveCount(0);
     await expect(page.locator('[data-flying]')).toHaveCount(0);
 
-    // Case 3: neighbour replaced by another tab under the finger.
+    // Case 3: neighbour replaced by another tab while the original target still exists elsewhere in the bar (catches missing target check at release).
+    await openWorksFromDay(page, ['Thème sombre']);
     await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 6, stepMs: 16, release: false });
-    await mutateStoredTabs(page, () => [{ id: 'order:imports', order: 'imports', thread: 't-imports', name: 'Importer les contacts', at: 1, page: { to: 'order' } }]);
+    await mutateStoredTabs(page, (tabs) => [tabs[1], tabs[0]]);
     await releaseTouch(page, 'nav[data-part=thumb]', -190);
     await page.waitForTimeout(350);
     expect(errs).toEqual([]);
@@ -448,29 +702,33 @@ test.describe('bar swipe on a phone (motion on)', () => {
     await setupPhone(page);
     await openWorksFromDay(page, ['Exporter les factures']);
 
-    // Open the order's talk, then return to Aujourd'hui and focus the Chief textarea.
-    await page.locator('[data-part=day] [data-work]').filter({ hasText: 'Exporter les factures' }).getByRole('button').first().tap();
-    await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
-    await page.getByRole('button', { name: 'Échange', exact: true }).tap();
-    await expect(page.locator('#factory-pane textarea').first()).toBeVisible();
-    await page.locator('nav[data-part=thumb] [data-tab=day]').tap();
-    await expect(here(page)).toHaveText(/^Aujourd’hui/);
-    await page.locator('#main-pane textarea').first().focus();
-
-    // Measure where a real tab press puts focus when returning to an order whose talk is open.
-    await page.locator('nav[data-part=thumb] [data-tab="order:export"]').tap();
-    await expect(page.locator('#factory-pane textarea').first()).toBeVisible();
     const readFocus = () =>
       page.evaluate(() => {
         const a = document.activeElement as HTMLElement | null;
         return { tag: a?.tagName ?? null, tab: a?.dataset.tab ?? null, text: (a?.textContent ?? '').trim().slice(0, 24), inert: !!a?.closest('[inert]') };
       });
+
+    // Open the order's talk, focus its composer (as a real reader typing), then leave by swiping to Aujourd'hui.
+    await page.locator('[data-part=day] [data-work]').filter({ hasText: 'Exporter les factures' }).getByRole('button').first().tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
+    await page.getByRole('button', { name: 'Échange', exact: true }).tap();
+    const orderField = page.locator('#factory-pane textarea').first();
+    await expect(orderField).toBeVisible();
+    await orderField.fill('Brouillon en cours');
+    await orderField.focus();
+
+    // Measure where a real tab press puts focus when returning to an order whose talk was left from its composer.
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 190, steps: 5, stepMs: 16 });
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+    await page.locator('nav[data-part=thumb] [data-tab="order:export"]').tap();
+    await expect(orderField).toBeVisible();
     const focusedByTap = await readFocus();
-    await page.locator('nav[data-part=thumb] [data-tab=day]').tap();
+
+    // Leave again from the composer by swiping to Aujourd'hui, focus the Chief textarea, then swipe back to the order's talk.
+    await orderField.focus();
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 190, steps: 5, stepMs: 16 });
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
     await page.locator('#main-pane textarea').first().focus();
-
-    // Swipe back to the order whose talk is open: focus matches the tab press, never falls to body, never opens the keyboard.
     await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16 });
     await expect(page.locator('nav[data-part=thumb] [data-lit]')).toContainText('Exporter les factures');
     const focusedOnTalk = await readFocus();
@@ -636,9 +894,9 @@ test.describe('bar swipe with reduced motion', () => {
 });
 
 test.describe('bar swipe on a computer', () => {
-  test.use({ viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false, reducedMotion: 'no-preference' });
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: false, hasTouch: false, reducedMotion: 'no-preference' });
 
-  test('has no effect even under real touch events on a wide window', { tag: '@flow' }, async ({ page }) => {
+  test('has no effect on a computer even when the narrow thumb bar is mounted', { tag: '@flow' }, async ({ page }) => {
     await open(page, undefined, true, true, {
       now,
       today: true,
@@ -648,11 +906,12 @@ test.describe('bar swipe on a computer', () => {
     });
     await page.locator('[data-part=day] [data-work]').filter({ hasText: 'Exporter les factures' }).getByRole('button').first().click();
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
-    await page.locator('nav[data-part=in-hand] [data-tab=day]').click();
+    await page.locator('nav[data-part=thumb] [data-tab=day]').click();
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
 
-    // Real TouchEvent swipe across the desktop bar does not switch works.
-    await touchSwipe(page, 'nav[data-part=in-hand]', { dx: -320, steps: 6, stepMs: 16 });
+    // ThumbTabs is mounted on this narrow computer window, yet pointer: fine keeps bar swipe inactive.
+    await expect(page.locator('nav[data-part=thumb]')).toBeVisible();
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 6, stepMs: 16 });
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
   });
 });

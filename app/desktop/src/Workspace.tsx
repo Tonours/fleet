@@ -1467,7 +1467,14 @@ export const Workspace = memo(function Workspace(props: Props) {
         const held = to ? inHand.find(to) : undefined;
         const dest = held ? (held.page.to === 'order' && !orders ? pageIn(held, 'chief') : held.page) : undefined;
         const keepWarmDay = keepSheets && (dest?.to === 'order' || dest?.to === 'agent');
-        return { container: split, front: daySlot, frontExtra: mainPane, under: null, fromDay: true, keepWarmDay, close() {} };
+        const freezeDay =
+          keepWarmDay && request && stands
+            ? (on: boolean) => {
+                if (on) daySnapshot.set(true);
+                else if (daySnapshot.get()) daySnapshot.set(false);
+              }
+            : undefined;
+        return { container: split, front: daySlot, frontExtra: mainPane, under: null, fromDay: true, keepWarmDay, freezeDay, close() {} };
       }
 
       const front =
@@ -1792,9 +1799,12 @@ export const Workspace = memo(function Workspace(props: Props) {
   useLayoutEffect(() => {
     settling.current = unsettled;
   }, [unsettled]);
+  /** Keeps `consumeBackScroll()` across both the immediate and settled layout effects of one arrival. */
+  const backScroll = useRef(false);
   useLayoutEffect(() => {
     if (!move.current || !main.current) return;
-    const fromBack = consumeBackScroll();
+    if (consumeBackScroll()) backScroll.current = true;
+    const fromBack = backScroll.current;
     // What the space draws once settled can move the reading position. It is
     // placed again, unless the reader has moved in between.
     const at = landed.current;
@@ -1835,7 +1845,10 @@ export const Workspace = memo(function Workspace(props: Props) {
     }
     landed.current = settled === space ? null : { focus: document.activeElement, top: page.scrollTop };
     move.current = settled !== space;
-    if (!move.current) late.current.delete(space);
+    if (!move.current) {
+      backScroll.current = false;
+      late.current.delete(space);
+    }
   }, [space, tab, settled, main, place]);
   /** The conversation is back beside the orders, on the lines where it was. */
   useLayoutEffect(() => {

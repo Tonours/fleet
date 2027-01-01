@@ -2,8 +2,8 @@
 //! here asks anyone: the same record always gives the same answer.
 
 use super::drive::{lost, stalled, suspended};
-use super::look::{CheckState, Pull};
-use super::review::{Axis, Turn, attack_tests, turn};
+use super::look::{CheckState, OpenPull, Pull};
+use super::review::{Axis, Stuck, Turn, attack_tests, turn};
 use super::workflow::step_of;
 use super::{Evidence, WAY_OUT, last, plan_digest};
 use crate::storage::db::{OrderFact, OrderPhase};
@@ -59,11 +59,193 @@ pub struct Piece {
     pub contested: usize,
 }
 
+/// Closed set of structured hold kinds the owner's window tells apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HoldKind {
+    Closed,
+    Several,
+    Unchecked,
+    Moving,
+    Unread,
+    Contested,
+    Command,
+    Reserved,
+    Stalled,
+    ThreadGone,
+    ThreadResolved,
+    ThreadFailed,
+    Terminal,
+    Paused,
+}
+
+/// How this Fleet was installed, when that decides which update command repairs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Install {
+    Clone,
+    Plugin,
+    Linked,
+}
+
+/// Structured hold payload sent only on `desktop-orders` to the owner's window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Held {
+    pub kind: HoldKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install: Option<Install>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub axis: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pulls: Vec<OpenPull>,
+}
+
+/// Typed hold reason captured at the exact place that holds an order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HoldReason {
+    Closed,
+    Several {
+        count: usize,
+        pulls: Vec<OpenPull>,
+    },
+    Unchecked {
+        base: String,
+    },
+    Moving {
+        axis: Axis,
+        count: usize,
+    },
+    Unread {
+        axis: Axis,
+        count: usize,
+        command: Option<String>,
+        reason: String,
+    },
+    Contested {
+        count: usize,
+    },
+    Command {
+        file: Option<String>,
+        reason: String,
+    },
+    Reserved {
+        file: String,
+        base: String,
+        count: u64,
+    },
+    Stalled {
+        count: u64,
+    },
+    ThreadGone,
+    ThreadResolved,
+    ThreadFailed,
+    Terminal,
+    Paused,
+}
+
+impl HoldReason {
+    pub fn kind(&self) -> HoldKind {
+        match self {
+            Self::Closed => HoldKind::Closed,
+            Self::Several { .. } => HoldKind::Several,
+            Self::Unchecked { .. } => HoldKind::Unchecked,
+            Self::Moving { .. } => HoldKind::Moving,
+            Self::Unread { .. } => HoldKind::Unread,
+            Self::Contested { .. } => HoldKind::Contested,
+            Self::Command { .. } => HoldKind::Command,
+            Self::Reserved { .. } => HoldKind::Reserved,
+            Self::Stalled { .. } => HoldKind::Stalled,
+            Self::ThreadGone => HoldKind::ThreadGone,
+            Self::ThreadResolved => HoldKind::ThreadResolved,
+            Self::ThreadFailed => HoldKind::ThreadFailed,
+            Self::Terminal => HoldKind::Terminal,
+            Self::Paused => HoldKind::Paused,
+        }
+    }
+
+    pub fn into_held(self, machine: Option<String>, install: Option<Install>) -> Held {
+        let mut held = Held {
+            kind: self.kind(),
+            machine,
+            file: None,
+            command: None,
+            install: None,
+            count: None,
+            axis: None,
+            base: None,
+            reason: None,
+            pulls: Vec::new(),
+        };
+        match self {
+            Self::Closed
+            | Self::ThreadGone
+            | Self::ThreadResolved
+            | Self::ThreadFailed
+            | Self::Terminal
+            | Self::Paused => {}
+            Self::Several { count, pulls } => {
+                held.count = Some(count as u64);
+                held.pulls = pulls;
+            }
+            Self::Unchecked { base } => {
+                held.base = Some(base);
+            }
+            Self::Moving { axis, count } => {
+                held.axis = Some(axis.as_str().to_string());
+                held.count = Some(count as u64);
+            }
+            Self::Unread {
+                axis,
+                count,
+                command,
+                reason,
+            } => {
+                held.axis = Some(axis.as_str().to_string());
+                held.count = Some(count as u64);
+                held.command = command;
+                held.reason = Some(reason);
+            }
+            Self::Contested { count } => {
+                held.count = Some(count as u64);
+            }
+            Self::Command { file, reason } => {
+                held.reason = file.is_none().then_some(reason);
+                held.file = file;
+                held.install = install;
+            }
+            Self::Reserved { file, base, count } => {
+                held.file = Some(file);
+                held.base = Some(base);
+                held.count = Some(count);
+            }
+            Self::Stalled { count } => {
+                held.count = Some(count);
+            }
+        }
+        held
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Judgement {
     pub phase: OrderPhase,
     /// What stops the order until the owner acts.
     pub hold: Option<String>,
+    /// Structured reason matching `hold`, when the order is held.
+    pub hold_reason: Option<HoldReason>,
     /// The axes whose objections they arbitrate, while that is what stops it.
     pub contested: Vec<&'static str>,
     /// The axes currently in `Turn::Stuck`, whose review cap or failure count
@@ -208,7 +390,7 @@ fn standing(turn: Turn, pull: &Pull) -> (Standing, Option<String>) {
     match turn {
         Turn::Read => (Standing::Given, None),
         Turn::Declared(said) => (Standing::Declared, Some(said)),
-        Turn::Agent(why) | Turn::Stuck(why) | Turn::Contested { why, .. } => {
+        Turn::Agent(why) | Turn::Stuck(_, why) | Turn::Contested { why, .. } => {
             (Standing::Missing, Some(why))
         }
         Turn::Due { round, .. } => (
@@ -345,11 +527,12 @@ fn arbitration(blocking: usize) -> String {
     )
 }
 
-fn hold(pull: &Pull) -> Option<String> {
+fn hold(pull: &Pull) -> Option<(HoldReason, String)> {
     let Pull { number, base, .. } = pull;
     if pull.state == "CLOSED" {
-        return Some(format!(
-            "PR #{number} is closed: reopen it or abandon the order"
+        return Some((
+            HoldReason::Closed,
+            format!("PR #{number} is closed: reopen it or abandon the order"),
         ));
     }
     if pull.open > 1 && pull.state == "OPEN" {
@@ -358,17 +541,26 @@ fn hold(pull: &Pull) -> Option<String> {
         } else {
             pull.several.join(", ")
         };
-        return Some(format!(
-            "{} open PRs come from its folder: {named}. Only #{number} carries the order. Close any other on GitHub without merging it, since its merge would end the order. Its work can open again from a branch that this folder was never on",
-            pull.open
+        return Some((
+            HoldReason::Several {
+                count: pull.open,
+                pulls: pull.open_pulls.clone(),
+            },
+            format!(
+                "{} open PRs come from its folder: {named}. Only #{number} carries the order. Close any other on GitHub without merging it, since its merge would end the order. Its work can open again from a branch that this folder was never on",
+                pull.open
+            ),
         ));
     }
     let unruled = pull.unruled.as_ref()?;
     let mut states = pull.checks.iter().map(|check| check.state);
     let silent = !unruled.waits && states.all(|state| state == CheckState::Skipped);
     silent.then(|| {
-        format!(
-            "no check ran on PR #{number} and {base} requires none, so nothing proves the change. You need no administrator rights: take the PR out of draft if its CI skips drafts, start a workflow on its branch, or add one to {base} and merge {base} into the branch. The order goes on by itself once a check reports"
+        (
+            HoldReason::Unchecked { base: base.clone() },
+            format!(
+                "no check ran on PR #{number} and {base} requires none, so nothing proves the change. You need no administrator rights: take the PR out of draft if its CI skips drafts, start a workflow on its branch, or add one to {base} and merge {base} into the branch. The order goes on by itself once a check reports"
+            ),
         )
     })
 }
@@ -410,23 +602,47 @@ pub fn judge(
         && given(PLAN)
         && given(CHECKS)
         && pull.is_some_and(|pull| pull.state == "OPEN");
-    let stuck_turns: Vec<(&'static str, String)> = pull
+    let stuck_turns: Vec<(&'static str, HoldReason, String)> = pull
         .map(|pull| {
             asked
                 .iter()
                 .filter_map(|asked| Some((axis_of(&asked.name)?, asked.each)))
                 .filter_map(|(axis, each)| match turn(axis, each, facts, pull) {
-                    Turn::Stuck(why) => Some((
-                        axis.as_str(),
-                        format!("{why}. Mend it, then `fleet order retry <id>`"),
-                    )),
+                    Turn::Stuck(stuck, why) => {
+                        let reason = match stuck {
+                            Stuck::Moving { axis, reads } => {
+                                HoldReason::Moving { axis, count: reads }
+                            }
+                            Stuck::Failed {
+                                axis,
+                                attempts,
+                                command,
+                                reason,
+                            } => HoldReason::Unread {
+                                axis,
+                                count: attempts,
+                                command,
+                                reason,
+                            },
+                        };
+                        Some((
+                            axis.as_str(),
+                            reason,
+                            format!("{why}. Mend it, then `fleet order retry <id>`"),
+                        ))
+                    }
                     _ => None,
                 })
                 .collect()
         })
         .unwrap_or_default();
-    let stuck: Vec<&'static str> = stuck_turns.iter().map(|(axis, _)| *axis).collect();
-    let other = outside.or_else(|| stuck_turns.into_iter().next().map(|(_, why)| why));
+    let stuck: Vec<&'static str> = stuck_turns.iter().map(|(axis, _, _)| *axis).collect();
+    let other = outside.or_else(|| {
+        stuck_turns
+            .into_iter()
+            .next()
+            .map(|(_, reason, why)| (reason, why))
+    });
     let contested = if other.is_none() && suspended.is_none() {
         contested(&evidence)
     } else {
@@ -437,10 +653,21 @@ pub fn judge(
         .iter()
         .filter_map(|piece| axis_of(&piece.name).map(Axis::as_str))
         .collect();
-    let hold = other
-        .or_else(|| (blocking > 0).then(|| arbitration(blocking)))
+    let hold_pair = other
+        .or_else(|| {
+            (blocking > 0).then(|| {
+                (
+                    HoldReason::Contested { count: blocking },
+                    arbitration(blocking),
+                )
+            })
+        })
         .or_else(|| lost(&evidence, facts, pull, tried))
         .or_else(|| stalled(&evidence, facts, pull));
+    let (hold_reason, hold) = match hold_pair.filter(|_| suspended.is_none()) {
+        Some((reason, text)) => (Some(reason), Some(text)),
+        None => (None, None),
+    };
     let phase = match pull.map(|pull| pull.state.as_str()) {
         None if plan_digest(facts).is_some() => OrderPhase::Building,
         None => OrderPhase::Planning,
@@ -453,11 +680,180 @@ pub fn judge(
     };
     Judgement {
         phase,
-        hold: hold.filter(|_| suspended.is_none()),
+        hold,
+        hold_reason,
         contested,
         stuck,
         suspended,
         evidence,
         reviewable,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::daemon::orders::look::{Check, Unruled};
+    use serde_json::json;
+
+    fn sample_pull() -> Pull {
+        Pull {
+            number: 7,
+            url: "https://github.com/acme/web/pull/7".into(),
+            state: "OPEN".into(),
+            draft: false,
+            open: 1,
+            several: Vec::new(),
+            open_pulls: Vec::new(),
+            base: "main".into(),
+            head: "h1".into(),
+            checks: vec![Check {
+                name: "tests".into(),
+                app: None,
+                state: CheckState::Passed,
+            }],
+            unruled: None,
+            optional: None,
+            behind: false,
+            fork: "f0".into(),
+            change: "c1".into(),
+            raised: None,
+            opened: None,
+            weakened: Vec::new(),
+            waits_optional: false,
+        }
+    }
+
+    fn fact(kind: &str, body: Value) -> OrderFact {
+        OrderFact {
+            kind: kind.into(),
+            producer: "daemon".into(),
+            body,
+            observed_at: "2026-01-01T00:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn hold_produces_closed_several_and_unchecked_reasons() {
+        let mut closed = sample_pull();
+        closed.state = "CLOSED".into();
+        let (reason, _) = hold(&closed).expect("closed hold");
+        assert_eq!(reason, HoldReason::Closed);
+
+        let mut several = sample_pull();
+        several.open = 2;
+        several.several = vec!["#7 (fleet/a)".into(), "#9 (fleet/b)".into()];
+        several.open_pulls = vec![
+            OpenPull {
+                number: 7,
+                branch: Some("fleet/a".into()),
+            },
+            OpenPull {
+                number: 9,
+                branch: Some("fleet/b".into()),
+            },
+        ];
+        let (reason, _) = hold(&several).expect("several hold");
+        assert_eq!(
+            reason,
+            HoldReason::Several {
+                count: 2,
+                pulls: several.open_pulls.clone(),
+            }
+        );
+
+        let mut unchecked = sample_pull();
+        unchecked.checks = vec![Check {
+            name: "lint".into(),
+            app: None,
+            state: CheckState::Skipped,
+        }];
+        unchecked.unruled = Some(Unruled {
+            head: 0,
+            since: 0,
+            waits: false,
+        });
+        let (reason, _) = hold(&unchecked).expect("unchecked hold");
+        assert_eq!(
+            reason,
+            HoldReason::Unchecked {
+                base: "main".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn judge_produces_contested_hold_reason_and_serializes_install_only_for_command() {
+        let pull = sample_pull();
+        let asked = vec![
+            Evidence {
+                name: PLAN.into(),
+                from: "author".into(),
+                when: None,
+                ask: None,
+                each: false,
+            },
+            Evidence {
+                name: "review.logic".into(),
+                from: "reviewer".into(),
+                when: None,
+                ask: None,
+                each: false,
+            },
+        ];
+        let facts = vec![
+            fact("plan", json!({ "digest": "p1" })),
+            fact(
+                "review_end",
+                json!({
+                    "axis": "logic",
+                    "round": 2,
+                    "status": "complete",
+                    "change": "c0",
+                    "verdict": "BLOCK",
+                    "findings": [
+                        { "severity": "high", "text": "one" },
+                        { "severity": "high", "text": "two" }
+                    ],
+                    "questions": []
+                }),
+            ),
+            fact(
+                "submit",
+                json!({ "change": "c1", "plan": "p1", "findings": "answered both" }),
+            ),
+        ];
+        let judged = judge(&asked, &facts, Some(&pull), false);
+        assert_eq!(judged.hold_reason, Some(HoldReason::Contested { count: 2 }));
+
+        let serialized = serde_json::to_value(
+            judged
+                .hold_reason
+                .expect("contested")
+                .into_held(Some("atelier".into()), Some(Install::Plugin)),
+        )
+        .expect("json");
+        assert_eq!(
+            serialized,
+            json!({ "kind": "contested", "machine": "atelier", "count": 2 })
+        );
+
+        let command = serde_json::to_value(
+            HoldReason::Command {
+                file: Some("/opt/fleet/bin/fleet".into()),
+                reason: "/opt/fleet/bin/fleet is gone".into(),
+            }
+            .into_held(Some("atelier".into()), Some(Install::Plugin)),
+        )
+        .expect("json");
+        assert_eq!(
+            command,
+            json!({
+                "kind": "command",
+                "machine": "atelier",
+                "file": "/opt/fleet/bin/fleet",
+                "install": "plugin"
+            })
+        );
     }
 }

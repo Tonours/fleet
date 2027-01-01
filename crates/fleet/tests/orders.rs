@@ -97,6 +97,8 @@ fn orders_reading(
             },
             reading: Rc::default(),
             fleet,
+            machine: Some("atelier".into()),
+            install: None,
         },
     ))
 }
@@ -7781,6 +7783,70 @@ fn an_open_order_drops_direct_checks_failed_wakes_and_leaves_required_checks_to_
             made.line.thread().state,
             ThreadState::Sleeping,
             "an optional check failure does not wake an active order directly"
+        );
+    });
+}
+
+#[test]
+fn desktop_orders_emits_structured_held_without_leaking_to_show_or_status() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let closed = line.pull(|pull| pull["state"] = json!("CLOSED"));
+        let orders = line.orders();
+        line.gh
+            .set(&json!({"routes": [on(&line.branch, json!([closed]))]}));
+        orders.sweep().await.expect("sweep");
+
+        let page = orders.page(None).expect("page");
+        let row = page["open"]
+            .as_array()
+            .expect("open")
+            .iter()
+            .find(|row| row["id"] == line.id)
+            .expect("row");
+        assert_eq!(
+            row["held"],
+            json!({ "kind": "closed", "machine": "atelier" }),
+            "{row}"
+        );
+
+        // Private hold data stays out of order-show and order-status.
+        let shown = orders.show(Some(&json!({ "id": line.id }))).expect("show");
+        assert!(shown.get("held").is_none(), "{shown}");
+        let status = orders.status(&line.thread()).expect("status");
+        assert!(status.get("held").is_none(), "{status}");
+
+        // Several open PRs carry structured pulls on desktop-orders.
+        line.env
+            .storage
+            .add_order_branch(&line.id, "feat/other")
+            .expect("branch");
+        let open = line.pull(|pull| pull["state"] = json!("OPEN"));
+        let mut second = open.clone();
+        second["number"] = json!(8);
+        second["headRefName"] = json!("feat/other");
+        line.gh.set(&json!({"routes": [
+            on(&line.branch, json!([open])),
+            on("feat/other", json!([second])),
+        ]}));
+        orders.sweep().await.expect("sweep several");
+        let page = orders.page(None).expect("page");
+        let row = page["open"]
+            .as_array()
+            .expect("open")
+            .iter()
+            .find(|row| row["id"] == line.id)
+            .expect("row");
+        assert_eq!(row["held"]["kind"], "several", "{row}");
+        assert_eq!(row["held"]["count"], 2, "{row}");
+        assert_eq!(
+            row["held"]["pulls"],
+            json!([
+                { "number": 7, "branch": line.branch },
+                { "number": 8, "branch": "feat/other" }
+            ]),
+            "{row}"
         );
     });
 }

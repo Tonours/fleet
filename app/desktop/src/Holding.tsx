@@ -74,7 +74,7 @@ export async function deliverAgentMessage({
 /** What holds an order, as its page says it. */
 export const heldBy = (cause: Cause, { scope, order, full, member, by, now, start }: Pick<Held, 'scope' | 'order' | 'member' | 'now' | 'start'> & { full?: FullOrder; by: string }) =>
   holdOf(cause, order, full, {
-    by, host: hostOf(scope.target), at: (ms) => dated('à', ms, now), read: Date.parse(now),
+    by, host: order.held?.machine ?? hostOf(scope.target), at: (ms) => dated('à', ms, now), read: Date.parse(now),
     acts: !!scope.board.desktop.lines, writes: !!agentOf(scope, member), starts: !!start,
     session: member?.session ?? undefined, jumps: !!scope.board.desktop.jump, phone: host !== undefined,
   });

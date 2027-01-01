@@ -1,7 +1,7 @@
 //! What keeps an order moving: its agent, once at rest, is woken with what is
 //! left for it to give. No model decides it, and it ends by itself.
 
-use super::judge::{BASE, CHECKS, PLAN, Piece, RESERVED, Standing};
+use super::judge::{BASE, CHECKS, HoldReason, PLAN, Piece, RESERVED, Standing};
 use super::look::{CheckState, Pull};
 use super::review::{Axis, cut, unended};
 use super::{Orders, WAKES, asked};
@@ -67,6 +67,19 @@ pub fn refused(facts: &[OrderFact]) -> Option<&OrderFact> {
     (last.kind == LOST).then_some(last)
 }
 
+/// The first lacking piece, in the same order that a change moves.
+fn first_lacking(evidence: &[Piece]) -> Option<&Piece> {
+    let rank = |piece: &&Piece| match piece.name.as_str() {
+        PLAN => 0,
+        RESERVED => 1,
+        _ => 2,
+    };
+    evidence
+        .iter()
+        .filter(|piece| piece.state == Standing::Missing && piece.contested == 0)
+        .min_by_key(rank)
+}
+
 /// Why the order waits for its owner, when it lacks something of such an agent. A base
 /// that moved is such a thing only once Fleet could not bring it in: `tried` in vain.
 pub fn lost(
@@ -74,18 +87,33 @@ pub fn lost(
     facts: &[OrderFact],
     pull: Option<&Pull>,
     tried: bool,
-) -> Option<String> {
-    let why = refused(facts)?.body["why"].as_str().unwrap_or_default();
+) -> Option<(HoldReason, String)> {
+    let fact = refused(facts)?;
+    let why = fact.body["why"].as_str().unwrap_or_default();
+    let file = fact.body["gone"]
+        .as_str()
+        .filter(|path| !path.is_empty())
+        .map(str::to_string);
     let mut owed = owed(evidence, pull).into_iter();
     owed.any(|(name, _)| tried || name != BASE).then(|| {
-        format!(
-            "Fleet's own command does not run, so every command of its agent is refused: {why}. Once it runs again, Fleet goes on by itself"
+        (
+            HoldReason::Command {
+                file,
+                reason: why.to_string(),
+            },
+            format!(
+                "Fleet's own command does not run, so every command of its agent is refused: {why}. Once it runs again, Fleet goes on by itself"
+            ),
         )
     })
 }
 
 /// Why the order waits for its owner, when its agent brought nothing new.
-pub fn stalled(evidence: &[Piece], facts: &[OrderFact], pull: Option<&Pull>) -> Option<String> {
+pub fn stalled(
+    evidence: &[Piece],
+    facts: &[OrderFact],
+    pull: Option<&Pull>,
+) -> Option<(HoldReason, String)> {
     let last = given(facts).next()?;
     let woken = last.body["woken"].as_u64().unwrap_or(WAKES as u64);
     let times = if woken == 1 {
@@ -94,8 +122,22 @@ pub fn stalled(evidence: &[Piece], facts: &[OrderFact], pull: Option<&Pull>) -> 
         &format!("{woken} times")
     };
     is_about(last, STALLED, &about(&owed(evidence, pull), pull)).then(|| {
-        format!(
-            "its agent was woken {times} and brought nothing new: look at its thread, then `fleet order retry <id>`"
+        let reason = match (first_lacking(evidence), pull) {
+            (Some(piece), Some(pull)) if piece.name == RESERVED => match &pull.raised {
+                Some(file) => HoldReason::Reserved {
+                    file: file.clone(),
+                    base: pull.base.clone(),
+                    count: woken,
+                },
+                None => HoldReason::Stalled { count: woken },
+            },
+            _ => HoldReason::Stalled { count: woken },
+        };
+        (
+            reason,
+            format!(
+                "its agent was woken {times} and brought nothing new: look at its thread, then `fleet order retry <id>`"
+            ),
         )
     })
 }
@@ -330,5 +372,106 @@ mod tests {
                 "{evidence:?}"
             );
         }
+    }
+
+    #[test]
+    fn lost_and_stalled_produce_structured_command_reserved_and_stalled_reasons() {
+        use super::super::judge::{HoldReason, RESERVED};
+        use super::{lost, stalled};
+        use crate::storage::db::OrderFact;
+
+        let fact = |kind: &str, body: serde_json::Value| OrderFact {
+            kind: kind.into(),
+            producer: "daemon".into(),
+            body,
+            observed_at: "2026-01-01T00:00:00Z".into(),
+        };
+        let pull = |raised: Option<&str>| {
+            serde_json::from_value(json!({
+                "number": 7, "url": "https://github.com/acme/web/pull/7", "state": "OPEN",
+                "draft": true, "open": 1, "base": "main", "head": "h", "checks": [],
+                "behind": false, "change": "c1", "raised": raised
+            }))
+            .expect("pull")
+        };
+        let piece = |name: &str, state: Standing| Piece {
+            name: name.into(),
+            from: "author".into(),
+            when: None,
+            ask: None,
+            state,
+            why: None,
+            contested: 0,
+        };
+
+        let missing_file = vec![fact(
+            "lost",
+            json!({ "gone": "/opt/fleet/bin/fleet", "why": "/opt/fleet/bin/fleet is gone" }),
+        )];
+        let (reason, _) = lost(
+            &[piece(CHECKS, Standing::Missing)],
+            &missing_file,
+            Some(&pull(None)),
+            false,
+        )
+        .expect("command hold");
+        assert_eq!(
+            reason,
+            HoldReason::Command {
+                file: Some("/opt/fleet/bin/fleet".into()),
+                reason: "/opt/fleet/bin/fleet is gone".into(),
+            }
+        );
+
+        let failed_cmd = vec![fact(
+            "lost",
+            json!({ "gone": null, "why": "fleet timed out after 10000 ms" }),
+        )];
+        let (reason, _) = lost(
+            &[piece(CHECKS, Standing::Missing)],
+            &failed_cmd,
+            Some(&pull(None)),
+            false,
+        )
+        .expect("command error hold");
+        assert_eq!(
+            reason,
+            HoldReason::Command {
+                file: None,
+                reason: "fleet timed out after 10000 ms".into(),
+            }
+        );
+
+        let reserved_ev = vec![
+            piece(RESERVED, Standing::Missing),
+            piece(CHECKS, Standing::Missing),
+        ];
+        let reserved_facts = vec![fact(
+            "stalled",
+            json!({ "lacks": [RESERVED, CHECKS], "change": "c1", "woken": 3 }),
+        )];
+        let (reason, _) = stalled(
+            &reserved_ev,
+            &reserved_facts,
+            Some(&pull(Some("config/routes.yml"))),
+        )
+        .expect("reserved hold");
+        assert_eq!(
+            reason,
+            HoldReason::Reserved {
+                file: "config/routes.yml".into(),
+                base: "main".into(),
+                count: 3,
+            }
+        );
+
+        let stalled_ev = vec![piece(CHECKS, Standing::Missing)];
+        let stalled_facts = vec![fact(
+            "stalled",
+            json!({ "lacks": [CHECKS], "change": "c1", "woken": 2 }),
+        )];
+        let (reason, _) =
+            stalled(&stalled_ev, &stalled_facts, Some(&pull(None))).expect("stalled hold");
+        assert_eq!(reason, HoldReason::Stalled { count: 2 });
     }
 }

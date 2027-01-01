@@ -3,7 +3,7 @@ import { CopyButton } from '#components/copy-button';
 import { StatusLabel } from '#components/status-label';
 import { dated, hostOf } from './board';
 import type { Scope } from './desktop';
-import { ordersOf, type Outage } from './factory';
+import { knownInstall, ordersOf, type InstallKind, type Outage } from './factory';
 import { Since } from './OrderFlow';
 import { host } from './phone';
 
@@ -13,6 +13,12 @@ const ways = [
   ['Installé avec le plugin de Herdr', undefined, 'herdr plugin action invoke fleet-update --plugin fleet'],
   ['Lancé depuis un dossier relié', 'dans ce dossier', 'git pull --ff-only; sh plugin/fleet.sh build; bin/fleet restart'],
 ] as const;
+
+const byInstall: Record<InstallKind, (typeof ways)[number]> = {
+  clone: ways[0],
+  plugin: ways[1],
+  linked: ways[2],
+};
 
 /** Fleet's own command does not run: one line for all the orders that wait for it. */
 export function OutageRow({ ref, outage: { held, since }, open, skew, offline }: { ref: Ref<HTMLLIElement>; outage: Outage; open: () => void; skew: number; offline: boolean }) {
@@ -41,9 +47,12 @@ export function OutageRow({ ref, outage: { held, since }, open, skew, offline }:
 }
 
 /** What is missing, then what puts it back. The orders that wait for it are over it, where `up` leads. */
-export function OutagePage({ ref, outage: { file, failure, since }, target, now, up }: { ref: Ref<HTMLElement>; outage: Outage; target: Scope['target']; now: string; up: () => void }) {
+export function OutagePage({ ref, outage: { file, failure, since, machine, install }, target, now, up }: { ref: Ref<HTMLElement>; outage: Outage; target: Scope['target']; now: string; up: () => void }) {
   /** The computer runs the command: a phone only shows it. */
   const copies = !host;
+  const where = machine ?? hostOf(target);
+  const known = knownInstall(install) ? byInstall[install] : undefined;
+  const commands = known ? [known] : ways;
   return (
     <article
       ref={ref}
@@ -79,10 +88,10 @@ export function OutagePage({ ref, outage: { file, failure, since }, target, now,
         </h3>
         <p className="m-0 text-base text-pretty text-foreground">
           {file && 'Si un antivirus l’a retiré, autorise d’abord ce fichier, sinon il l’enlèvera encore. '}
-          Lance sur {hostOf(target)} la commande de ton installation{'\u00a0:'}
+          {known ? `Lance sur ${where}\u00a0:` : `Lance sur ${where} la commande de ton installation\u00a0:`}
         </p>
         <ul className="m-0 grid list-none gap-4 p-0">
-          {ways.map(([name, where, command]) => (
+          {commands.map(([name, where, command]) => (
             <li key={command} className="grid justify-items-start gap-1.5">
               <span className="text-muted-foreground">
                 <span className="font-medium text-foreground">{name}</span>

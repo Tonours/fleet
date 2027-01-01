@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { stateOf } from '../src/flow.ts';
+import { isPaused, isRetryableHold } from '../src/factory.ts';
+import { flowOf, stateOf } from '../src/flow.ts';
 import { causeOf, holdOf } from '../src/holds.ts';
+import { forgetsAside, objectionStamp } from '../src/settle.ts';
 import { blocks, cases, evidence, only, order as whole, row } from './factory.ts';
 
 const now = Date.UTC(2026, 6, 15, 10);
@@ -215,4 +217,91 @@ test('an agent that failed is closed by the command that names it, before its or
   assert.deepEqual(first.does, { act: 'abandon', label: 'Abandonner…', reason: 'Son agent s’est arrêté sur un échec.' });
   assert.equal(second.does.url, url);
   assert.equal(page(mine(said, 'building', { hold: null }), bare).ways[0].command, 'fleet thread resolve web-1 && fleet order abandon a --reason \'Son agent est perdu\'');
+});
+
+test('structured hold data decides each kind even when the sentence says nothing known', () => {
+  const unknown = 'reworded daemon sentence';
+  const withHeld = (held, phase = 'checking', own = {}) =>
+    mine(unknown, phase, { held, threadId: 'web-1', ...own });
+
+  assert.equal(causeOf(withHeld({ kind: 'closed' })).title, 'Sa PR a été fermée sans être fusionnée');
+  assert.equal(page(withHeld({ kind: 'closed' })).ways[0].name, 'La rouvrir');
+
+  const sev = withHeld({ kind: 'several', count: 2, pulls: [{ number: 7, branch: 'fleet/a' }, { number: 9, branch: 'fleet/b' }] });
+  assert.equal(causeOf(sev).word, 'Deux PR ouvertes');
+  assert.deepEqual(page(sev).proofs, [
+    { tone: 'success', name: '#7', says: 'fleet/a, la sienne' },
+    { tone: 'warning', name: '#9', says: 'fleet/b, à fermer' },
+  ]);
+  assert.equal(page(sev).ways[0].does.url, 'https://github.com/acme/web/pull/9');
+
+  const unch = withHeld({ kind: 'unchecked', base: 'main' }, 'checking', { pr: pull({}) });
+  assert.equal(causeOf(unch).title, 'Aucun contrôle n’a tourné');
+  assert.match(page(unch).why, /^main n’en demande aucun, et aucun n’a démarré sur sa branche\./);
+
+  const mov = withHeld({ kind: 'moving', axis: 'logic', count: 5 }, 'reviewing');
+  assert.equal(causeOf(mov).title, 'Cinq relectures, et le changement bouge encore');
+  assert.equal(page(mov).place, 'Relecture de la logique');
+  assert.equal(page(mov).after, 'après cinq relectures');
+
+  const unr = withHeld({ kind: 'unread', axis: 'threat', count: 2, command: 'codex', reason: 'Not logged in', machine: 'atelier' }, 'reviewing');
+  assert.equal(causeOf(unr).title, 'La relecture n’a pas pu se faire, deux fois');
+  const unrHold = holdOf(causeOf(unr), unr, unr, { ...desk, host: unr.held.machine });
+  assert.equal(unrHold.place, 'Relecture de sécurité');
+  assert.match(unrHold.why, /Codex n’était plus connecté sur atelier\./);
+  assert.equal(unrHold.ways[0].command, 'codex login');
+
+  const res = withHeld({ kind: 'reserved', file: 'config/routes.yml', base: 'main', count: 3 }, 'building', { pr: null });
+  assert.equal(causeOf(res).title, 'Il lui faut un fichier réservé');
+  assert.equal(page(res).place, 'config/routes.yml');
+  assert.equal(page(res).ways[0].command, 'fleet order retry a --allow config/routes.yml');
+  assert.equal(page(res).ways[1].does.proposes, 'Remets config/routes.yml comme il est sur main, et trouve une solution qui n’y touche pas.');
+
+  const st = withHeld({ kind: 'stalled', count: 3 }, 'checking', { evidence: evidence({ 'checks.required': { state: 'missing', why: 'tests failed' } }), pr: pull({ tests: 'failed' }) });
+  assert.equal(causeOf(st).title, 'Un contrôle échoue encore');
+  assert.equal(page(st).after, 'après trois réveils');
+
+  assert.equal(causeOf(withHeld({ kind: 'threadGone' }, 'building')).title, 'Son agent n’existe plus');
+  assert.equal(causeOf(withHeld({ kind: 'threadResolved' }, 'building')).title, 'Le fil de son agent a été clos');
+  const tf = withHeld({ kind: 'threadFailed' }, 'building');
+  assert.equal(causeOf(tf).title, 'Son agent s’est arrêté sur un échec');
+  assert.equal(page(tf).ways[0].command, 'fleet thread resolve web-1');
+
+  assert.equal(causeOf(withHeld({ kind: 'terminal' }, 'building')).word, 'Au terminal');
+  assert.equal(causeOf(withHeld({ kind: 'paused' }, 'building')).word, 'En pause');
+  assert.equal(
+    causeOf(mine('Fleet is paused: `fleet resume` starts its agent', 'planning', { hold: null, thread: 'starting' })).word,
+    'En pause',
+  );
+
+  // Contested objections read count from structured hold data, not the sentence.
+  const cont = withHeld({ kind: 'contested', count: 2 }, 'reviewing');
+  const contState = stateOf(cont, 'Claude');
+  assert.equal(contState.word, 'Deux objections');
+  assert.equal(contState.act, 'Trancher');
+  assert.equal(contState.now, 'Seul son agent a répondu à 2 objections graves.');
+
+  // An unknown future kind falls back on the sentence.
+  const futureKnown = mine('PR #7 is closed: reopen it or abandon the order', 'checking', { held: { kind: 'futureHold', machine: 'atelier' } });
+  assert.equal(causeOf(futureKnown).title, 'Sa PR a été fermée sans être fusionnée');
+  const futureUnknown = mine(unknown, 'checking', { held: { kind: 'futureHold', machine: 'atelier' } });
+  assert.equal(causeOf(futureUnknown).kind, 'unknown');
+  assert.equal(page(futureUnknown).quote, unknown);
+
+  // Flow step back, paused, retryable and set-aside guards read structured hold kinds without parsing sentences.
+  assert.equal(flowOf(st).at, 1);
+  assert.equal(flowOf(st).from, 'checking');
+  assert.equal(flowOf(withHeld({ kind: 'closed' }, 'checking')).at, 2);
+  assert.equal(isPaused(withHeld({ kind: 'paused' }, 'building')), true);
+  assert.equal(isPaused(withHeld({ kind: 'terminal' }, 'building')), false);
+  for (const kind of ['stalled', 'reserved', 'moving', 'unread', 'contested']) {
+    assert.equal(isRetryableHold(withHeld({ kind })), true, kind);
+  }
+  for (const kind of ['closed', 'several', 'unchecked', 'command', 'threadGone', 'threadResolved', 'threadFailed', 'terminal', 'paused']) {
+    assert.equal(isRetryableHold(mine('text with `fleet order retry a`', 'checking', { held: { kind } })), false, kind);
+  }
+  const stamp = objectionStamp(cont);
+  assert.equal(forgetsAside(withHeld({ kind: 'paused' }, 'reviewing'), stamp), false);
+  assert.equal(forgetsAside(withHeld({ kind: 'command', file: '/opt/fleet' }, 'reviewing'), stamp), false);
+  assert.equal(forgetsAside(withHeld({ kind: 'closed' }, 'reviewing'), stamp), true);
 });

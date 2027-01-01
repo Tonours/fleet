@@ -215,7 +215,7 @@ impl Orders {
     fn row(&self, order: &Order) -> CallResult<Value> {
         let facts = self.storage.order_facts(&order.id)?;
         let judged = self.judged_on(order, &facts)?;
-        let shown = self.summary_on(order, &facts, &judged)?;
+        let (shown, hold_reason) = self.summary_with_hold(order, &facts, &judged)?;
         let (judgement, pull) = judged;
         let closed = order.closed_at.is_some();
         let waits = shown["next"]["who"] == "owner";
@@ -225,6 +225,11 @@ impl Orders {
             (true, _) => vec![],
             (false, Some(_)) => vec!["resume"],
             (false, None) => vec!["suspend"],
+        };
+        let held = if closed {
+            None
+        } else {
+            hold_reason.map(|reason| reason.into_held(self.machine.clone(), self.install))
         };
         let state =
             |piece: &super::judge::Piece| json!({ "name": piece.name, "state": piece.state });
@@ -240,6 +245,7 @@ impl Orders {
             "action": shown["next"]["action"],
             "waitsSince": if waits { self.waits_since(order, &judgement, &facts)? } else { None },
             "hold": if closed { Value::Null } else { shown["hold"].clone() },
+            "held": held,
             "suspended": if closed { Value::Null } else { shown["suspended"].clone() },
             "caution": shown["caution"],
             "expectations": shown["expectations"],

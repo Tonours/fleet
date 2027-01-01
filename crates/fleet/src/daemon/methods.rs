@@ -756,6 +756,12 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             homes: core.homes.clone(),
             reading: Rc::clone(&spend_lock),
             fleet: [options.data_dir.join("bin/fleet"), cli_path(&options.cli)],
+            machine: crate::peer::native::host_name(),
+            install: super::orders::detect_install(
+                &cli_path(&options.cli),
+                &options.data_dir,
+                std::env::var("HERDR_PLUGIN_ROOT").ok().as_deref(),
+            ),
         },
     )));
     if let Some(orders) = orders_slot.get() {

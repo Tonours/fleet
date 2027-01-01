@@ -155,6 +155,40 @@ struct Cost {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct OpenPull {
+    number: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    branch: Option<String>,
+}
+
+/// Structured hold data from the daemon. Unknown `kind` or `install` values
+/// cross as strings so the window falls back on the sentence without rejecting
+/// the page.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Held {
+    kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    machine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    install: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    axis: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pulls: Vec<OpenPull>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Row {
     id: String,
@@ -174,6 +208,9 @@ pub struct Row {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     waits_since: Option<i64>,
     hold: Option<String>,
+    /// Structured hold data, when the order waits for its owner. An older daemon leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    held: Option<Held>,
     /// Why its owner put it aside.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     suspended: Option<String>,
@@ -394,7 +431,10 @@ impl Row {
     fn valid(&self) -> bool {
         let closed = matches!(self.phase, Phase::Delivered | Phase::Abandoned);
         let link = |pull: &Pull| pull.url.starts_with("https://github.com/");
-        named(&self.id) && closed == self.closed_at.is_some() && self.pr.as_ref().is_none_or(link)
+        named(&self.id)
+            && closed == self.closed_at.is_some()
+            && self.pr.as_ref().is_none_or(link)
+            && self.held.as_ref().is_none_or(|held| named(&held.kind))
     }
 }
 
@@ -628,5 +668,33 @@ mod tests {
         }
         assert!(serde_json::from_value::<Request>(json!({"id":"web-1"})).is_err());
         assert!(asked(json!({})).valid());
+    }
+
+    #[test]
+    fn structured_hold_crosses_and_unknown_kinds_still_cross_for_sentence_fallback() {
+        let mut with_held = page();
+        with_held["open"][0]["held"] = json!({
+            "kind": "command",
+            "machine": "atelier",
+            "file": "/opt/fleet/bin/fleet",
+            "install": "plugin"
+        });
+        let shown =
+            serde_json::to_value(reading(&asked(json!({})), with_held.clone()).unwrap()).unwrap();
+        assert_eq!(shown["open"][0]["held"], with_held["open"][0]["held"]);
+
+        let mut future = page();
+        future["open"][0]["held"] = json!({
+            "kind": "futureHold",
+            "machine": "atelier",
+            "install": "futureInstall"
+        });
+        let shown =
+            serde_json::to_value(reading(&asked(json!({})), future.clone()).unwrap()).unwrap();
+        assert_eq!(shown["open"][0]["held"], future["open"][0]["held"]);
+
+        let mut bad = page();
+        bad["open"][0]["held"] = json!({"kind": "../bad"});
+        assert!(reading(&asked(json!({})), bad).is_err());
     }
 }

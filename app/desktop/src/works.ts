@@ -3,7 +3,7 @@ import { standing, type AgentExactRef, type ObservedAgent } from './agents.ts';
 import { threadOf } from './beside.ts';
 import type { Question, VerificationItem } from './board.ts';
 import { isFinished, listedPull, memberPull, pullKey, type Member, type Reading } from './desktop.ts';
-import { isHalted, isMine, outageOf, sinceOf, type OrderRow, type Outage } from './factory.ts';
+import { isHalted, isMine, isPaused as isOrderPaused, outageOf, sinceOf, type OrderRow, type Outage } from './factory.ts';
 import { memberState, pullState } from './facts.ts';
 import { briefly, flowOf, leftOf, stateOf } from './flow.ts';
 import { capital, point, pullHeading, shortName, wholeName } from './names.ts';
@@ -105,7 +105,7 @@ const ofState = {
   Débloquer: { gesture: 'free', act: 'Voir ce qui bloque' },
 } as const;
 
-const isPaused = (order: OrderRow) => isMine(order) && order.action.startsWith('Fleet is paused: ');
+const isPaused = (order: OrderRow) => isMine(order) && isOrderPaused(order);
 /** The question that it waits for, by its id. */
 const questionOf = ({ action }: OrderRow) => /^answer its question: `fleet context --question ([^`]+)`/.exec(action)?.[1];
 /** The ids of some questions, with the ones that a group holds. An older daemon gives none. */

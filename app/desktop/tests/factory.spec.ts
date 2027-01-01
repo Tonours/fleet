@@ -2222,3 +2222,24 @@ test('A draft that an order already carries leads to it', { tag: '@flow' }, asyn
   await expect(draft(page).getByRole('button', { name: 'Voir l’ordre' })).toBeVisible();
   await expect(draft(page).getByRole('button', { name: /^Lancer/ })).toHaveCount(0);
 });
+
+test('Returning to a started order while focus is in the Chief field does not close it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { chat, holdRequest } = await factory(page, []);
+  await enter(page);
+  await view(page).getByRole('button', { name: 'Nouveau travail' }).click();
+  const form = view(page).getByRole('form', { name: 'Nouveau travail' });
+  await form.getByLabel('Demande').fill('Réparer la redirection');
+  const held = holdRequest('order');
+  await form.getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect.poll(held.waiting).toBe(true);
+  const started = order('reparer-la-redirection', 'planning', now, { title: 'Réparer la redirection', project: 'web' });
+  // Release launch before the order enters the list, leave focus in #main-pane, then return to the started order as it arrives.
+  held.release({ version: 1, order: started.id, refused: null });
+  await page.getByRole('button', { name: /^Aujourd’hui/ }).click();
+  await page.getByRole('textbox', { name: 'Message à Fleet' }).focus();
+  chat.factory.orders = [started];
+  // Returning via keyboard shortcut Alt+1 while focus is in #main-pane must open the started order rather than closing it.
+  await page.keyboard.press('Alt+1');
+  await expect(title(page)).toHaveText('Réparer la redirection');
+});

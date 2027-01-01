@@ -145,10 +145,12 @@ test('a finger leads the field and the slash list, even over an earlier message'
 });
 
 test('a lost resize releases the page', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
   await talk(page);
   const before = await top(field(page));
   await tell(page, 780, 456, 0);
   await expect.poll(() => bottom(box(page))).toBe(456);
+  await page.clock.runFor(600);
   await expect.poll(() => top(field(page))).toBe(before);
   await expect(page.locator('[data-clips]')).toHaveCount(0);
 });

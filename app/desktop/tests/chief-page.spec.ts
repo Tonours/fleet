@@ -681,3 +681,55 @@ for (const colorScheme of ['light', 'dark'] as const)
       expect(overflow, `${width}x${height}`).toEqual([]);
     }
   });
+
+test('Held lists count arrivals, action buttons match widths, and stopping a watch does not mark silence as saving', { tag: '@flow' }, async ({ page }) => {
+  const { chat, holdRequest } = await start(page, {
+    decided: { proposals: 0, items: [settledItem(1), settledItem(2)] },
+    watches: [sampleWatch({ conversation: 'thread:w1', thread: 'w1', label: 'cle-de-paiement' })],
+  });
+  await openFromHeader(page);
+  const decided = section(page, 'Tranché');
+  const watched = section(page, 'Surveillé');
+  const alerts = section(page, 'Te prévient');
+
+  // 1. « Revenir dessus » and « Arrêter… » share the same width.
+  const revisitW = (await decided.getByRole('button', { name: 'Revenir dessus' }).first().boundingBox())!.width;
+  const stopW = (await watched.locator('[data-watch-stop]').first().boundingBox())!.width;
+  expect(stopW, 'Arrêter… matches Revenir dessus width').toBeCloseTo(revisitW, 1);
+
+  // 2. Arriving decisions while a hand rests on Tranché are counted without shifting the rows, and clicking the count releases them.
+  const backBtn = decided.locator('[data-decided=dec-2]').getByRole('button', { name: 'Revenir dessus' });
+  const backBox = (await backBtn.boundingBox())!;
+  await page.mouse.move(backBox.x + backBox.width / 2, backBox.y + backBox.height / 2);
+  chat.state.decided = { proposals: 0, items: [settledItem(1), settledItem(2), settledItem(3)] };
+  await poll(page);
+  const more = pane(page).locator('[data-part=more]');
+  await expect(more).toContainText('1 décision de plus');
+  expect((await backBtn.boundingBox())!.y).toBeCloseTo(backBox.y, 1);
+  await more.click();
+  await expect(decided.locator('[data-decided]')).toHaveCount(3);
+
+  // 3. Arriving watches while a hand rests on Surveillé are counted too.
+  const stopBtn = watched.locator('[data-watch-stop="thread:w1"]');
+  const stopBox = (await stopBtn.boundingBox())!;
+  await page.mouse.move(stopBox.x + stopBox.width / 2, stopBox.y + stopBox.height / 2);
+  chat.watches.push(sampleWatch({ conversation: 'thread:w2', thread: 'w2', label: 'ci-de-clients' }));
+  await poll(page);
+  await expect(more).toContainText('1 suivi de plus');
+  await more.click();
+  await expect(watched.locator('[data-part=chief-watch]')).toHaveCount(2);
+
+  // 4. While a watch stop is in flight, the silence button is disabled without saying « Enregistrement… ».
+  const silence = pane(page).locator('[data-section=alerts] [role=checkbox]');
+  const held = holdRequest('watch');
+  await expect(async () => {
+    await watched.locator('[data-watch-stop="thread:w1"]').click();
+    await expect(page.getByRole('alertdialog')).toBeVisible({ timeout: 500 });
+  }).toPass();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Arrêter le suivi' }).click();
+  await expect.poll(held.waiting).toBe(true);
+  await expect(silence).toBeDisabled();
+  await expect(silence).not.toContainText('Enregistrement');
+  held.pass();
+  await expect(silence).toBeEnabled();
+});

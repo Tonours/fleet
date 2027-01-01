@@ -282,6 +282,9 @@ export function DraftChange({
           const interpreted = interpretDraftChangeReply(reply, page);
           if (interpreted.kind !== 'ok') {
             if (interpreted.kind === 'refused' || interpreted.kind === 'gone') {
+              if (document.activeElement instanceof Element && rootRef.current?.contains(document.activeElement)) {
+                pendingFocusRef.current = { kind: 'heading' };
+              }
               setData(null);
               setDrifted(false);
               setChosen(new Map());
@@ -355,6 +358,9 @@ export function DraftChange({
       const interpreted = interpretDraftChangeReply(reply, nextPage);
       if (interpreted.kind !== 'ok') {
         if (interpreted.kind === 'refused' || interpreted.kind === 'gone') {
+          if (document.activeElement instanceof Element && rootRef.current?.contains(document.activeElement)) {
+            pendingFocusRef.current = { kind: 'heading' };
+          }
           setData(null);
           setDrifted(false);
           setChosen(new Map());

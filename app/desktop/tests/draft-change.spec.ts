@@ -764,6 +764,86 @@ test('keyboard open, Escape, last Lire la suite and retry from unavailable keep 
   await expect(openBtn).toBeFocused();
 });
 
+test('folder disappearing during Lire la suite, Relire or drift recovery keeps focus in Brouillon so Escape closes it', { tag: '@flow' }, async ({ page }) => {
+  const all41 = Array.from({ length: 41 }, (_, i) =>
+    draftFile(`src/mod/g-${String(i + 1).padStart(2, '0')}.ts`, {
+      additions: 2,
+      deletions: 0,
+      patch: `@@ -0,0 +1,2 @@\n+const g${i + 1} = 1;\n+export { g${i + 1} };`,
+    }),
+  );
+  let filesNow = all41;
+  let goneNow = false;
+  await openOrderDraft(page, building(), {
+    behavior(query) {
+      if (goneNow) return { version: 1, state: 'gone' };
+      const pageNum = query.page ?? 1;
+      const start = (pageNum - 1) * 20;
+      const slice = filesNow.slice(start, start + 20);
+      return {
+        version: 1,
+        state: 'ok',
+        at: new Date(now).toISOString(),
+        base: baseSha,
+        head: headSha,
+        uncommitted: true,
+        page: pageNum,
+        total: filesNow.length,
+        more: start + slice.length < filesNow.length,
+        partial: false,
+        files: slice,
+      };
+    },
+  });
+
+  const draft = sheet(page).locator('[data-part=draft-change]');
+  const openBtn = draft.getByRole('button', { name: 'Voir le brouillon' });
+
+  // 1. Folder disappears during Lire la suite (keyboard Enter).
+  await openBtn.click();
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('41 fichiers');
+  goneNow = true;
+  await draft.getByRole('button', { name: 'Lire la suite' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(draft.locator('[data-part=draft-problem][data-state=gone]')).toBeVisible();
+  await expect(draft.getByRole('heading', { name: 'Brouillon' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toBeVisible();
+  await expect(openBtn).toBeFocused();
+
+  // 2. Folder disappears during Relire while focus is in an open diff.
+  goneNow = false;
+  await openBtn.click();
+  const pre = draft.locator('pre').first();
+  await pre.focus();
+  await expect(pre).toBeFocused();
+  goneNow = true;
+  await draft.getByRole('button', { name: 'Relire' }).evaluate((b) => (b as HTMLButtonElement).click());
+  await expect(draft.locator('[data-part=draft-problem][data-state=gone]')).toBeVisible();
+  await expect(draft.getByRole('heading', { name: 'Brouillon' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toBeVisible();
+  await expect(openBtn).toBeFocused();
+
+  // 3. Folder disappears during Relire le brouillon after page drift.
+  goneNow = false;
+  filesNow = all41;
+  await openBtn.click();
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('41 fichiers');
+  filesNow = all41.slice(1);
+  await draft.getByRole('button', { name: 'Lire la suite' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(draft.locator('[data-part=draft-drifted]')).toBeVisible();
+  await expect(draft.locator('[data-part=draft-drift-refresh]')).toBeFocused();
+  goneNow = true;
+  await page.keyboard.press('Enter');
+  await expect(draft.locator('[data-part=draft-problem][data-state=gone]')).toBeVisible();
+  await expect(draft.getByRole('heading', { name: 'Brouillon' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toBeVisible();
+  await expect(openBtn).toBeFocused();
+});
+
 test('per-file notices explain secret (name only), binary, tooLarge, truncated patch and partial list', { tag: '@component' }, async ({ page }) => {
   await openOrderDraft(page, building(), {
     behavior: {

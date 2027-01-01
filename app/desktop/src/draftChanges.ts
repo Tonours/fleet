@@ -103,6 +103,25 @@ export function agentDraftOffer(
   return { thread: member.id, mode: hasPull ? 'secondary' : 'primary' };
 }
 
+/** Whether the already-read board says this standalone agent no longer has a worktree. */
+export function isAgentDraftGone(
+  member: Pick<Member, 'state' | 'branch' | 'kept'> | undefined,
+): boolean {
+  if (!member) return true;
+  return !member.branch || (member.state === 'resolved' && !member.kept);
+}
+
+/** Whether the already-read board/order says this order's draft worktree is gone or closed. */
+export function isOrderDraftGone(
+  order: Pick<OrderRow, 'closedAt' | 'thread' | 'threadId'>,
+  member?: Pick<Member, 'state' | 'branch' | 'kept'>,
+): boolean {
+  if (order.closedAt !== null) return true;
+  if (order.thread === null) return true;
+  if (member && member.state === 'resolved' && !member.kept) return true;
+  return false;
+}
+
 /** Binding key tying an open draft reading to one machine, journal epoch and thread. */
 export const draftBinding = (target: string, epoch: string, thread: string) =>
   `${target}\0${epoch}\0${thread}`;

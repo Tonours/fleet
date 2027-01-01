@@ -10,6 +10,8 @@ import {
   draftProblemMessage,
   hasDraftPageDrift,
   interpretDraftChangeReply,
+  isAgentDraftGone,
+  isOrderDraftGone,
   mergeDraftPage,
   orderDraftOffer,
   syncDraftOpenRows,
@@ -124,6 +126,33 @@ test('agentDraftOffer requires agentChange and a worktree branch, respecting kep
   assert.deepEqual(
     agentDraftOffer({ agentChange: true }, { ...withWorktree, state: 'resolved', kept: true }, false),
     { thread: 't1', mode: 'primary' },
+  );
+
+  // Board-derived gone detection requires zero daemon requests.
+  assert.equal(isAgentDraftGone(withWorktree), false);
+  assert.equal(isAgentDraftGone({ ...withWorktree, state: 'resolved', kept: true }), false);
+  assert.equal(isAgentDraftGone({ ...withWorktree, state: 'resolved', kept: false }), true);
+  assert.equal(isAgentDraftGone({ ...withWorktree, branch: null }), true);
+
+  assert.equal(
+    isOrderDraftGone({ closedAt: null, thread: 'working', threadId: 't1' }, withWorktree),
+    false,
+  );
+  assert.equal(
+    isOrderDraftGone({ closedAt: null, thread: 'working', threadId: 't1' }, undefined),
+    false,
+  );
+  assert.equal(
+    isOrderDraftGone({ closedAt: 123456, thread: 'working', threadId: 't1' }, withWorktree),
+    true,
+  );
+  assert.equal(
+    isOrderDraftGone({ closedAt: null, thread: null, threadId: null }, undefined),
+    true,
+  );
+  assert.equal(
+    isOrderDraftGone({ closedAt: null, thread: 'working', threadId: 't1' }, { ...withWorktree, state: 'resolved', kept: false }),
+    true,
   );
 });
 

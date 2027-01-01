@@ -1199,6 +1199,102 @@ test('open draft stays open with focus preserved across agent questions, daemon 
     .toBe(true);
 });
 
+test('open draft on agent page transitions to gone with Fermer and keeps focus without polling when folder is cleaned', { tag: '@flow' }, async ({ page }) => {
+  let cleaned = false;
+  let agentChat!: Parameters<NonNullable<Parameters<typeof day>[1]['prepare']>>[0];
+  await day(page, {
+    subjects: [{ id: 't-wt', agent: 'Nora', project: 'portail', slug: 'atelier-brouillon', branch: 'fleet/t', kept: false, said: 'J’avance.' }],
+    adjust(board) {
+      board.desktop.agentChange = true;
+      if (cleaned) {
+        for (const m of board.desktop.missions.flatMap((one) => one.members)) {
+          if (m.id === 't-wt') Object.assign(m, { state: 'resolved', kept: false });
+        }
+      }
+    },
+    prepare(chat) {
+      agentChat = chat;
+      chat.draftChange.byThread.set('t-wt', {
+        uncommitted: true,
+        files: [draftFile('src/old-agent-draft.ts', { patch: '@@ -0,0 +1 @@\n+export const oldAgentDraft = 1;' })],
+      });
+    },
+  });
+
+  await page.getByRole('button', { name: /Atelier brouillon/ }).click();
+  const agentDraft = page.locator('[data-part=draft-change]:visible');
+  await agentDraft.getByRole('button', { name: 'Voir le brouillon' }).click();
+  const agentPre = agentDraft.locator('pre').first();
+  await agentPre.focus();
+  await expect(agentPre).toBeFocused();
+  expect(agentChat.draftChange.calls).toHaveLength(1);
+
+  cleaned = true;
+  await poll(page);
+  await expect(agentDraft.locator('[data-part=draft-problem][data-state=gone]')).toBeVisible();
+  await expect(agentDraft).toContainText('Le dossier de travail de cet agent n’existe plus.');
+  await expect(agentDraft).not.toContainText('oldAgentDraft');
+  expect(agentChat.draftChange.calls).toHaveLength(1);
+  await expect(agentDraft.getByRole('heading', { name: 'Brouillon' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(agentDraft).toHaveCount(0);
+});
+
+test('open draft on order sheet transitions to gone with Fermer and keeps focus without polling when delivered or thread vanishes', { tag: '@flow' }, async ({ page }) => {
+  let orderChat!: Parameters<NonNullable<NonNullable<Parameters<typeof read>[2]>['prepare']>>[0];
+  await read(page, mending(), {
+    adjust(board) {
+      board.desktop.agentChange = true;
+    },
+    prepare(chat) {
+      orderChat = chat;
+      chat.draftChange.byThread.set(worker.id, {
+        uncommitted: true,
+        files: [draftFile('src/old-order-draft.ts', { patch: '@@ -0,0 +1 @@\n+export const oldOrderDraft = 1;' })],
+      });
+    },
+  });
+
+  const orderDraft = sheet(page).locator('[data-part=draft-change]');
+  await orderDraft.getByRole('button', { name: 'Voir le brouillon' }).click();
+  const orderPre = orderDraft.locator('pre').first();
+  await orderPre.focus();
+  await expect(orderPre).toBeFocused();
+  expect(orderChat.draftChange.calls).toHaveLength(1);
+
+  const was = orderChat.factory.orders[0];
+  orderChat.factory.orders = [
+    { ...was, closedAt: now + 1, movedAt: now + 1, phase: 'delivered', who: 'nobody' } as unknown as typeof was,
+  ];
+  await poll(page);
+  await expect(orderDraft.locator('[data-part=draft-problem][data-state=gone]')).toBeVisible();
+  await expect(orderDraft).toContainText('Le dossier de travail de cet agent n’existe plus.');
+  await expect(orderDraft).not.toContainText('oldOrderDraft');
+  expect(orderChat.draftChange.calls).toHaveLength(1);
+  await expect(orderDraft.getByRole('heading', { name: 'Brouillon' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toBeVisible();
+  await expect(orderDraft).toHaveCount(0);
+
+  // Thread disappears (thread: null, threadId: null) also transitions cleanly to gone without polling.
+  orderChat.factory.orders = [was];
+  await poll(page);
+  await orderDraft.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await orderDraft.locator('pre').first().focus();
+  const callsBeforeVanish = orderChat.draftChange.calls.length;
+  orderChat.factory.orders = [
+    { ...was, thread: null, threadId: null, movedAt: now + 2 } as unknown as typeof was,
+  ];
+  await poll(page);
+  await expect(orderDraft.locator('[data-part=draft-problem][data-state=gone]')).toBeVisible();
+  await expect(orderDraft).not.toContainText('oldOrderDraft');
+  expect(orderChat.draftChange.calls).toHaveLength(callsBeforeVanish);
+  await expect(orderDraft.getByRole('heading', { name: 'Brouillon' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toBeVisible();
+  await expect(orderDraft).toHaveCount(0);
+});
+
 test('older daemon without desktop.agentChange shows nothing on an order sheet and makes zero requests', { tag: '@component' }, async ({ page }) => {
   const { chat } = await openOrderDraft(page, building(), { agentChange: false });
   await expect(sheet(page).getByRole('button', { name: 'Voir le brouillon' })).toHaveCount(0);

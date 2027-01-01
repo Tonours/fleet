@@ -17,6 +17,8 @@ import {
   draftProblemMessage,
   hasDraftPageDrift,
   interpretDraftChangeReply,
+  isAgentDraftGone,
+  isOrderDraftGone,
   MAX_DRAFT_FILES,
   mergeDraftPage,
   orderDraftOffer,
@@ -93,6 +95,7 @@ export function DraftChange({
   thread,
   mode,
   opens,
+  gone = false,
   standalone = false,
 }: {
   scope: Scope;
@@ -100,6 +103,8 @@ export function DraftChange({
   mode: DraftMode;
   /** Number of diff files unfolded automatically when the draft opens. */
   opens: number;
+  /** True when the already-read board/order shows the worktree or order is gone/closed. */
+  gone?: boolean;
   /** True on an agent page where the draft is its own top-level block rather than inside `Change`. */
   standalone?: boolean;
 }) {
@@ -148,6 +153,7 @@ export function DraftChange({
   const agentKeyRef = useRef(agentKey);
   const bindingRef = useRef(binding);
   const disabledRef = useRef(scope.disabled);
+  const goneRef = useRef(gone);
   const focusDriftRef = useRef(false);
   const pendingFocusRef = useRef<{ kind: 'row'; row: string; inPre: boolean } | { kind: 'heading' } | null>(null);
   const closeFallbackRef = useRef<HTMLElement | null>(null);
@@ -156,7 +162,8 @@ export function DraftChange({
 
   useLayoutEffect(() => {
     disabledRef.current = scope.disabled;
-  }, [scope.disabled]);
+    goneRef.current = gone;
+  }, [scope.disabled, gone]);
 
   useLayoutEffect(() => {
     openRef.current = open;
@@ -177,20 +184,31 @@ export function DraftChange({
       const fallback = closeFallbackRef.current ?? hostFallbackRef.current;
       closeFallbackRef.current = null;
       (triggerRef.current ?? fallback)?.focus({ preventScroll: true });
-      return;
     }
-    if (mode === 'none' && document.activeElement === document.body && hostFallbackRef.current?.isConnected) {
-      hostFallbackRef.current.focus({ preventScroll: true });
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (!open || !gone) return;
+    requestGen.current += 1;
+    if (document.activeElement instanceof Element && rootRef.current?.contains(document.activeElement)) {
+      pendingFocusRef.current = { kind: 'heading' };
     }
-  }, [open, mode]);
+    setData(null);
+    setDrifted(false);
+    setLoading(null);
+    setChosen(new Map());
+    setProblem({ kind: 'gone' });
+  }, [open, gone]);
 
   useLayoutEffect(() => {
     if (agentKeyRef.current !== agentKey) {
+      const hadFocus = document.activeElement instanceof Element && !!rootRef.current?.contains(document.activeElement);
       agentKeyRef.current = agentKey;
       bindingRef.current = binding;
       requestGen.current += 1;
       openRef.current = false;
       pendingFocusRef.current = null;
+      if (hadFocus) restoreOnCloseRef.current = true;
       setOpen(false);
       setData(null);
       setDrifted(false);
@@ -218,7 +236,8 @@ export function DraftChange({
 
   useLayoutEffect(() => {
     const target = pendingFocusRef.current;
-    if (!target || !data) return;
+    if (!target || !open) return;
+    if (target.kind === 'row' && !data) return;
     pendingFocusRef.current = null;
     if (document.activeElement !== document.body && rootRef.current?.contains(document.activeElement)) return;
     if (target.kind === 'row') {
@@ -235,7 +254,7 @@ export function DraftChange({
     } else {
       headingRef.current?.focus({ preventScroll: true });
     }
-  }, [data, chosen]);
+  }, [open, data, chosen, problem]);
 
   const readPages = useCallback(
     async (kind: 'open' | 'refresh', pagesToRead: number) => {
@@ -246,7 +265,8 @@ export function DraftChange({
       }
       const reqId = ++requestGen.current;
       const startedBinding = bindingRef.current;
-      const stale = () => reqId !== requestGen.current || bindingRef.current !== startedBinding || !openRef.current;
+      const stale = () =>
+        reqId !== requestGen.current || bindingRef.current !== startedBinding || !openRef.current || goneRef.current;
       setLoading(kind);
       if (kind === 'open') {
         setProblem(null);
@@ -322,11 +342,12 @@ export function DraftChange({
   );
 
   const loadMore = useCallback(async () => {
-    if (!data || !data.more || drifted || loading !== null || disabledRef.current) return;
+    if (!data || !data.more || drifted || goneRef.current || loading !== null || disabledRef.current) return;
     const nextPage = data.page + 1;
     const reqId = ++requestGen.current;
     const startedBinding = bindingRef.current;
-    const stale = () => reqId !== requestGen.current || bindingRef.current !== startedBinding || !openRef.current;
+    const stale = () =>
+      reqId !== requestGen.current || bindingRef.current !== startedBinding || !openRef.current || goneRef.current;
     setLoading('more');
     try {
       const reply = await exchange(scope, 'agent-change', { epoch, thread, page: nextPage });
@@ -405,7 +426,7 @@ export function DraftChange({
   };
 
   const refreshDraft = () => {
-    if (loading !== null || scope.disabled) return;
+    if (gone || loading !== null || scope.disabled) return;
     void readPages('refresh', Math.max(1, data?.page ?? 1));
   };
 
@@ -579,17 +600,19 @@ export function DraftChange({
             </span>
           )}
           <div className="draft-actions">
-            <Button
-              variant="ghost"
-              data-part="draft-refresh"
-              aria-disabled={loading !== null || scope.disabled}
-              during="Relecture…"
-              className="phone:min-h-11"
-              onClick={refreshDraft}
-            >
-              <RefreshCw aria-hidden className="size-3.5" />
-              Relire
-            </Button>
+            {!(gone || (!data && (problem?.kind === 'gone' || problem?.kind === 'refused'))) && (
+              <Button
+                variant="ghost"
+                data-part="draft-refresh"
+                aria-disabled={loading !== null || scope.disabled}
+                during="Relecture…"
+                className="phone:min-h-11"
+                onClick={refreshDraft}
+              >
+                <RefreshCw aria-hidden className="size-3.5" />
+                Relire
+              </Button>
+            )}
             <Button
               variant="ghost"
               data-part="draft-close"
@@ -759,11 +782,25 @@ export function OrderDraftChange({
   member?: Member;
   opens: number;
 }) {
-  if (!scope.board.desktop.agentChange) return null;
+  const lastThreadRef = useRef<{ orderId: string; thread?: string }>({ orderId: order.id });
+  if (lastThreadRef.current.orderId !== order.id) {
+    lastThreadRef.current = { orderId: order.id };
+  }
   const offer = orderDraftOffer(scope.board.desktop, order, member);
-  const thread = offer?.thread ?? order.threadId ?? member?.id;
+  const currentThread = offer?.thread ?? order.threadId ?? member?.id;
+  if (currentThread) lastThreadRef.current.thread = currentThread;
+  if (!scope.board.desktop.agentChange) return null;
+  const thread = currentThread ?? lastThreadRef.current.thread;
   if (!thread) return null;
-  return <DraftChange scope={scope} thread={thread} mode={offer?.mode ?? 'none'} opens={opens} />;
+  return (
+    <DraftChange
+      scope={scope}
+      thread={thread}
+      mode={offer?.mode ?? 'none'}
+      gone={isOrderDraftGone(order, member)}
+      opens={opens}
+    />
+  );
 }
 
 /** Standalone agent page entry point for « Brouillon ». */
@@ -780,5 +817,14 @@ export function AgentDraftChange({
 }) {
   if (!scope.board.desktop.agentChange) return null;
   const offer = agentDraftOffer(scope.board.desktop, member, hasPull);
-  return <DraftChange scope={scope} thread={offer?.thread ?? member.id} mode={offer?.mode ?? 'none'} opens={opens} standalone />;
+  return (
+    <DraftChange
+      scope={scope}
+      thread={offer?.thread ?? member.id}
+      mode={offer?.mode ?? 'none'}
+      gone={isAgentDraftGone(member)}
+      opens={opens}
+      standalone
+    />
+  );
 }

@@ -29,6 +29,8 @@ const SHOWN: usize = 5;
 const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){defaultBranchRef{name rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository createdAt headRefName headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
 /// The checks of one PR past the first page.
 const MORE: &str = "query($owner:String!,$name:String!,$number:Int!,$after:String!){repository(owner:$owner,name:$name){pullRequest(number:$number){commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$after){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}";
+/// How many times the last facts of REST are read until two reads agree.
+const CONFIRMS: usize = 3;
 /// A PR with more pages of checks than this has none that is read.
 pub(super) const MORE_PAGES: usize = 9;
 /// What reports on a commit, asked only when its base requires no check.
@@ -173,6 +175,16 @@ impl Pull {
         let of = |pull: &Self| (pull.number, pull.draft, pull.open, pull.unruled.is_some());
         let at = |pull: &Self| [&pull.state, &pull.base, &pull.head].map(String::clone);
         of(self) == of(now) && at(self) == at(now)
+    }
+
+    /// This PR with the checks that `now` has, and whether one of them still runs.
+    fn with(self, now: Self, order: &Order, running: bool) -> Self {
+        Self {
+            unruled: timed(order, &now, running),
+            checks: now.checks,
+            optional: now.optional,
+            ..self
+        }
     }
 
     /// Whether the head still has all of its base, now at `onto`, if it had. A base that
@@ -1134,7 +1146,8 @@ impl Orders {
 
     /// Adds the checks of a PR that its first page left out. One that cannot be read
     /// leaves the list short, and a short list proves nothing. A limit is told apart:
-    /// REST can still have the whole list.
+    /// REST can still have the whole list. So is a login that GitHub denies, which is
+    /// refused as on the first page.
     async fn complete(
         &self,
         gh: &str,
@@ -1156,7 +1169,9 @@ impl Orders {
             let fields = ["-F", &number, "-f", &after, "-f", owner, "-f", name];
             let answer = match self.ask(gh, MORE, &fields).await {
                 Ok(answer) => answer,
-                Err(limited) if limited.wait.is_some() => return Err(limited),
+                Err(error) if error.wait.is_some() || gh::denied(&error.why) => {
+                    return Err(error);
+                }
                 Err(_) => return Ok(()),
             };
             let next =
@@ -1374,16 +1389,99 @@ impl Orders {
 
     /// The open PR that was read, with its checks as they are now: git took its time
     /// since GitHub answered, and a check can run again on the same commit. None when the
-    /// PR or its base moved.
-    pub(super) async fn again(&self, order: &Order, pull: Pull) -> Result<Option<Pull>, Unread> {
-        let Told { found, running, .. } = self.on_github(order).await?;
+    /// PR or its base moved. Says too whether it took REST to read it.
+    pub(super) async fn again(
+        &self,
+        order: &Order,
+        pull: Pull,
+    ) -> Result<Option<(Pull, bool)>, Unread> {
+        let Told {
+            found,
+            running,
+            rest,
+            ..
+        } = self.on_github(order).await?;
         let found = found.filter(|now| pull.is(&now.pull) && pull.has(&now.onto));
-        Ok(found.map(|Read { pull: now, .. }| Pull {
-            unruled: timed(order, &now, running),
-            checks: now.checks,
-            optional: now.optional,
-            ..pull
-        }))
+        Ok(found.map(|now| (pull.with(now.pull, order, running), rest)))
+    }
+
+    /// The open PR that REST gave, once two reads in a row agree on all that is judged:
+    /// its calls each tell of their own moment, where GraphQL has one answer. All was so
+    /// at once between the two reads. None when the PR or its base moved.
+    pub(super) async fn confirmed(
+        &self,
+        order: &Order,
+        mut pull: Pull,
+    ) -> Result<Option<Pull>, Unread> {
+        let (gh, slug) = self.place(order).await?;
+        let head = pull.head.clone();
+        let of = |unread| Unread {
+            head: Some(head.clone()),
+            ..unread
+        };
+        let rest = Rest::open(self, gh, &slug).await.map_err(of)?;
+        for _ in 0..CONFIRMS {
+            let now = self.rest_now(&rest, order, &pull).await.map_err(of)?;
+            let Some((now, running)) = now else {
+                return Ok(None);
+            };
+            let waits = |pull: &Pull| pull.unruled.as_ref().map(|unruled| unruled.waits);
+            let known = (pull.checks.clone(), waits(&pull));
+            pull = pull.with(now, order, running);
+            if known == (pull.checks.clone(), waits(&pull)) {
+                return Ok(Some(pull));
+            }
+        }
+        let why = "its checks moved while they were read";
+        Err(of(Unread::later(why.into())))
+    }
+
+    /// The checks of `pull` as they are now, and whether one still runs, all asked at
+    /// once with the PR, its base and what that asks for. None when one of these moved.
+    async fn rest_now(
+        &self,
+        rest: &Rest<'_>,
+        order: &Order,
+        pull: &Pull,
+    ) -> Result<Option<(Pull, bool)>, Unread> {
+        let Some(branch) = &order.branch else {
+            return Ok(None);
+        };
+        let reported = async {
+            let (commit, turns) = rest.commit(&pull.head).await?;
+            let suites = match pull.unruled {
+                Some(_) => Some(rest.suites(&pull.head, &turns).await?),
+                None => None,
+            };
+            Ok::<_, Unread>((commit, suites))
+        };
+        let (prs, base, reported) = tokio::join!(rest.prs(branch), rest.base(&pull.base), reported);
+        let (prs, base, (commit, suites)) = (prs?, base?, reported?);
+        let mut prs = own(&prs, &order.created_at)?;
+        let at = |pr: &&mut Value| {
+            pr["number"] == pull.number
+                && pr["state"] == *pull.state
+                && pr["headRefOid"] == *pull.head
+                && pr["baseRefName"] == *pull.base
+        };
+        let Some(pr) = prs.iter_mut().find(at).filter(|_| !base.is_null()) else {
+            return Ok(None);
+        };
+        pr["baseRef"] = base;
+        pr["commits"] = serde_json::json!({ "nodes": [{ "commit": commit }] });
+        let Some(mut now) = read(std::slice::from_ref(pr), &[])? else {
+            return Ok(None);
+        };
+        // The PRs of its earlier branches are not asked again.
+        now.pull.open = pull.open;
+        if !pull.is(&now.pull) || !pull.has(&now.onto) {
+            return Ok(None);
+        }
+        let mut running = false;
+        if suites.is_some() {
+            running = count_all(&mut now.pull, &now.commit, suites.as_ref())?;
+        }
+        Ok(Some((now.pull, running)))
     }
 
     /// The order's PR as it stands, none when its branches have none, and whether it

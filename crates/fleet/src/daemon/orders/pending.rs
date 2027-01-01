@@ -35,9 +35,10 @@ pub fn kept(facts: &[OrderFact]) -> Option<&OrderFact> {
     last(facts).filter(|fact| fact.kind == PENDING)
 }
 
-/// Whether the agent still has to hand over again what Fleet gave back.
-pub fn given_back(facts: &[OrderFact]) -> bool {
-    last(facts).is_some_and(|fact| fact.kind == DROPPED)
+/// Whether the agent still has to hand over again what Fleet gave back at `at`. An
+/// earlier one that was given back too is of a commit and a reason that are past.
+pub fn given_back(facts: &[OrderFact], at: usize) -> bool {
+    place(facts) == Some(at) && facts[at].kind == DROPPED
 }
 
 /// What the status of an order says of it.

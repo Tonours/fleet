@@ -7843,6 +7843,23 @@ fn rest_then(before: &Rest, after: &Rest) -> Vec<Value> {
     now
 }
 
+/// Takes the change of `rest_then` off the second read of the PR, and has it come right
+/// after the `nth` answer of the path that has `part`.
+fn turns_after(routes: &mut Vec<Value>, part: &str, nth: usize) {
+    let last = routes.len() - 1;
+    let later = routes[last]["becomes"].take();
+    let asked = |route: &Value| {
+        route["argv"][1]
+            .as_str()
+            .is_some_and(|at| at.contains(part))
+    };
+    let at = routes.iter().position(asked).expect("a path");
+    let mut first = routes[at].clone();
+    first["once"] = json!(true);
+    routes[at]["becomes"] = later;
+    routes.splice(at..at, vec![first; nth - 1]);
+}
+
 impl Line {
     /// What REST says of the PR that [`Line::pull`] gives. A workflow that answers a
     /// comment has a check of the same name, which GraphQL leaves out.
@@ -8022,7 +8039,7 @@ fn a_change_handed_over_while_graphql_is_limited_is_read_through_rest() {
             assert!(shown["submission"].is_null(), "{shown}");
             assert_eq!(state_of(&shown, "checks.local"), "declared", "{what}");
             let calls = line.gh.calls().len();
-            assert!(calls <= 21, "{what}: {calls} calls");
+            assert!(calls <= 29, "{what}: {calls} calls");
             let read = show(&orders, &line.id)["pull"].clone();
             assert_eq!(read["checks"], checks, "{what}");
 
@@ -8109,6 +8126,8 @@ fn a_kept_submission_that_no_longer_holds_is_dropped_and_its_agent_told() {
             line.commit("later.txt");
             line.answer(&[line.pull(|_| {})]);
         };
+        // The PR stays where it was: the folder alone moved.
+        let local = |line: &Line| drop(line.commit("later.txt"));
         let elsewhere = |line: &Line| {
             let mut pull = line.pull(|_| {});
             let other = json!(line.made.commit("other"));
@@ -8143,6 +8162,7 @@ fn a_kept_submission_that_no_longer_holds_is_dropped_and_its_agent_told() {
         type Change<'a> = &'a dyn Fn(&Line);
         for (change, why) in [
             (&push as Change, "changed since"),
+            (&local, "changed since"),
             (&elsewhere, "changed since"),
             (&dirty, "neither committed nor ignored"),
             (&plan, "the plan changed"),
@@ -8461,7 +8481,7 @@ fn a_pr_that_moves_while_rest_reads_it_is_not_taken_as_first_read() {
             line.gh.forget_calls();
             orders.sweep_soon().await.expect("sweep");
             let calls = line.gh.calls().len();
-            assert!(calls <= 30, "{moved}: {calls} calls");
+            assert!(calls <= 36, "{moved}: {calls} calls");
             match moved {
                 "head" => {
                     assert!(line.facts("submit").is_empty());
@@ -8958,6 +8978,8 @@ fn changes_during_the_last_reads(again: bool) {
             "tip",
             "last tip",
             "final tip",
+            "confirmed tip",
+            "last checks",
         ] {
             let line = Line::new(HANDED).await;
             line.hand_plan();
@@ -8983,7 +9005,7 @@ fn changes_during_the_last_reads(again: bool) {
                 "closed" => pull["state"] = json!("closed"),
                 "base" => pull["base"]["ref"] = json!("next"),
                 // The required check runs again on the same commit.
-                "checks" => {
+                "checks" | "last checks" => {
                     let run = &mut rest_of(&mut after, "check-runs")["check_runs"][0];
                     (run["status"], run["conclusion"]) = (json!("queued"), json!(null));
                 }
@@ -9011,21 +9033,14 @@ fn changes_during_the_last_reads(again: bool) {
                     now[last]["stderr"] = json!("gh: Not Found (HTTP 404)");
                     now[last]["exit"] = json!(1);
                 }
-                // Each read asks for the tip before the PR, and again after it.
-                tip if tip.ends_with("tip") => {
-                    let later = now[last]["becomes"].take();
-                    let main = now.iter().position(|route| {
-                        let path = route["argv"][1].as_str().expect("a path");
-                        path.ends_with("/branches/main")
-                    });
-                    let main = main.expect("the base");
-                    let mut first = now[main].clone();
-                    first["once"] = json!(true);
-                    now[main]["becomes"] = later;
-                    let before = ["tip", "last tip", "final tip"];
-                    let before = before.iter().position(|one| *one == tip).expect("a tip");
-                    now.splice(main..main, vec![first; before]);
-                }
+                // Each read asks for the tip before the PR, and again after it. Nothing
+                // but the folder is read between the fourth time and the last word.
+                "tip" => turns_after(&mut now, "/branches/main", 1),
+                "last tip" => turns_after(&mut now, "/branches/main", 2),
+                "final tip" => turns_after(&mut now, "/branches/main", 3),
+                "confirmed tip" => turns_after(&mut now, "/branches/main", 4),
+                // The PR and its base are read again after the checks.
+                "last checks" => turns_after(&mut now, "check-runs", 2),
                 _ => {}
             }
             line.gh.set(&json!({ "routes": now }));
@@ -9281,5 +9296,209 @@ fn the_pr_of_a_fork_with_the_same_branch_never_speaks_for_an_order() {
         line.hand(&orders, "all pass").await.expect("taken");
         let read = &show(&orders, &line.id)["pull"];
         assert_eq!((&read["number"], &read["open"]), (&json!(7), &json!(1)));
+    });
+}
+
+#[test]
+fn a_sweep_through_rest_takes_no_order_on_from_what_changed_while_it_read() {
+    run(async {
+        for what in ["nothing", "checks", "tip"] {
+            let line = Line::new(HANDED).await;
+            line.hand_plan();
+            let runs = |pull: &mut Value| set_runs(pull, runs(&[("test", 15, "")]));
+            line.answer(&[line.pull(runs)]);
+            let orders = line.orders();
+            line.hand(&orders, "all pass").await.expect("taken");
+            assert_eq!(show(&orders, &line.id)["phase"], "checking");
+
+            let rest = line.rest();
+            let mut after = rest.clone();
+            let mut now = rest_then(&rest, &after);
+            if what == "checks" {
+                let run = &mut rest_of(&mut after, "check-runs")["check_runs"][0];
+                (run["status"], run["conclusion"]) = (json!("queued"), json!(null));
+                now = rest_then(&rest, &after);
+                turns_after(&mut now, "check-runs", 1);
+            } else if what == "tip" {
+                let tip = line.made.commit("other");
+                rest_of(&mut after, "/branches/main")["commit"]["sha"] = json!(tip);
+                now = rest_then(&rest, &after);
+                turns_after(&mut now, "/branches/main", 2);
+            }
+            line.gh.set(&json!({ "routes": now }));
+            line.gh.forget_calls();
+            orders.sweep_soon().await.expect("sweep");
+            let calls = line.gh.calls().len();
+            assert!(calls <= 24, "{what}: {calls} calls");
+            let green = |told: &Value| {
+                told["pull"]["checks"][0]["state"] == "passed" && told["pull"]["behind"] == false
+            };
+            let advanced = line.facts("pull").iter().any(green);
+            assert_eq!(advanced, what == "nothing", "{what}");
+            let phase = show(&orders, &line.id)["phase"].clone();
+            assert_eq!(phase != "checking", what == "nothing", "{what}: {phase}");
+
+            // While it waits for its checks, it asks no more than one read takes.
+            if what == "checks" {
+                line.gh.forget_calls();
+                orders.sweep_soon().await.expect("sweep");
+                let calls = line.gh.calls().len();
+                assert!(calls <= 9, "{calls} calls");
+            }
+        }
+    });
+}
+
+#[test]
+fn checks_that_keep_changing_leave_the_submission_for_later() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        let rest = line.rest();
+        let mut routes = rest_routes(&rest);
+        let asked = |route: &Value| {
+            route["argv"][1]
+                .as_str()
+                .expect("a path")
+                .contains("check-runs")
+        };
+        let at = routes.iter().position(asked).expect("the checks");
+        let green = routes.remove(at);
+        let mut red = rest.clone();
+        rest_of(&mut red, "check-runs")["check_runs"][0]["conclusion"] = json!("failure");
+        let red = rest_routes(&red).remove(at);
+        // No two reads in a row agree.
+        for turn in 0..40 {
+            let mut one = if turn % 2 == 0 {
+                green.clone()
+            } else {
+                red.clone()
+            };
+            one["once"] = json!(true);
+            routes.push(one);
+        }
+        routes.insert(0, limited(&["api", "graphql"], now_ms() + 10 * MINUTE));
+        line.gh.set(&json!({ "routes": routes }));
+        line.gh.forget_calls();
+        let orders = line.orders();
+        let shown = line.hand(&orders, "all pass").await.expect("kept");
+        assert_eq!(shown["submission"]["state"], "pending", "{shown}");
+        let why = shown["submission"]["why"].as_str().expect("why");
+        assert!(why.contains("its checks moved"), "{why}");
+        assert!(line.facts("submit").is_empty());
+        let calls = line.gh.calls().len();
+        assert!(calls <= 40, "{calls} calls");
+    });
+}
+
+#[test]
+fn a_login_denied_on_a_later_page_of_checks_is_refused_at_once() {
+    run(async {
+        for again in [false, true] {
+            let line = Line::new(HANDED).await;
+            line.hand_plan();
+            let orders = line.orders();
+            if again {
+                line.no_api(now_ms() + MINUTE);
+                line.hand(&orders, "all pass").await.expect("kept");
+                skew_clock(2 * MINUTE);
+            }
+            let mut page = runs(&[("test", 15, "SUCCESS")]);
+            page["totalCount"] = json!(101);
+            page["pageInfo"] = json!({"endCursor": "c1"});
+            line.answer(&[line.pull(|pull| set_runs(pull, page))]);
+            let first = line.gh.state()["stdout"].clone();
+            line.gh.set(&json!({"routes": [
+                {"argv": ["api", "graphql", "-f"], "stdout": first},
+                {"argv": ["api", "graphql", "-F"], "exit": 1,
+                    "stderr": "gh: Bad credentials (HTTP 401)"},
+            ]}));
+            let why = if again {
+                orders.sweep_soon().await.expect("sweep");
+                line.dropped().pop().expect("told")
+            } else {
+                let error = line.hand(&orders, "all pass").await;
+                error.expect_err("denied").message().to_string()
+            };
+            assert!(why.contains("HTTP 401"), "{why}");
+            assert!(line.facts("submit").is_empty());
+            assert_eq!(line.facts("pending").len(), usize::from(again));
+        }
+    });
+}
+
+#[test]
+fn an_agent_is_told_of_the_last_drop_alone() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        let env = &line.env;
+        let thread = line.thread().id;
+        let asleep = ThreadFields::default();
+        let state = ThreadState::Sleeping;
+        env.storage
+            .set_thread_state(&thread, state, &asleep)
+            .expect("asleep");
+        let orders = line.orders();
+        for file in ["one.txt", "two.txt"] {
+            line.no_api(now_ms() + MINUTE);
+            line.hand(&orders, "all pass").await.expect("kept");
+            line.commit(file);
+            line.answer(&[line.pull(|_| {})]);
+            skew_clock(2 * MINUTE);
+            orders.sweep_soon().await.expect("sweep");
+        }
+        let facts = env.storage.order_facts(&line.id).expect("facts");
+        let drops = facts.iter().enumerate();
+        let drops = drops.filter(|(_, fact)| fact.kind == "dropped");
+        let drops: Vec<usize> = drops.map(|(at, _)| at).collect();
+        let key = |at: usize| format!("{thread}:order-submit:{}:{at}", line.id);
+        let [first, second] = [drops[0], drops[1]].map(key);
+        // As when its agent could take neither of them yet.
+        let gone = "DELETE FROM wakes WHERE key = ?1";
+        db(env).execute(gone, [&first]).expect("gone");
+        let past = NewWake {
+            head: None,
+            key: first.clone(),
+            rule: env.storage.wake(&second).expect("read").expect("due").rule,
+            event: "an older drop".into(),
+            cause: None,
+            question_id: None,
+            session_id: None,
+        };
+        env.storage.record_wakes(&thread, &[past]).expect("kept");
+        let there = |key: &str| env.storage.wake(key).expect("read").is_some();
+        assert!(there(&first));
+        for _ in 0..500 {
+            env.threads.woken(&thread);
+            if !there(&first) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!((there(&first), there(&second)), (false, true));
+    });
+}
+
+#[test]
+fn a_retry_delay_holds_the_words_that_took_the_place_of_others() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        line.gh.set(&json!({"routes": [secondary(&["api"])]}));
+        let orders = line.orders();
+        line.hand(&orders, "first").await.expect("kept");
+        line.hand(&orders, "second").await.expect("kept");
+        line.answer(&[line.pull(|_| {})]);
+        line.gh.forget_calls();
+        skew_clock(4 * MINUTE);
+        orders.sweep_soon().await.expect("sweep");
+        assert!(line.gh.calls().is_empty(), "{:?}", line.gh.calls());
+        assert!(line.facts("submit").is_empty());
+        skew_clock(2 * MINUTE);
+        orders.sweep_soon().await.expect("sweep");
+        let said = line.facts("submit");
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert_eq!(said[0]["checks"], "second");
     });
 }

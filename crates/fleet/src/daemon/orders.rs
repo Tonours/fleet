@@ -673,10 +673,24 @@ impl Orders {
     async fn look_at(&self, order: &Order) -> Result<bool, Look> {
         let facts = self.storage.order_facts(&order.id)?;
         let asked = asked_with(&order.recipe, &facts).map_err(Look::Unread)?;
-        let (pull, _) = self
-            .look(order, &asked.floors)
-            .await
-            .map_err(|unread| Look::Unread(unread.why))?;
+        let unread = |unread: look::Unread| Look::Unread(unread.why);
+        let (mut pull, rest) = self.look(order, &asked.floors).await.map_err(unread)?;
+        // What REST tells in several calls can have moved since the first: no order goes
+        // on from it alone. While it waits for its checks, one read each time is enough.
+        if let Some(read) = pull.take_if(|read| rest && read.state == "OPEN") {
+            let judgement = judge(&asked.owed(Some(&read)), &facts, Some(&read), false);
+            let kept = read.clone().kept(merges(judgement.phase, &judgement));
+            let same = judgement.phase == order.phase
+                && order.seen.as_deref() == Some(json!(kept).to_string().as_str());
+            pull = if same || judgement.phase == OrderPhase::Checking {
+                Some(read)
+            } else {
+                match self.confirmed(order, read).await.map_err(unread)? {
+                    None => return Ok(false),
+                    confirmed => confirmed,
+                }
+            };
+        }
         self.settle(order, &asked, pull)
     }
 
@@ -1125,17 +1139,26 @@ impl Orders {
             let mut here = self.pushed(&thread.dir).await;
             let is_here = |pull: &Pull| here.as_ref().is_ok_and(|here| *here == pull.head);
             let looked = match looked {
-                // Last, with only git to wait for before it is on record: the PR can have
-                // moved since the first of several calls, or while its words were kept.
+                // The PR can have moved since the first of several calls, or while its
+                // words were kept.
                 Ok((Some(pull), rest))
                     if (rest || kept.is_some()) && pull.state == "OPEN" && is_here(&pull) =>
                 {
                     let again = self.again(&order, pull).await;
                     // GitHub took its time: the folder can have moved too.
                     here = self.pushed(&thread.dir).await;
-                    match again {
+                    let is_here = |pull: &Pull| here.as_ref().is_ok_and(|here| *here == pull.head);
+                    let last = match again {
+                        // Git took its own: GitHub has the last word, and nothing is
+                        // awaited between it and the record.
+                        Ok(Some((pull, true))) if is_here(&pull) => {
+                            self.confirmed(&order, pull).await
+                        }
+                        again => again.map(|again| again.map(|(pull, _)| pull)),
+                    };
+                    match last {
                         Ok(None) => continue,
-                        again => again,
+                        last => last,
                     }
                 }
                 looked => looked.map(|(pull, _)| pull),

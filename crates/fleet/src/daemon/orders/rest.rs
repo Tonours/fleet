@@ -333,3 +333,59 @@ impl<'a> Rest<'a> {
         suites.ok_or_else(|| lacks("workflow run of a suite"))
     }
 }
+
+/// What GitHub itself answered on 2027-01-01 to a login that can only read, through both
+/// APIs at the same moment, less the fields that are not read here.
+#[cfg(test)]
+mod tests {
+    use super::{Turns, rule, run, turn};
+    use serde_json::{Value, json};
+
+    /// The `main` of `grafana/grafana`: `policy-bot` must come from one app, and
+    /// `license/cla` can come from any. REST leaves the app out where GraphQL has null,
+    /// and there alone.
+    #[test]
+    fn a_rule_names_its_app_to_a_login_that_can_only_read() {
+        let rest = json!({"type": "required_status_checks", "ruleset_id": 8549069,
+            "parameters": {"required_status_checks": [
+                {"context": "policy-bot", "integration_id": 3306711},
+                {"context": "license/cla"}]}});
+        let graph = json!([{"context": "policy-bot", "integrationId": 3306711},
+            {"context": "license/cla", "integrationId": null}]);
+        let read = rule(&rest).expect("a rule");
+        assert_eq!(read["parameters"]["requiredStatusChecks"], graph);
+    }
+
+    /// `vercel/next.js` at `421ead18dfc9766c7f235262f57fbeb2cfa4ec8e`, the head of a PR to
+    /// `canary`, whose rules require `thank you, build`. The job started by hand failed,
+    /// and the one of the PR passed. The rollup of GraphQL has 72 entries, of which one
+    /// has that name.
+    #[test]
+    fn a_job_started_by_hand_is_no_check_beside_the_one_of_the_pr() {
+        let turns = [
+            json!({"check_suite_id": 137_556_623_193_i64, "run_number": 163626,
+                "event": "workflow_dispatch", "workflow_id": 58813578, "name": "build-and-deploy"}),
+            json!({"check_suite_id": 137_530_758_720_i64, "run_number": 163621,
+                "event": "pull_request", "workflow_id": 58813578, "name": "build-and-deploy"}),
+        ];
+        let turns: Turns = turns
+            .iter()
+            .map(|told| turn(told).expect("a run"))
+            .collect();
+        let job = |id: i64, suite: i64, end: &str| {
+            json!({"id": id, "name": "thank you, build", "status": "completed",
+                "conclusion": end, "check_suite": {"id": suite},
+                "app": {"id": 15368, "slug": "github-actions"}})
+        };
+        let rest = [
+            job(157_174_092_637, 137_556_623_193, "failure"),
+            job(157_134_252_851, 137_530_758_720, "success"),
+        ];
+        let graph = json!({"name": "thank you, build", "status": "COMPLETED",
+            "conclusion": "SUCCESS", "checkSuite":
+                {"databaseId": 137_530_758_720_i64, "app": {"databaseId": 15368}}});
+        let read = rest.iter().map(|told| run(told, &turns).expect("a job"));
+        let read: Vec<Value> = read.flatten().collect();
+        assert_eq!(read, [graph]);
+    }
+}

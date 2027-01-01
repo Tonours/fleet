@@ -141,11 +141,12 @@ impl Threads {
             }
             // Nor is a submission that was given back, once another one followed it.
             if let Some((_, order)) = wake.key.split_once(":order-submit:")
-                && let Some((order, _)) = order.rsplit_once(':')
+                && let Some((order, at)) = order.rsplit_once(':')
             {
                 let open = self.storage.open_order_of(id)?;
+                let facts = self.storage.order_facts(order)?;
                 if open.is_none_or(|open| open.id != order)
-                    || !pending::given_back(&self.storage.order_facts(order)?)
+                    || !at.parse().is_ok_and(|at| pending::given_back(&facts, at))
                 {
                     self.storage.drop_wake(&wake.key)?;
                     continue;

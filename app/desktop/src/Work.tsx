@@ -15,7 +15,7 @@ import { Input } from '#components/ui/input';
 import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
 import { dateLabel } from './board';
-import { useBack } from './back';
+import { useBack, type BackGesture } from './back';
 import { composing } from './dialogue';
 import type { Tabs } from './inHand';
 import { behindModal } from './modal';
@@ -232,7 +232,22 @@ export function Personal({
     (row ?? listRef.current?.querySelector<HTMLElement>('h1'))?.focus({ preventScroll: true });
   };
   const up = jump?.here ? backToList : undefined;
-  useBack(active && !!board.desktop.personalDetail && sheetOpen && removed && !!up, () => up!(), 'sheet');
+  const upGesture: BackGesture | undefined = up
+    ? {
+        kind: 'page',
+        peek: () => ({
+          open() {
+            if (matchMedia('(min-width: 75rem)').matches) return null;
+            const split = listRef.current?.closest<HTMLElement>('[data-part=split]');
+            const mainPane = listRef.current?.closest<HTMLElement>('#main-pane');
+            if (!split || !mainPane) return null;
+            return { container: split, front: mainPane, under: null };
+          },
+          close() {},
+        }),
+      }
+    : undefined;
+  useBack(active && !!board.desktop.personalDetail && sheetOpen && removed && !!up, () => up!(), 'sheet', upGesture);
   useLayoutEffect(() => {
     if (!active || !board.desktop.personalDetail || !sheetOpen || !removed) return;
     const focused = document.activeElement;
@@ -355,6 +370,7 @@ export function Personal({
             hidden={!sheetOpen || key !== page?.key}
             active={active && sheetOpen && key === page?.key}
             up={up}
+            upGesture={upGesture}
             inspect={missing ? undefined : inspect}
             consult={consult}
             discuss={discuss}

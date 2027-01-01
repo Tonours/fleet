@@ -16,7 +16,7 @@ import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
-import { useBack } from './back';
+import { useBack, type BackGesture } from './back';
 import { dateLabel, failureOf, failures } from './board';
 import {
   label,
@@ -538,7 +538,22 @@ export function Reviews({
     (row ?? listRef.current?.querySelector<HTMLElement>('h1'))?.focus({ preventScroll: true });
   };
   const up = jump?.here ? backToList : undefined;
-  useBack(active && !!d.dialogue && sheetOpen && removed && !!up, () => up!(), 'sheet');
+  const upGesture: BackGesture | undefined = up
+    ? {
+        kind: 'page',
+        peek: () => ({
+          open() {
+            if (matchMedia('(min-width: 75rem)').matches) return null;
+            const split = listRef.current?.closest<HTMLElement>('[data-part=split]');
+            const mainPane = listRef.current?.closest<HTMLElement>('#main-pane');
+            if (!split || !mainPane) return null;
+            return { container: split, front: mainPane, under: null };
+          },
+          close() {},
+        }),
+      }
+    : undefined;
+  useBack(active && !!d.dialogue && sheetOpen && removed && !!up, () => up!(), 'sheet', upGesture);
   useLayoutEffect(() => {
     if (!active || !d.dialogue || !sheetOpen || !removed) return;
     const focused = document.activeElement;
@@ -819,6 +834,7 @@ export function Reviews({
               hidden={!sheetOpen || sheetKey !== page?.key}
               active={active && sheetOpen && sheetKey === page?.key}
               up={up}
+              upGesture={upGesture}
               talkAbout={talkAbout}
               onSent={onSent}
             />

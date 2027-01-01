@@ -7,7 +7,7 @@ import { StatusLabel } from '#components/status-label';
 import { MenuRule, ToolLine, ToolMenu } from '#components/tool-menu';
 import { Button, firstClick } from '#components/ui/button';
 import { Textarea } from '#components/ui/textarea';
-import { useBack } from './back';
+import { useBack, type BackGesture } from './back';
 import { dated, dateLabel } from './board';
 import { providerLabel, type DiscussionAction } from './Conversation';
 import { useLeftToSend } from './corrections';
@@ -226,7 +226,7 @@ function Handoff({
  */
 export const PersonalDetail = memo(
   function PersonalDetail({
-    scope, pr, hidden, active, up, inspect, consult, discuss, talkAbout, onSent, omitted, outsideHour, review,
+    scope, pr, hidden, active, up, upGesture, inspect, consult, discuss, talkAbout, onSent, omitted, outsideHour, review,
   }: {
     scope: Scope;
     pr: Personal;
@@ -237,6 +237,8 @@ export const PersonalDetail = memo(
     outsideHour: boolean;
     /** Back to the list (`Mes PR` or `Reviews`) when opened from one of its rows. */
     up?: () => void;
+    /** Back gesture for returning to « Mes PR ». */
+    upGesture?: BackGesture;
     inspect?: ReviewResult;
     consult?: ReviewResult;
     discuss?: Discuss;
@@ -485,7 +487,7 @@ export const PersonalDetail = memo(
       if (adrift() || document.activeElement?.matches('[data-hides=field] textarea')) heading.current?.focus({ preventScroll: true });
     }, [talking]);
 
-    useBack(active && !!up, () => up!(), 'sheet');
+    useBack(active && !!up, () => up!(), 'sheet', upGesture);
     useBack(active && whole, closeTalk, 'sheet');
 
     function go(step: string) {

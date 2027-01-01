@@ -128,6 +128,11 @@ impl Orders {
     /// Hands over again each submission whose time has come.
     pub(super) async fn hand_over_kept(self: &Rc<Self>) -> CallResult<()> {
         for order in self.storage.open_orders()? {
+            // The id of a pruned thread can come back with an order of its own.
+            let current = self.storage.open_order_of(&order.thread)?;
+            if current.is_none_or(|current| current.id != order.id) {
+                continue;
+            }
             let facts = self.storage.order_facts(&order.id)?;
             let Some(kept) = kept(&facts) else {
                 self.tell_dropped(&order, &facts)?;

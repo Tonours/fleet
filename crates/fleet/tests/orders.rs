@@ -8258,6 +8258,29 @@ fn a_kept_submission_that_no_longer_holds_is_dropped_and_its_agent_told() {
 }
 
 #[test]
+fn a_kept_submission_never_goes_to_another_thread_that_took_its_id() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        line.no_api(now_ms() + MINUTE);
+        let orders = line.orders();
+        line.hand(&orders, "all pass").await.expect("kept");
+        line.answer(&[line.pull(|_| {})]);
+        let sql = "UPDATE threads SET created_at = '2010-01-01T00:00:00.000Z' WHERE id = ?";
+        let taken = db(&line.env).execute(sql, [&line.thread().id]);
+        assert_eq!(taken.expect("another thread"), 1);
+        line.gh.forget_calls();
+        skew_clock(2 * MINUTE);
+        orders.sweep_soon().await.expect("sweep");
+        assert!(line.gh.calls().is_empty(), "{:?}", line.gh.calls());
+        for kind in ["submit", "dropped"] {
+            assert!(line.facts(kind).is_empty(), "{kind}");
+        }
+        assert!(line.dropped().is_empty());
+    });
+}
+
+#[test]
 fn a_refusal_that_is_no_limit_keeps_no_submission() {
     run(async {
         let line = Line::new(HANDED).await;

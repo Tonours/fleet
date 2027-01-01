@@ -590,6 +590,7 @@ test('A list that comes late after a question is waited for on the page', { tag:
   held.release(done);
   await closed(page);
   await expect(button(page, 'Relancer la relecture')).toBeDisabled();
+  await expect(button(page, 'Autres actions')).toBeFocused();
   await page.clock.runFor(300);
   await expect(button(page, 'Suspension…')).toBeVisible();
   await offers(page, 'Abandonner', false);

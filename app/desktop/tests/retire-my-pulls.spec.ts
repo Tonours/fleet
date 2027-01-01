@@ -71,6 +71,32 @@ test('Demandes existantes shows on Aujourd’hui when PR list is unavailable or 
   await expect(existing).toHaveCount(0);
 });
 
+test('Demandes existantes never repeats a PR already shown on an agent row', { tag: '@flow' }, async ({ page }) => {
+  await open(
+    page,
+    (b) => {
+      b.desktop.proofs = true;
+      b.desktop.reviewRequest = true;
+      b.prs = null;
+      b.desktop.missions[0].members[0].pr = {
+        number: 42,
+        url: 'https://github.com/atelier/portail/pull/42',
+        state: 'OPEN',
+        reviewDecision: 'REVIEW_REQUIRED',
+      };
+    },
+    true,
+    true,
+    {
+      now,
+      prepare(chat) {
+        chat.proofs.request('delivered');
+      },
+    },
+  );
+  await expect(page.locator('[data-part=day] [data-part=requests]')).toHaveCount(0);
+});
+
 test('Older daemon without personalDetail opens a lone PR on its snapshot-only sheet with links and actions', { tag: '@flow' }, async ({ page }) => {
   await open(
     page,

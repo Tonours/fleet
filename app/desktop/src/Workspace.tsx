@@ -2319,9 +2319,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   );
   const listedRequests = useMemo(() => {
     if (!inspect) return [];
-    return worksIn(works).flatMap((work) => {
-      if (work.leads.to !== 'pull' || work.leads.space !== 'personal') return [];
-      const match = /^personal:(.+)#(\d+)$/.exec(work.leads.target);
+    return [...works.waits, ...works.going, ...works.halted].flatMap((work) => {
+      const match = work.pr && /^personal:(.+)#(\d+)$/.exec(work.pr);
       return match ? [{ repo: match[1], number: Number(match[2]) }] : [];
     });
   }, [inspect, works]);

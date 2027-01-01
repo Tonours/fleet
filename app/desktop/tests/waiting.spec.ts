@@ -16,6 +16,7 @@ import {
   holdFiles,
   inSight,
   journal,
+  machine,
   open,
   openCheck,
   plus,
@@ -607,8 +608,8 @@ test('A digit on the name of a subject answers nothing, and 0 goes to the day', 
     await expect(card(page).locator('input:checked')).toHaveCount(0);
   }
   await nav.focus();
-  await page.keyboard.press('r');
-  await expect(page.locator('nav [aria-current=page]')).toContainText('Reviews');
+  await page.keyboard.press('f');
+  await expect(page.locator('nav [aria-current=page]')).toContainText('Le Chief');
   await expect(card(page).locator('input:checked')).toHaveCount(0);
 });
 
@@ -1522,7 +1523,7 @@ for (const space of ['Aujourd’hui', 'Le Chief'] as const)
     await away(page, '29:00');
     await stays();
     const elsewhere = space !== 'Aujourd’hui';
-    if (elsewhere) await visit(page, 'Reviews');
+    if (elsewhere) await machine(page);
     await away(page, '30:00');
     if (elsewhere) await visit(page, 'Aujourd’hui');
     else await expect(headline(page)).toBeFocused();

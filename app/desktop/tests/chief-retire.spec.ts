@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { afternoon, beside, cause, day, morning, name, now, place, portal, search } from './beside.ts';
 import { order } from './factory.ts';
-import { here, offered, open, poll } from './rig.ts';
+import { here, offered, open, otherViews, poll } from './rig.ts';
 
 const chiefComposer = (page: Page) => page.locator('#main-pane [data-part=composer] textarea');
 const agentField = (page: Page) => beside(page).getByRole('textbox');
@@ -15,15 +15,13 @@ test('Fleet leaves Autres vues and Palette, F opens Ce qu’il fait pour toi, 1-
     b.desktop.dialogue = true;
   }, true, true, { today: true });
 
-  await offered(page, ['Usine', 'Reviews']);
+  await offered(page, ['Usine']);
   await expect(page.locator('#list-pane')).toHaveCount(0);
   await expect(page.locator('[data-part=edge]')).toHaveCount(0);
 
-  // `1` opens Usine, `2` Reviews; `F` opens Ce qu’il fait pour toi.
+  // `1` opens Usine; `F` opens Ce qu’il fait pour toi.
   await page.keyboard.press('1');
   await expect(here(page)).toHaveText(/^(Usine|Nouveau travail)/);
-  await page.keyboard.press('2');
-  await expect(here(page)).toHaveText(/^Reviews/);
   await page.keyboard.press('f');
   await expect(page.locator('[data-part=chief-page]')).toBeVisible();
   await expect(page.locator('[data-part=chief-page] h1')).toHaveText('Ce qu’il fait pour toi');
@@ -46,20 +44,20 @@ test('Fleet leaves Autres vues and Palette, F opens Ce qu’il fait pour toi, 1-
   await page.keyboard.press('Escape');
 });
 
-test('Without orders, numeric keys shift to 1 Reviews', { tag: '@flow' }, async ({ page }) => {
+test('Without orders, Autres vues hides and numeric key 1 stays on Aujourd’hui', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, (b) => {
     b.desktop.orders = false;
   }, true, true, { today: true });
 
-  await offered(page, ['Reviews']);
+  await expect(otherViews(page)).toHaveCount(0);
   await page.keyboard.press('1');
-  await expect(here(page)).toHaveText(/^Reviews/);
+  await expect(here(page)).toHaveText(/^Aujourd’hui/);
 });
 
 test('Agent page takes the full window on desk with live field, Escape returns to Aujourd’hui, and no hide-column exists', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await day(page, { ...morning(), today: true });
+  await day(page, { ...morning(), today: true, prepare: ({ factory }) => void Object.assign(factory, { enabled: true }) });
 
   await page.locator('[data-part=day]').getByRole('button', { name: /Filtres de recherche/ }).click();
   const pane = beside(page);
@@ -102,7 +100,7 @@ test('Stored legacy tabs and layout keys never open an empty window, and alert-s
       ]),
     );
   });
-  await day(page, { ...morning(), today: true });
+  await day(page, { ...morning(), today: true, prepare: ({ factory }) => void Object.assign(factory, { enabled: true }) });
 
   // Only the valid agent tab is kept; clicking it opens the full-window agent page (never empty).
   await expect(page.locator('[data-tab="legacy:chief"]')).toHaveCount(0);
@@ -262,7 +260,7 @@ test('Offline agent page on computer shows Hors connexion depuis HH:MM. with Ré
 
 test('Agent page centers its talk and message field at the same readable width across desktop sizes', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
-  await day(page, { ...morning(), today: true });
+  await day(page, { ...morning(), today: true, prepare: ({ factory }) => void Object.assign(factory, { enabled: true }) });
   await page.locator('[data-part=day]').getByRole('button', { name: /Filtres de recherche/ }).click();
   await expect(name(page)).toHaveText('Nora');
 
@@ -294,7 +292,7 @@ test('Agent page centers its talk and message field at the same readable width a
 
 test('Chief section and composer accessible names say Le Chief and Message au Chief, not Fleet', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await day(page, { ...morning(), today: true });
+  await day(page, { ...morning(), today: true, prepare: ({ factory }) => void Object.assign(factory, { enabled: true }) });
 
   await expect(page.getByRole('region', { name: 'Le Chief' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Fleet', exact: true })).toHaveCount(0);
@@ -304,7 +302,7 @@ test('Chief section and composer accessible names say Le Chief and Message au Ch
 
 test('On an agent page asking a question with choices, a digit chooses that answer; without one, digits change pages', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await day(page, { ...morning(), today: true });
+  await day(page, { ...morning(), today: true, prepare: ({ factory }) => void Object.assign(factory, { enabled: true }) });
 
   // Iris has a waiting question with choices -> pressing 1 selects option 1 and does not switch to Mes PR.
   await page.keyboard.press('ControlOrMeta+k');
@@ -319,7 +317,7 @@ test('On an agent page asking a question with choices, a digit chooses that answ
   await expect(firstChoice).toBeChecked();
   await expect(firstChoice).toBeFocused();
 
-  // An agent without a waiting question -> pressing 1 switches to Reviews.
+  // An agent without a waiting question -> pressing 1 switches to Usine.
   await page.keyboard.press('ControlOrMeta+k');
   await page.getByRole('searchbox').fill('Nora');
   await page.keyboard.press('Enter');
@@ -327,7 +325,7 @@ test('On an agent page asking a question with choices, a digit chooses that answ
   await expect(name(page)).toBeFocused();
 
   await page.keyboard.press('1');
-  await expect(here(page)).toHaveText(/^Reviews/);
+  await expect(here(page)).toHaveText(/^(Usine|Nouveau travail)/);
 });
 
 const openAgent = async (page: Page, agent: string) => {
@@ -410,6 +408,7 @@ test('On an agent page asking a free-text question without choices, a digit stil
     subjects: [{ ...portal }, { ...search }],
     asks: [{ id: 'free', of: 't0', text: 'Quel nom préfères-tu pour ce fichier ?' }],
     today: true,
+    prepare: ({ factory }) => void Object.assign(factory, { enabled: true }),
   });
 
   await page.keyboard.press('ControlOrMeta+k');
@@ -419,5 +418,5 @@ test('On an agent page asking a free-text question without choices, a digit stil
   await expect(name(page)).toBeFocused();
 
   await page.keyboard.press('1');
-  await expect(here(page)).toHaveText(/^Reviews/);
+  await expect(here(page)).toHaveText(/^(Usine|Nouveau travail)/);
 });

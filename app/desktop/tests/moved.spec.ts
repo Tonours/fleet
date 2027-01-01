@@ -209,7 +209,7 @@ for (const width of [390, 1512] as const)
     await chief(page).fill('Un message que je garde');
     await chief(page).blur();
     await page.getByRole('main').focus();
-    for (const key of ['j', 'j', 'k', 'r', '0']) await page.keyboard.press(key);
+    for (const key of ['j', 'j', 'k', 'f', '0']) await page.keyboard.press(key);
     await showTalk(page, width);
     await opening(page).getByRole('button', { name: 'deux questions' }).click();
     await page.keyboard.press('Escape');

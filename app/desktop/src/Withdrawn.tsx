@@ -1,16 +1,16 @@
 import { flushSync } from 'react-dom';
-import { Undo } from '#components/undo';
 import { correctionsOf } from './corrections';
 import type { Scope } from './desktop';
 import { leadTo } from './lead';
 import type { Pull } from './proofs';
+import { UndoIn } from './undo';
 
 /** The way back to the correction that the owner has just withdrawn: its words, its number and its line. */
 export function Withdrawn({ scope, pull, shown }: { scope: Scope; pull: Pull; shown: boolean }) {
   const desk = correctionsOf(scope, pull);
   const gone = desk.gone.use();
   return (
-    <Undo
+    <UndoIn
       done={
         gone && {
           of: gone.one.id,

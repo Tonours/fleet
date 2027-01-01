@@ -1,10 +1,12 @@
 import type { Reading } from './desktop';
 import { pullHeading, shortName } from './names';
+import { stripBidi } from './pull';
 import { questionAlone, watchdog } from './question';
 export { watchdog };
 
 export function PullTitle({ text, detail = false }: { text: string; detail?: boolean }) {
-  const { subject, context } = pullHeading(text);
+  const clean = stripBidi(text);
+  const { subject, context } = pullHeading(clean);
   const heading = detail ? (
     <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground">{subject}</h2>
   ) : (
@@ -13,7 +15,7 @@ export function PullTitle({ text, detail = false }: { text: string; detail?: boo
   if (!context) return heading;
   const Wrapper = detail ? 'div' : 'span';
   return (
-    <Wrapper className="block min-w-0" title={text}>
+    <Wrapper className="block min-w-0" title={clean}>
       {heading}
       <span className="block text-xs font-normal tracking-normal text-muted-foreground">{context}</span>
     </Wrapper>

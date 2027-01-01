@@ -369,7 +369,7 @@ function Talk({ scope, target, member, pull, seenHead, staleVersion, onReadLates
   const back = live && waits.length > 0;
   const calls = useCall(shown && 'sheet');
   /** A small foot has room for one of them. */
-  const hides = whole ? !told && 'act' : back ? !told && 'act' : acts && !written && !pending && 'field';
+  const hides = whole ? !told && 'act' : back ? !told && 'act' : acts && !written && !dialogue.pastes.length && !pending && 'field';
   return (
     <>
       <div

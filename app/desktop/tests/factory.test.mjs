@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { changes, compared, mistakes, receiptOf, refusal, rows, ruled, sameLine, slugOf, troubleOf, written } from '../src/line.ts';
 import { age, costIn, costOf, draftOf, factText, factTone, fails, isContested, outageOf, ranked, readBy, restsOn, sameAs, say, span, studyState, waitingIn } from '../src/factory.ts';
-import { briefly, cautionOf, detailed, flowOf, heardOf, leftOf, optionalOf, owedOf, provedOf, remarksLeft, rereads, stateOf } from '../src/flow.ts';
+import { briefly, cautionOf, detailed, flowOf, heardOf, leftOf, optionalOf, owedOf, provedOf, rereads, stateOf } from '../src/flow.ts';
 import { causeOf } from '../src/holds.ts';
 import { cases, evidence, halts, order as whole, row } from './factory.ts';
 

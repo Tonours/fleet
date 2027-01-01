@@ -561,7 +561,8 @@ impl Orders {
         let tried = pull
             .as_ref()
             .is_some_and(|pull| self.tried_base(&order.id, pull));
-        let mut judgement = judge(&asked.owed(pull.as_ref()), facts, pull.as_ref(), tried);
+        let got = drive::reached(&self.storage, order, facts)?;
+        let mut judgement = judge(&asked.owed(pull.as_ref()), &got, pull.as_ref(), tried);
         judgement.hold = judgement.hold.map(|why| why.replace("<id>", &order.id));
         if judgement.waits_long {
             let thread = self.storage.thread(&order.thread)?;

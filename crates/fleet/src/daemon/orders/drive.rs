@@ -10,6 +10,7 @@ use crate::harness::run::{ReadCommandOptions, read_command};
 use crate::storage::db::{OrderFact, Storage, StorageError};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::rc::Rc;
 
 /// How long the agent rests before the first of them. The next ones wait longer.
@@ -160,6 +161,27 @@ fn canceled(
     }))
 }
 
+/// The record without the wakes that its agent never got: they tell nothing of what it
+/// was asked, nor do they end a stall.
+pub fn reached<'a>(
+    storage: &Storage,
+    order: &Order,
+    facts: &'a [OrderFact],
+) -> CallResult<Cow<'a, [OrderFact]>> {
+    let mut lost = Vec::new();
+    for (at, fact) in facts.iter().enumerate() {
+        if canceled(storage, order, facts, fact)? {
+            lost.push(at);
+        }
+    }
+    if lost.is_empty() {
+        return Ok(Cow::Borrowed(facts));
+    }
+    let all = facts.iter().enumerate();
+    let got = all.filter(|(at, _)| !lost.contains(at));
+    Ok(got.map(|(_, fact)| fact.clone()).collect())
+}
+
 /// What the agent has to give now, none while a review runs or the PR is unknown.
 /// Required checks that could not all be read are its own once none is known to run.
 /// While GitHub runs required checks: one that failed or was skipped, and what does not
@@ -243,12 +265,7 @@ impl Orders {
         if judgement.review.is_some() {
             return Ok(());
         }
-        let mut got = Vec::new();
-        for fact in &facts {
-            if !canceled(&self.storage, &order, &facts, fact)? {
-                got.push(fact.clone());
-            }
-        }
+        let got = reached(&self.storage, &order, &facts)?;
         let woken = given(&got).take_while(|fact| is_about(fact, WAKE, &body));
         let woken = woken.count();
         let patience = REST_MS * [1, 3, 9][woken.min(2)];

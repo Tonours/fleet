@@ -8326,6 +8326,79 @@ fn a_wake_that_the_ci_canceled_is_none_of_those_before_a_stall() {
     });
 }
 
+/// A conflict came and went. Its agent got nothing new of it, unless the wake was typed
+/// or an earlier Fleet kept no key of it: that wake then ends the stall before it.
+#[test]
+fn a_wake_that_was_canceled_hides_no_stall_before_it() {
+    run(async {
+        for wake in ["on its way", "typed", "without a key"] {
+            let made = handed_to_macos().await;
+            let env = &made.line.env;
+            made.line.made.commit("other");
+            let on = |mergeable: &str| {
+                let all = [("macos", 15, "FAILURE"), ("test (1)", 15, "")];
+                let mut pull = needs(&made.line, &["macos", "test (1)"], &all);
+                pull["mergeable"] = json!(mergeable);
+                pull
+            };
+            made.line.answer(&[on("MERGEABLE")]);
+            let shown = made.asleep(|shown| !shown["hold"].is_null()).await;
+            let stall = shown["hold"].as_str().expect("hold").to_string();
+            assert!(stall.contains("woken 3 times"), "{stall}");
+            assert_eq!(wakes(env).len(), 3);
+
+            made.line.answer(&[on("CONFLICTING")]);
+            let shown = made.asleep(|_| wakes(env).len() == 4).await;
+            assert!(shown["hold"].is_null(), "{shown}");
+            for _ in 0..500 {
+                if made.line.sleeps(300) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            let pending = "UPDATE wakes SET started_at = NULL WHERE id = (SELECT max(id) FROM wakes WHERE key LIKE '%:order:%')";
+            let unnamed = "DROP TRIGGER factory_facts_fixed; UPDATE factory_facts SET body = json_remove(body, '$.key') WHERE seq = (SELECT max(seq) FROM factory_facts WHERE kind = 'wake')";
+            if wake != "typed" {
+                assert_eq!(db(env).execute(pending, []).expect("on its way"), 1);
+            }
+            if wake == "without a key" {
+                db(env).execute_batch(unnamed).expect("an earlier Fleet");
+            }
+
+            made.line.answer(&[on("MERGEABLE")]);
+            made.orders.sweep().await.expect("sweep");
+            let shown = show(&made.orders, &made.line.id);
+            if wake != "on its way" {
+                assert!(shown["hold"].is_null(), "{wake}: {shown}");
+                assert_eq!(shown["next"]["who"], "agent", "{wake}");
+                continue;
+            }
+            let held = async |left: usize| {
+                for _ in 0..5 {
+                    let shown = made.asleep(|_| true).await;
+                    assert_eq!(shown["hold"], json!(stall), "{shown}");
+                    assert_eq!(shown["next"]["who"], "owner", "{shown}");
+                }
+                assert_eq!(wakes(env).len(), left, "its agent is not woken again");
+                let facts = env.storage.order_facts(&made.line.id).expect("facts");
+                let back = facts.iter().rfind(|fact| fact.kind == "pull");
+                let back = parse_ms(&back.expect("read").observed_at);
+                let page = made.orders.page(None).expect("page");
+                assert_eq!(page["open"][0]["waitsSince"], json!(back), "{page}");
+            };
+            held(4).await;
+            for _ in 0..500 {
+                env.threads.sweep().await.expect("sweep");
+                if wakes(env).len() == 3 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            held(3).await;
+        }
+    });
+}
+
 #[test]
 fn a_change_that_github_moved_past_is_not_handed_over_while_its_checks_run() {
     run(async {

@@ -662,6 +662,20 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         );
     }
     {
+        let draft = Rc::new(super::draft_change::DraftChange::new(
+            Rc::clone(&storage),
+            Rc::clone(&dispatcher),
+            config.binaries.git.clone(),
+            options.data_dir.join("draft-change"),
+        ));
+        methods.insert(
+            super::draft_change::METHOD.into(),
+            async_method(Access::OwnerTerminal, move |params, ctx| {
+                Rc::clone(&draft).call(params, ctx.signal)
+            }),
+        );
+    }
+    {
         let core = Rc::clone(&core);
         let db = Rc::clone(&storage);
         methods.insert(
@@ -735,7 +749,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         &mut methods,
         &storage,
         &board_deps.fleet.projects,
-        Path::new(&config.homes.claude.clone().unwrap_or_else(homedir)).join(".claude.json"),
+        core.claude_trust.clone(),
     );
     blockage_methods(&mut methods, &storage, &panes);
     orders_slot.set(Rc::new(super::orders::Orders::new(

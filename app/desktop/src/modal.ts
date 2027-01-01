@@ -104,7 +104,7 @@ export function holdFocus() {
       if (!lost || (!opener && !pull)) return;
       const moved = pull
         ? document.querySelectorAll(
-            `${visible}:is(button[data-pull="${CSS.escape(pull)}"], [data-pull="${CSS.escape(pull)}"] :is(summary, button))`,
+            `:is([data-part=day], [data-part=workspace] > section:not([hidden])) :is(button[data-pull="${CSS.escape(pull)}"], [data-pull="${CSS.escape(pull)}"] :is(summary, button))`,
           )
         : [];
       /** Drawn again in another column, when the window changed size under the dialog. */

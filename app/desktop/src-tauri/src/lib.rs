@@ -452,6 +452,7 @@ fn repeats(method: &str, params: &Value) -> bool {
         | "desktop-agent-history"
         | "desktop-decision"
         | conversation::STREAM
+        | conversation::CHANGE
         | attention::METHOD => true,
         // With `open` it creates the conversation.
         "desktop-conversation" => params["open"].is_null(),
@@ -564,6 +565,7 @@ async fn exchange(
     let [history_method, send_method] = conversation::AGENT;
     let agent_dialogue = supported && hello["methods"][history_method] == "owner-terminal";
     let agent_stream = agent_dialogue && hello["methods"][conversation::STREAM] == "owner-terminal";
+    let agent_change = supported && hello["methods"][conversation::CHANGE] == "owner-terminal";
     let agent_send = agent_dialogue && hello["methods"][send_method] == "owner-terminal";
     let [ask_method, approve_method] = conversation::ADVICE;
     let advice = dialogue && hello["methods"][ask_method] == "owner-terminal";
@@ -609,6 +611,7 @@ async fn exchange(
         || (missions::METHODS.contains(&method) && !missions)
         || (method == history_method && !agent_dialogue)
         || (method == conversation::STREAM && !agent_stream)
+        || (method == conversation::CHANGE && !agent_change)
         || (method == send_method && !agent_send)
         || (method == ask_method && !advice)
         || (method == approve_method && !approve_advice)
@@ -636,6 +639,7 @@ async fn exchange(
             result["desktop"]["chiefActions"] = json!(chief_actions);
             result["desktop"]["agentDialogue"] = json!(agent_dialogue);
             result["desktop"]["agentStream"] = json!(agent_stream);
+            result["desktop"]["agentChange"] = json!(agent_change);
             result["desktop"]["agentSend"] = json!(agent_send);
             result["desktop"]["advice"] = json!(advice);
             result["desktop"]["approveAdvice"] = json!(approve_advice);
@@ -646,6 +650,10 @@ async fn exchange(
             result["desktop"]["decisions"] = json!(decisions);
             result["desktop"]["planning"] = json!(missions);
             result["desktop"]["personalDetail"] = json!(personal);
+            let check_log = personal && result["desktop"]["checkLog"].as_bool().unwrap_or(false);
+            result["desktop"]["checkLog"] = json!(check_log);
+            let since_read = personal && result["desktop"]["sinceRead"].as_bool().unwrap_or(false);
+            result["desktop"]["sinceRead"] = json!(since_read);
             result["desktop"]["proofs"] = json!(proofs);
             result["desktop"]["reviewRequest"] = json!(review);
             result["desktop"]["attention"] = json!(queue);
@@ -747,6 +755,7 @@ async fn request(
             Some("invalid")
                 if conversation::METHODS.contains(&method)
                     || method == conversation::STREAM
+                    || method == conversation::CHANGE
                     || conversation::AGENT.contains(&method)
                     || conversation::ADVICE.contains(&method)
                     || method == conversation::FRESH
@@ -850,6 +859,56 @@ mod tests {
             assert_eq!(board["desktop"]["agentDialogue"], available > 0);
             assert_eq!(board["desktop"]["agentSend"], available == 2);
             assert_eq!(board["desktop"]["agentStream"], available == 2);
+            assert_eq!(board["desktop"]["agentChange"], false);
+        }
+    }
+
+    #[tokio::test]
+    async fn agent_change_capability_negotiates_independently_for_older_daemons() {
+        let mut methods = json!({
+            "status":"public","board":"any","desktop-snapshot":"any","desktop-feed":"any","desktop-reviews":"any"
+        });
+        let snapshot = json!({"id":"desktop-snapshot","ok":true,"result":{"daemon":{"pid":1},"desktop":{"version":1}}});
+        let peer = |methods: &Value, reply: Value| {
+            format!(
+                "{}\n{}\n{}\n",
+                json!({"id":"hello","ok":true,"result":{"protocol":1,"methods":methods}}),
+                json!({"id":"status","ok":true,"result":{"pid":1,"paused":false}}),
+                reply
+            )
+        };
+        let params = json!({"epoch":"e","thread":"t1","page":1});
+        let ok_reply = json!({"version":1,"state":"gone"});
+        for able in [false, true] {
+            if able {
+                methods[conversation::CHANGE] = json!("owner-terminal");
+            }
+            let board = read_board(
+                peer(&methods, snapshot.clone()).as_bytes(),
+                Vec::new(),
+                "desktop-snapshot",
+                json!({}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(board["desktop"]["agentChange"], able);
+            let result = read_board(
+                peer(
+                    &methods,
+                    json!({"id":conversation::CHANGE,"ok":true,"result":ok_reply}),
+                )
+                .as_bytes(),
+                Vec::new(),
+                conversation::CHANGE,
+                params.clone(),
+            )
+            .await;
+            let expected = if able {
+                Ok(ok_reply.clone())
+            } else {
+                Err(Failure::Incompatible)
+            };
+            assert_eq!(result, expected);
         }
     }
 
@@ -1063,6 +1122,8 @@ mod tests {
         assert_eq!(board["desktop"]["planning"], false);
         assert_eq!(board["desktop"]["proofs"], false);
         assert_eq!(board["desktop"]["personalDetail"], false);
+        assert_eq!(board["desktop"]["checkLog"], false);
+        assert_eq!(board["desktop"]["sinceRead"], false);
         for wrong in ["any", "session"] {
             methods[personal::METHOD] = json!(wrong);
             assert_eq!(
@@ -1077,14 +1138,98 @@ mod tests {
             );
         }
         methods[personal::METHOD] = json!("owner-terminal");
+        let with_since_snap = peer(
+            &methods,
+            json!({"id":"desktop-snapshot","ok":true,"result":{"daemon":{"pid":1},"desktop":{"version":1,"sinceRead":true}}}),
+        );
+        let since_board = read_board(
+            with_since_snap.as_bytes(),
+            Vec::new(),
+            "desktop-snapshot",
+            json!({}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(since_board["desktop"]["personalDetail"], true);
+        assert_eq!(since_board["desktop"]["sinceRead"], true);
+        let old_daemon_snap = peer(
+            &methods,
+            json!({"id":"desktop-snapshot","ok":true,"result":{"daemon":{"pid":1},"desktop":{"version":1}}}),
+        );
+        let old_board = read_board(
+            old_daemon_snap.as_bytes(),
+            Vec::new(),
+            "desktop-snapshot",
+            json!({}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(old_board["desktop"]["personalDetail"], true);
+        assert_eq!(old_board["desktop"]["sinceRead"], false);
+        assert_eq!(old_board["desktop"]["checkLog"], false);
+        let new_snap = peer(
+            &methods,
+            json!({"id":"desktop-snapshot","ok":true,"result":{"daemon":{"pid":1},"desktop":{"version":1,"checkLog":true}}}),
+        );
+        let new_board = read_board(
+            new_snap.as_bytes(),
+            Vec::new(),
+            "desktop-snapshot",
+            json!({}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(new_board["desktop"]["personalDetail"], true);
+        assert_eq!(new_board["desktop"]["checkLog"], true);
         let files = peer(
             &methods,
-            json!({"id":"desktop-personal","ok":true,"result":{"version":1,"state":"ok","files":[]}}),
+            json!({"id":"desktop-personal","ok":true,"result":{"version":1,"state":"ok","since":"1111111111111111111111111111111111111111","rewritten":true,"total":1,"more":false,"truncated":false,"files":[{"path":"b.rs","previousPath":"a.rs","status":"renamed","partial":true,"patch":null}],"extra":"drop"}}),
         );
         let result = read_board(files.as_bytes(), Vec::new(), personal::METHOD, json!({}))
             .await
             .unwrap();
-        assert_eq!(result["files"], json!([]));
+        let parsed: personal::View = serde_json::from_value(result).unwrap();
+        let encoded = json!(parsed);
+        assert_eq!(encoded["rewritten"], true);
+        assert_eq!(encoded["total"], 1);
+        assert_eq!(encoded["files"][0]["previousPath"], "a.rs");
+        assert!(encoded.get("extra").is_none());
+        let plain_req: personal::Request = serde_json::from_value(json!({
+            "epoch": "e1",
+            "repo": "acme/app",
+            "number": 7,
+            "head": "2222222222222222222222222222222222222222"
+        }))
+        .unwrap();
+        assert!(json!(plain_req).get("since").is_none());
+        let check_log = peer(
+            &methods,
+            json!({"id":"desktop-personal","ok":true,"result":{"version":1,"state":"ok","log":{"name":"tests","status":"FAILURE","url":"https://github.com/acme/app/actions/runs/1/job/2","actions":true,"step":"Run tests","failedSteps":["Run tests"],"lines":["failed"],"truncated":false}}}),
+        );
+        let result = read_board(
+            check_log.as_bytes(),
+            Vec::new(),
+            personal::METHOD,
+            json!({}),
+        )
+        .await
+        .unwrap();
+        let view: personal::View = serde_json::from_value(result).unwrap();
+        assert_eq!(json!(view)["log"]["step"], "Run tests");
+        assert_eq!(json!(view)["log"]["actions"], true);
+        let legacy_req: personal::Request = serde_json::from_value(json!({
+            "epoch": "e1",
+            "repo": "acme/app",
+            "number": 7,
+            "head": "a".repeat(40)
+        }))
+        .unwrap();
+        assert!(
+            serde_json::to_value(legacy_req)
+                .unwrap()
+                .get("check")
+                .is_none()
+        );
         assert_eq!(board["desktop"]["reviewRequest"], false);
         for wrong in ["any", "session"] {
             methods["desktop-review"] = json!(wrong);

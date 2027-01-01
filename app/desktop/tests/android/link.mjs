@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
-import { setTimeout as wait } from 'node:timers/promises';
 import { Host, Pairing } from './host.mjs';
-import { APP, Page, adb, enroll, finger, front, ime, keep, lock, see, shell, shown, touch, unlock, until } from './phone.mjs';
+import { APP, Page, adb, backReady, dismiss, enroll, finger, front, ime, keep, lock, see, shell, shown, unlock, until } from './phone.mjs';
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true', 'This takes the Fleet and the sshd of the machine: on a runner only');
 const [, , bin, apk, out] = process.argv;
@@ -41,15 +40,7 @@ async function approve(id) {
   return reply.status ?? reply;
 }
 const prompt = () => see('the prompt', ({ name }) => name === 'Confirme ta décision');
-const letItSee = async () => {
-  const allows = ({ id }) => id.endsWith('/permission_allow_foreground_only_button');
-  /** Android drops a tap that comes while the question still opens. */
-  for (let left = 3; left > 0; left--) {
-    await touch('the question about the camera', allows);
-    if (await until('an answer', () => front() && !front().includes('GrantPermissions'), 5_000).catch(() => false)) return;
-  }
-  assert.fail('the question about the camera stays after three taps');
-};
+const letItSee = () => dismiss('the question about the camera', ({ id }) => id.endsWith('/permission_allow_foreground_only_button'));
 
 await step('the app is installed, with a finger enrolled', async () => {
   adb('install', '-r', apk);
@@ -109,8 +100,11 @@ await step('the back button stays in the page of a new window', async () => {
   await until('a new page', async () => !(await (page = await Page.open()).evaluate('window.old')), 60_000);
   assert.equal(page.pid, pid);
   await page.evaluate('location.hash = "opened"');
+  await until('the opened history entry', () => page.evaluate('location.hash === "#opened" && history.length > 1'));
+  const inFront = () => front()?.includes(APP) && shown();
+  if (predictive) await until('the new window’s back callback', () => inFront() && backReady(), 20_000);
   shell('input keyevent BACK');
-  await until('the page before', async () => !(await page.evaluate('location.hash')));
+  await until('the page before', async () => !(await page.evaluate('location.hash')) && (!predictive || inFront()));
 });
 
 /** The keyboard of Android takes its part of the page. */
@@ -120,29 +114,102 @@ const whole = () =>
   page.evaluate(`(() => {
     const [field, send] = ['textarea', '[type=submit]'].map((part) => document.querySelector('[data-part=composer] ' + part));
     const under = field.scrollHeight - field.scrollTop - field.clientHeight;
-    return under < parseFloat(getComputedStyle(field).lineHeight) && field.value === 'Bonjour' + '\\n'.repeat(6) && [field, send].every((el) => {
+    const line = parseFloat(getComputedStyle(field).lineHeight);
+    const inView = [field, send].map((el) => {
       const { left, width, top, bottom } = el.getBoundingClientRect();
-      return [top + 1, bottom - 1].every((y) => el.contains(document.elementFromPoint(left + width / 2, y)));
+      return [top + 1, bottom - 1].map((y) => el.contains(document.elementFromPoint(left + width / 2, y)));
     });
+    const typed = field.value === 'Bonjour' + '\\n'.repeat(6);
+    const keyboard = innerHeight < screen.height * 0.8;
+    if (typed && keyboard && under < line && inView.flat().every(Boolean)) return true;
+    throw new Error(JSON.stringify({ typed, characters: field.value.length, focused: document.activeElement === field,
+      keyboard, height: innerHeight, screen: screen.height, under, line, fieldVisible: inView[0], sendVisible: inView[1] }));
   })()`);
+/** Playwright controls the animation frames. On a device, test the real
+ * keyboard at its settled sizes, in both orientations. */
+async function openKeyboard() {
+  const tap = () => page.touch('textbox', /^Message au Chief$/);
+  const ready = () => page.evaluate(`({
+    typing: innerHeight < screen.height * 0.8,
+    moving: !!document.querySelector('[data-clips]'),
+    settling: document.querySelector('[data-part=composer]')?.getAnimations({ subtree: true })
+      .some(move => move.playState === 'running' && move.effect.getTiming().iterations === 1) ?? false,
+    focused: document.activeElement?.matches('[data-part=composer] textarea'),
+  })`);
+  const opened = ({ typing, moving, settling, focused }) => typing && focused && !moving && !settling;
+  const first = await ready();
+  if (opened(first)) return;
+  await tap();
+  const pressed = Date.now();
+  let retried = false;
+  await until('the keyboard at rest', async () => {
+    const seen = await ready();
+    if (opened(seen)) return true;
+    if (!retried && !seen.focused && !seen.moving && !seen.typing && Date.now() - pressed > 700) {
+      retried = true;
+      await tap();
+    }
+    throw new Error(JSON.stringify(seen));
+  }, 40_000);
+}
+
+async function closeKeyboard(release = false) {
+  if (release) {
+    await page.evaluate(`document.querySelector('[data-part=composer] textarea').blur()`);
+  }
+  let nextBack = Date.now() + (release ? 700 : 0);
+  let back = 0;
+  await until('the whole page', async () => {
+    const seen = await page.evaluate(`({
+      height: innerHeight,
+      screen: screen.height,
+      moving: !!document.querySelector('[data-clips]'),
+      focused: document.activeElement?.matches('[data-part=composer] textarea'),
+    })`);
+    if (seen.height >= seen.screen * 0.8 && !seen.moving && !ime()) return true;
+    // Let Android finish dismissing the keyboard after a blur. Only
+    // press Back if the keyboard still takes room and no resize is moving.
+    if (back < 3 && seen.height < seen.screen * 0.8 && !seen.moving && Date.now() >= nextBack) {
+      back++;
+      shell('input keyevent BACK');
+      nextBack = Date.now() + 5000;
+    }
+    throw new Error(JSON.stringify(seen));
+  });
+}
+
 const message = '[data-part=composer] textarea';
+/** A resting position on the emulator can vary by a few CSS pixels. */
+const sameTop = (a, b) => Math.abs(a - b) < 3;
 /** The IME still covers part of the window. A tap goes to the field where it is drawn now. */
 async function turnBack() {
-  let full = 0;
+  const field = () => page.evaluate(`(() => {
+    const field = document.querySelector('${message}');
+    const pane = field.closest('.scroller');
+    const composer = field.closest('[data-part=composer]');
+    const { top, bottom } = field.getBoundingClientRect();
+    return { height: innerHeight, screen: screen.height, clips: !!document.querySelector('[data-clips]'),
+      folded: !!field.closest('[data-compact]'), top, bottom, held: document.activeElement === field,
+      settling: composer.getAnimations({ subtree: true }).some(move => move.playState === 'running' && move.effect.getTiming().iterations === 1),
+      paneScroll: pane?.scrollTop, paneTop: pane?.getBoundingClientRect().top, pageScroll: scrollY,
+      viewportTop: visualViewport?.offsetTop, viewportHeight: visualViewport?.height,
+      caret: field.selectionStart, characters: field.value.length };
+  })()`);
+  let prior;
   let since = 0;
-  await until('a page that keeps its height', async () => {
-    const height = await page.evaluate('innerHeight');
-    if (height !== full) [full, since] = [height, Date.now()];
-    return Date.now() - since > 1000;
+  const before = await until('the focused field at rest with the keyboard hidden', async () => {
+    const now = await field();
+    if (!now.held || now.clips || now.folded) prior = undefined;
+    else if (!prior || now.height !== prior.height || Math.abs(now.top - prior.top) >= 1) [prior, since] = [now, Date.now()];
+    return prior && Date.now() - since > 1000 && now;
   });
-  const top = () => page.evaluate(`document.querySelector('${message}').getBoundingClientRect().top`);
-  const rest = await page.evaluate(`document.querySelector('${message}').getBoundingClientRect().bottom`);
+  const { height: full, bottom: rest } = before;
+  // The keyboard listener can fold the composer before the event reaches this observer.
   await page.evaluate(`window.beforeKeyboard = undefined, addEventListener('fleet:keyboard', ({ detail }) => {
     window.beforeKeyboard = { start: document.querySelector('${message}').getBoundingClientRect().top, time: detail.time, to: detail.to };
   }, { once: true })`);
-  const going = () => page.evaluate(`innerHeight === ${full} && !!document.querySelector('[data-clips]')`);
   await page.touch('textbox', /^Message au Chief$/);
-  const before = await until('the field on its way up with the page still whole', async () => {
+  const movingFrom = await until('the field on its way up with the page still whole', async () => {
     /** Read at once: the way goes on between two questions. */
     const now = await page.evaluate(`({
       ...window.beforeKeyboard, height: innerHeight, clips: !!document.querySelector('[data-clips]'),
@@ -153,40 +220,40 @@ async function turnBack() {
   });
   shell('input keyevent BACK');
   /** The field moves, and an emulator can take seconds to draw it once: a tap that falls beside it says nothing of the way back. */
-  const tapped = async () => {
-    await until('back where it started', async () => !(await going()) && !(await typing()) && Math.abs(await top() - before) < 2, 30_000);
-    await page.touch('textbox', /^Message au Chief$/);
-    await until('the keyboard at rest', async () => (await typing()) && await page.evaluate(`
-      !document.querySelector('[data-clips]') && !document.querySelector('[data-part=composer]').getAnimations({ subtree: true })
-        .some(move => move.playState === 'running' && move.effect.getTiming().iterations === 1)`), 40_000);
-    const up = await top();
+  const tapped = async (afterMiss) => {
+    // At 20× animation duration, wait for the full viewport and the field in the same frame.
+    // A missed tap can land outside the editor. The next tap can focus it again.
+    await until('back where it started', async () => {
+      const now = await field();
+      if (now.height === full && (now.held || afterMiss) && !now.clips && !now.folded && sameTop(now.top, before.top)) return true;
+      throw new Error(JSON.stringify({ before, now, afterMiss }));
+    }, 40_000);
+    await openKeyboard();
+    const up = await field();
     shell('input keyevent BACK');
     const point = await until('the field on its way down', async () => {
       const now = await page.evaluate(`(() => {
         const { left, top, width, height } = document.querySelector('${message}').getBoundingClientRect();
         return { height: innerHeight, clips: !!document.querySelector('[data-clips]'), top, x: left + width / 2, y: Math.min(top + height - 3, ${rest} - 3) };
       })()`);
-      /** It goes down: near its end, and by its lower edge (kept above the resting controls under it), the finger has the longest before the field has left it. */
-      if (now.height === full && now.clips && now.top >= up + (before - up) * 0.75) return { x: now.x, y: now.y };
-      if (now.height === full && !now.clips && Math.abs(now.top - before) < 2) return 'missed';
-      throw new Error(JSON.stringify({ full, up, before, ...now }));
+      /** Aim near the lower edge without hitting the controls below the field at rest. */
+      if (now.height === full && now.clips && now.top >= up.top + (movingFrom - up.top) * 0.75) return { x: now.x, y: now.y };
+      if (now.height === full && !now.clips && sameTop(now.top, before.top)) return 'missed';
+      throw new Error(JSON.stringify({ full, up, movingFrom, ...now }));
     });
     if (point === 'missed') return point;
     await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
     await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     const left = Date.now();
     return until('the field back above the keyboard, or a tap that missed it', async () => {
-      const now = await page.evaluate(`(() => {
-        const field = document.querySelector('${message}');
-        return { height: innerHeight, screen: screen.height, top: field.getBoundingClientRect().top, held: document.activeElement === field };
-      })()`);
+      const now = await field();
       /** The focus comes after the tap, by seconds here. */
       if (!now.held && Date.now() - left > 10_000) return 'missed';
-      if (now.held && now.height < now.screen * 0.8 && Math.abs(now.top - up) < 2) return 'back';
+      if (now.held && !now.clips && !now.settling && now.height < now.screen * 0.8 && sameTop(now.top, up.top)) return 'back';
       throw new Error(JSON.stringify({ up, before, ...now }));
     }, 40_000);
   };
-  for (let tries = 1; (await tapped()) === 'missed'; tries++)
+  for (let tries = 1; (await tapped(tries > 1)) === 'missed'; tries++)
     if (tries === 3) return console.log('not tested: three taps missed the field on its way down, this emulator draws too slowly');
 }
 
@@ -201,28 +268,31 @@ if (draws)
     for (const sideways of [true, false]) {
       shell(`settings put system user_rotation ${Number(sideways)}`);
       await until('a turned page', () => page.evaluate(`innerWidth > innerHeight === ${sideways}`));
+      // Back hides the keyboard but keeps focus, which changes the composer layout.
+      // Establish that same focused, closed state before measuring the slow reversal.
+      await openKeyboard();
+      // An empty field gives both taps the same caret. Test the long draft separately below.
+      await page.ask('textbox', /^Message au Chief$/, function () {
+        this.select();
+        document.execCommand('delete');
+      });
+      await closeKeyboard();
       shell('settings put global animator_duration_scale 20');
       try {
         await turnBack();
       } finally {
         shell('settings put global animator_duration_scale 1');
       }
-      /** What the other way up has left there would pass for what is typed now. */
-      await page.ask('textbox', /^Message au Chief$/, function () {
-        this.select();
-        document.execCommand('delete');
-      });
+      await openKeyboard();
       shell(`input text Bonjour && input keyevent ${'ENTER '.repeat(6)}`);
-      await until('both over it', async () => (await typing()) && whole());
-      shell('input keyevent BACK');
-      await until('the whole page', async () => !(await typing()) && !ime() && await page.evaluate('!document.querySelector("[data-clips]")'));
+      await until('both over it', whole);
+      await closeKeyboard();
     }
   });
 
 if (draws)
   await step('a message to the Chief leaves with the keyboard open', async () => {
-    await page.touch('textbox', /^Message au Chief$/);
-    await until('the keyboard', typing, 40_000);
+    await openKeyboard();
     if (await page.evaluate('!document.querySelector("[data-part=composer] textarea")?.value')) shell('input text Bonjour');
     await until('the send button', () => page.evaluate('document.querySelector("[data-part=composer] [type=submit]")?.disabled === false'));
     await page.touch('button', /^Envoyer$/);
@@ -232,13 +302,9 @@ if (draws)
       return field === document.activeElement && !field.value && message?.textContent.includes('Bonjour') &&
         message.getBoundingClientRect().top < field.getBoundingClientRect().top;
     })()`));
-    /** Android ties the emptied field to its keyboard again, for up to 10 s on a slow emulator, and loses a BACK that comes before. */
-    await wait(3000);
-    for (let left = 3; await typing(); left--) {
-      assert.ok(left > 0, 'the keyboard stays after three BACK');
-      shell('input keyevent BACK');
-      await until('the whole page', async () => !(await typing())).catch((error) => console.log(error.message));
-    }
+    // The send has been checked with focus in the field. Release that
+    // focus before entering the native approval prompt.
+    await closeKeyboard(true);
   });
 
 /**
@@ -427,10 +493,11 @@ async function playPredictiveBack() {
 
   // 4. Keyboard open: back closes the keyboard without leaving Aujourd'hui or emitting a commit to WebView.
   await resetEvents();
-  await page.touch('textbox', /^Message au Chief$/);
-  await until('the keyboard for back test', typing, 40_000);
-  shell(`input swipe 2 ${y} ${Math.round(w * 0.45)} ${y} 350`);
-  let closed = await until('keyboard closed by edge swipe', async () => !(await typing()), 6_000).catch(() => false);
+  await openKeyboard();
+  // Start above the composer. If SystemUI misses the edge, the swipe must not hit a composer control.
+  const keyboardBackY = Math.round(h * 0.26);
+  shell(`input swipe 2 ${keyboardBackY} ${Math.round(w * 0.45)} ${keyboardBackY} 350`);
+  const closed = await until('keyboard closed by edge swipe', async () => !(await typing()), 6_000).catch(() => false);
   if (!closed) {
     shell('input keyevent BACK');
     await until('keyboard closed by BACK', async () => !(await typing()), 15_000);
@@ -463,6 +530,9 @@ await step('nothing is approved without a finger', async () => {
   shell('input keyevent BACK');
   assert.equal(await answer, 'canceled');
   assert.equal(host.status('left'), 'pending');
+  // On Android 11 the callback can arrive while SystemUI is still removing the dialog.
+  await until('the biometric window to close', () =>
+    !/^\s*Window #\d+ Window\{[^\n]*\bBiometricPrompt\b[^\n]*\}:/m.test(shell('dumpsys window windows')));
 });
 
 await step('a locked phone opens no connection and approves nothing', async () => {

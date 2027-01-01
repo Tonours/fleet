@@ -1,7 +1,7 @@
 import { createClock } from './pollClock';
 import { holdTracking, trackingPlace } from './ReviewTracking';
 import type { Cursor } from './desktop';
-import { clearing } from './inView';
+import { clearing, leads } from './inView';
 import { useMemo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { drawWithFirstDecision } from './firstDecision';
@@ -116,27 +116,51 @@ export function useSnapshot() {
       // A wrapped status or a reordered board can move the first visible
       // block. Commit between measurements so user input cannot interleave.
       const top = clearing(main).top;
-      const columnAnchors = main.querySelectorAll(
-        '[data-part=workspace] > :not([hidden]) [data-part=feed-column] > [data-anchor], ' +
-          '[data-part=workspace] > :not([hidden]) :is([data-part=personal-desk], [data-part=reviews-desk]):not([hidden]) button[data-pull]',
+      const candidates = Array.from(
+        main.querySelectorAll(
+          '[data-part=board] > *, [data-part=workspace] > :not([hidden]) > [data-anchor]',
+        ),
       );
-      const candidates = columnAnchors.length
-        ? Array.from(columnAnchors)
-        : Array.from(
-            main.querySelectorAll(
-              '[data-part=board] > *, [data-part=workspace] > :not([hidden]) > [data-anchor]',
-            ),
-          );
       const anchor = main.scrollTop > 0
         ? candidates.find((el) => el.getBoundingClientRect().bottom > top)
         : undefined;
       const offset = anchor?.getBoundingClientRect().top;
+      const dayPane = document.querySelector<HTMLElement>('#day-pane [data-part=day]');
+      const dayView = dayPane ? clearing(dayPane) : undefined;
+      const dayHeld = !!dayPane?.hasAttribute('data-hand');
+      const dayTargets = dayPane && dayPane.scrollTop > 0
+        ? Array.from(
+            dayPane.querySelectorAll<HTMLElement>(
+              dayHeld
+                ? '[data-part=works] button.work, [data-part=requests] [data-pull], [data-part=followed-reviews] button'
+                : '[data-part=top] .choice-row, [data-part=top] textarea, [data-part=top] input, [data-part=works] button.work, [data-part=requests] [data-pull], [data-part=followed-reviews] button',
+            ),
+          )
+        : [];
+      const dayBlocks = dayPane && dayPane.scrollTop > 0
+        ? Array.from(
+            dayPane.querySelectorAll<HTMLElement>(
+              dayHeld
+                ? '[data-part=works] button.work, [data-part=requests] [data-pull], [data-part=followed-reviews] button'
+                : '[data-part=top], [data-part=works] button.work, [data-part=requests] [data-pull], [data-part=followed-reviews] button',
+            ),
+          )
+        : [];
+      const inDayView = (el: HTMLElement) => {
+        if (!dayView) return false;
+        const r = el.getBoundingClientRect();
+        return r.bottom > dayView.top && r.top < dayView.bottom && (!el.matches('textarea') || leads(el, dayView.bottom));
+      };
+      const dayAnchor =
+        [...dayTargets].reverse().find((el) => el.matches(':hover')) ??
+        dayTargets.find((el) => el.matches(':focus, :focus-within') && inDayView(el)) ??
+        dayBlocks.find((el) => !!dayView && el.getBoundingClientRect().bottom > dayView.top);
+      const dayOffset = dayAnchor?.getBoundingClientRect().top;
       const tracking = trackingPlace(main);
       if (next && main.querySelector('[data-part=empty] button:focus')) main.focus({ preventScroll: true });
       if (terminal || (next && !next.desktop)) context.current = {};
       const commit = () => {
         if (next) clock.publish(next.at);
-        // The last-hour filter can remove a row even on a clock-only poll.
         if (unchanged) return;
         if (next?.desktop?.feed.reset) bump((n) => n + 1);
         setReading((previous) => ({ board: terminal ? null : (next ?? previous.board), error }));
@@ -147,11 +171,14 @@ export function useSnapshot() {
         const { denyPrivate, stop } = actions;
         const scope = { target, board: { ...next, desktop: next.desktop }, disabled: false, lost: null, denyPrivate, stop };
         drawWithFirstDecision(scope, () => flushSync(commit));
-      } else if (anchor || next) flushSync(commit);
+      } else if (anchor || dayAnchor || next) flushSync(commit);
       else commit();
       if (tracking !== undefined) holdTracking(main, tracking);
       else if (anchor?.isConnected && offset !== undefined) {
         main.scrollTop += anchor.getBoundingClientRect().top - offset;
+      }
+      if (dayPane && dayAnchor?.isConnected && dayOffset !== undefined) {
+        dayPane.scrollTop += dayAnchor.getBoundingClientRect().top - dayOffset;
       }
       pending = false;
       asked.end();
@@ -226,6 +253,7 @@ export function useSnapshot() {
               dialogue: false,
               agentDialogue: false,
               agentStream: false,
+              agentChange: false,
               agentSend: false,
               advice: false,
               approveAdvice: false,
@@ -236,6 +264,7 @@ export function useSnapshot() {
               planning: false,
               proofs: false,
               personalDetail: false,
+              checkLog: false,
               reviewRequest: false,
               attention: false,
               access: false,

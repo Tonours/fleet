@@ -155,6 +155,7 @@ fn protocol_document_has_a_method_table() {
         Some("owner")
     );
     for private in [
+        "desktop-agent-change",
         "desktop-agent-stream",
         "desktop-access",
         "desktop-attention",

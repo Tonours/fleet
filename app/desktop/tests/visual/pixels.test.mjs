@@ -68,6 +68,10 @@ test('manifests use stable roles, detect exact navigation layouts and reject unk
   assert.equal(detectManifest(['Aujourd’hui', 'Fleet', 'Mes PR', 'Reviews'], 'Travaux ouverts'), MANIFESTS['in-hand']);
   assert.equal(detectManifest(['Aujourd’hui', 'Mes PR', 'Reviews'], 'Travaux ouverts'), MANIFESTS['chief-beside']);
   assert.equal(detectManifest(['Aujourd’hui', 'Usine', 'Mes PR', 'Reviews'], 'Travaux ouverts'), MANIFESTS['chief-beside-factory']);
+  assert.equal(detectManifest(['Aujourd’hui', 'Reviews'], 'Travaux ouverts'), MANIFESTS['no-personal']);
+  assert.equal(detectManifest(['Aujourd’hui', 'Usine', 'Reviews'], 'Travaux ouverts'), MANIFESTS['no-personal-factory']);
+  assert.equal(detectManifest(['Aujourd’hui'], 'Travaux ouverts'), MANIFESTS['day-pulls']);
+  assert.equal(detectManifest(['Aujourd’hui', 'Usine'], 'Travaux ouverts'), MANIFESTS['day-pulls-factory']);
   assert.throws(() => detectManifest(['Aujourd’hui', 'Fleet', 'Mes PR'], 'Travaux ouverts'), /Unknown desktop navigation layout/);
   assert.throws(() => detectManifest([]), /Empty navigation/);
   assert.throws(() => detectManifest(['Fleet', 'Mes PR']), /Unknown desktop navigation layout/);
@@ -341,6 +345,31 @@ test('Fleet space retires from the bar, with or without Usine, while old manifes
     assert.deepEqual(Object.keys(plan.retired), ['chief']);
     assert.deepEqual(plan.retired.chief.replacedBy, ['day', 'conversation']);
     assert.deepEqual(Object.keys(plan.added), expectedAdded);
+    const result = evaluateComparison({
+      plan,
+      repeatCounts: zeroCounts(baseScenes),
+      headRepeatCounts: zeroCounts(headScenes),
+      changeCounts: zeroCounts(plan.comparable),
+    });
+    assert.equal(comparisonExitCode(result), 2);
+  }
+});
+
+test('Mes PR space retires from the bar, with or without Usine, while old manifests keep working', () => {
+  for (const [from, to] of [
+    ['chief-beside', 'no-personal'],
+    ['chief-beside-factory', 'no-personal-factory'],
+  ]) {
+    const baseManifest = MANIFESTS[from];
+    const headManifest = MANIFESTS[to];
+    const baseScenes = expectedManifestScenes(baseManifest, SIZES, THEMES);
+    const headScenes = expectedManifestScenes(headManifest, SIZES, THEMES);
+    const plan = planComparison({ baseManifest, headManifest, baseScenes, headScenes });
+    assert.equal(plan.kind, 'manifest-transition');
+    assert.equal(plan.reviewRequired, true);
+    assert.deepEqual(Object.keys(plan.retired), ['personal']);
+    assert.deepEqual(plan.retired.personal.replacedBy, ['day', 'personal-pr']);
+    assert.deepEqual(Object.keys(plan.added), []);
     const result = evaluateComparison({
       plan,
       repeatCounts: zeroCounts(baseScenes),

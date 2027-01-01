@@ -108,7 +108,7 @@ test('A discussion that another space hides is not read, and is read again once 
   await expect(beside(page)).toContainText('Les filtres sont faits.');
   await page.clock.pauseAt(now + 60_000);
   const read = () => rig.calls.filter((call) => call['agent-stream'] ?? call['agent-history']).length;
-  for (const [key, space] of [['p', 'Mes PR'], ['r', 'Reviews']]) {
+  for (const [key, space] of [['f', 'Le Chief'], ['0', 'Aujourd’hui']]) {
     await page.keyboard.press(key);
     await expect(page.locator('nav [aria-current]')).toHaveAccessibleName(new RegExp('^' + space));
     await expect

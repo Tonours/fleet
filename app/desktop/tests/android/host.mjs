@@ -45,6 +45,7 @@ export class Host {
   database(use) {
     const db = new DatabaseSync(`${this.data}/fleet.sqlite`);
     try {
+      db.exec('PRAGMA busy_timeout = 2000');
       return use(db);
     } finally {
       db.close();

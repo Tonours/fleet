@@ -18,8 +18,7 @@ const agent = (page: Page) => page.getByRole('complementary', { name: 'Discussio
 function whole(page: Page, space: string) {
   const last: Record<string, Locator> = {
     'Aujourd’hui': page.locator('[data-part=ask-decision]').getByRole('button', { name: 'Continuer' }),
-    'Mes PR': page.getByRole('heading', { name: 'Mes PR' }),
-    Reviews: page.getByRole('region', { name: 'Reviews', exact: true }),
+    Usine: page.getByRole('region', { name: 'Usine', exact: true }),
   };
   return expect(last[space], space).toBeVisible();
 }
@@ -103,18 +102,7 @@ for (const width of [600, 1280, 1512, 2560])
     );
     await whole(page, 'Aujourd’hui');
     expect(await cut(page), 'Aujourd’hui').toEqual([]);
-    for (const [key, space] of [['p', 'Mes PR'], ['r', 'Reviews']]) {
-      await page.keyboard.press(key);
-      await expect(here(page)).toHaveText(space);
-      await whole(page, space);
-      expect(await cut(page), space).toEqual([]);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), space).toBe(0);
-      // The narrowest list, 292 px, less two insets of 24 px, its line and its scroll bar: a wider inset takes nothing more.
-      const rows = await page.locator('.desk-row:visible').evaluateAll((rows) =>
-        rows.map((row) => row.clientWidth - 2 * parseFloat(getComputedStyle(row).paddingLeft)),
-      );
-      expect(Math.min(...rows), space).toBeGreaterThanOrEqual(232);
-    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'Aujourd’hui').toBe(0);
   });
 
 /** What the bar, its menu, the line under it and the line above the field say of one reading. */
@@ -269,10 +257,11 @@ for (const [name, state] of Object.entries(states))
     await expect(source(page)).toHaveAccessibleName(`Machine : Ce poste${state.silent ? ' ne répond plus' : ''}, ${state.says}`);
     await expect(source(page).locator('[data-part=late-dot]')).toHaveCount(state.dot ? 1 : 0);
     const late = page.locator('[data-part=late]');
-    for (const space of ['Mes PR', 'Reviews', 'Aujourd’hui'] as const) {
-      await visit(page, space);
+    for (const space of ['PR', 'Aujourd’hui'] as const) {
+      if (space === 'PR') await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
+      else await visit(page, 'Aujourd’hui');
       await expect(late, space).toHaveText(state.late ?? '');
-      // A list has no field: the line stands under the bar, over all its columns.
+      // A PR sheet has no field: the line stands under the bar, over all its columns.
       const kept = space === 'Aujourd’hui' ? ' Ton brouillon est gardé.' : '';
       await expect(stopped(page).getByRole('status'), space).toHaveText(state.stop ? [state.stop + kept] : []);
       const [[, top]] = await edges(page, '[data-part=split] > :first-child');
@@ -285,8 +274,8 @@ for (const [name, state] of Object.entries(states))
     await expect(items.getByRole('menuitem', { name: /^Lire à nouveau/ })).toHaveText('Lire à nouveau' + state.detail);
     await page.keyboard.press('Escape');
     if (state.failure) {
-      // From a list too.
-      if (state.failure === 'offline') await visit(page, 'Reviews');
+      // From a PR sheet too.
+      if (state.failure === 'offline') await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
       /** The app also reads again by itself, and the button leaves with the failure: no answer comes before the click. */
       const held = rig.holdRequest('snapshot');
       await stopped(page).getByRole('button', { name: 'Réessayer' }).click();
@@ -323,77 +312,9 @@ test('A conversation that is turned off stops the field, and says nothing over a
   }, true, true);
   const said = stopped(page).filter({ visible: true });
   await expect(said).toHaveText('La conversation n’est pas activée sur ce poste.');
-  for (const space of ['Mes PR', 'Reviews'] as const) {
-    await visit(page, space);
-    await expect(said, space).toHaveCount(0);
-    expect((await edges(page, 'main'))[0][1], space).toBe(56);
-  }
-});
-
-test('A word says what is new for the owner in another view, source by source, and nothing after a failed read', { tag: '@flow' }, async ({ page }) => {
-  let shape: (board: Reading) => void = () => {};
-  const rig = await open(page, (board) => shape(board), true, true);
-  const reread = async (next: (board: Reading) => void) => {
-    shape = next;
-    await rig.refresh();
-  };
-  const mine = (is = true) => viewSays(page, 'Mes PR', is ? 'du nouveau' : '');
-  const asked = (is = true) => viewSays(page, 'Reviews', is ? 'nouvelle demande' : '');
-  // Never visited: what is marked for the owner is new.
-  await mine();
-  await asked();
-  await visit(page, 'Mes PR');
-  await mine(false);
-  await visit(page, 'Aujourd’hui');
-  await mine(false);
-  await asked();
-
-  const added = (board: Reading) => {
-    const { items } = board.prs!.groups![0];
-    items.push({ ...items[0], number: 99, title: 'Une PR de plus' });
-  };
-  await reread((board) => {
-    added(board);
-    board.prs!.groups![0].items.at(-1)!.forYou = false;
-  });
-  await mine(false);
-  await reread(added);
-  await mine();
-  // A list that could not be read says nothing new, and its silence does not count as a visit.
-  for (const failed of [
-    (board: Reading) => github(board),
-    (board: Reading) => Object.assign(board.prs!, { groups: null, requests: null }),
-    (board: Reading) => (board.prs = null),
-  ]) {
-    await reread((board) => {
-      added(board);
-      failed(board);
-    });
-    await mine(false);
-    await asked(false);
-    await visit(page, 'Mes PR');
-    await visit(page, 'Aujourd’hui');
-  }
-  await reread(added);
-  await mine();
-  rig.options.failure = 'offline';
-  await poll(page);
-  await expect(stopped(page)).toBeVisible();
-  await mine(false);
-  rig.options.failure = '';
-  await rig.refresh();
-  await mine();
-
-  // The device keeps what was seen, for each source on its own.
-  await visit(page, 'Mes PR');
-  await visit(page, 'Aujourd’hui');
-  await mine(false);
-  await page.reload();
-  await asked();
-  await mine(false);
-  await choose(page, 'macbook-work');
-  await expect(source(page)).toHaveAccessibleName(/macbook-work, tout est à jour/);
-  await mine();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await expect(said, 'PR').toHaveCount(0);
+  expect((await edges(page, 'main'))[0][1], 'PR').toBe(56);
 });
 
 test('The menu of the bar holds every subject, the machines and the tools, in one order', { tag: '@flow' }, async ({ page }) => {
@@ -418,6 +339,7 @@ test('The menu of the bar holds every subject, the machines and the tools, in on
     'Ce posterépond',
     'macbook-workpas lue',
     'Lire à nouveauà jour',
+    'Appairer un téléphone',
     'Raccourcis?',
   ]);
   expect(desk.every((line) => line.height === 32)).toBe(true);
@@ -442,7 +364,7 @@ test('No line of the open menu moves when the tools of Fleet come or go', { tag:
   await expect.poll(first.waiting).toBe(true);
   await menu(page);
   const early = await lines();
-  expect(early.map(([name]) => name)).toEqual(['Ce poste', 'macbook-work', 'Lire à nouveau']);
+  expect(early.map(([name]) => name)).toEqual(['Ce poste', 'macbook-work', 'Lire à nouveau', 'Appairer un téléphone']);
   first.release('unavailable');
   await expect(places(page)).toBeVisible();
   expect(await lines()).toEqual(early);
@@ -556,20 +478,19 @@ test('An agent opened from another view takes its place along the top, and Escap
     personal(board);
     agents(board);
   }, true, true);
-  const row = page.getByRole('button', { name: /Navigation mobile/ });
-  await visit(page, 'Mes PR');
+  const row = page.locator('[data-part=day] .work').first();
   await row.focus();
   await inspect(page);
   await expect(here(page)).toHaveText(/^Synchroniser les tickets/);
   await page.keyboard.press('Escape');
   await expect(agent(page)).toHaveCount(0);
-  await expect(here(page)).toHaveText(/^Mes PR/);
+  await expect(here(page)).toHaveText(/^Aujourd’hui/);
   await expect(row).toBeFocused();
 
   // The owner changes space: the agent keeps its draft and leads back to the day once reopened.
   await inspect(page);
   await agent(page).getByRole('textbox').fill('À relire');
-  await visit(page, 'Reviews');
+  await visit(page, 'Aujourd’hui');
   await expect(agent(page)).toBeHidden();
   expect(await edges(page, '#side-pane > aside')).toEqual([]);
   await page.getByRole('tab', { name: /Synchroniser les tickets/ }).or(page.locator('[data-tab]').filter({ hasText: 'Synchroniser les tickets' })).click();
@@ -585,11 +506,11 @@ for (const [width, height] of [[1512, 944], [900, 720]])
   test(`One Escape closes what floats, and the space and the agent stay, at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await open(page, agents, true, true);
-    await visit(page, 'Mes PR');
+    await page.keyboard.press('f');
     await menu(page);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu')).toHaveCount(0);
-    await expect(here(page)).toHaveText(/^Mes PR/);
+    await expect(here(page)).toHaveText(/^Le Chief/);
     await visit(page, 'Aujourd’hui');
     await inspect(page);
     const opened = page.getByRole('menu').or(page.getByRole('listbox')).or(page.getByRole('dialog'));
@@ -621,17 +542,16 @@ test('The state of a PR carries its hour while GitHub is late', { tag: '@flow' }
     true,
     { now },
   );
-  await visit(page, 'Mes PR');
-  const row = page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ });
+  const row = page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ });
   const state = page.getByRole('complementary', { name: 'État de la PR' });
-  await expect(row).toContainText('CI en échec · ');
+  await expect(row).toContainText('CI en échec');
   await row.click();
   await expect(state.getByText('CI en échec', { exact: true })).toBeVisible();
   late = true;
   await rig.refresh();
   await expect(state.getByText('CI en échec à 08:10', { exact: true })).toBeVisible();
-  await page.locator('[data-part=up]').click();
-  await expect(row).toContainText('CI en échec à 08:10 · ');
+  await visit(page, 'Aujourd’hui');
+  await expect(row).toContainText('CI en échec à 08:10');
 });
 
 test('Every space goes down to the bottom of the window, under a late line too', { tag: '@flow' }, async ({ page }) => {
@@ -646,22 +566,13 @@ test('Every space goes down to the bottom of the window, under a late line too',
     late = line > 0;
     await rig.refresh();
     await expect(page.locator('[data-part=late] > *')).toHaveCount(late ? 1 : 0);
-    for (const space of ['Aujourd’hui', 'Mes PR', 'Reviews'] as const) {
-      await visit(page, space);
-      await whole(page, space);
-      const [[, top, , bottom]] = await edges(page, '[data-part=split] > :first-child');
-      expect([top, bottom], space).toEqual([56 + line, 820]);
-      const columns = await edges(page, '[data-part=split] > *, .decision-desk > *, .decision-desk aside');
-      for (const column of columns) expect([column[1], column[3]], space).toEqual([56 + line, 820]);
-      if (space !== 'Aujourd’hui') {
-        const heads = await edges(page, '[data-part=head]');
-        expect(heads.length, space).toBeGreaterThan(space === 'Mes PR' || space === 'Reviews' ? 0 : 1);
-        for (const head of heads) expect([head[1], head[3]], space).toEqual([56 + line, 112 + line]);
-      }
-      sides[space] = (await edges(page, '.decision-desk aside')).map(([left, , right]) => [left, right]);
-    }
+    await visit(page, 'Aujourd’hui');
+    await whole(page, 'Aujourd’hui');
+    const [[, top, , bottom]] = await edges(page, '[data-part=split] > :first-child');
+    expect([top, bottom], 'Aujourd’hui').toEqual([56 + line, 820]);
+    const columns = await edges(page, '[data-part=split] > *');
+    for (const column of columns) expect([column[1], column[3]], 'Aujourd’hui').toEqual([56 + line, 820]);
   }
-  expect(sides.Reviews).toHaveLength(0);
 });
 
 test('A large screen keeps the layout and draws everything one eighth larger', { tag: '@flow' }, async ({ page }) => {
@@ -684,7 +595,7 @@ test('A large screen keeps the layout and draws everything one eighth larger', {
       });
       return { root, parts };
     });
-  for (const space of ['Aujourd’hui', 'Mes PR', 'Reviews'] as const) {
+  for (const space of ['Aujourd’hui'] as const) {
     await visit(page, space);
     await whole(page, space);
     await page.setViewportSize({ width: 2199, height: 1300 });

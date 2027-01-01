@@ -7,7 +7,7 @@ import { setSingleKeys, useSingleKeys } from './singleKeys';
 /** `or` stands between two keys that do the same. */
 type Group = [string, [keys: string[], action: string, or?: boolean][]];
 
-const letters: Record<InBar, string> = { day: 'A', factory: 'U', personal: 'P', reviews: 'R' };
+const letters: Record<InBar, string> = { day: 'A', factory: 'U' };
 
 const groupsOf = (all: InBar[], dialogue: boolean): Group[] => [
   [
@@ -75,7 +75,6 @@ const groupsOf = (all: InBar[], dialogue: boolean): Group[] => [
       [['/'], 'Écrire au Chief. Dans le message, proposer une commande ou un skill'],
       [['Ctrl/⌘ K'], 'Rechercher une décision, une PR ou un agent'],
       [['Ctrl/⌘ .'], 'Arrêter la réponse du Chief'],
-      [['H'], 'Dans Mes PR, dernière heure seulement'],
       [['?'], 'Afficher cette aide'],
     ],
   ],

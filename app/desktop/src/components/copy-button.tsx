@@ -43,7 +43,7 @@ export function CopyButton({ value, label, compact = false, inPlace = false, cla
         {state === true && 'Copié'}
         {state === false && (
           <StatusLabel tone="warning">
-            Copie impossible. Sélectionne ce texte : <code className="select-all">{value}</code>
+            Copie impossible. Sélectionne ce texte : <code className="select-all whitespace-pre-wrap wrap-anywhere">{value}</code>
           </StatusLabel>
         )}
       </span>

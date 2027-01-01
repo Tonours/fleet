@@ -35,7 +35,7 @@ async function begin(page: Page, words: string) {
 
 test('N opens the page of a new work from every space, ready to be written', { tag: '@flow' }, async ({ page }) => {
   await start(page);
-  for (const from of ['Aujourd’hui', 'Usine', 'Mes PR', 'Reviews'] as const) {
+  for (const from of ['Aujourd’hui', 'Usine'] as const) {
     await visit(page, from);
     await page.keyboard.press('n');
     await expect(request(page), from).toBeFocused();
@@ -67,7 +67,7 @@ test('N pressed while the space before is still being drawn has the sentence rea
   /** Its first drawing is on screen, and the rest comes in another task. */
   await page.evaluate(async () => {
     const press = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-    press('r');
+    press('u');
     await null;
     press('n');
   });
@@ -131,14 +131,20 @@ test('A sentence that names no project, or two, is asked about, and starts nothi
   await expect(act(page)).toHaveAccessibleName('Choisir le projet');
   await page.keyboard.press('Control+Enter');
   await expect(project(page)).toBeFocused();
+  await expect(project(page)).toHaveValue('');
+  expect(chat.factory.acted).toEqual([]);
   await request(page).fill('Trier la liste de web et de api');
   await expect(form(page)).toContainText('ta phrase nomme web et api');
   await act(page).click();
   await expect(project(page)).toBeFocused();
+  await expect(project(page)).toHaveValue('');
   expect(chat.factory.acted).toEqual([]);
-  /** Its list is open, and on a Mac the system draws it: no key of a test goes there. */
+  /** Leave the system picker before selecting by value. On macOS the page cannot direct keys to it. */
+  await project(page).blur();
   await project(page).selectOption('web');
+  await expect(project(page)).toHaveValue('web');
   await expect(act(page)).toHaveAccessibleName('Lancer sur web');
+  expect(chat.factory.acted).toEqual([]);
   await act(page).press('Enter');
   await expect.poll(() => chat.factory.acted).toMatchObject([{ act: 'start', project: 'web' }]);
 });

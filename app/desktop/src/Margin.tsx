@@ -484,7 +484,7 @@ export interface Onward {
 }
 
 /** The one act that is left to the owner of an order, when this window can do it or leads to it. Its `key` names it. */
-export function actOf({ order: { pr, phase }, order, state: { act }, acts: { frees, waits, about, done }, recalled, answer, blocked, objection, next }: {
+export function actOf({ order: { pr, phase }, order, state: { act }, acts: { frees, waits, about, done }, recalled, answer, question, blocked, objection, next }: {
   order: OrderRow;
   state: State;
   acts: OrderActs;
@@ -492,6 +492,8 @@ export function actOf({ order: { pr, phase }, order, state: { act }, acts: { fre
   recalled: boolean;
   /** Leads to the question that its agent asks. */
   answer?: () => void;
+  /** Leads to an inline question that is out of view on this sheet. */
+  question?: () => void;
   /** Leads to what holds every order. */
   blocked?: () => void;
   /** Leads to the objection card, or notes that a correction was already sent. */
@@ -522,6 +524,12 @@ export function actOf({ order: { pr, phase }, order, state: { act }, acts: { fre
     return (
       <Button key="cause" variant="default" onClick={blocked}>
         Voir ce qui bloque
+      </Button>
+    );
+  if (question)
+    return (
+      <Button key="question" variant="default" onClick={question}>
+        Aller à la question
       </Button>
     );
   if (act === 'Répondre')

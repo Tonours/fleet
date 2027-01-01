@@ -102,6 +102,10 @@ export interface Member {
   fact: string;
   /** The fact without its signals or the agent's note. An older daemon does not send it. */
   base?: string | null;
+  /** Branch checked out in this thread's worktree. Null or absent on discussion threads and older daemons. */
+  branch?: string | null;
+  /** Whether a resolved thread still holds its worktree. Absent on older daemons. */
+  kept?: boolean;
   note: string | null;
   session: string | null;
   wake: string | null;
@@ -137,6 +141,8 @@ export interface Desktop {
   dialogue?: boolean;
   agentDialogue?: boolean;
   agentStream?: boolean;
+  /** Reading an agent worktree's draft change before push (`desktop-agent-change`). */
+  agentChange?: boolean;
   agentSend?: boolean;
   advice?: boolean;
   approveAdvice?: boolean;
@@ -150,6 +156,9 @@ export interface Desktop {
   planning?: boolean;
   proofs?: boolean;
   personalDetail?: boolean;
+  /** Reading the bounded log excerpt of one failed check on `desktop-personal`. */
+  checkLog?: boolean;
+  sinceRead?: boolean;
   reviewRequest?: boolean;
   /** The owner's whole queue, negotiated apart from every other private method. */
   attention?: boolean;
@@ -194,8 +203,8 @@ export type Discuss = (id: string, label: string, thread?: string, root?: string
 export const spaces = {
   day: 'Aujourd’hui',
   factory: 'Usine',
-  personal: 'Mes PR',
-  reviews: 'Reviews',
+  personal: 'Ta PR',
+  reviews: 'Relecture',
   machine: 'Machine',
   settled: 'Le Chief',
   agent: 'Agent',
@@ -207,17 +216,19 @@ export type Space = keyof typeof spaces;
 /** Pages drawn in the day sheet beside the Chief, opened from their own entries rather than the views menu. */
 export type SheetSpace = 'day' | 'machine' | 'settled' | 'back' | 'evening' | 'finished';
 const sheetSpaces: ReadonlySet<Space> = new Set<SheetSpace>(['day', 'machine', 'settled', 'back', 'evening', 'finished']);
-/** The page of a machine, the sheet pages, and an open agent page open from their own entries: none has a place in the views menu. */
-export type InBar = Exclude<Space, Exclude<SheetSpace, 'day'> | 'agent'>;
+/** The page of a machine, the sheet pages, an open agent page, and pull request sheets open from their own entries: none has a place in the views menu. */
+export type InBar = Exclude<Space, Exclude<SheetSpace, 'day'> | 'agent' | 'personal' | 'reviews'>;
 /** The spaces of the bar, in its order. Without a daemon that has orders there is no factory. */
 export const spacesOf = ({ orders }: Pick<Desktop, 'orders'>) =>
   (Object.keys(spaces) as Space[]).filter(
-    (space): space is InBar => (space === 'day' || (!sheetSpaces.has(space) && space !== 'agent')) && (space !== 'factory' || !!orders),
+    (space): space is InBar =>
+      (space === 'day' || (!sheetSpaces.has(space) && space !== 'agent' && space !== 'personal' && space !== 'reviews')) &&
+      (space !== 'factory' || !!orders),
   );
 /** The conversation stands beside its page, or its field alone under it. */
 export const isSheet = (space: Space): space is SheetSpace => sheetSpaces.has(space);
 export const isSheetLabel = (label?: string) => !!label && [...sheetSpaces].some((space) => spaces[space] === label);
-const letters: Record<string, Space> = { a: 'day', f: 'settled', u: 'factory', p: 'personal', r: 'reviews' };
+const letters: Record<string, Space> = { a: 'day', f: 'settled', u: 'factory' };
 /** The space that a key opens: its letter, or its place in the bar, from 0. */
 export function spaceAt(key: string, all: Space[], dialogue = false): Space | undefined {
   const space = Object.hasOwn(letters, key) ? letters[key] : /^\d$/.test(key) ? all[Number(key)] : undefined;
@@ -270,7 +281,7 @@ export function memberPull({ pr }: Member): AgentPull | null {
   return pull?.number === pr?.number ? pull : null;
 }
 
-/** The row of « Mes PR » that shows a pull request, and the key of its group. */
+/** The GitHub overview row that shows a pull request, and the key of its group. */
 export function listedPull(pull: { repo: string; number: number } | null, board: Snapshot) {
   if (!pull) return null;
   for (const { key, items } of board.prs?.groups ?? []) {

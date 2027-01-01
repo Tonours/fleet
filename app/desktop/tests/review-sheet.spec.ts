@@ -10,6 +10,8 @@ test.use({ timezoneId: 'Europe/Paris' });
 const now = Date.parse('2026-12-15T10:00:00Z');
 const sha = (c: string) => c.repeat(40);
 const reviewSheet = (page: Page) => page.getByRole('region', { name: 'Détail de la review' });
+const day = (page: Page) => page.locator('[data-part=day]');
+const openReview = (page: Page, name: RegExp = /Corriger les exemples/) => day(page).getByRole('button', { name }).click();
 
 function colleaguePage(head: string, { files }: { files?: boolean } = {}) {
   return {
@@ -155,14 +157,11 @@ test('Colleague PR opens on the shared work sheet with files, checks, comments, 
     },
   );
   void rig;
-  await visit(page, 'Reviews');
-  const list = page.locator('[data-part=reviews-desk]');
-  await expect(list).toBeVisible();
-  await list.getByRole('button', { name: /Corriger les exemples/ }).click();
+  await openReview(page);
 
   const sheet = reviewSheet(page);
   await expect(sheet).toBeVisible();
-  await expect(list).toBeHidden();
+  await expect(day(page)).toBeHidden();
   await expect(sheet.getByRole('heading', { level: 1 })).toHaveText('Corriger les exemples');
   await expect(sheet.locator('.order-head')).toContainText('Auteur de la PR : lea');
   await expect(sheet.locator('[data-step=ask]')).toContainText('Une relecture t’est demandée.');
@@ -218,23 +217,22 @@ test('Colleague PR degrades calmly to GitHub files link when personal RPC return
       },
     },
   );
-  await visit(page, 'Reviews');
-  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await openReview(page);
   const sheet = reviewSheet(page);
   await expect(sheet).toBeVisible();
   await expect(sheet.locator('[data-step=building]').getByRole('link', { name: /Lire les fichiers de la PR 17 sur GitHub/ })).toBeVisible();
   await expect(sheet.getByText(/La lecture de cette PR a échoué|Lecture GitHub incomplète/)).toHaveCount(0);
   await expect(sheet.locator('[data-part=act]').getByRole('link', { name: /Relire #17/ })).toBeVisible();
 
-  await sheet.locator('[data-part=up]').click();
-  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Sans révision connue/ }).click();
+  await page.keyboard.press('Escape');
+  await openReview(page, /Sans révision connue/);
   await expect(sheet.getByRole('heading', { level: 1 })).toHaveText('Sans révision connue');
   await expect(sheet.locator('[data-step=building]').getByRole('link', { name: /Lire les fichiers de la PR 22 sur GitHub/ })).toBeVisible();
   await expect(sheet.locator('.order-head')).toContainText('Auteur de la PR : nora');
   await expect(sheet.locator('[data-step=ask]')).toContainText('Une relecture t’est demandée.');
 });
 
-test('Opening a colleague PR from Aujourd’hui, À ton retour, and Reviews returns to each origin with scroll and focus', { tag: '@flow' }, async ({ page }) => {
+test('Opening a colleague PR from Aujourd’hui and À ton retour returns to each origin with scroll and focus', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 640 });
   await open(
     page,
@@ -284,35 +282,18 @@ test('Opening a colleague PR from Aujourd’hui, À ton retour, and Reviews retu
   await expect(backPage).toBeVisible();
   await expect(backRow).toBeFocused();
   await expect.poll(async () => Math.abs((await backPage.evaluate((el) => el.scrollTop)) - backScroll)).toBeLessThanOrEqual(2);
-
-  // 3. From Reviews (scrolled list) -> Escape returns to Reviews with scroll & row focus.
-  await visit(page, 'Reviews');
-  const main = page.getByRole('main');
-  const list = page.locator('[data-part=reviews-desk]');
-  const targetRow = list.getByRole('button', { name: /Relire le guide 12\b/ });
-  await targetRow.scrollIntoViewIfNeeded();
-  const scrollBefore = await main.evaluate((el) => el.scrollTop);
-  expect(scrollBefore).toBeGreaterThan(100);
-  await targetRow.click();
-  await expect(reviewSheet(page)).toBeVisible();
-  await expect(reviewSheet(page).locator('[data-part=up]')).toContainText('Reviews');
-  await page.keyboard.press('Escape');
-  await expect(list).toBeVisible();
-  await expect(targetRow).toBeFocused();
-  await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBe(scrollBefore);
 });
 
 test('Stale GitHub reading dates the colleague PR sheet head and foot', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page, (board) => setupReview(board, { head: sha('a'), personalDetail: false, stale: true }), true, false, { now, today: true });
-  await visit(page, 'Reviews');
-  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await openReview(page);
   const sheet = reviewSheet(page);
   await expect(sheet.locator('.order-head')).toContainText(/état de \d{2}:\d{2}/);
   await expect(sheet.locator('[data-part=act]')).toContainText(/À relire, d’après l’état de \d{2}:\d{2}/);
 });
 
-test('Removed colleague PR while open on the sheet shows missing status and Escape leads back to Reviews', { tag: '@flow' }, async ({ page }) => {
+test('Removed colleague PR while open on the sheet shows missing status and Escape leads back to Aujourd’hui', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   let present = true;
   await open(
@@ -329,14 +310,13 @@ test('Removed colleague PR while open on the sheet shows missing status and Esca
     false,
     { now, today: true },
   );
-  await visit(page, 'Reviews');
-  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await openReview(page);
   await expect(reviewSheet(page)).toBeVisible();
   present = false;
   await poll(page);
   await expect(page.locator('[data-part=missing-pull]')).toContainText('atelier/docs #17 est absente du dernier relevé');
   await page.keyboard.press('Escape');
-  await expect(page.locator('[data-part=reviews-desk]')).toBeVisible();
+  await expect(day(page)).toBeVisible();
 });
 
 for (const [label, width, height] of [
@@ -363,8 +343,7 @@ for (const [label, width, height] of [
         },
       },
     );
-    await visit(page, 'Reviews');
-    await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+    await openReview(page);
     const sheet = reviewSheet(page);
     await expect(sheet.locator('[data-step=building]')).toContainText('exemples/connexion.md');
     const metrics = await sheet.evaluate((el) => {
@@ -392,7 +371,7 @@ for (const [label, width, height] of [
 test.describe('Phone back navigation for colleague PR', () => {
   test.use({ ...small, timezoneId: 'Europe/Paris' });
 
-  test('Phone Back returns to Reviews, Aujourd’hui, À ton retour, and Échange', { tag: '@flow' }, async ({ page }) => {
+  test('Phone Back returns to Aujourd’hui, À ton retour, and Échange', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
     await open(
       page,
@@ -403,14 +382,14 @@ test.describe('Phone back navigation for colleague PR', () => {
     );
 
     // From Aujourd’hui
-    const day = page.locator('[data-part=day]');
-    await day.getByRole('button', { name: /Corriger les exemples/ }).tap();
+    const dayPane = day(page);
+    await dayPane.getByRole('button', { name: /Corriger les exemples/ }).tap();
     await expect(reviewSheet(page)).toBeVisible();
     await goBack(page);
-    await expect(day).toBeVisible();
+    await expect(dayPane).toBeVisible();
 
     // From À ton retour
-    await day.getByRole('button', { name: 'À ton retour' }).tap();
+    await dayPane.getByRole('button', { name: 'À ton retour' }).tap();
     const backPage = page.locator('[data-part=back]');
     await expect(backPage).toBeVisible();
     await backPage.getByRole('button', { name: /Corriger les exemples/ }).tap();
@@ -418,19 +397,9 @@ test.describe('Phone back navigation for colleague PR', () => {
     await goBack(page);
     await expect(backPage).toBeVisible();
     await goBack(page);
-    await expect(day).toBeVisible();
-
-    // From Reviews
-    await visit(page, 'Reviews');
-    const list = page.locator('[data-part=reviews-desk]');
-    await list.getByRole('button', { name: /Corriger les exemples/ }).tap();
-    await expect(reviewSheet(page)).toBeVisible();
-    await goBack(page);
-    await expect(list).toBeVisible();
+    await expect(dayPane).toBeVisible();
 
     // From phone Échange (opened via search) -> Back returns to Échange
-    await goBack(page);
-    await expect(day).toBeVisible();
     await page.locator('[data-part=open-exchange]').tap();
     await expect(page.locator('[data-part=workspace][data-exchange]')).toBeVisible();
     await page.keyboard.press('Control+k');
@@ -542,12 +511,10 @@ test('Sticky Steps buttons jump cleanly with page.mouse and a slow reply from an
       },
     },
   );
-  await visit(page, 'Reviews');
-  const list = page.locator('[data-part=reviews-desk]');
-  await list.getByRole('button', { name: /Corriger les exemples/ }).click();
+  await openReview(page);
   await expect(reviewSheet(page).getByRole('heading', { level: 1 })).toHaveText('Corriger les exemples');
   await page.keyboard.press('Escape');
-  await list.getByRole('button', { name: /Traduire la page/ }).click();
+  await openReview(page, /Traduire la page/);
   const sheet = reviewSheet(page);
   await expect(sheet.getByRole('heading', { level: 1 })).toHaveText('Traduire la page');
   await expect(sheet.locator('[data-step=description]')).toContainText('Description de la PR 18 uniquement.');
@@ -605,21 +572,24 @@ test('Point 1 · colleague PR sheet gives margin no agent, field, correction, or
     },
   );
 
-  // First attach the agent and write a line correction from Mes PR on the same PR #17.
+  // First attach the agent and write a line correction from the owner PR sheet on the same PR #17.
   attachAgent = true;
   await poll(page);
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('dialog', { name: 'Rechercher' });
+  await search.getByRole('searchbox').fill('Corriger les exemples Ta PR');
+  await search.getByRole('option', { name: /Corriger les exemples/ }).first().click();
   const ownSheet = page.getByRole('region', { name: 'Détail GitHub' });
   await expect(ownSheet).toContainText('exemples/connexion.md');
   await ownSheet.locator('[data-line]').filter({ hasText: "connect({ name: 'demo' })" }).first().click();
   await ownSheet.locator('[data-remark] textarea').first().fill('Renomme cette variable');
   await expect(ownSheet.locator('[data-part=send-back]')).toBeVisible();
 
-  // Open the same PR from Reviews: margin must get no agent dialogue, no field, no correction, no Échange, no send key,
+  // Open the same PR as a review from the palette: margin must get no agent dialogue, no field, no correction, no Échange, no send key,
   // and must name the agent holding the PR instead of falsely saying « Personne n’est dessus ».
-  await visit(page, 'Reviews');
-  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await page.keyboard.press('Control+k');
+  await search.getByRole('searchbox').fill('Corriger les exemples Relecture');
+  await search.getByRole('option', { name: /Corriger les exemples/ }).first().click();
   const sheet = reviewSheet(page);
   await expect(sheet).toContainText('exemples/connexion.md');
   await expect(sheet.locator('aside')).toContainText('Codex');
@@ -642,10 +612,11 @@ test('Point 1 · colleague PR sheet gives margin no agent, field, correction, or
   await expect(sheet.getByRole('button', { name: 'Échange', exact: true })).toHaveCount(0);
   expect(sent).toEqual([]);
 
-  // Returning to Mes PR still holds the kept correction untouched, and sending it proves our interceptor catches agent-message.
+  // Returning to the owner PR sheet still holds the kept correction untouched, and sending it proves our interceptor catches agent-message.
   await page.setViewportSize({ width: 1440, height: 900 });
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await page.keyboard.press('Control+k');
+  await search.getByRole('searchbox').fill('Corriger les exemples Ta PR');
+  await search.getByRole('option', { name: /Corriger les exemples/ }).first().click();
   const sendBack = ownSheet.locator('[data-part=send-back]');
   await expect(sendBack).toBeVisible();
   await sendBack.click();
@@ -673,8 +644,7 @@ test('Point 2 · unavailable requests keep tab word and warning tip, preserve 10
     false,
     { now: Date.parse(read1100), today: true },
   );
-  await visit(page, 'Reviews');
-  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await openReview(page);
   const sheet = reviewSheet(page);
   await expect(sheet.getByRole('heading', { level: 1 })).toHaveText('Corriger les exemples');
 
@@ -730,8 +700,7 @@ test('Point D1 & A · requests-only review keeps tab word on null, and once remo
     false,
     { now: Date.parse(read1100), today: true },
   );
-  await visit(page, 'Reviews');
-  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await openReview(page);
   const sheet = reviewSheet(page);
   const activeTab = page.locator('nav [aria-current=page]');
   await expect(sheet).toContainText('Une relecture t’est demandée.');
@@ -759,6 +728,35 @@ test('Point D1 & A · requests-only review keeps tab word on null, and once remo
   await expect(page.getByText('Une relecture t’est demandée.')).not.toBeVisible();
 });
 
+test('A tracked review that a complete reading lost does not come back when GitHub stops answering', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  let mode: 'whole' | 'lost' | 'null' = 'whole';
+  await open(
+    page,
+    (board) => {
+      setupReview(board);
+      if (mode === 'whole') return;
+      board.desktop.watch = [];
+      board.desktop.history.items = [];
+      board.prs!.requests = mode === 'null' ? null : [];
+    },
+    true,
+    false,
+    { now, today: true },
+  );
+  await openReview(page);
+  await expect(reviewSheet(page)).toBeVisible();
+  const missing = page.locator('[data-part=missing-pull]');
+  for (mode of ['lost', 'null'] as const) {
+    await poll(page);
+    await expect(missing, mode).toBeVisible();
+    await expect(reviewSheet(page), mode).toBeHidden();
+  }
+  mode = 'whole';
+  await poll(page);
+  await expect(reviewSheet(page)).toBeVisible();
+});
+
 test('A review tab that comes back before GitHub gave any request does not claim that the request is gone', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   let given = true;
@@ -774,9 +772,7 @@ test('A review tab that comes back before GitHub gave any request does not claim
     false,
     { now, today: true },
   );
-  await visit(page, 'Reviews');
-  const list = page.locator('[data-part=reviews-desk]');
-  await list.getByRole('button', { name: /Corriger les exemples/ }).click();
+  await openReview(page);
   await expect(reviewSheet(page)).toContainText('Une relecture t’est demandée.');
   const inBar = page.locator('nav').getByRole('button', { name: /Demandes indisponibles|À relire/ }).first();
   await expect(inBar).toBeVisible();
@@ -806,8 +802,7 @@ test('A review whose reactions could not be read is not « Relue » in its tab',
     false,
     { now, today: true },
   );
-  await visit(page, 'Reviews');
-  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await openReview(page);
   asked = false;
   await poll(page);
   await expect(reviewSheet(page)).toContainText('Réactions indisponibles');
@@ -829,21 +824,23 @@ test('Back from a review, a list that grows above keeps the row under the eyes',
     false,
     { now, today: true },
   );
-  await visit(page, 'Reviews');
-  const list = page.locator('[data-part=reviews-desk]');
+  const list = day(page);
+  await list.getByRole('button', { name: /\d+ autres/ }).first().click();
   await list.getByRole('button', { name: /Page 12\b/ }).click();
   await expect(reviewSheet(page)).toBeVisible();
   await page.keyboard.press('Escape');
+  await page.mouse.move(0, 0);
   const row = list.getByRole('button', { name: /Page 12\b/ });
   await expect(row).toBeInViewport();
+  await expect(row).toBeFocused();
   const before = (await row.boundingBox())!.y;
   more = 6;
   await poll(page);
-  await expect(list.getByRole('button', { name: /Nouvelle 5\b/ })).toHaveCount(1);
+  await expect(list.getByRole('button', { name: '6 travaux de plus' })).toBeVisible();
   expect(Math.abs((await row.boundingBox())!.y - before)).toBeLessThan(2);
 });
 
-test('Point 3 · failed refresh after a good reading keeps files, dates the sheet, shows warning and Réessayer; changed head says Actualise Reviews', { tag: '@flow' }, async ({ page }) => {
+test('Point 3 · failed refresh after a good reading keeps files, dates the sheet, shows warning and Réessayer; changed head says Actualise le détail', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const head = sha('a');
   let mode: 'ok' | 'unavailable' | 'changed' = 'ok';
@@ -866,8 +863,7 @@ test('Point 3 · failed refresh after a good reading keeps files, dates the shee
       },
     },
   );
-  await visit(page, 'Reviews');
-  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await openReview(page);
   const sheet = reviewSheet(page);
   await expect(sheet.locator('[data-step=building]')).toContainText('exemples/connexion.md');
 
@@ -888,10 +884,10 @@ test('Point 3 · failed refresh after a good reading keeps files, dates the shee
   await retry.click();
   await expect(sheet).not.toContainText(/Lecture GitHub incomplète/);
 
-  // Changed revision on a colleague PR says Actualise Reviews, never Actualise Mes PR.
+  // Changed revision on a colleague PR says Actualise le détail, never Actualise Mes PR.
   mode = 'changed';
   await sheet.getByRole('button', { name: 'Actualiser le détail' }).click();
-  await expect(sheet).toContainText('Actualise Reviews');
+  await expect(sheet).toContainText('Actualise le détail');
   await expect(sheet).not.toContainText('Actualise Mes PR');
 });
 
@@ -917,8 +913,7 @@ test('Points 4, 6 & 7 · honest copy without detail, single author & opinion, ta
       },
     },
   );
-  await visit(page, 'Reviews');
-  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await openReview(page);
   const sheet = reviewSheet(page);
   await expect(sheet).toContainText('Lire ses fichiers sur GitHub');
 
@@ -964,54 +959,12 @@ test('Point 7 · old daemon without dialogue announces when a jumped review leav
     false,
     { now, today: true },
   );
-  await page.locator('[data-part=day]').getByRole('button', { name: /Corriger les exemples/ }).first().click();
-  const region = page.getByRole('region', { name: 'Reviews' });
+  await day(page).getByRole('button', { name: /Corriger les exemples/ }).first().click();
+  const region = page.locator('section[data-pull-space="reviews"]');
   await expect(region).toContainText('Corriger les exemples');
   keep = false;
   await poll(page);
-  await expect(region.getByRole('status').filter({ hasText: 'Review absente du dernier relevé.' })).toBeVisible();
-});
-
-test('Point 5 · Reviews keeps its text and À vérifier filters when opening a row and returning', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 640 });
-  await open(
-    page,
-    (board) => {
-      setupReview(board, {
-        head: sha('a'),
-        personalDetail: false,
-        extraRequests: Array.from({ length: 12 }, (_, i) => ({
-          repo: 'atelier/docs',
-          number: 20 + i,
-          title: `Guide page ${20 + i}`,
-          author: 'lea',
-        })),
-        attempts: [
-          { number: 22, delivery: 'unavailable' },
-          { number: 23, delivery: 'unavailable' },
-        ],
-      });
-    },
-    true,
-    false,
-    { now, today: true },
-  );
-  await visit(page, 'Reviews');
-  const list = page.locator('[data-part=reviews-desk]');
-  const filter = list.getByRole('searchbox', { name: 'Filtrer les reviews' });
-  await list.getByRole('button', { name: /^À vérifier/ }).click();
-  await expect(list.getByRole('button', { name: /^À vérifier/ })).toHaveAttribute('aria-pressed', 'true');
-  await filter.fill('page 2');
-  await expect(list.locator('button[data-item]')).toHaveCount(2);
-
-  await list.getByRole('button', { name: /Guide page 22/ }).click();
-  await expect(reviewSheet(page).getByRole('heading', { level: 1 })).toHaveText('Guide page 22');
-
-  await page.keyboard.press('Escape');
-  await expect(filter).toHaveValue('page 2');
-  await expect(list.getByRole('button', { name: /^À vérifier/ })).toHaveAttribute('aria-pressed', 'true');
-  await expect(list.locator('button[data-item]')).toHaveCount(2);
-  await expect(list.getByRole('button', { name: /Guide page 22/ })).toBeFocused();
+  await expect(region.getByRole('status').filter({ hasText: 'est absente du dernier relevé.' })).toBeVisible();
 });
 
 test('Review content P1 & P2 · colleague PR reuses own-PR parts in order, opens check links, and stays strictly read-only without demo calls', { tag: '@flow' }, async ({ page }) => {
@@ -1049,8 +1002,7 @@ test('Review content P1 & P2 · colleague PR reuses own-PR parts in order, opens
       name === 'open_web_link' ? Promise.resolve(w.__opened!.push(String(args.url))) : orig(name, args);
   });
 
-  await visit(page, 'Reviews');
-  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await openReview(page);
   const sheet = reviewSheet(page);
   await expect(sheet.locator('[data-step=building]')).toContainText('exemples/connexion.md');
 
@@ -1115,11 +1067,8 @@ test('Review content P3 · refused shows a calm sentence with GitHub link and ke
       },
     },
   );
-  await visit(page, 'Reviews');
-  const list = page.locator('[data-part=reviews-desk]');
-
   // 1. refused on initial open: calm sentence with GitHub link, keeps what it knew, no error/Réessayer, no endless loader, no blank part.
-  await list.getByRole('button', { name: /Corriger les exemples/ }).click();
+  await openReview(page);
   const sheet = reviewSheet(page);
   await expect(sheet.locator('[data-part=review-refused]')).toBeVisible();
   await expect(sheet.locator('[data-part=review-refused]')).toContainText(/en ton nom/i);
@@ -1133,8 +1082,8 @@ test('Review content P3 · refused shows a calm sentence with GitHub link and ke
 
   // 2. unavailable on initial open: calm fallback WITH a way to read again; reading again loads detail + files without duplicate detail call.
   mode = 'unavailable';
-  await sheet.locator('[data-part=up]').click();
-  await list.getByRole('button', { name: /Ancien démon indisponible/ }).click();
+  await page.keyboard.press('Escape');
+  await openReview(page, /Ancien démon indisponible/);
   await expect(sheet.locator('[data-step=building]').getByRole('link', { name: /Lire les fichiers de la PR 18 sur GitHub/ })).toBeVisible();
   await expect(sheet.getByText(/Lecture GitHub incomplète/)).toHaveCount(0);
   const reread = sheet.getByRole('button', { name: 'Lire sur GitHub' });
@@ -1157,10 +1106,10 @@ test('Review content P3 · refused shows a calm sentence with GitHub link and ke
   await expect(sheet.locator('[data-part=act]')).toContainText(/d’après l’état de \d\d:\d\d/);
   await expect(sheet.getByText(/Lecture GitHub incomplète/)).toHaveCount(0);
 
-  // 4. changed on detail clears stale content, warns Actualise Reviews, and shows non-blank GitHub fallbacks without endless loader.
+  // 4. changed on detail clears stale content, warns Actualise le détail, and shows non-blank GitHub fallbacks without endless loader.
   mode = 'changed';
   await sheet.getByRole('button', { name: 'Actualiser le détail' }).click();
-  await expect(sheet).toContainText('Actualise Reviews');
+  await expect(sheet).toContainText('Actualise le détail');
   await expect(sheet.getByText(/Lecture en cours…/)).toHaveCount(0);
   await expect(sheet.locator('[data-step=building]').getByRole('link', { name: /Lire les fichiers de la PR 18 sur GitHub/ })).toBeVisible();
   await expect(sheet.locator('[data-step=checking]')).toContainText('Contrôles disponibles sur GitHub.');
@@ -1190,14 +1139,13 @@ test('Review content P4 · nothing asked before sheet is open and in sight, and 
       },
     },
   );
-  // On Aujourd’hui and on Reviews list (sheet not open): 0 calls.
+  // On Aujourd’hui (sheet not open): 0 calls.
   await poll(page);
-  await visit(page, 'Reviews');
   await poll(page);
   expect(personalCalls).toBe(0);
 
   // Open the sheet: calls happen.
-  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await openReview(page);
   await expect(reviewSheet(page).locator('[data-step=building]')).toContainText('exemples/connexion.md');
   const afterOpen = personalCalls;
   expect(afterOpen).toBeGreaterThanOrEqual(2);
@@ -1300,8 +1248,7 @@ test('Review content P5 · untrusted colleague text, inert images, safe links, a
       },
     },
   );
-  await visit(page, 'Reviews');
-  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await openReview(page);
   const sheet = reviewSheet(page);
   await expect(sheet.locator('[data-step=description]')).toContainText('Texte collègue');
 
@@ -1444,13 +1391,18 @@ test('Review content P6 · scrolled reader in single-column layout stays put whe
       },
     },
   );
-  await visit(page, 'Reviews');
-  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await openReview(page);
   const sheet = reviewSheet(page);
   const outcome = sheet.locator('[data-target="outcome:att-0"]');
-  await outcome.evaluate((el) => el.scrollIntoView({ block: 'start' }));
-  // Wait for scroll listener to record the anchor on outcome:att-0.
-  await expect.poll(() => sheet.evaluate((el) => el.scrollTop)).toBeGreaterThan(200);
+  // The sheet keeps its anchor in its own scroll listener, which was there first.
+  await outcome.evaluate(
+    (el) =>
+      new Promise<void>((done) => {
+        el.closest('.scroller')!.addEventListener('scroll', () => done(), { once: true });
+        el.scrollIntoView({ block: 'start' });
+      }),
+  );
+  expect(await sheet.evaluate((el) => el.scrollTop)).toBeGreaterThan(200);
   const topBefore = (await outcome.boundingBox())!.y;
 
   releaseDetail();
@@ -1500,12 +1452,7 @@ for (const [label, width, height, phone] of [
         },
       },
     );
-    if (phone) {
-      await page.locator('[data-part=day]').getByRole('button', { name: /Corriger les exemples/ }).click();
-    } else {
-      await visit(page, 'Reviews');
-      await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
-    }
+    await openReview(page);
     const sheet = reviewSheet(page);
     await expect(sheet.locator('[data-part=pr-comment]')).toHaveCount(8);
     // Centre on the 3rd comment so reviewing starts above the viewport and outcome:att-1 is below the viewport.
@@ -1673,13 +1620,12 @@ test('Review repair 2 · bidirectional marks are stripped from detail text, isol
     },
   );
 
-  for (const [space, rowName, regionName] of [
-    ['Reviews', /Corriger/, 'Détail de la review'],
-    ['Mes PR', /Ma PR/, 'Détail GitHub'],
+  for (const [rowName, regionName] of [
+    [/Corriger/, 'Détail de la review'],
+    [/Ma PR/, 'Détail GitHub'],
   ] as const) {
-    await visit(page, space);
-    const list = page.locator(space === 'Reviews' ? '[data-part=reviews-desk]' : '[data-part=personal-desk]');
-    await list.getByRole('button', { name: rowName }).click();
+    await visit(page, 'Aujourd’hui');
+    await day(page).getByRole('button', { name: rowName }).click();
     const sheet = page.getByRole('region', { name: regionName });
     await expect(sheet.locator('[data-step=building]')).toContainText('U+202E');
 
@@ -1754,13 +1700,13 @@ test('Review repair 3 & 5 · refresh Lecture en cours is sr-only with 0px shift,
   );
 
   // Check 0px shift during refresh on BOTH own PR and colleague PR.
-  for (const [space, rowName, regionName] of [
-    ['Mes PR', /Ma PR personnelle/, 'Détail GitHub'],
-    ['Reviews', /Corriger les exemples/, 'Détail de la review'],
+  for (const [rowName, regionName] of [
+    [/Ma PR personnelle/, 'Détail GitHub'],
+    [/Corriger les exemples/, 'Détail de la review'],
   ] as const) {
     mode = 'ok';
-    await visit(page, space);
-    await page.locator(space === 'Reviews' ? '[data-part=reviews-desk]' : '[data-part=personal-desk]').getByRole('button', { name: rowName }).click();
+    await visit(page, 'Aujourd’hui');
+    await day(page).getByRole('button', { name: rowName }).click();
     const sheet = page.getByRole('region', { name: regionName });
     await expect(sheet.locator('[data-step=building]')).toContainText('exemples/connexion.md');
     const bodyBefore = (await sheet.locator('.order-body').boundingBox())!.y;
@@ -1840,8 +1786,7 @@ for (const failState of ['refused', 'unavailable'] as const) {
         },
       },
     );
-    await visit(page, 'Reviews');
-    await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+    await openReview(page);
     const sheet = reviewSheet(page);
     await expect(sheet.locator('[data-step=building]')).toContainText('exemples/connexion.md');
 
@@ -1897,19 +1842,15 @@ for (const [label, width, height, phone] of [
     );
 
     const targets = phone
-      ? ([['Reviews', /Corriger les exemples/, 'Détail de la review']] as const)
+      ? ([[/Corriger les exemples/, 'Détail de la review']] as const)
       : ([
-          ['Reviews', /Corriger les exemples/, 'Détail de la review'],
-          ['Mes PR', /Ma PR contrôles/, 'Détail GitHub'],
+          [/Corriger les exemples/, 'Détail de la review'],
+          [/Ma PR contrôles/, 'Détail GitHub'],
         ] as const);
 
-    for (const [space, rowName, regionName] of targets) {
-      if (phone) {
-        await page.locator('[data-part=day]').getByRole('button', { name: rowName }).click();
-      } else {
-        await visit(page, space);
-        await page.locator(space === 'Reviews' ? '[data-part=reviews-desk]' : '[data-part=personal-desk]').getByRole('button', { name: rowName }).click();
-      }
+    for (const [rowName, regionName] of targets) {
+      if (!phone) await visit(page, 'Aujourd’hui');
+      await day(page).getByRole('button', { name: rowName }).click();
       const sheet = page.getByRole('region', { name: regionName });
       const row = sheet.locator('[data-step=checking] .order-facts > li').first();
       await expect(row).toBeVisible();

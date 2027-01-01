@@ -76,11 +76,33 @@ impl Threads {
         timeout_ms: u64,
         max_bytes: usize,
     ) -> Result<String, String> {
-        let argv: Vec<String> = ["-C", dir, "-c", "core.fsmonitor=false"]
-            .into_iter()
-            .chain(args.iter().copied())
-            .map(str::to_string)
-            .collect();
+        let argv: Vec<String> = [
+            "-C",
+            dir,
+            "--no-pager",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.pager=cat",
+            "-c",
+            "protocol.allow=never",
+        ]
+        .into_iter()
+        .chain(args.iter().copied())
+        .map(str::to_string)
+        .collect();
+        let mut env = git_env(dir, bind);
+        env.extend([
+            ("GIT_NO_LAZY_FETCH".into(), "1".into()),
+            ("GIT_ALLOW_PROTOCOL".into(), "fleet-none".into()),
+            ("GIT_TERMINAL_PROMPT".into(), "0".into()),
+            ("GIT_ASKPASS".into(), "/usr/bin/false".into()),
+            ("SSH_ASKPASS_REQUIRE".into(), "never".into()),
+            ("GIT_PAGER".into(), "cat".into()),
+            ("PAGER".into(), "cat".into()),
+        ]);
         read_command_up_to(
             &self.git,
             &argv,
@@ -88,7 +110,7 @@ impl Threads {
             max_bytes,
             Some(&ReadCommandOptions {
                 health: self.storage.health_recorder(),
-                env: Some(git_env(dir, bind)),
+                env: Some(env),
                 ..ReadCommandOptions::default()
             }),
         )
@@ -144,14 +166,53 @@ impl Threads {
         Ok(())
     }
 
-    pub(super) async fn worktree_git(
+    pub(super) async fn worktree_status(
         &self,
         repo: &str,
         dir: &str,
-        args: &[&str],
+        timeout_ms: u64,
     ) -> Result<String, String> {
-        self.worktree_identity(repo, dir, GIT_TIMEOUT_MS).await?;
-        self.git_at(dir, args, true, GIT_TIMEOUT_MS).await
+        self.worktree_status_info(repo, dir, timeout_ms)
+            .await
+            .map(|status| status.porcelain)
+    }
+
+    pub(super) async fn worktree_status_info(
+        &self,
+        repo: &str,
+        dir: &str,
+        timeout_ms: u64,
+    ) -> Result<status::WorktreeStatus, String> {
+        status::worktree_status_info(
+            &self.git,
+            self.status_dir.as_deref(),
+            &self.status_slots,
+            repo,
+            dir,
+            timeout_ms,
+            self.storage.health_recorder(),
+        )
+        .await
+    }
+
+    pub(super) async fn worktree_status_moved(
+        &self,
+        gitdir: &Path,
+        common: &Path,
+        moved_dir: &str,
+        timeout_ms: u64,
+    ) -> Result<status::WorktreeStatus, String> {
+        status::worktree_status_moved(
+            &self.git,
+            self.status_dir.as_deref(),
+            &self.status_slots,
+            gitdir,
+            common,
+            moved_dir,
+            timeout_ms,
+            self.storage.health_recorder(),
+        )
+        .await
     }
 
     async fn saved_work(&self, thread: &ThreadRecord) -> Result<Option<String>, String> {
@@ -186,32 +247,22 @@ impl Threads {
                 {
                     return Ok(Some(reason.clone()));
                 }
-                let status = self
-                    .read_git(
-                        &thread.dir,
-                        &["status", "--porcelain", "--untracked-files=all"],
-                        true,
-                    )
-                    .await?;
-                if !status.trim().is_empty() {
+                let status_info = self.worktree_status_info(repo, &thread.dir, 3_000).await?;
+                if status_info.has_submodule {
+                    return Err("worktree has submodules".into());
+                }
+                let status = status_info.porcelain;
+                if worktree::dirty_status(&status).next().is_some() {
                     return Ok(Some("uncommitted changes".into()));
                 }
-                let ignored = self
-                    .read_git(
-                        &thread.dir,
-                        &[
-                            "ls-files",
-                            "--others",
-                            "--ignored",
-                            "--exclude-standard",
-                            "--",
-                            "PLAN.md",
-                            "docs/plan",
-                        ],
-                        true,
-                    )
-                    .await?;
-                if !ignored.trim().is_empty() {
+                if worktree::ignored_paths(&status).any(|entry| {
+                    let path = entry.trim_end_matches('/');
+                    path == "PLAN.md"
+                        || path == "docs/plan"
+                        || path.starts_with("docs/plan/")
+                        || (path == "docs"
+                            && fs::symlink_metadata(format!("{}/docs/plan", thread.dir)).is_ok())
+                }) {
                     return Ok(Some("ignored plan recovery files remain".into()));
                 }
                 let refs = self

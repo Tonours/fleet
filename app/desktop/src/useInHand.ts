@@ -27,10 +27,12 @@ export function useInHand(
     /** The orders that they launched, and the one that its page could not read. */
     launched: ReadonlySet<string>;
     unknown?: string;
-    /** The pull requests of « Reviews », and whether each one is read. */
+    /** The pull requests that Fleet follows for review, and whether each one is read. */
     followed: ReadonlyMap<string, boolean>;
     /** GitHub review requests could not be read in this snapshot. */
     requestsUnavailable?: boolean;
+    /** GitHub review requests were truncated in this snapshot (`requestsMore > 0`). */
+    requestsPartial?: boolean;
     /** They are not read yet, or could not be. */
     orders?: 'reading' | 'failed';
     /** The hour of the last reading, once nothing is read any more, and the one of the orders. */
@@ -52,7 +54,7 @@ export function useInHand(
   const on = tabs.find(shows);
   const says = tabs.map((tab) => ({ tab, ...told(tab, day, { orders, ...known, remembered: remembered.current, shown: on?.id }) }));
   for (const one of says) {
-    if (one.work || !known.requestsUnavailable) remembered.current.set(one.tab.id, one.word);
+    if (one.work || (!known.requestsUnavailable && !known.requestsPartial)) remembered.current.set(one.tab.id, one.word);
   }
   const [was, call] = useState<Calls>();
   const seen = says.find(({ tab }) => tab === on)?.work?.key;

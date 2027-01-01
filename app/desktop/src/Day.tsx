@@ -54,6 +54,8 @@ interface Props {
   reading: boolean;
   /** Every source of the day answered. */
   whole: boolean;
+  /** The waiting count is a lower bound (e.g. partial PR list or 50-request cap). */
+  atLeast?: boolean;
   /** Counts the visits: another one starts without a hand on the list. */
   visit: number;
   /** The groups that the owner unfolded, kept while another page shows. */
@@ -68,6 +70,10 @@ interface Props {
   strip?: ReactNode;
   /** What this reading leaves out, and what became of the last answer. */
   notes?: ReactNode;
+  /** Existing review requests not already reachable from a PR row on this page, given the rows that it shows. */
+  requests?: (rows: readonly Work[]) => ReactNode;
+  /** Quiet tracked reviews, GitHub completeness gaps, and archive pagination kept folded on the day. */
+  followedReviews?: (rows: readonly Work[]) => ReactNode;
   open: (work: Work) => void;
   /** Leads to what puts Fleet's own command back. */
   repair: () => void;
@@ -223,6 +229,68 @@ export function useStill(held: unknown, page: RefObject<HTMLElement | null>, ove
 }
 
 /**
+ * When the owner scrolled past `over` (headline and leading request) without holding a hand on the list,
+ * any height change in `over` (a taller/shorter request or the last request leaving) would yank the rows
+ * under their eyes. Shift `scrollTop` by the exact uncompensated delta so what is being read stays put.
+ * A line that comes over the request does the same to its words, under a pointer that rests on them.
+ */
+function useAnchorOver(held: unknown, shown: boolean, page: RefObject<HTMLElement | null>, over: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    if (held || !shown || !page.current || !over.current) return;
+    const scroller = page.current;
+    const top = over.current;
+    let wide = scroller.clientWidth;
+    let height = top.offsetHeight;
+    let bottom = top.getBoundingClientRect().bottom;
+    let viewTop = clearing(scroller).top;
+    const placeOf = (el: HTMLElement) => {
+      const at = el.getBoundingClientRect().top;
+      return { el, at, within: at - top.getBoundingClientRect().top };
+    };
+    const standing = () => {
+      const el = top.querySelector<HTMLElement>('[data-part=lead]');
+      return el ? placeOf(el) : undefined;
+    };
+    let lead = standing();
+    const note = () => {
+      lead = standing();
+      wide = scroller.clientWidth;
+      height = top.offsetHeight;
+      bottom = top.getBoundingClientRect().bottom;
+      viewTop = clearing(scroller).top;
+    };
+    const adjust = () => {
+      if (!top.isConnected || !scroller.offsetHeight || !top.offsetHeight) return;
+      if (scroller.clientWidth !== wide) return note();
+      const nowHeight = top.offsetHeight;
+      const delta = nowHeight - height;
+      const nowBottom = top.getBoundingClientRect().bottom;
+      if (delta !== 0 && scroller.scrollTop > 0 && bottom <= viewTop) {
+        const shift = nowBottom - bottom;
+        if (Math.sign(shift) === Math.sign(delta)) {
+          const by = Math.sign(delta) * Math.min(Math.abs(delta), Math.abs(shift));
+          scroller.scrollTop = Math.max(0, scroller.scrollTop + by);
+        }
+      } else if (scroller.scrollTop > 0 && lead?.el.matches(':hover')) {
+        const now = placeOf(lead.el);
+        const grown = now.within - lead.within;
+        const shift = now.at - lead.at;
+        if (Math.sign(shift) === Math.sign(grown)) scroller.scrollTop += Math.sign(shift) * Math.min(Math.abs(grown), Math.abs(shift));
+      }
+      note();
+    };
+    scroller.addEventListener('scroll', note, { passive: true });
+    const observer = new ResizeObserver(adjust);
+    observer.observe(top);
+    observer.observe(scroller);
+    return () => {
+      observer.disconnect();
+      scroller.removeEventListener('scroll', note);
+    };
+  }, [held, shown]);
+}
+
+/**
  * What stays glides to its new place, what leaves fades where it stood, and what comes rises. The list is in its new
  * state at once, and a second change starts from where the rows are.
  */
@@ -303,7 +371,7 @@ export function Snapshot({ of }: { of: HTMLElement }) {
 
 /**
  * The arrows go from a row of the page to the next one. What was pressed can leave with the focus: the title takes it,
- * once all that is drawn with it had its turn. A question that changed comes after the page, and takes the focus itself.
+ * once what stands in its place had its turn.
  */
 export function useRows(page: RefObject<HTMLElement | null>) {
   const focused = useRef<Element>(null);
@@ -453,6 +521,7 @@ export function Rows({ works, most, all, unfold, skew, offline, row, press }: {
             <button
               type="button"
               data-item
+              data-pull={work.leads.to === 'pull' ? work.leads.target.slice(work.leads.target.indexOf(':') + 1) : undefined}
               data-popup-open={row.opened(work)}
               className="work"
               {...row.hold(work)}
@@ -505,7 +574,7 @@ const Then = ({ works }: { works: readonly Work[] }) =>
  * What waits for the owner, by what they do of it, and what goes on without them. The first one stands open at the top.
  * Nothing changes place under a hand, so that a press never lands on another work.
  */
-export const Today = memo(function Today({ day, acts, skew, offline, reading, whole, visit, unfolded, heading, tools, keys, request, strip, notes, open, repair, links, create, write, shown: isShown = true, hidden }: Props) {
+export const Today = memo(function Today({ day, acts, skew, offline, reading, whole, atLeast, visit, unfolded, heading, tools, keys, request, strip, notes, requests, followedReviews, open, repair, links, create, write, shown: isShown = true, hidden }: Props) {
   const page = useRef<HTMLElement>(null);
   const over = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -542,6 +611,7 @@ export const Today = memo(function Today({ day, acts, skew, offline, reading, wh
     seen.more > 0 && `${seen.more} ${seen.more > 1 ? 'travaux' : 'travail'}`,
   ].filter(Boolean).join(' et ');
   useStill(hand.on, page, over, list);
+  useAnchorOver(hand.on, isShown, page, over);
   const shown: Kept<Work | Mine>[] = [...seen.waits, ...seen.going, ...seen.halted];
   useMoves(list, ghosts, new Set(shown.map(({ key }) => key)), isShown);
 
@@ -624,7 +694,7 @@ export const Today = memo(function Today({ day, acts, skew, offline, reading, wh
               go();
             }}
           >
-            {reading ? 'Lecture de la journée…' : titleOf(day, whole)}
+            {reading ? 'Lecture de la journée…' : titleOf(day, whole, atLeast)}
           </h1>
         </header>
         {notes}
@@ -678,7 +748,9 @@ export const Today = memo(function Today({ day, acts, skew, offline, reading, wh
         </div>
       ) : (
         <div ref={list} data-part="works" {...hand.list}>
-          <div>{rows.map(({ gesture, works }) => group(gesture, gestures[gesture], works, few))}</div>
+          <div>
+            {rows.map(({ gesture, works }) => group(gesture, gestures[gesture], works, few))}
+          </div>
           <div>
             {group('going', 'Sans toi', seen.going, many)}
             {group('halted', 'À l’arrêt', halted, many, <p data-left={halted.every(({ left }) => left) || undefined}>{haltOf(halted.filter(({ end }) => !end))}</p>)}
@@ -686,6 +758,8 @@ export const Today = memo(function Today({ day, acts, skew, offline, reading, wh
           <div ref={ghosts} aria-hidden inert className="pointer-events-none absolute inset-0" />
         </div>
       )}
+      {!reading && requests?.(shown)}
+      {!reading && followedReviews && <div {...hand.list}>{followedReviews(shown)}</div>}
       {!reading && links && links.length > 0 && (
         <div role="group" aria-label="Autres repères" data-part="day-links" className="mt-4 flex flex-wrap gap-x-5 gap-y-1 border-t border-border pt-3">
           {links.map(({ label, open }) => (

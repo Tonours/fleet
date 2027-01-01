@@ -25,16 +25,32 @@ export type PullDetail = {
   partial: boolean;
   checks: Checks;
 };
+export type CheckLog = {
+  name: string;
+  status: string;
+  url: string | null;
+  actions: boolean;
+  step: string | null;
+  failedSteps: string[];
+  lines: string[];
+  truncated: boolean;
+};
 type Detail = PullDetail;
 type Page = {
   state: string;
   head?: string;
   base?: string;
+  since?: string;
+  rewritten?: boolean;
+  total?: number;
+  more?: boolean;
+  truncated?: boolean;
   at?: string;
   detail?: Detail;
   files?: ChangedFile[];
   demo?: string | null;
   availability?: 'pending' | 'failed' | 'inactive' | null;
+  log?: CheckLog;
 };
 export type PersonalRead = [
   {
@@ -45,6 +61,8 @@ export type PersonalRead = [
     base?: string;
     files?: number;
     demo?: boolean;
+    check?: string;
+    since?: string;
   },
   Page,
 ];
@@ -72,6 +90,7 @@ const cleanDetail = (detail: PullDetail): PullDetail => ({
     ...detail.checks,
     items: detail.checks.items.map((check) => ({
       ...check,
+      rawName: check.name,
       name: stripBidi(check.name),
       status: stripBidi(check.status),
     })),
@@ -84,8 +103,9 @@ const cleanDetail = (detail: PullDetail): PullDetail => ({
  * detail even when the commit stays the same, so a part read on another one drops everything too.
  */
 export function usePull(scope: Scope, pr: Pick<Personal, 'repo' | 'number' | 'head'>, paused = false) {
+  const allowed = !!scope.board.desktop.personalDetail;
   const stale =
-    paused || scope.disabled || scope.board.sources.some((s) => s.name.toLowerCase() === 'github' && s.stale);
+    !allowed || paused || scope.disabled || scope.board.sources.some((s) => s.name.toLowerCase() === 'github' && s.stale);
   const [page, setPage] = useState<Page>();
   const [files, list] = useState<ChangedFile[]>([]);
   const [fileTime, stamp] = useState('');
@@ -108,13 +128,20 @@ export function usePull(scope: Scope, pr: Pick<Personal, 'repo' | 'number' | 'he
     warn(undefined);
     wait(false);
   }, [pr.head]);
+  useLayoutEffect(() => {
+    if (allowed) return;
+    generation.current++;
+    replace();
+    warn(undefined);
+    wait(false);
+  }, [allowed]);
   /** A late reply about a newer commit must not replace the files that are still being read. */
   useLayoutEffect(() => {
     if (!paused) return;
     generation.current++;
     wait(false);
   }, [paused]);
-  const detail = page?.head === pr.head ? page?.detail : undefined;
+  const detail = allowed && page?.head === pr.head ? page?.detail : undefined;
   /** With `keep`, a new detail leaves the files in place, unless their base or their number moved. */
   async function load(part: 'detail' | 'files' | 'demo', keep = false) {
     if (busy || !pr.head || stale) return;

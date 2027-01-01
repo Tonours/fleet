@@ -4,7 +4,9 @@ import { StatusLabel, StatusMark, type Tone } from '#components/status-label';
 import { Running } from '#components/turning';
 import { Button, usePast, type Variant } from '#components/ui/button';
 import { cn } from '#lib/utils';
-import type { Member } from './desktop';
+import type { Member, Scope } from './desktop';
+import { canReadCheckName, orderCheckTarget } from './checkLogs';
+import { FailedCheckRow, type CheckLogNewer } from './CheckLog';
 import { age, axes, contestedIn, expectationNames, factText, fails, isContested, isGiven, isStarting, pieceName, say, severity, sinceOf, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
 import { objections, owedOf, sameVersion, waived, type Flow, type Heard, type Mark, type Place, type Step, type StepPhase } from './flow';
 import { Exactly } from './ProposalDetail';
@@ -311,7 +313,7 @@ export function Plan({ step, look, order, by, skew, offline }: Shown & { look: L
 }
 
 /** The files of the version, as `children`, which count themselves in the `slot`, and the commit that they are of. What it still owes comes over them. */
-export function Change({ step, order, head, slot, children }: Shown & { head?: string; slot: Ref<HTMLDivElement>; children?: ReactNode }) {
+export function Change({ step, order, head, slot, draft, children }: Shown & { head?: string; slot: Ref<HTMLDivElement>; draft?: ReactNode; children?: ReactNode }) {
   const { pr } = order;
   const owed = step.pieces.filter((piece) => !isGiven(piece));
   /** Its agent pushed since, or Fleet did not see it yet. While a version is being written, that goes without saying. */
@@ -321,22 +323,40 @@ export function Change({ step, order, head, slot, children }: Shown & { head?: s
       {pr && <Proofs pieces={owed} mark={step.mark} />}
       {apart && <p className="m-0">Ces fichiers sont ceux de {shortRevision(head, [pr.head])}. Les contrôles et la relecture portent sur {shortRevision(pr.head!, [head])}.</p>}
       {children ?? (pr && <ToFiles pull={pr} />)}
+      {draft}
     </Part>
   );
 }
 
 /** What GitHub checked of the version, then what nothing asks for. */
-export function Checks({ step, order, caution }: Shown & { caution?: string }) {
+export function Checks({
+  step,
+  order,
+  caution,
+  scope,
+  newer,
+}: Shown & { caution?: string; scope?: Scope; newer?: CheckLogNewer }) {
   const all = order.pr?.checks ?? [];
   /** Two apps can give a check the same name. */
   const checks = all.map((check, i) => ({ ...check, key: `${check.name} ${all.slice(0, i).filter(({ name }) => name === check.name).length}` }));
   /** Named one by one, the checks need no sum of them, but for why more of them are waited for. */
   const pieces = checks.length ? step.pieces.filter(({ name, why = '' }) => (name === 'checks.required' ? / can still come$/.test(why) : true)) : step.pieces;
   const optional = order.pr?.optional;
+  const optionalFailed = (optional?.failed ?? []).map((name, i, list) => ({
+    name,
+    key: `${name} ${list.slice(0, i).filter((n) => n === name).length}`,
+  }));
+  const failedCounts = new Map<string, number>();
+  for (const { name, state } of all) {
+    if (state === 'failed') failedCounts.set(name, (failedCounts.get(name) ?? 0) + 1);
+  }
+  for (const name of optional?.failed ?? []) failedCounts.set(name, (failedCounts.get(name) ?? 0) + 1);
   const again = step.mark === 'done' && order.stale;
   const plain = step.mark === 'done' && checks.length > 0;
   /** Before a version, GitHub has nothing to say of it. */
   const early = step.mark === 'next' && !checks.length && !pieces.some(fails);
+  const logTarget = scope?.board.desktop.checkLog ? orderCheckTarget(order) : null;
+  const checksUrl = logTarget && order.pr ? `${order.pr.url.replace(/\/+$/, '')}/checks` : null;
   return (
     <Part step="checking" name={step.name} says={again ? 'Fleet relit la PR, et ses contrôles avec elle.' : plain ? undefined : step.mark === 'done' && order.caution ? 'Les contrôles qui ont tourné sur cette version passent.' : said(step)}>
       {checks.length > 0 && (
@@ -344,6 +364,20 @@ export function Checks({ step, order, caution }: Shown & { caution?: string }) {
           {ordered(checks, ({ state }) => checkTone(state, order)).map(({ key, name, state }) => {
             /** What passed on an earlier reading is read once more. */
             const unread = state === 'unread' || (state === 'passed' && order.stale);
+            if (logTarget && scope && state === 'failed' && canReadCheckName(name)) {
+              return (
+                <FailedCheckRow
+                  key={key}
+                  scope={scope}
+                  target={logTarget}
+                  name={name}
+                  fallbackUrl={checksUrl}
+                  sharedName={(failedCounts.get(name) ?? 0) > 1}
+                  status={checkSays.failed}
+                  newer={newer}
+                />
+              );
+            }
             return <Fact key={key} tone={unread ? 'muted' : checkTone(state, order)} name={name} says={checkSays[unread ? 'unread' : state]} />;
           })}
         </ul>
@@ -358,7 +392,22 @@ export function Checks({ step, order, caution }: Shown & { caution?: string }) {
         <>
           <h3>Facultatifs</h3>
           <ul aria-label="Contrôles facultatifs" className="order-facts">
-            {optional.failed.map((name, i) => <Fact key={i} tone="destructive" name={name} says="en échec" />)}
+            {optionalFailed.map(({ key, name }) =>
+              logTarget && scope && canReadCheckName(name) ? (
+                <FailedCheckRow
+                  key={key}
+                  scope={scope}
+                  target={logTarget}
+                  name={name}
+                  fallbackUrl={checksUrl}
+                  sharedName={(failedCounts.get(name) ?? 0) > 1}
+                  status="en échec"
+                  newer={newer}
+                />
+              ) : (
+                <Fact key={key} tone="destructive" name={name} says="en échec" />
+              ),
+            )}
             {optional.more > 0 && <Fact tone="destructive" name={`${optional.more} de plus`} says="en échec" />}
             {optional.running && <Fact tone="running" name="D’autres" says="en cours" />}
             {!optional.whole && <Fact tone="warning" name="Les autres" says="pas encore lus" />}

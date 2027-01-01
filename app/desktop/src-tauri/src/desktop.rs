@@ -23,6 +23,8 @@ pub struct Desktop {
     #[serde(default)]
     pub agent_stream: bool,
     #[serde(default)]
+    pub agent_change: bool,
+    #[serde(default)]
     pub agent_send: bool,
     #[serde(default)]
     pub approve_advice: bool,
@@ -40,6 +42,10 @@ pub struct Desktop {
     pub proofs: bool,
     #[serde(default)]
     pub personal_detail: bool,
+    #[serde(default)]
+    pub check_log: bool,
+    #[serde(default)]
+    pub since_read: bool,
     #[serde(default)]
     pub review_request: bool,
     #[serde(default)]
@@ -192,6 +198,12 @@ pub struct Member {
     pub fact: String,
     /// The fact without its signals. A daemon older than it does not send it.
     pub base: Option<String>,
+    /// Branch checked out in this thread's worktree. Absent on discussion threads and older daemons.
+    #[serde(default)]
+    pub branch: Option<String>,
+    /// Whether a resolved thread still holds its worktree. Absent on older daemons.
+    #[serde(default)]
+    pub kept: bool,
     pub session: Option<String>,
     pub pane: Option<AgentPane>,
     pub pr: Option<Pr>,
@@ -339,5 +351,25 @@ mod tests {
         // An older daemon does not send it.
         pr.as_object_mut().unwrap().remove("title");
         assert_eq!(crossed(pr)["title"], Value::Null);
+    }
+
+    #[test]
+    fn member_worktree_branch_and_kept_cross_the_bridge() {
+        let crossed = |raw: &Value| {
+            let member: Member = serde_json::from_value(raw.clone()).unwrap();
+            serde_json::to_value(member).unwrap()
+        };
+        let mut raw = json!({
+            "id": "t1", "slug": "fix-auth", "project": "web", "stage": "progress", "state": "working",
+            "fact": "Working", "branch": "fleet/t1-fix-auth", "kept": true
+        });
+        let full = crossed(&raw);
+        assert_eq!(full["branch"], "fleet/t1-fix-auth");
+        assert_eq!(full["kept"], true);
+        raw.as_object_mut().unwrap().remove("branch");
+        raw.as_object_mut().unwrap().remove("kept");
+        let old = crossed(&raw);
+        assert_eq!(old["branch"], Value::Null);
+        assert_eq!(old["kept"], false);
     }
 }

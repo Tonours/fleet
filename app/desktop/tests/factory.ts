@@ -1,5 +1,7 @@
 import type { Act, Effect, Lesson, LineAPI, ProjectLine, Workflow } from '../src/line';
-import { titleOf, type FullOrder, type OrderAPI, type OrderPage, type OrderPhase, type OrderRow, type Piece, type Study, type Tally } from '../src/factory.ts';
+import { titleOf, type FullOrder, type Improvement, type OrderAPI, type OrderPage, type OrderPhase, type OrderRow, type Piece, type Study, type Tally } from '../src/factory.ts';
+import type { LearningChange, OutcomeRecord, Progress } from '../src/learning';
+import { memberPull, type Member } from '../src/desktop.ts';
 
 type Request = OrderAPI['orders'][0];
 
@@ -289,10 +291,49 @@ export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: strin
 ];
 
 /** A list has no why, as in the daemon. */
-export const row = ({ steps, reviews, answer, missingAtMerge, facts, earlier, ...row }: FullOrder): OrderRow => ({
+export const row = ({ steps, reviews, answer, missingAtMerge, facts, earlier, learning, ...row }: FullOrder): OrderRow => ({
   ...row,
   evidence: row.evidence.map(({ name, state }) => ({ name, state })),
 });
+
+const refused = (reason: string) => ({ version: 1, order: null, refused: reason });
+
+type Thread = Member & { resolution?: string | null };
+
+function threadStage({ pr, state, resolution }: Thread): Progress['stage'] {
+  if (pr?.state === 'MERGED' || resolution === 'merged') return 'merged';
+  if (pr?.state === 'OPEN' && (state === 'resolved' || state === 'failed')) return 'unknown';
+  if (state === 'resolved') return resolution === 'closed' || pr?.state === 'CLOSED' ? 'abandoned' : 'unknown';
+  return state === 'failed' || state === 'blocked' ? 'blocked' : 'working';
+}
+
+function sameCheckout(a: FullOrder, b: FullOrder, keys: ReadonlyMap<string, string>) {
+  const first = keys.get(a.id);
+  return first != null && a.project === b.project && first === keys.get(b.id);
+}
+
+function checkVerdict(
+  item: Improvement, change: Extract<LearningChange, { kind: 'verdict' }>,
+  orders: FullOrder[], checkouts: ReadonlyMap<string, string>, discovery: Set<string>, admitted?: Set<string>,
+) {
+  const active = item.learning?.activatedAt;
+  if (active == null) return 'activate the change before assessing its effect';
+  const ids = change.orders;
+  if (!change.finding.trim() || Array.from(change.finding).length > 2000 || change.finding.includes('\0') ||
+      ids.length > 10 || new Set(ids).size !== ids.length || (!ids.length && change.verdict !== 'inconclusive')) {
+    return 'give a finding and cite up to ten distinct subsequent orders for a conclusion';
+  }
+  const sources = orders.filter(source => item.evidence.some(quote => quote.id === source.id));
+  for (const id of ids) {
+    const row = orders.find(one => one.id === id);
+    if (!row) return `unknown order ${id}`;
+    const later = admitted ? !admitted.has(id) : row.createdAt > active;
+    if (row.closedAt == null || !later || item.work === id || discovery.has(id) ||
+        !sources.some(source => sameCheckout(source, row, checkouts))) {
+      return 'evidence must be closed work started after activation on a contributing project and repository';
+    }
+  }
+}
 
 /** What the Chief said a moment ago. The name of an order leads to it there. */
 export const said = (reply: string, now: number) => ({
@@ -302,10 +343,26 @@ export const said = (reply: string, now: number) => ({
 
 /** A synthetic daemon for `desktop-orders`. */
 export function factoryPeer(now: number) {
+  // The daemon records the last admitted order. A pre-activated fixture
+  // without this boundary uses the same timestamp fallback as an older DB.
+  const atActivation = new WeakMap<Improvement, Set<string>>();
+  const launchedOrders = new WeakMap<Improvement, Pick<FullOrder, 'id' | 'project' | 'createdAt'>>();
   const peer = {
+    now,
     enabled: false,
     projects: ['web'],
     orders: [] as FullOrder[],
+    threads: [] as Thread[],
+    /** Private admission identity, including the full task and expectations. */
+    requestKeys: new Map<string, string>(),
+    /** Checkout observed at admission, even after the path is reused. */
+    checkouts: new Map<string, string>(),
+    /** Orders already admitted when the owner abandoned the indicated order. */
+    atAbandonment: new Map<string, Set<string>>(),
+    /** All orders read by each study, including ones no proposal quoted. */
+    studyOrders: new Map<string, Set<string>>(),
+    /** Pull request confirmed by a fresh lookup for the original thread. */
+    confirmedMerges: new Map<string, number>(),
     /** Closed orders of one page. */
     size: 25,
     failure: undefined as string | undefined,
@@ -327,6 +384,8 @@ export function factoryPeer(now: number) {
     lessons: [] as Lesson[],
     effects: [] as Effect[],
     study: undefined as Study | undefined,
+    learning: false,
+    health: undefined as ProjectLine['health'],
     /** Why the next act or line is refused. */
     refusal: undefined as string | undefined,
     /** What was asked of the lines, and whether the daemon is from before `task`, which it then refuses. */
@@ -336,25 +395,76 @@ export function factoryPeer(now: number) {
     line,
     act,
   };
-  const mark = () => JSON.stringify(peer.orders);
+  // Fixtures list admissions newest first, even if the clock moved back.
+  function restarts(row: FullOrder) {
+    const closed = row.closedAt;
+    if (row.phase !== 'abandoned' || closed == null) return [];
+    const admitted = peer.atAbandonment.get(row.id);
+    return peer.orders.slice(0, peer.orders.indexOf(row)).reverse()
+      .filter(next => sameCheckout(row, next, peer.checkouts) &&
+        (admitted ? !admitted.has(next.id) : next.createdAt >= closed));
+  }
+  function assessment(row: FullOrder): OutcomeRecord {
+    const saved: OutcomeRecord = row.learning ?? {
+      revision: 0, outcome: row.phase === 'abandoned' ? 'abandoned' : 'unknown', cause: 'unknown',
+      pr: null, suggestions: [], at: null, source: null, restart: null, restartSource: null, traces: null,
+    };
+    if (row.phase !== 'abandoned' || saved.restartSource === 'owner') return saved;
+    const key = peer.requestKeys.get(row.id);
+    const match = key == null ? undefined : restarts(row).find(next => peer.requestKeys.get(next.id) === key);
+    return { ...saved, restart: match?.id ?? null, restartSource: match ? 'request' : null };
+  }
+  function progressOf(item: Improvement, progress: Progress): Progress {
+    if (item.state !== 'started') return progress;
+    const decided = progress.verdict ? 'evaluated' : progress.activatedAt != null ? 'observing' : undefined;
+    if (progress.workKind === 'order') {
+      const launch = launchedOrders.get(item);
+      const work = peer.orders.find(o => o.id === item.work && o.project === item.target &&
+        (!launch || (launch.id === o.id && launch.project === o.project && launch.createdAt === o.createdAt)));
+      const stage = !work ? 'unknown' : work.phase === 'delivered' ? 'merged' : work.phase === 'abandoned' ? 'abandoned' : 'working';
+      return { ...progress, stage: decided ?? stage, pr: work?.pr?.number ?? null, canVerify: false };
+    }
+    if (progress.workKind !== 'thread' || progress.pruned) return progress;
+    const thread = peer.threads.find(t => t.id === item.work && t.project === item.target &&
+      (!progress.workGeneration || t.generation === progress.workGeneration));
+    // Older fixtures can provide a study reading without a live board.
+    if (!thread && !progress.workGeneration) return progress;
+    const stage = decided ?? (thread ? threadStage(thread) : 'unknown');
+    const pr = thread?.pr;
+    const canVerify = stage === 'unknown' && thread?.pr?.state === 'OPEN' && !!memberPull(thread);
+    return { ...progress, stage, pr: pr?.number ?? null, canVerify };
+  }
+  function mark() {
+    if (!peer.learning) return JSON.stringify(peer.orders);
+    const threads = peer.threads.filter(t => peer.study?.improvements.some(i => i.state === 'started' && i.work === t.id))
+      .map(t => [t.id, t.project, t.generation, t.state, t.pr?.state, t.pr?.number, t.pr?.url, t.resolution]);
+    return JSON.stringify([peer.orders, peer.study, threads]);
+  }
   async function handle(q: Request) {
     peer.calls.push(q);
     // In real time: the clock of the window can be held.
     while ('after' in q && q.after === mark()) await new Promise((done) => setTimeout(done, 20));
     if (peer.failure) return peer.failure;
-    const at = new Date(now).toISOString();
+    const at = new Date(peer.now).toISOString();
     if ('order' in q) {
       while (peer.slow === q.order) await new Promise((done) => setTimeout(done, 20));
       if (peer.lost === q.order) return 'timeout';
       const found = peer.orders.find(({ id }) => id === q.order);
-      return found ? { version: 1, at, order: found } : 'rejected';
+      if (!found) return 'rejected';
+      const order = peer.learning && found.closedAt != null ? { ...found, learning: assessment(found) } : found;
+      return { version: 1, at, order };
     }
     const closed = peer.orders.filter(({ closedAt }) => closedAt !== null);
     const from = 'before' in q ? closed.findIndex(({ id }) => id === q.before) + 1 : 0;
     const shown = closed.slice(from, from + peer.size);
+    const study = peer.study && peer.learning ? {
+      ...peer.study, improvements: peer.study.improvements.map(item =>
+        item.learning ? { ...item, learning: progressOf(item, item.learning) } : item),
+    } : peer.study;
     return {
       version: 1, at, ...(peer.follows && { mark: mark() }), projects: peer.projects, ...(peer.expects && { expectations: true }), lessons: peer.lessons.length ? { [peer.projects[0]]: peer.lessons.length } : {},
-      ...(!from && peer.study && { study: peer.study }),
+      ...(!from && study && { study }),
+      ...(peer.learning && { learning: true }),
       open: from ? [] : peer.orders.filter(({ closedAt }) => closedAt === null).map(row),
       closed: shown.map(row),
       next: from + shown.length < closed.length ? shown.at(-1)!.id : null,
@@ -376,6 +486,7 @@ export function factoryPeer(now: number) {
     return {
       version: 1, project: q.project, file: `/config/workflows/${q.project}.json`, revision: now.revision,
       problem: now.problem ?? null, refused, workflow: now.workflow,
+      health: peer.health && { ...peer.health, blocked: peer.health.blocked.filter(({ id }) => !now.workflow.dismissed.includes(id)) },
       lessons: peer.lessons.filter(({ id }) => !now.workflow.dismissed.includes(id)), effects: peer.effects, families: ['anthropic', 'openai', 'zai'],
       named: [...keep, ...now.workflow.keep].filter((name) => q.task?.includes(`${name}/`)),
       recipe: {
@@ -386,16 +497,126 @@ export function factoryPeer(now: number) {
       },
     };
   }
+  let nextOrder = 0;
+  function improvementOrder(item: Improvement, request = item.request) {
+    let id: string;
+    do { id = `o${String(++nextOrder).padStart(9, '0')}`; } while (peer.orders.some(row => row.id === id));
+    const work = order(id, 'planning', peer.now, { project: item.target, title: titleOf(request), createdAt: peer.now });
+    peer.orders.unshift(work);
+    return work;
+  }
   function act(q: Act) {
+    const now = peer.now;
     if (peer.failure) return peer.failure;
     peer.acted.push(q);
     if (peer.refusal) return { version: 1, order: null, refused: peer.refusal };
+    if (q.act === 'learn') {
+      const { id, change, revision } = q;
+      const row = peer.orders.find((order) => order.id === id);
+      const item = peer.study?.improvements.find((one) => one.id === id);
+      if (change.kind === 'outcome' && !row) return refused(`unknown order ${id}`);
+      if (change.kind !== 'outcome' && !item) return refused('no such improvement');
+      const prior = change.kind === 'outcome' && row ? assessment(row) : undefined;
+      if (!peer.learning || (prior ?? item?.learning)?.revision !== revision) {
+        return { version: 1, order: null, refused: 'the assessment changed, read it again before deciding' };
+      }
+      if (change.kind === 'outcome' && row && prior) {
+        if (row.closedAt == null) return refused('only a closed order can be assessed');
+        if (row.phase === 'abandoned' && (change.outcome !== 'unknown' || change.pr != null)) {
+          return refused('an abandoned order cannot have a delivery outcome or follow-up PR');
+        }
+        if (row.phase !== 'abandoned' && (change.outcome === 'unknown' || change.outcome === 'clear') &&
+            (change.cause !== 'unknown' || change.pr != null)) {
+          return refused('record the incident before its cause or follow-up PR');
+        }
+        if (change.pr != null && (!Number.isInteger(change.pr) || change.pr < 1 || change.pr > 2147483647 || change.pr === row.pr?.number)) {
+          return refused('give a different, positive follow-up PR number');
+        }
+        if (change.restart != null) {
+          const next = peer.orders.find(order => order.id === change.restart);
+          if (!next) return refused(`unknown order ${change.restart}`);
+          if (!restarts(row).includes(next)) {
+            return refused('a restart must follow an abandonment in the same project and repository');
+          }
+        }
+        row.learning = {
+          ...prior, revision: revision + 1, at: now, source: 'owner', cause: change.cause,
+          outcome: row.phase === 'abandoned' ? 'abandoned' : change.outcome, pr: change.pr ?? null,
+          restart: change.restart ?? null, restartSource: change.restart ? 'owner' : null,
+        };
+      } else if (item?.learning) {
+        const progress = item.learning;
+        if (change.kind === 'launch' && (item.state !== 'open' || !progress.bound || !progress.route)) {
+          return refused('the improvement is no longer open on its original target');
+        }
+        if (change.kind === 'activate') {
+          const { activatedAt, bound, canVerify, pr, stage, workKind } = progressOf(item, progress);
+          const verify = stage === 'unknown' && workKind === 'thread' && canVerify && pr != null;
+          if (item.state !== 'started' || !item.work || !workKind || !bound || activatedAt != null || (stage !== 'merged' && !verify)) {
+            return refused('only a merged change on the original target can be activated once');
+          }
+          if (verify && peer.confirmedMerges.get(item.work) !== pr) {
+            return refused('the original pull request could not be confirmed as merged');
+          }
+        }
+        if (change.kind === 'verdict') {
+          const discovery = new Set(item.study ? peer.studyOrders.get(item.study) : undefined);
+          for (const proposal of peer.study!.improvements) {
+            if (proposal === item || (item.study && proposal.study === item.study)) {
+              for (const quote of proposal.evidence) if (quote.id) discovery.add(quote.id);
+            }
+          }
+          const issue = checkVerdict(item, change, peer.orders, peer.checkouts, discovery, atActivation.get(item));
+          if (issue) return refused(issue);
+        }
+        progress.revision++;
+        if (change.kind === 'launch') {
+          item.state = 'started';
+          progress.stage = 'working';
+          progress.workKind = progress.route === 'order' ? 'order' : 'thread';
+          progress.edited = (change.request ?? item.request).trim() !== item.request.trim();
+          progress.reportIncluded = !!change.includeReport;
+          if (progress.workKind === 'order') {
+            const work = improvementOrder(item, change.request);
+            item.work = work.id;
+            launchedOrders.set(item, { id: work.id, project: work.project, createdAt: work.createdAt });
+          } else {
+            item.work = `fait-${id}`;
+            progress.workGeneration = `gen-${item.work}`;
+            peer.threads.unshift({
+              id: item.work, generation: progress.workGeneration, slug: item.work, project: item.target, state: 'working', stage: 'code',
+              fact: 'Working', note: null, session: `session-${item.work}`, wake: null,
+              pane: { agent: item.work, harness: 'claude', state: 'working' }, activity: null, pr: null,
+            });
+          }
+          return { version: 1, order: item.work, refused: null };
+        } else if (change.kind === 'dismiss') {
+          item.state = 'dismissed';
+          progress.stage = 'dismissed';
+          progress.reason = change.reason;
+        } else if (change.kind === 'activate') {
+          atActivation.set(item, new Set(peer.orders.map(order => order.id)));
+          progress.stage = 'observing';
+          progress.canVerify = false;
+          progress.activatedAt = now;
+        } else if (change.kind === 'verdict') {
+          progress.stage = 'evaluated';
+          progress.verdict = { value: change.verdict, finding: change.finding.trim(), orders: change.orders };
+          progress.rollback = change.verdict === 'harmed';
+          progress.judgedAt = now;
+        }
+      }
+      return { version: 1, order: id, refused: null };
+    }
     if (q.act === 'start') {
       const kept = peer.orders.find(({ slug, project, phase }) => slug === q.slug && project === q.project && phase !== 'abandoned');
       if (kept) return { version: 1, order: kept.id, refused: null };
       const starts = { phase: 'admitted' as const, thread: 'starting', who: 'fleet' as const, action: 'starts its agent' };
-      peer.orders = [order(q.slug, 'planning', now, { title: q.task.trim().split('\n')[0].replace(/^[# ]+/, ''), project: q.project, createdAt: now, ...starts }), ...peer.orders];
-      return { version: 1, order: q.slug, refused: null };
+      let id = q.slug;
+      for (let n = 2; peer.orders.some(one => one.id === id); n++) id = `${q.slug}-${n}`;
+      peer.requestKeys.set(id, JSON.stringify([q.project, q.slug, q.repo, q.task, q.expected, q.mustNotChange]));
+      peer.orders = [order(id, 'planning', now, { title: q.task.trim().split('\n')[0].replace(/^[# ]+/, ''), project: q.project, slug: q.slug, repo: q.repo, createdAt: now, ...starts }), ...peer.orders];
+      return { version: 1, order: id, refused: null };
     }
     if (q.act === 'study') {
       const last = { status: 'running' as const, orders: peer.study!.unread, startedAt: now, endedAt: null, reason: null, model: null, partial: null };
@@ -404,9 +625,8 @@ export function factoryPeer(now: number) {
     }
     if (q.act === 'improve' || q.act === 'dismiss') {
       const started = q.act === 'improve';
-      const { request } = peer.study!.improvements.find((one) => one.id === q.id)!;
-      const work = started ? `o${q.id.replace(/\D/g, '').padStart(9, '0')}` : null;
-      if (work) peer.orders = [order(work, 'planning', now, { title: titleOf(request) }), ...peer.orders];
+      const item = peer.study!.improvements.find((one) => one.id === q.id)!;
+      const work = started ? improvementOrder(item).id : null;
       const improvements = peer.study!.improvements.map((one) => (one.id === q.id ? { ...one, state: started ? ('started' as const) : ('dismissed' as const), work } : one));
       /** What waits for the owner comes first. */
       improvements.sort((a, b) => Number(a.state !== 'open') - Number(b.state !== 'open'));
@@ -414,9 +634,11 @@ export function factoryPeer(now: number) {
       return { version: 1, order: work ?? q.id, refused: null };
     }
     /** What the daemon writes of it, by which a window finds what it asked. */
-    const moved = (one: FullOrder) => {
+    const moved = (one: FullOrder, phase?: OrderPhase) => {
       const at = Math.max(now, (one.movedAt ?? 0) + 1);
-      return { ...one, movedAt: at, facts: [...one.facts, { kind: q.act, by: 'owner', at }] };
+      return { ...one, movedAt: at, facts: [...one.facts, phase
+        ? { kind: 'phase', by: 'owner', at, phase }
+        : { kind: q.act, by: 'owner', at }] };
     };
     if (q.act === 'suspend' || q.act === 'resume') {
       const suspended = q.act === 'suspend' ? q.reason : null;
@@ -426,8 +648,22 @@ export function factoryPeer(now: number) {
       peer.orders = peer.orders.map((one) => (one.id === q.id ? { ...moved(one), ...put, suspended } : one));
       return { version: 1, order: q.id, refused: null };
     }
+    if (q.act === 'abandon') {
+      const current = peer.orders.find(one => one.id === q.id);
+      if (!current || current.closedAt != null) return refused('only an open order can be abandoned');
+      peer.atAbandonment.set(q.id, new Set(peer.orders.map(one => one.id)));
+      const ended = moved(current, 'abandoned');
+      const at = ended.movedAt;
+      const closed: FullOrder = {
+        ...ended, phase: 'abandoned', who: 'nobody', action: 'the order is abandoned',
+        hold: null, suspended: null, acts: [], closedAt: at, movedAt: at,
+        steps: [...current.steps, { phase: 'abandoned', at }],
+      };
+      peer.orders = peer.orders.map(one => one.id === q.id ? closed : one);
+      return { version: 1, order: q.id, refused: null };
+    }
     peer.orders = peer.orders.map((one) =>
-      one.id !== q.id ? one : q.act === 'abandon' ? order(one.id, 'abandoned', now, { title: one.title }) : { ...moved(one), hold: null, who: 'fleet', action: 'review.logic: round 1 runs' },
+      one.id !== q.id ? one : { ...moved(one), hold: null, who: 'fleet', action: 'review.logic: round 1 runs' },
     );
     return { version: 1, order: q.id, refused: null };
   }

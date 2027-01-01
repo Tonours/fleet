@@ -1,65 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Attempt, HistoryKey, Watch } from '../src/desktop';
-import { journal, open, poll, visit } from './rig';
+import { journal, open, poll, scrolls, visit } from './rig';
 
-const own = (page: Page) => page.getByRole('region', { name: 'Mes PR' });
-
-/** Text of the space rows in order: headings, then the first words of each line. */
-const outline = (page: Page, name: string) =>
-  page
-    .getByRole('region', { name })
-    .evaluate((section) =>
-      [section.querySelector('h1')!, ...section.querySelector('[data-part=feed-column]')!.children].map(
-        (el) => el.querySelector('h2, strong')?.textContent ?? el.textContent!.trim(),
-      ),
-    );
-
-test(
-  'Mes PR shows the title, the fact and who is expected without opening a row',
-  { tag: '@flow' },
-  async ({ page }) => {
-    await open(page, (b) => {
-      b.prs!.groups![0].items[1].forYou = false;
-      b.prs!.groups![0].items[1].fact = 'Prête à fusionner';
-    });
-    await page.keyboard.press('p');
-    const rows = own(page).locator('summary');
-    await expect(rows).toHaveCount(3);
-    await expect(rows.nth(0).locator('strong')).toHaveText('Affiner les droits');
-    await expect(rows.nth(0)).toContainText('atelier/portail #42');
-    await expect(rows.nth(0)).toContainText('Retour de review');
-    await expect(rows.nth(0).getByText('Pour toi')).toBeVisible();
-    await expect(rows.nth(1)).toContainText('Prête à fusionner');
-    await expect(rows.nth(1).getByText('Pour toi')).toHaveCount(0);
-  },
-);
-
-test('H toggles the last hour in Mes PR and nowhere else', { tag: '@flow' }, async ({ page }) => {
-  await open(page, undefined, true);
-  const box = page.getByRole('checkbox', { name: 'Dernière heure' });
-  await page.keyboard.press('h');
-  await page.keyboard.press('p');
-  await expect(box).not.toBeChecked();
-  await expect(box).toHaveAttribute('aria-keyshortcuts', 'H');
-  await page.keyboard.press('h');
-  await expect(box).toBeChecked();
-  await expect(own(page).locator('summary')).toHaveCount(2);
-  // Neither behind a dialog, nor with a modifier, nor while typing.
-  await page.keyboard.press('?');
-  await page.keyboard.press('h');
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('Control+h');
-  await expect(box).toBeChecked();
-  await page.keyboard.press('0');
-  await page.getByRole('textbox', { name: 'Message au Chief' }).pressSequentially('hh');
-  await page.keyboard.press('Escape');
-  await visit(page, 'Mes PR');
-  await expect(box).toBeChecked();
-  await page.keyboard.press('h');
-  await expect(box).not.toBeChecked();
-});
-
-const reviews = (page: Page) => page.getByRole('region', { name: 'Reviews' });
+const day = (page: Page) => page.locator('[data-part=day]');
+const followed = (page: Page) => page.locator('[data-part=followed-reviews]');
+const reviewRegion = (page: Page) => page.locator('section[data-pull-space="reviews"]');
+const reviewDetail = (page: Page) => page.getByRole('region', { name: 'Détail de la review' });
 const sha = (c: string) => c.repeat(40);
 
 /** One attempt per pull request number, all quiet unless told otherwise. */
@@ -89,9 +35,29 @@ async function openReviews(
     b.prs!.requests = [...requests];
   }, desktop);
   const calls = journal(rig.chat);
-  if (desktop) await visit(page, 'Reviews');
-  else await page.keyboard.press('r');
   return { ...rig, calls };
+}
+
+/** Opens a review sheet by PR number from Aujourd’hui (or from folded Suivi des relectures when quiet). */
+async function openSheet(page: Page, match: string | RegExp = /#1\b/) {
+  const inDay = day(page).locator('[data-work] button', { hasText: match }).first();
+  if (await inDay.isVisible().catch(() => false)) {
+    await inDay.click();
+    return;
+  }
+  const more = day(page).getByRole('button', { name: /\d+ autres/ });
+  while (await more.count()) {
+    await more.first().click();
+    if (await inDay.isVisible().catch(() => false)) {
+      await inDay.click();
+      return;
+    }
+  }
+  const fold = followed(page);
+  if (!(await fold.evaluate((el) => el.hasAttribute('open')).catch(() => false))) {
+    await fold.locator('summary').click();
+  }
+  await fold.getByRole('button', { name: match }).first().click();
 }
 
 const recent = '2030-01-02T00:00:00Z';
@@ -124,15 +90,28 @@ for (const [name, rows, watch, causes] of [
     { tag: '@flow' },
     async ({ page }) => {
       await openReviews(page, rows, watch);
-      const row = reviews(page).locator('summary').first();
-      await expect(reviews(page).getByRole('heading', { level: 2 })).toHaveText([
-        causes ? 'À vérifier' : 'Suivies par Fleet',
-        'Historique',
-      ]);
-      await expect(row.locator('[data-tone]')).toHaveText(causes?.split('|') ?? []);
-      await expect(row).toContainText(
-        causes === 'Ordre inconnu' ? /bbbbbbbbb.* \/ aaaaaaaaa$/ : 'Révision observée',
-      );
+      await expect(day(page).locator('[data-work] button', { hasText: /#1\b/ })).toHaveCount(0);
+      await expect(followed(page)).toBeVisible();
+      if (causes) {
+        await expect(followed(page).locator('summary')).toContainText('1 alerte');
+      } else {
+        await expect(followed(page).locator('summary')).not.toContainText('alerte');
+      }
+      await openSheet(page, /#1\b/);
+      const detail = reviewDetail(page);
+      await expect(detail).toBeVisible();
+      for (const cause of causes?.split('|') ?? []) {
+        await expect(detail.locator('[data-tone]', { hasText: cause }).first()).toBeVisible();
+      }
+      if (!causes) {
+        await expect(detail.locator('[data-part=outcome]').first().locator('[data-tone]')).toHaveCount(0);
+      }
+      if (causes === 'Ordre inconnu') {
+        await expect(detail).toContainText('bbbbbbbbb');
+        await expect(detail).toContainText('aaaaaaaaa');
+      } else {
+        await expect(detail).toContainText('aaaaaaaaa');
+      }
     },
   );
 
@@ -154,20 +133,20 @@ test(
         { repo: 'atelier/vide', number: 42 },
       ];
     });
-    await page.keyboard.press('r');
-    expect(await outline(page, 'Reviews')).toEqual([
-      'Reviews',
-      'PR de tes collègues',
-      '2 demandes parmi les 50 plus anciennes',
+    await expect(day(page).getByRole('button', { name: /Corriger les exemples/ })).toBeVisible();
+    await expect(day(page).getByRole('button', { name: /vide #42/ })).toBeVisible();
+
+    await followed(page).locator('summary').click();
+    await expect(followed(page).locator('button[data-pull="atelier/autre#42"]')).toBeVisible();
+    await expect(followed(page)).toContainText(
       'Relevé incomplet · Historique partiel · Observations indisponibles · 4 observations hors du relevé · 3 demandes hors du tableau de bord',
-      ...['À vérifier', 'atelier/autre #42'],
-      ...['Suivies par Fleet', 'Corriger les exemples', 'atelier/vide #42'],
-      ...['Historique', '4 enregistrements conservés', 'Charger les anciens essais'],
-    ]);
-    await expect(reviews(page).getByText('atelier/docs #42')).toBeVisible();
-    await expect(reviews(page).locator('summary').last()).toContainText('Révision inconnue');
-    await reviews(page).getByText('Corriger les exemples').click();
-    await expect(reviews(page).getByText('Review demandée · Auteur de la PR · lea')).toBeVisible();
+    );
+    await expect(followed(page)).toContainText('4 enregistrements conservés');
+    await expect(followed(page).getByRole('button', { name: 'Charger les anciens essais' })).toBeVisible();
+
+    await day(page).getByRole('button', { name: /Corriger les exemples/ }).click();
+    await expect(reviewDetail(page)).toContainText('Auteur de la PR : lea');
+    await expect(reviewDetail(page)).toContainText('Une relecture t’est demandée.');
   },
 );
 
@@ -180,27 +159,13 @@ for (const known of [true, false])
         b.prs = null;
         b.sources[0].readAt = known ? b.sources[0].readAt : null;
       });
-      for (const [key, space] of [
-        ['r', reviews(page)],
-        ['p', own(page)],
-      ] as const) {
-        await page.keyboard.press(key);
-        await expect(space.getByText(/GitHub indisponible/)).toContainText(
-          known ? /Dernière lecture · \d{2}:\d{2}$/ : 'Dernière lecture · date inconnue',
-        );
-        await expect(space.getByRole('button', { name: /essayer|charger le/ })).toHaveCount(0);
-      }
+      await followed(page).locator('summary').click();
+      await expect(followed(page).locator('p', { hasText: /GitHub indisponible/ })).toContainText(
+        known ? /Dernière lecture · \d{2}:\d{2}$/ : 'Dernière lecture · date inconnue',
+      );
+      await expect(followed(page).getByRole('button', { name: /essayer|charger le/ })).toHaveCount(0);
     },
   );
-
-test('a full page of requests says it is limited', { tag: '@flow' }, async ({ page }) => {
-  await open(page, (b) => {
-    b.prs!.requests = Array.from({ length: 50 }, (_, i) => ({ repo: 'atelier/lot', number: i + 1 }));
-  });
-  await page.keyboard.press('r');
-  await expect(reviews(page).getByText('50+ demandes · liste limitée aux 50 plus anciennes')).toBeVisible();
-  await expect(reviews(page).locator('summary').filter({ hasText: 'atelier/lot' })).toHaveCount(50);
-});
 
 // --- G7: a coloured badge is an exception -------------------------------------
 
@@ -227,63 +192,15 @@ const badge = (word: Locator) =>
     return found;
   });
 
-test('G7 · a pull request for you is neutral, an incident is not', { tag: '@flow' }, async ({ page }) => {
+test('G7 · an incident in a review sheet carries warning ink and an icon', { tag: '@flow' }, async ({ page }) => {
   await openReviews(page, [{ number: 1, delivery: 'unavailable' }]);
-  expect(await badge(reviews(page).locator('summary').getByText('Réactions indisponibles', { exact: true }))).toEqual({
+  await openSheet(page, /#1\b/);
+  expect(await badge(reviewDetail(page).locator('[data-part=outcome]').getByText('Réactions indisponibles', { exact: true }))).toEqual({
     surface: null,
     ink: 'warning',
     icon: true,
   });
-  await page.keyboard.press('p');
-  expect(await badge(own(page).getByText('Pour toi', { exact: true }).first())).toEqual({
-    surface: null,
-    ink: 'foreground',
-    icon: false,
-  });
 });
-
-for (const dialog of [false, true]) {
-  test(`a clock-only poll anchors later PR groups as an earlier row expires (dialog: ${dialog})`, { tag: '@flow' }, async ({ page }) => {
-    await page.clock.install();
-    const now = Date.parse('2026-03-10T12:00:00Z');
-    let elapsed = 0;
-    await open(page, (board) => {
-      board.desktop.proofs = dialog;
-      board.desktop.personalDetail = false;
-      board.at = new Date(now + elapsed).toISOString();
-      const group = board.prs!.groups![0];
-      const rows = Array.from({ length: 16 }, (_, number) => ({
-        ...group.items[0], number, updatedAt: new Date(now).toISOString(),
-      }));
-      rows[0].updatedAt = new Date(now - 3600000).toISOString();
-      board.prs!.groups = [
-        { ...group, key: 'waiting', items: rows.slice(0, 6) },
-        { ...group, key: 'progress', items: rows.slice(6) },
-      ];
-    }, true, true, { now });
-    await page.keyboard.press('p');
-    await page.keyboard.press('h');
-    const list = own(page);
-    await expect(list.locator('summary')).toHaveCount(16);
-    const later = page.locator('[aria-label="Mes PR"] section[data-anchor]').last();
-    if (dialog) {
-      await later.locator('summary').first().click();
-      await later.getByRole('button', { name: 'Voir le résultat' }).click();
-      await expect(page.getByRole('dialog')).toBeVisible();
-    }
-    await later.evaluate(el => el.scrollIntoView());
-    const top = () => later.evaluate(el => el.getBoundingClientRect().top);
-    const before = await top();
-    elapsed = 5000;
-    await page.clock.fastForward(elapsed);
-    await expect(page.locator('[aria-label="Mes PR"] summary')).toHaveCount(15, { timeout: 1500 });
-    if (dialog) {
-      await page.keyboard.press('Escape');
-      await expect(page.getByRole('dialog')).toHaveCount(0);
-    }
-    expect(await top()).toBeCloseTo(before, 0);
-  });
-}
 
 const recorded = 'Envoi enregistré · présence du message à revérifier';
 const unknownPost = 'Publication non confirmée';
@@ -315,21 +232,8 @@ for (const width of [900, 1280]) {
       const rig = await openReviews(page, [{ number: 1, ...attempt }],
         name === 'failed' ? [{ sha: sha('b') }] : [], true);
       const calls = rig.calls;
-      const panel = reviews(page);
-      const row = panel.locator('button[data-item]').first();
-      await expect(row).toBeVisible();
-      for (const fact of facts) await expect(row).toContainText(fact);
-      await expect(row).not.toContainText(absent);
-      for (const [word, ink] of [[unavailable, 'warning'], [failure, 'destructive']]) {
-        if (facts.includes(word))
-          expect(await badge(row.getByText(word, { exact: true }))).toMatchObject({ ink, icon: true });
-      }
-      if (facts.includes(unavailable)) {
-        await expect(panel.getByRole('heading', { name: 'À vérifier', exact: true })).toBeVisible();
-        if (!facts.includes(failure)) await expect(panel.locator('.text-destructive')).toHaveCount(0);
-      }
-      if (name === 'failed') await expect(row).toContainText('Ordre inconnu');
-      await row.click();
+      await openSheet(page, /#1\b/);
+      const panel = reviewDetail(page);
       const detail = panel.locator('[data-part=outcome]').first();
       await expect(detail).toBeVisible();
       for (const fact of facts) await expect(detail).toContainText(fact);
@@ -338,31 +242,14 @@ for (const width of [900, 1280]) {
         if (facts.includes(word))
           expect(await badge(detail.getByText(word, { exact: true }))).toMatchObject({ ink, icon: true });
       }
+      if (facts.includes(unavailable) && !facts.includes(failure)) {
+        await expect(panel.locator('.text-destructive')).toHaveCount(0);
+      }
       if (attempt.attempts == null) await expect(detail.locator('time')).toContainText('Demande');
       await expect(panel).not.toContainText(/Incident Slack|Réactions livrées|Message Slack publié|renvo|réexpédi/i);
-      expect(calls).toEqual([{ read: { space: 'reviews', mark: false, cursor: expect.any(Object) } }]);
+      expect(calls).toEqual([]);
     });
   }
-
-  test(`G3 · ${width} · attention filter retains recorded sends with unavailable reactions`, { tag: '@flow' }, async ({ page }) => {
-    await page.setViewportSize({ width, height: 800 });
-    const rig = await openReviews(page, [
-      { number: 1, delivery: 'unavailable' },
-      ...Array.from({ length: 6 }, (_, index) => ({ number: index + 2 })),
-    ], [], true);
-    const panel = reviews(page);
-    const chosen = panel.getByRole('button', { name: 'À vérifier (1)' });
-    await chosen.click();
-    const rows = panel.locator('button[data-item]');
-    await expect(rows).toHaveCount(1);
-    await expect(rows).toContainText(recorded);
-    await expect(rows).toContainText(unavailable);
-    // The system can draw its own colours: a line says then which half is chosen.
-    await page.emulateMedia({ forcedColors: 'active' });
-    await expect(chosen).toHaveCSS('text-decoration-line', 'underline');
-    await expect(panel.getByRole('button', { name: 'Toutes (7)' })).toHaveCSS('text-decoration-line', 'none');
-    expect(rig.calls).toEqual([{ read: { space: 'reviews', mark: false, cursor: expect.any(Object) } }]);
-  });
 
   test(`G3 · ${width} · historical failure stays on its revision`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
@@ -370,30 +257,14 @@ for (const width of [900, 1280]) {
       { number: 1, at: recent },
       { number: 1, at: older, head: sha('b'), delivery: 'unavailable', verdict: 'failed', approved: false },
     ], [], true);
-    const panel = reviews(page);
-    await expect(panel.getByRole('heading', { name: 'À vérifier' })).toHaveCount(0);
-    await panel.locator('button[data-item]').first().click();
+    await expect(day(page).locator('[data-work] button', { hasText: /#1\b/ })).toHaveCount(0);
+    await openSheet(page, /#1\b/);
+    const panel = reviewDetail(page);
     await expect(panel.locator('[data-part=outcome]').first()).not.toContainText(/Échec|indisponibles/);
     await panel.getByText('Essais précédents').click();
     const old = panel.locator('[data-part=outcome]').last();
     for (const fact of [sha('b'), 'Ancienne révision', failure, recorded, unavailable])
       await expect(old).toContainText(fact);
-  });
-}
-
-for (const width of [900, 1280]) {
-  test(`G3 · ${width} · Slack filter finds the current warning and ignores old attempts`, { tag: '@flow' }, async ({ page }) => {
-    await page.setViewportSize({ width, height: 800 });
-    await openReviews(page, [
-      { number: 1, delivery: 'unavailable' },
-      { number: 2, at: older, head: sha('b'), delivery: 'unavailable' },
-      ...Array.from({ length: 6 }, (_, index) => ({ number: index + 2, at: recent })),
-    ], [], true);
-    const panel = reviews(page);
-    await panel.getByRole('searchbox').fill('slack indisponibles');
-    const rows = panel.locator('button[data-item]');
-    await expect(rows).toHaveCount(1);
-    await expect(rows).toContainText(unavailable);
   });
 
   test(`G3 · ${width} · repeated attempts stay compact without losing a failure or a Slack warning`, { tag: '@flow' }, async ({ page }) => {
@@ -403,38 +274,20 @@ for (const width of [900, 1280]) {
       { number: 1, state: 'failed', approved: false, verdict: 'failed' },
       ...Array.from({ length: 10 }, () => ({ number: 1 })),
     ], [], true);
-    const panel = reviews(page);
-    const row = panel.locator('button[data-item]').first();
-    await expect(row).toContainText(failure);
-    await expect(row).toContainText(unavailable);
-    expect((await row.boundingBox())!.height).toBeLessThan(200);
-    await expect(row).toContainText('12 essais');
-    await row.click();
+    await openSheet(page, /#1\b/);
+    const panel = reviewDetail(page);
+    await expect(panel).toContainText(failure);
+    await expect(panel).toContainText(unavailable);
     await expect(panel.locator('[data-part=outcome]')).toHaveCount(12);
     await expect(panel.locator('[data-part=outcome]').filter({ hasText: recorded })).toHaveCount(1);
   });
 }
 
-test('G3 · the wide filter never leaves an unrelated PR visible for an empty result', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await openReviews(page, Array.from({ length: 7 }, (_, index) => ({ number: index + 1 })), [], true);
-  const panel = reviews(page);
-  const input = panel.getByRole('searchbox');
-  await expect(panel.locator('button[data-item]')).toHaveCount(7);
-  await input.fill('aucune-correspondance');
-  await expect(panel.getByText('Aucune review ne correspond à ce filtre.')).toBeVisible();
-  await expect(panel.locator('button[data-item]')).toHaveCount(0);
-  await expect(panel.getByRole('region', { name: 'Détail de la review' })).toHaveCount(0);
-  await input.clear();
-  await expect(panel.locator('button[data-item]')).toHaveCount(7);
-});
-
 test('I1 · review heading and thread state are independent of Slack reactions', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await openReviews(page, [{ number: 1, state: 'working', approved: false, verdict: 'commented', delivery: 'unavailable' }], [], true);
-  const panel = reviews(page);
-  await panel.locator('button[data-item]').first().click();
-  const detail = panel.getByRole('region', { name: 'Détail de la review' });
+  await openSheet(page, /#1\b/);
+  const detail = reviewDetail(page);
   // What the PR is, then where it stands, then what to do.
   await expect(detail.getByRole('heading', { level: 1 })).toHaveText('atelier/docs #1');
   await expect(detail.locator('[data-part=outcome]')).toContainText('Commentaire', { timeout: 1500 });
@@ -452,108 +305,80 @@ test('I1 · choosing another review shows it from its title, a poll does not mov
     [],
     true,
   );
-  const panel = reviews(page);
-  await panel.locator('button[data-item]').filter({ hasText: '#1' }).click();
-  const detail = panel.getByRole('region', { name: 'Détail de la review' });
+  await openSheet(page, /#1\b/);
+  const detail = reviewDetail(page);
   const title = detail.getByRole('heading', { level: 1 });
   await expect(title).toHaveText('atelier/docs #1');
   const far = () => detail.evaluate((el) => (el.scrollTop = 850));
   expect(await far()).toBe(850);
   await page.clock.fastForward(5100);
   await expect.poll(() => detail.evaluate((el) => el.scrollTop)).toBe(850);
-  await detail.locator('[data-part=up]').click();
-  await panel.locator('button[data-item]').filter({ hasText: '#2' }).click();
+  await page.keyboard.press('Escape');
+  await openSheet(page, /#2\b/);
   await expect(title).toHaveText('atelier/docs #2');
   await expect(title).toBeInViewport({ ratio: 1 });
   await far();
-  await detail.locator('[data-part=up]').click();
-  await panel.locator('button[data-item]').filter({ hasText: '#1' }).press('Enter');
+  await page.keyboard.press('Escape');
+  await followed(page).locator('button[data-pull$="#1"]').press('Enter');
   await expect(title).toHaveText('atelier/docs #1');
-  await expect(title).toBeInViewport({ ratio: 1 });
 });
 
-for (const from of ['Reviews', 'Aujourd’hui'] as const)
-  test(`I1 · a review searched from ${from} opens on its title`, { tag: '@flow' }, async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 650 });
-    await openReviews(
-      page,
-      Array.from({ length: 12 }, (_, n) => n + 1).flatMap((number) =>
-        Array.from({ length: 14 }, () => ({ number, delivery: 'unavailable' as const })),
-      ),
-      [],
-      true,
-    );
-    const panel = reviews(page);
-    await panel.locator('button[data-item]').first().click();
-    const detail = panel.getByRole('region', { name: 'Détail de la review' });
-    const title = detail.getByRole('heading', { level: 1 });
-    await expect(title).toBeVisible();
-    expect(await detail.evaluate((el) => (el.scrollTop = 850))).toBe(850);
-    if (from !== 'Reviews') await visit(page, from);
-    for (const number of [12, 2]) {
-      await page.keyboard.press('Control+k');
-      await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill(`atelier/docs #${number}`);
-      await page.keyboard.press('Enter');
-      await expect(title).toHaveText(`atelier/docs #${number}`);
-      await expect(title).toBeFocused();
-      await expect(title).toBeInViewport({ ratio: 1 });
-      await detail.evaluate((el) => (el.scrollTop = 850));
-    }
-  });
-
-test('I1 · filtering to another review shows it from its title', { tag: '@flow' }, async ({ page }) => {
+test('I1 · a review searched from Aujourd’hui opens on its title', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 650 });
   await openReviews(
     page,
-    Array.from({ length: 8 }, (_, n) => n + 1).flatMap((number) =>
+    Array.from({ length: 12 }, (_, n) => n + 1).flatMap((number) =>
       Array.from({ length: 14 }, () => ({ number, delivery: 'unavailable' as const })),
     ),
     [],
     true,
   );
-  const panel = reviews(page);
-  const filter = panel.getByRole('searchbox', { name: 'Filtrer les reviews' });
-  await filter.click();
-  await filter.fill('#8');
-  await expect(panel.locator('button[data-item]')).toHaveCount(1);
-  await panel.locator('button[data-item]').first().click();
-  const detail = panel.getByRole('region', { name: 'Détail de la review' });
+  await openSheet(page, /#1\b/);
+  const detail = reviewDetail(page);
   const title = detail.getByRole('heading', { level: 1 });
-  await expect(title).toHaveText('atelier/docs #8');
+  await expect(title).toBeVisible();
   expect(await detail.evaluate((el) => (el.scrollTop = 850))).toBe(850);
-  await detail.locator('[data-part=up]').click();
-  await expect(filter).toHaveValue('#8');
-  await expect(panel.locator('button[data-item]')).toHaveCount(1);
-  await filter.fill('#3');
-  await expect(filter).toBeFocused();
-  await panel.locator('button[data-item]').first().click();
-  await expect(title).toHaveText('atelier/docs #3');
-  await expect(title).toBeInViewport({ ratio: 1 });
+  await visit(page, 'Aujourd’hui');
+  for (const number of [12, 2]) {
+    await page.keyboard.press('Control+k');
+    await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill(`atelier/docs #${number}`);
+    await page.keyboard.press('Enter');
+    await expect(title).toHaveText(`atelier/docs #${number}`);
+    await expect(title).toBeFocused();
+    await expect(title).toBeInViewport({ ratio: 1 });
+    await detail.evaluate((el) => (el.scrollTop = 850));
+  }
 });
 
-for (const from of ['Reviews', 'Aujourd’hui'] as const)
-  test(`I1 · the review being read, searched from ${from}, keeps its place`, { tag: '@flow' }, async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 650 });
-    await openReviews(
-      page,
-      [1, 2].flatMap((number) => Array.from({ length: 14 }, () => ({ number, delivery: 'unavailable' as const }))),
-      [],
-      true,
-    );
-    const panel = reviews(page);
-    const row = panel.locator('button[data-item]').filter({ hasText: '#2' });
-    await row.click();
-    const detail = panel.getByRole('region', { name: 'Détail de la review' });
-    const title = detail.getByRole('heading', { level: 1 });
-    await expect(title).toHaveText('atelier/docs #2');
-    expect(await detail.evaluate((el) => (el.scrollTop = 850))).toBe(850);
-    if (from !== 'Reviews') await visit(page, from);
-    await page.keyboard.press('Control+k');
-    await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill('atelier/docs #2');
-    await page.keyboard.press('Enter');
-    await expect(title).toHaveText('atelier/docs #2');
-    await expect.poll(() => detail.evaluate((el) => el.scrollTop)).toBe(850);
-  });
+test('I1 · the review being read, searched from Aujourd’hui, keeps its place', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 650 });
+  await openReviews(
+    page,
+    [1, 2].flatMap((number) => Array.from({ length: 14 }, () => ({ number, delivery: 'unavailable' as const }))),
+    [],
+    true,
+  );
+  await openSheet(page, /#2\b/);
+  const detail = reviewDetail(page);
+  const title = detail.getByRole('heading', { level: 1 });
+  await expect(title).toHaveText('atelier/docs #2');
+  expect(await detail.evaluate((el) => (el.scrollTop = 850))).toBe(850);
+  await visit(page, 'Aujourd’hui');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill('atelier/docs #2');
+  await page.keyboard.press('Enter');
+  await expect(title).toHaveText('atelier/docs #2');
+  await expect.poll(() => detail.evaluate((el) => el.scrollTop)).toBe(850);
+});
+
+/** The owner reads a passage at that height, and the page knows it before the next reading. */
+async function stands(passage: Locator, above: number) {
+  const to = await passage.evaluate((el, above) => {
+    const scroller = el.closest<HTMLElement>('[data-part=sheet]')!;
+    return scroller.scrollTop + el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - above;
+  }, above);
+  await scrolls(passage.page().getByRole('region', { name: 'Détail de la review' }), to);
+}
 
 for (const away of [false, true])
   for (const [change, read, above] of [
@@ -577,15 +402,12 @@ for (const away of [false, true])
         note: 'Note.',
       }));
       await openReviews(page, rows, [], true, requests);
-      await reviews(page).locator('button[data-item]').click();
-      const detail = page.getByRole('region', { name: 'Détail de la review' });
+      await openSheet(page, /#1\b/);
+      const detail = reviewDetail(page);
       const title = detail.locator('h1');
       const passage = detail.locator('[data-part=outcome]').filter({ hasText: rows[read].head });
       await expect(title).toHaveText('atelier/docs #1');
-      await passage.evaluate((el, above) => {
-        const scroller = el.closest<HTMLElement>('[data-part=sheet]')!;
-        scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - above;
-      }, above);
+      await stands(passage, above);
       const place = () =>
         passage.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest<HTMLElement>('[data-part=sheet]')!.getBoundingClientRect().top));
       expect(await place()).toBe(above);
@@ -640,17 +462,15 @@ test('I1 · an older attempt read again leaves the passage in place', { tag: '@f
       attempts: null, note: null, verdict: 'approved', approved: false, posted: true, verifying: false,
     },
   );
+  await followed(page).locator('summary').click();
   await page.getByRole('button', { name: 'Charger les anciens essais' }).click();
-  await reviews(page).locator('button[data-item]').first().click();
-  const detail = page.getByRole('region', { name: 'Détail de la review' });
+  await openSheet(page, /#1\b/);
+  const detail = reviewDetail(page);
   await expect(detail.locator('[data-part=outcome]')).toHaveCount(15);
   const passage = detail.locator('[data-part=outcome]').filter({ hasText: 'Note 6.' });
   const place = () =>
     passage.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest<HTMLElement>('[data-part=sheet]')!.getBoundingClientRect().top));
-  await passage.evaluate((el) => {
-    const scroller = el.closest<HTMLElement>('[data-part=sheet]')!;
-    scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 100;
-  });
+  await stands(passage, 100);
   expect(await place()).toBe(100);
   await page.evaluate(() => {
     (window as unknown as { older: { delivery: string } }).older.delivery = 'unavailable';
@@ -658,26 +478,6 @@ test('I1 · an older attempt read again leaves the passage in place', { tag: '@f
   await page.clock.fastForward(5100);
   await expect(detail.getByText('Vérifier la présence du message dans Slack.')).toHaveCount(1);
   expect(Math.abs((await place()) - 100)).toBeLessThanOrEqual(1);
-});
-
-test('I1 · leaving after another review was opened gives its row the focus back', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 650 });
-  await openReviews(page, Array.from({ length: 12 }, (_, n) => ({ number: n + 1 })), [], true);
-  const rows = reviews(page).locator('button[data-item]');
-  await rows.nth(9).focus();
-  await page.keyboard.press('j');
-  await expect(rows.nth(10)).toBeFocused();
-  await page.keyboard.press('0');
-  await page.keyboard.press('r');
-  await expect(rows.nth(10)).toBeFocused();
-  const openedNumber = (await rows.nth(10).textContent())!.match(/#\d+/)![0];
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 1 })).toHaveText(`atelier/docs ${openedNumber}`);
-  await page.keyboard.press('Escape');
-  await expect(rows.nth(10)).toBeFocused();
-  await visit(page, 'Aujourd’hui');
-  await visit(page, 'Reviews');
-  await expect(rows.nth(10)).toBeFocused();
 });
 
 for (const width of [900, 1280])
@@ -690,9 +490,8 @@ for (const width of [900, 1280])
       },
       true,
     );
-    await visit(page, 'Reviews');
-    await reviews(page).locator('button[data-item]').filter({ hasText: '#7' }).click();
-    await expect(reviews(page).getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 1 })).toHaveText('atelier/app #7');
+    await openSheet(page, /#7\b/);
+    await expect(reviewDetail(page).getByRole('heading', { level: 1 })).toHaveText('atelier/app #7');
   });
 
 for (const width of [900, 1280]) {
@@ -700,24 +499,12 @@ for (const width of [900, 1280]) {
     await page.setViewportSize({ width, height: 650 });
     const requested = { approved: false, verdict: 'changes-requested' };
     await openReviews(page, [{ number: 1 }, { number: 1, ...requested }, { number: 2, ...requested }, { number: 2, ...requested }], [], true);
-    const rows = reviews(page).locator('button[data-item]');
+    await followed(page).locator('summary').click();
+    const rows = followed(page).locator('button[data-pull]');
     await expect(rows.filter({ hasText: '#1' })).toContainText('Avis divergents', { timeout: 1500 });
     await expect(rows.filter({ hasText: '#2' })).toContainText('Modifications demandées');
   });
 }
-
-test('I1 · expanded compact review shows a single visible set of facts', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 650 });
-  await openReviews(page, [{ number: 1, delivery: 'unavailable' }], [], false);
-  const panel = reviews(page);
-  const row = panel.locator('summary').first();
-  await expect(row.getByText(unavailable)).toBeVisible();
-  await row.press('Enter');
-  await expect(panel.getByText(unavailable).filter({ visible: true })).toHaveCount(1, { timeout: 1500 });
-  await expect(panel.locator('[data-part=outcome]').getByText(unavailable)).toBeVisible();
-  await row.press('Enter');
-  await expect(row.getByText(unavailable)).toBeVisible();
-});
 
 test('I1 · matching local and reported opinions do not conflict just because their provenance differs', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -725,7 +512,8 @@ test('I1 · matching local and reported opinions do not conflict just because th
     { number: 1, approved: false, verdict: 'request-changes', attempts: 2, delivery: null, posted: false },
     { number: 1, approved: false, verdict: 'changes-requested' },
   ], [], true);
-  const row = reviews(page).locator('button[data-item]').first();
+  await followed(page).locator('summary').click();
+  const row = followed(page).locator('button[data-pull]').first();
   await expect(row).toContainText('GitHub · Avis rapporté · Modifications demandées', { timeout: 1500 });
   await expect(row).not.toContainText('Avis divergents');
 });
@@ -740,20 +528,20 @@ for (const width of [900, 1280]) {
     }, true, true);
     const verification = page.locator('[data-part=readonly-decision]').getByText('Tu ne peux pas y répondre d’ici.');
     await expect.soft(verification).toHaveAttribute('data-tone', 'warning', { timeout: 1000 });
-    await page.keyboard.press('r');
+    await followed(page).locator('summary').click();
     for (const text of [/^Demandes GitHub indisponibles/, /^Relevé incomplet · Historique/]) {
-      await expect(page.getByText(text)).toHaveCSS('font-size', '14px');
+      await expect(followed(page).getByText(text)).toHaveCSS('font-size', '14px');
     }
   });
 }
 
-test('T1 · Reviews preserves the first detail across reordered readings and never substitutes a neighbour', { tag: '@flow' }, async ({ page }) => {
+test('T1 · review sheet preserves the first detail across reordered readings and never substitutes a neighbour', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const rows = [{ number: 2, at: older, delivery: 'done' }, { number: 1, at: recent, delivery: 'done' }];
   const rig = await openReviews(page, rows, [], true);
-  const panel = reviews(page);
-  await panel.locator('button[data-item]').filter({ hasText: '#1' }).click();
-  const detail = panel.getByRole('region', { name: 'Détail de la review' });
+  await openSheet(page, /#1\b/);
+  const panel = reviewRegion(page);
+  const detail = reviewDetail(page);
   const pull = detail.getByRole('heading', { level: 1 });
   await expect(pull).toHaveText(/#1$/);
   rows[0].delivery = 'unavailable';
@@ -763,53 +551,55 @@ test('T1 · Reviews preserves the first detail across reordered readings and nev
   await rig.refresh();
   await expect(panel.getByRole('status')).toContainText('absente du dernier relevé');
   await expect(detail).toHaveCount(0);
-  await panel.getByRole('button', { name: 'Retour à Reviews' }).click();
-  await panel.locator('button[data-item]').first().click();
+  await panel.getByRole('button', { name: 'Retour à Aujourd’hui' }).click();
+  await openSheet(page, /#2\b/);
   await expect(pull).toHaveText(/#2$/);
   rows.pop();
   await rig.refresh();
   await expect(panel.getByText(/absente du dernier relevé/)).toBeVisible();
 });
 
-test('T1 · compact Reviews gives the same Slack instruction without a resend', { tag: '@flow' }, async ({ page }) => {
+test('T1 · review sheet gives the same Slack instruction without a resend', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 650 });
   await openReviews(page, [{ number: 1, delivery: 'unavailable' }], [], false);
-  await reviews(page).locator('summary').first().click();
-  await expect(reviews(page).getByText('Vérifier la présence du message dans Slack.')).toBeVisible();
+  await openSheet(page, /#1\b/);
+  await expect(reviewDetail(page).getByText('Vérifier la présence du message dans Slack.')).toBeVisible();
 });
 
 test('T1 continuity · an unconfirmed Slack publication never reads as clear', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await openReviews(page, [{ number: 1, posted: false, approved: false, verdict: 'commented' }], [], true);
-  const panel = reviews(page);
-  await panel.locator('button[data-item]').first().click();
-  const detail = panel.getByRole('region', { name: 'Détail de la review' });
+  await openSheet(page, /#1\b/);
+  const detail = reviewDetail(page);
   await expect(detail).toContainText('Publication non confirmée');
   await expect(detail).not.toContainText('Aucune alerte dans ce relevé');
   await expect(detail).toContainText('Vérifier la présence du message dans Slack.');
 });
 
-test('A pull request that arrives above leaves the row under the eyes where it is', { tag: '@flow' }, async ({ page }) => {
+test('A review that arrives above leaves the row under the eyes where it is', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 500 });
   let more = 0;
-  const pull = (number: number, title: string) => ({ repo: 'atelier/site', number, title, fact: 'Ready to merge', head: 'a'.repeat(40), updatedAt: '2026-12-15T09:00:00Z', forYou: true });
+  const req = (number: number, title: string) => ({ repo: 'atelier/site', number, title, author: 'camille' });
   await open(
     page,
     (board) => {
       board.desktop.personalDetail = true;
-      board.prs!.groups = [{ key: 'merge', items: [...Array.from({ length: more }, (_, i) => pull(900 + i, `Nouvelle ${i}`)), ...Array.from({ length: 30 }, (_, i) => pull(100 + i, `Page ${i}`))] }] as never;
+      board.prs!.requests = [...Array.from({ length: more }, (_, i) => req(900 + i, `Nouvelle ${i}`)), ...Array.from({ length: 30 }, (_, i) => req(100 + i, `Page ${i}`))];
     },
     true,
     false,
     { now: Date.parse('2026-12-15T10:00:00Z'), today: true },
   );
-  await visit(page, 'Mes PR');
-  const list = page.locator('[data-part=personal-desk]');
-  const row = list.locator('button[data-pull]', { hasText: 'Page 12' });
+  const list = day(page);
+  await list.getByRole('region', { name: 'Relectures' }).getByRole('button', { name: /\d+ autres/ }).click();
+  const row = list.getByRole('button', { name: /Page 12\b/ });
   await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await expect(list).not.toHaveAttribute('data-hand');
   const before = (await row.boundingBox())!.y;
   more = 6;
   await poll(page);
-  await expect(list.locator('button[data-pull]', { hasText: 'Nouvelle 5' })).toHaveCount(1);
+  await expect(list.getByRole('button', { name: /Nouvelle 0\b/ })).toBeAttached();
   expect(Math.abs((await row.boundingBox())!.y - before)).toBeLessThan(2);
 });

@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ChangedFile } from '../src/pull';
 import { beside, day, name, now, portal, says as speaks, search, type Ask } from './beside';
 import { changed, codeIn, lineIn, many, opens, pulls, table } from './pull';
-import { poll } from './rig';
+import { caretAt, poll } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -199,6 +199,26 @@ test('A letter redraws its box alone, and the page stays where it is', { tag: '@
   });
   await page.keyboard.type(' autre phrase');
   await expect(field(page, 2)).toHaveValue('Une autre phrase');
+  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
+});
+
+test('A reading of the agent that brings nothing draws nothing again', { tag: '@flow' }, async ({ page }) => {
+  const { calls } = await start(page);
+  await corrects(page, line(page, 9), 'Une phrase');
+  const read = () => calls.filter((call) => call['agent-stream']).length;
+  const again = async () => {
+    const before = read();
+    await expect.poll(read, { timeout: 10_000 }).toBeGreaterThan(before + 1);
+  };
+  await again();
+  await beside(page).evaluate((side) => {
+    const seen: string[] = [];
+    Object.assign(window, { seen });
+    new MutationObserver((all) => {
+      for (const { target } of all) seen.push((target as Element).outerHTML?.slice(0, 80) ?? target.textContent);
+    }).observe(side, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+  await again();
   expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
 });
 
@@ -649,7 +669,7 @@ for (const folded of ['src/rates.ts', 'src/'])
     await expect(field(page, 1)).toBeFocused();
     for (const part of [number(line(page, 43)), box(page, 1)]) await expect(part).toBeInViewport({ ratio: 1 });
     expect(await bottom(box(page, 1))).toBeLessThanOrEqual(await top(foot(page)));
-    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowLeft' : 'Home');
+    await caretAt(field(page, 1), 0);
     await leads(page, 2).click();
     await expect(field(page, 2)).toBeFocused();
     await leads(page, 1).click();

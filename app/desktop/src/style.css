@@ -601,15 +601,6 @@
   .choice-row:is(:has(:checked), [data-on]) kbd { background: var(--primary); color: var(--primary-foreground) }
   /* A link in a sentence has no ground to shade: its line says that it is pressed. */
   :is([data-press], [data-waiting=""]):is([data-variant=link], .inline) { text-decoration-line: underline; text-decoration-color: currentColor }
-  /* One line of a list, from one edge of its column to the other. */
-  .desk-row {
-    display: block;
-    border-width: 0;
-    border-radius: 0;
-    padding: 0.75rem var(--inset);
-    &[aria-current] { background-color: var(--accent) }
-    @variant hover { background-color: var(--accent) }
-  }
   /* The heads of the columns are on one line. Its rule turns to ink when a key gave the focus to a title. */
   [data-part=head] {
     display: flex;
@@ -800,7 +791,6 @@
     inset: 0;
     :not(.veil, .layer, .picker-list) { animation: none !important }
   }
-  .decision-desk > aside { background: var(--background) }
   .foot:has([data-part=send-back]) { position: sticky; bottom: 0; z-index: 10 }
   /* Nothing is pinned in a window too low to read between them. */
   @media (min-height: 30rem) {
@@ -818,8 +808,6 @@
     @media (min-width: 64rem) {
       main:not(:has([data-part=head]:focus-within)) { scroll-padding-top: 3.5rem }
       [data-part=head] * { scroll-margin-block: -3.5rem 3.5rem }
-      .decision-desk [data-part=head] { position: sticky; top: 0; z-index: 20 }
-      .decision-desk > aside { background: var(--head-line), var(--background) }
     }
     @media (min-width: 75rem) {
       main [data-part=head] { position: sticky; top: 0; z-index: 20 }
@@ -833,7 +821,9 @@
   }
   @media (not (pointer: coarse)) {
     [data-part=day]:has([data-part=ask-decision] textarea:focus) { scroll-padding-bottom: 4.25rem }
-    [data-part=ask-decision] .acts, [data-part=ask-decision] .acts * { scroll-margin-bottom: -4.25rem }
+    /* The room goes through the card: a rule that named every part of its foot would restyle the whole page at each focus. */
+    [data-part=ask-decision]:has(textarea:focus) { --lent: -4.25rem }
+    [data-part=ask-decision] .acts, [data-part=ask-decision] .acts * { scroll-margin-bottom: var(--lent, 0px) }
   }
   /* What waits stays at the top of the first column, from one edge to the other, and the conversation scrolls under it.
      The last message and the field keep their room: a longer request scrolls in its own. */
@@ -896,7 +886,7 @@
   :is(#side-pane > aside, [data-back-leave]) > [data-part=head] h2 { font-size: 0.875rem; line-height: 1.25rem }
   @media (min-width: 75rem) {
     #side-pane > aside { --inset: max(var(--column), calc((100vw - var(--measure)) / 2)) }
-    #side-pane > aside [data-part=agent-pull] > * { --inset: var(--column) }
+    #side-pane > aside :is([data-part=agent-pull], [data-part=draft-change]) > * { --inset: var(--column) }
     #side-pane > aside > [data-part=head] { min-height: var(--head, 3.5rem) }
   }
   /* The factory: its orders on the left, the conversation on the right. Under 75rem it is alone, and so is the sheet of an order. */
@@ -913,8 +903,7 @@
     padding-inline: 0;
   }
   :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) [data-part=workspace],
-  :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) section[aria-label="Mes PR"],
-  :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) section[aria-label="Reviews"] {
+  :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) section[data-pull-space] {
     height: 100%;
   }
   @media (min-width: 75rem) {
@@ -1223,21 +1212,6 @@
     min-width: 0;
     min-height: 0;
     pointer-events: none;
-  }
-  /* A desk goes from one edge of the window to the other, and each of its columns has its own insets. */
-  .decision-desk {
-    /* Its insets do not take room from the words of its list. */
-    --list: calc(clamp(292px, 23cqw, 420px) + 2 * (var(--column) - 1.5rem));
-    --state: clamp(270px, 21.5cqw, 390px);
-    margin-inline: calc(-1 * var(--inset));
-  }
-  /* Its list has the ground of the lists of Fleet. */
-  @media (min-width: 64rem) {
-    .decision-desk > aside:first-child { --background: var(--surface-subtle); --accent: var(--rail) }
-  }
-  @media (min-width: 64rem) {
-    .decision-desk { min-height: 100cqh }
-    :where(.decision-desk > *) { --inset: var(--column) }
   }
 }
 
@@ -2348,18 +2322,20 @@
       padding: 0 0.625rem;
       border: 0;
       border-radius: calc(var(--radius-control) - 2px);
-      background: transparent;
+      background-color: transparent;
       color: var(--muted-foreground);
       font: 400 0.78125rem/1 var(--font-sans);
       white-space: nowrap;
       cursor: pointer;
       @media (pointer: coarse) { min-width: 2.75rem; min-height: 2.75rem; padding: 0 0.75rem }
-      @variant hover { color: var(--foreground) }
+      @variant hover { background-color: var(--surface-strong); color: var(--foreground) }
       &[aria-pressed="true"] {
-        background: var(--switched);
+        background-color: var(--switched);
         color: var(--foreground);
         box-shadow: var(--switched-depth);
         font-weight: var(--font-weight-medium);
+        @variant hover { background-color: color-mix(in srgb, var(--switched), var(--foreground) 6%) }
+        @media (forced-colors: active) { text-decoration: underline }
       }
       &:focus-visible { outline-offset: -2px }
     }
@@ -2551,6 +2527,190 @@
         [data-part=says] { grid-column: 2; line-height: 1.125rem; text-align: left }
       }
     }
+    > li[data-part=check-log-row] {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.375rem 0;
+      > :first-child { margin-top: 0 }
+    }
+  }
+  .check-log-trigger {
+    display: grid;
+    grid-template-columns: 1rem minmax(0, 1fr) fit-content(60%);
+    gap: 0 0.625rem;
+    align-items: start;
+    width: calc(100% + 1rem);
+    margin: -0.25rem -0.5rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--radius-inside);
+    text-align: left;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    > :first-child { margin-top: 0.125rem }
+    > [data-part=says] { display: inline-flex; align-items: center; justify-content: flex-end; gap: 0.25rem }
+    @variant hover { background-color: var(--accent) }
+    &[aria-expanded=true] .check-log-chevron { transform: rotate(90deg) }
+    @media (pointer: coarse) {
+      min-height: 2.75rem;
+      margin-block: -0.375rem;
+      padding-block: 0.75rem;
+    }
+  }
+  .check-log-chevron {
+    color: var(--muted-foreground);
+    @media (prefers-reduced-motion: no-preference) {
+      transition: transform var(--settle) var(--out);
+    }
+  }
+  .check-log-panel {
+    display: grid;
+    gap: 0.5rem;
+    min-width: 0;
+    margin-top: 0.125rem;
+    padding: 0.625rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    background: var(--surface-subtle);
+    > * { min-width: 0 }
+  }
+  .check-log-step,
+  .check-log-cut {
+    margin: 0;
+    font-size: 0.78125rem;
+    line-height: 1.125rem;
+    color: var(--muted-foreground);
+  }
+  .check-log-step > strong { font-weight: var(--font-weight-medium); color: var(--foreground) }
+  .check-log-note {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    color: var(--muted-foreground);
+    text-wrap: pretty;
+  }
+  .check-log-scroll {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-inside);
+    background: var(--background);
+    &:has(> pre:focus-visible) {
+      outline: 2px solid var(--ring);
+      outline-offset: 2px;
+    }
+    &:has(> pre[data-before])::before,
+    &:has(> pre[data-after])::after {
+      content: "";
+      position: absolute;
+      z-index: 1;
+      width: 2rem;
+      pointer-events: none;
+    }
+    &:has(> pre[data-before])::before {
+      inset: 0 auto 0 0;
+      background: linear-gradient(to right, var(--background), transparent);
+    }
+    &:has(> pre[data-after])::after {
+      inset: 0 0 0 auto;
+      background: linear-gradient(to left, var(--background), transparent);
+    }
+  }
+  .check-log-code {
+    display: block;
+    max-width: 100%;
+    max-height: 18rem;
+    margin: 0;
+    padding: 0.5rem 0.625rem;
+    overflow: auto;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x pan-y;
+    font: 0.78125rem/1.25rem var(--font-mono);
+    color: var(--foreground);
+    white-space: pre;
+    user-select: text;
+    &:focus-visible { outline: none }
+    > code { display: block; width: max-content; min-width: 100% }
+    @variant phone { max-height: min(16rem, 45dvh) }
+  }
+  .check-log-acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    @media (pointer: coarse) {
+      [data-variant=ghost] { min-width: 2.75rem; min-height: 2.75rem }
+    }
+  }
+  /* Draft worktree change (`DraftChange.tsx`), sharing `.lines` and `Fold` with published PR diffs. */
+  .draft-entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 0.75rem;
+  }
+  .draft-discreet {
+    padding-top: 0.125rem;
+  }
+  .draft-standalone {
+    margin-inline: calc(-1 * var(--inset));
+    border-top: 1px solid var(--border);
+  }
+  .draft-offer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 0.75rem;
+    padding: 0.875rem var(--inset);
+  }
+  .draft-change {
+    min-width: 0;
+  }
+  .draft-head {
+    display: grid;
+    gap: 0.375rem;
+    padding: 0.875rem var(--inset) 0.625rem;
+  }
+  .draft-title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 0.625rem;
+  }
+  .draft-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-left: auto;
+  }
+  .draft-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.0625rem 0.5rem;
+    border-radius: var(--radius-inside);
+    background: var(--secondary);
+    color: var(--foreground);
+    font-size: 0.78125rem;
+    line-height: 1.25rem;
+  }
+  .draft-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.875rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    color: var(--muted-foreground);
+  }
+  .draft-problem {
+    display: grid;
+    gap: 0.625rem;
+    padding: 0 var(--inset) 1rem;
+  }
+  .draft-problem-acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
   }
   /* What holds the order, then the ways out, over all the rest of its page and as wide. */
   .order-held {
@@ -2565,6 +2725,30 @@
     + .order-body { @variant beside { margin-top: 1.5rem; border-top: 1px solid var(--border) } }
     /* The last words of its agent come after it there. */
     @variant under { order: 3; margin-bottom: 0.375rem; border-bottom: 1px solid var(--border) }
+  }
+  /* A question asked by the order's agent, answered directly inside its sheet. */
+  .order-question {
+    container: question / inline-size;
+    padding-top: 1.25rem;
+    padding-bottom: 1.25rem;
+    border-bottom: 1px solid var(--border);
+    scroll-margin-top: var(--covers);
+    [data-part=ask-decision] { --around: 0px }
+    @media (max-height: 35rem) {
+      padding-top: 0.625rem;
+      padding-bottom: 0.75rem;
+    }
+    @variant under { order: 3; margin-bottom: 0.375rem }
+  }
+  .order-answered {
+    margin: 0.75rem 0 0;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--radius-card);
+    background: var(--secondary);
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    color: var(--foreground);
+    @variant under { order: 3 }
   }
   .order-ways {
     display: grid;
@@ -2878,7 +3062,7 @@
   @variant under {
     .order-steps { order: 2 }
     .order-body { order: 4 }
-    [data-talk] :is(.order-head, .order-steps, .order-held, .order-body) { display: none }
+    [data-talk] :is(.order-head, .order-steps, .order-held, .order-question, .order-answered, .order-body) { display: none }
   }
 
   [data-part=act] {
@@ -3003,7 +3187,7 @@
     }
   }
   /* On the sheet of an order the text is as large as the rest of the window, and what its agent says a little quieter. */
-  :is(.order-sheet, .order-notes) .text-base { font-size: 0.875rem; line-height: 1.25rem }
+  :is(.order-sheet, .order-notes) .text-base:not(.order-question *) { font-size: 0.875rem; line-height: 1.25rem }
   .order-notes .reading-copy { color: var(--say) }
   /* Its talk is read whole: its words are in ink, and as large as the ones that one writes on a phone. */
   .order-thread {
@@ -3021,6 +3205,79 @@
     [data-pen] & { @container does (width < 20.5rem) { @apply sr-only } }
   }
   [data-part=does][data-folds] > [data-variant] { min-height: 3rem; [data-pen] > &:first-child { width: 3rem } }
+  /* An inline order question stays flush left; beside its margin, the foot belongs to the right column alone. */
+  .order-question {
+    [data-part=ask-decision] {
+      flex-wrap: nowrap;
+      align-items: stretch;
+      gap: 0;
+    }
+    @media (pointer: coarse) {
+      .choice-row { min-height: 2.75rem }
+    }
+    @variant beside {
+      [data-part=request-acts] { bottom: 0 }
+      [data-part=request-acts], [data-part=request-acts] * { scroll-margin-bottom: calc(-1 * var(--end)) }
+    }
+  }
+  /* On a phone held sideways, a sheet question lays out in two columns when there is room, and collapses at larger text. */
+  @media (min-width: 40rem) and (max-height: 35rem) and (width < 62.5rem) {
+    [data-part=sheet][data-question]:not([data-talk]) {
+      --top: 0px;
+      --end: 0px;
+      --covers: 0px;
+      background: var(--background);
+      .order-one { display: flex; flex-direction: column; padding: 0.5rem var(--inset) 0 }
+      .order-sheet { display: contents }
+      .order-head { order: 0 }
+      .order-margin { display: contents }
+      .order-who { order: 1; position: static; padding: 0.375rem 0 0.25rem; background: transparent }
+      .order-steps { order: 2; position: static }
+      .order-held { order: 3 }
+      .order-question { order: 4 }
+      .order-body { order: 5 }
+      .order-notes { order: 6 }
+      .order-foot { order: 7; position: static; margin-inline: calc(-1 * var(--inset)) }
+      &[data-question-away] .order-foot { position: sticky; bottom: 0; background: var(--surface-subtle) }
+      [data-part=levels] { display: none }
+    }
+  }
+  @media (max-height: 35rem) {
+    .order-question {
+      @container question (width >= 48em) {
+        [data-part=ask-decision] { display: flow-root }
+        [data-part=answer-page],
+        [data-part=asking] { display: contents }
+        [data-part=question-prompt] { float: left; width: calc(50% - 0.75rem); min-width: 0 }
+        [data-part=question-answers] { margin-left: calc(50% + 0.75rem); min-width: 0 }
+        [data-part=question-answers] > :first-child { margin-top: 0 }
+        [data-part=answers],
+        [data-part=question-answers] :is([role=radiogroup], [role=group]) { gap: 0.375rem }
+        [data-part=question-answers] .choice-row { padding-block: 0.4375rem }
+        @media (pointer: coarse) {
+          [data-part=question-answers] .choice-row { min-height: 2.75rem; padding-block: 0.5625rem }
+        }
+        [data-part=request-acts] {
+          margin: 0.375rem 0 0 calc(50% + 0.75rem);
+          padding: 0.5rem 0 0.375rem;
+          &[data-stays=true] {
+            position: sticky;
+            bottom: 0;
+            z-index: 11;
+            border-top: 1px solid var(--border);
+            background: var(--background);
+          }
+          &:not([data-stays=true]) {
+            position: static;
+            border-top: 0;
+            background: none;
+          }
+          &::before { display: none }
+        }
+        [data-part=request-next] { clear: both }
+      }
+    }
+  }
   /* Without a connection nothing says that an order still goes on. */
   [data-part=sheet][data-offline] {
     [data-part=turning] {
@@ -3028,23 +3285,6 @@
       > circle { stroke: var(--rest); stroke-dasharray: 2.45 }
     }
     .order-who [data-tone=muted] { color: var(--rest) }
-  }
-}
-
-@layer utilities {
-  /* A review is one line where the page is wide enough for its three parts. */
-  @media (min-width: 75rem) {
-    .review-summary {
-      display: grid;
-      grid-template-columns: minmax(16rem, 1fr) minmax(14rem, 32%) auto;
-      column-gap: 1.5rem;
-      align-items: baseline;
-    }
-    .review-summary > :nth-child(2) { grid-area: 1 / 3; justify-self: end }
-  }
-  @media (width < 75rem) {
-    .review-summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 1rem }
-    .review-summary > :last-child { width: 100% }
   }
 }
 
@@ -3116,7 +3356,7 @@
    inside them. What is only read has a line at its top, and the ring once the system asks for more contrast. */
 @layer utilities {
   :is(input:not([type=checkbox], [type=radio]), textarea, select):focus-visible { outline-offset: -1px }
-  :is([role=option], [role^=menuitem], .desk-row, .work, [data-part=return]):focus-visible { outline-offset: -2px }
+  :is([role=option], [role^=menuitem], .work, [data-part=return]):focus-visible { outline-offset: -2px }
   /* What is off, or has left, and keeps the focus is at half strength, its ring too. Ink leaves it at 3:1. */
   :is([data-variant=ghost], [data-variant=link], [data-disabled]):where([aria-disabled=true]:not([data-waiting])), [data-left] > .work { outline-color: var(--foreground) }
   /* A choice and a text show it on their box. */
@@ -3137,7 +3377,7 @@
     pointer-events: none;
   }
   /* The ground of a line goes past its words, on both sides, and so does its ring. */
-  .bleed:not(.desk-row) {
+  .bleed {
     --bleed: min(0.75rem, 3.5vw);
     position: relative;
     box-shadow: var(--bleed) 0 var(--shade), calc(-1 * var(--bleed)) 0 var(--shade), var(--bleed) 0 var(--sides, #0000), calc(-1 * var(--bleed)) 0 var(--sides, #0000);

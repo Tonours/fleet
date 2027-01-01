@@ -1314,6 +1314,7 @@ fn records_the_launch_of_a_threads_first_pane_under_the_active_mode() {
         let moves = Rc::new(Moves::new(
             Rc::new(ModeConfigs::new(&config, &loaded)),
             Some("lean".into()),
+            &[],
         ));
         let env = setup_with(vec![project()], |deps| deps.moves = Some(moves));
         let began = started(&env, &params(&[])).await;

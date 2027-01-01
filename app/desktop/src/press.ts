@@ -5,7 +5,7 @@ const shown = 'button:not(.order-pick), a, summary, select, .tab, .choice-row, .
 const pressable = 'button, a, summary, select, .choice-row:not(:has(textarea)), [role=option], [role^=menuitem]';
 const off = ':disabled, [aria-disabled=true], :has(> [aria-disabled=true])';
 /** A scroll starts on one of these too: a finger holds it this long before it is a press. */
-const lines = 'summary, .bleed, .desk-row, .order-pick, [data-item], [role=option], [role^=menuitem]';
+const lines = 'summary, .bleed, .order-pick, [data-item], [role=option], [role^=menuitem]';
 const hold = 70;
 /** A wheel leads the page under the pointer: what comes there meanwhile is pointed at. */
 const roll = 200;

@@ -70,7 +70,7 @@ async function start(page: Page, { seeded = 12, pending = false, skills = false 
             ],
           },
         ],
-        requests: [],
+        requests: [{ repo: 'atelier/docs', number: 17, title: 'Corriger les exemples', author: 'lea' }],
       };
     },
     prepare(chat) {
@@ -101,7 +101,7 @@ async function start(page: Page, { seeded = 12, pending = false, skills = false 
   return { ...rig, calls };
 }
 
-test('One mounted Conversation survives Aujourd’hui, Usine, order, Mes PR, Ce qu’il fait pour toi, Machine and back without extra reads or double sends', { tag: '@flow' }, async ({ page }) => {
+test('One mounted Conversation survives Aujourd’hui, Usine, order, PR sheet, Ce qu’il fait pour toi, Machine and back without extra reads or double sends', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
   const { calls, holdRequest } = await start(page, { seeded: 24, pending: true });
   const main = page.locator('#main-pane main');
@@ -154,9 +154,10 @@ test('One mounted Conversation survives Aujourd’hui, Usine, order, Mes PR, Ce 
   // 2. An order (work sheet)
   await page.getByRole('list', { name: 'Ordres' }).getByRole('button', { name: /Thème sombre/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
-  // 3. Mes PR
-  await visit(page, 'Mes PR');
-  await expect(page.locator('section[aria-label="Mes PR"]')).toBeVisible();
+  // 3. A colleague review sheet
+  await visit(page, 'Aujourd’hui');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await expect(page.getByRole('region', { name: 'Détail de la review' })).toBeVisible();
   // 4. Ce qu'il fait pour toi (via palette) -> exact scrollTop preserved across all same-width views.
   await page.keyboard.press('Control+k');
   await page.getByRole('dialog', { name: 'Rechercher' }).getByRole('searchbox').fill('Ce qu’il fait');
@@ -671,29 +672,29 @@ test.describe('Phone', () => {
   });
 });
 
-test('Hidden conversation skips reads on polls under Mes PR and an order sheet, then reads once on return', { tag: '@flow' }, async ({ page }) => {
+test('Hidden conversation skips reads on polls under a review sheet and an order sheet, then reads once on return', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
   const { chat, calls } = await start(page, { seeded: 6 });
   await expect(transcript(page)).toContainText('Tour 5');
 
-  // 1. Six polls under Mes PR: 0 conversation reads.
-  await visit(page, 'Mes PR');
-  await expect(page.getByRole('heading', { name: 'Mes PR' })).toBeVisible();
+  // 1. Six polls under a review sheet: 0 conversation reads.
+  await page.locator('[data-part=day]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await expect(page.getByRole('region', { name: 'Détail de la review' })).toBeVisible();
   const readsBeforePr = calls.filter((q) => q.conversation).length;
   chat.turns.push({
     operation: 'op-pr',
     conversation: 'global',
     previous: 6,
     seq: 7,
-    message: 'Nouvelle de Mes PR',
+    message: 'Nouvelle de Reviews',
     recipient: 'chief',
     sent: now,
     state: 'answered',
-    reply: 'Message arrivé sous Mes PR.',
+    reply: 'Message arrivé sous Reviews.',
     finished: now,
   });
   for (let i = 0; i < 6; i++) await poll(page);
-  expect(calls.filter((q) => q.conversation).length - readsBeforePr, '0 reads during 6 polls on Mes PR').toBe(0);
+  expect(calls.filter((q) => q.conversation).length - readsBeforePr, '0 reads during 6 polls on Reviews').toBe(0);
 
   // 2. Six polls under the sheet of an order: 0 conversation reads.
   await visit(page, 'Usine');
@@ -718,7 +719,7 @@ test('Hidden conversation skips reads on polls under Mes PR and an order sheet, 
   // 3. Return to Aujourd'hui: exactly 1 read, showing both messages that arrived meanwhile.
   const readsBeforeReturn = calls.filter((q) => q.conversation).length;
   await visit(page, 'Aujourd’hui');
-  await expect(transcript(page)).toContainText('Message arrivé sous Mes PR.');
+  await expect(transcript(page)).toContainText('Message arrivé sous Reviews.');
   await expect(transcript(page)).toContainText('Message arrivé sous la fiche.');
   expect(calls.filter((q) => q.conversation).length - readsBeforeReturn, 'exactly 1 read on return').toBe(1);
 });
@@ -772,8 +773,8 @@ test('An in-flight message survives a view change without sending twice', { tag:
   await expect.poll(() => held.waiting()).toBe(true);
 
   // Switch away and back while the send RPC is still in flight.
-  await visit(page, 'Mes PR');
-  await expect(page.getByRole('heading', { name: 'Mes PR' })).toBeVisible();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await expect(page.getByRole('region', { name: 'Détail de la review' })).toBeVisible();
   await visit(page, 'Aujourd’hui');
   await expect(today(page)).toBeVisible();
 
@@ -839,9 +840,9 @@ test('A stalled in-flight read before hiding does not block the fresh read on re
   await poll(page);
   await expect.poll(() => held.waiting()).toBe(true);
 
-  // Switch to Mes PR while the old read is still stuck, and receive a new turn + poll.
-  await visit(page, 'Mes PR');
-  await expect(page.getByRole('heading', { name: 'Mes PR' })).toBeVisible();
+  // Switch to a review sheet while the old read is still stuck, and receive a new turn + poll.
+  await page.locator('[data-part=day]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await expect(page.getByRole('region', { name: 'Détail de la review' })).toBeVisible();
   const readsOnPr = calls.filter((q) => q.conversation).length;
   chat.turns.push({
     operation: 'op-stalled-return',
@@ -870,11 +871,12 @@ test('Hidden conversation does not request skills for completion until shown', {
     today: true,
     adjust(board) {
       board.desktop.skills = skills;
+      board.prs!.requests = [{ repo: 'atelier/docs', number: 17, title: 'Corriger les exemples', author: 'lea' }];
     },
   });
   const calls = journal(rig.chat);
-  await visit(page, 'Mes PR');
-  await expect(page.getByRole('heading', { name: 'Mes PR' })).toBeVisible();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await expect(page.getByRole('region', { name: 'Détail de la review' })).toBeVisible();
   const before = calls.filter((q) => q.skills).length;
   skills = true;
   await poll(page);

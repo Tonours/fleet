@@ -16,6 +16,7 @@ import {
   holdFiles,
   inSight,
   journal,
+  machine,
   open,
   openCheck,
   plus,
@@ -553,10 +554,30 @@ for (const at of ['the button', 'the page'])
     if (at === 'the page') await dayPane(page).focus();
     await scrollDay(page, 0.7);
     await expect(card(page)).not.toBeInViewport();
-    const from = await dayPane(page).evaluate((el) => el.scrollTop);
+    const read = dayPane(page).getByRole('button', { name: /Navigation mobile/ });
+    await expect(read).toBeInViewport({ ratio: 1 });
+    const from = await top(read);
+    await read.evaluate((el) => {
+      const ys: number[] = [];
+      let on = true;
+      const track = () => {
+        ys.push(Math.round(el.getBoundingClientRect().top));
+        if (on) requestAnimationFrame(track);
+      };
+      requestAnimationFrame(track);
+      (window as unknown as { __stopReadTrack?: () => number[] }).__stopReadTrack = () => {
+        on = false;
+        return ys;
+      };
+    });
     arrive();
     await expect(told(page)).toHaveCount(1);
-    expect(Math.abs((await dayPane(page).evaluate((el) => el.scrollTop)) - from)).toBeLessThanOrEqual(1);
+    await expect(words(page)).toHaveText('On garde les raccourcis du menu précédent ?');
+    await expect(card(page)).not.toBeInViewport();
+    expect(Math.abs((await top(read)) - from)).toBeLessThanOrEqual(1);
+    const frames = await page.evaluate(() => (window as unknown as { __stopReadTrack?: () => number[] }).__stopReadTrack!());
+    expect(frames.length).toBeGreaterThan(0);
+    for (const y of frames) expect(Math.abs(y - Math.round(from))).toBeLessThanOrEqual(1);
     await expect(at === 'the page' ? dayPane(page) : headline(page)).toBeFocused();
   });
 
@@ -587,8 +608,8 @@ test('A digit on the name of a subject answers nothing, and 0 goes to the day', 
     await expect(card(page).locator('input:checked')).toHaveCount(0);
   }
   await nav.focus();
-  await page.keyboard.press('2');
-  await expect(page.locator('nav [aria-current=page]')).toContainText('Reviews');
+  await page.keyboard.press('f');
+  await expect(page.locator('nav [aria-current=page]')).toContainText('Le Chief');
   await expect(card(page).locator('input:checked')).toHaveCount(0);
 });
 
@@ -1460,7 +1481,7 @@ test('The day shows what waits after 30 minutes away on another space, and keeps
   await expect(page.locator('[data-part=message]')).toHaveCount(12);
   await scrollDay(page, 1);
   for (const [time, back] of [['29:00', false], ['30:00', true]] as const) {
-    await visit(page, 'Mes PR');
+    await page.keyboard.press('f');
     await away(page, time);
     await visit(page, 'Aujourd’hui');
     await expect(dayPane(page)).toBeVisible();
@@ -1471,13 +1492,13 @@ test('The day shows what waits after 30 minutes away on another space, and keeps
     } else await expect(headline(page)).not.toBeInViewport();
   }
   await scrollDay(page, 1);
-  await visit(page, 'Mes PR');
+  await page.keyboard.press('f');
   await visit(page, 'Aujourd’hui');
   await page.clock.runFor(500);
   await expect(headline(page), 'once').not.toBeInViewport();
 });
 
-for (const space of ['Fleet', 'Mes PR'] as const)
+for (const space of ['Aujourd’hui', 'Le Chief'] as const)
   test(`A check that was chosen keeps its place under a decision that comes, until the owner is back on ${space} after 30 minutes`, { tag: '@flow' }, async ({ page }) => {
     const now = Date.parse('2026-12-15T10:00:00Z');
     await page.clock.install({ time: now });
@@ -1501,8 +1522,8 @@ for (const space of ['Fleet', 'Mes PR'] as const)
     await composer(page).fill('');
     await away(page, '29:00');
     await stays();
-    const elsewhere = space !== 'Fleet';
-    if (elsewhere) await visit(page, space);
+    const elsewhere = space !== 'Aujourd’hui';
+    if (elsewhere) await machine(page);
     await away(page, '30:00');
     if (elsewhere) await visit(page, 'Aujourd’hui');
     else await expect(headline(page)).toBeFocused();
@@ -2004,13 +2025,21 @@ for (const [what, width, height] of [
   ['an answer in columns too low to hold it with its question', 1280, 570],
   ['the review of linked answers in a window too low for it', 1280, 350],
   ['the review of linked answers in a window that shows one at a time', 1280, 320],
+  ['the review of three long linked questions at 1280 x 560', 1280, 560],
 ] as const)
   test(`AC-2 · ${what} leaves once every question has shown again`, { tag: '@flow' }, async ({ page }) => {
     const linked = what.startsWith('the review');
+    const longLinked = what.includes('three long');
     await page.setViewportSize({ width, height });
     const rig = await open(page, undefined, true, true, {
       prepare: (chat) => {
         if (!linked) return long(chat);
+        if (longLinked) {
+          for (const q of chat.decisions.entries) {
+            q.text = `${q.text} Voici les conséquences détaillées pour la revue avant d’envoyer la réponse. `.repeat(5).trim();
+          }
+          return;
+        }
         // Keep the first question out of sight at the foot of the compact review.
         if (height >= 640) chat.decisions.item.options[0].label += '\nContacts\nDossiers\nÉquipes\nProjets\nMessages';
       },
@@ -2078,3 +2107,59 @@ test('AC-2 · an answer changed since its question came back brings it back agai
   await send.click();
   await expect(told(page).last()).toContainText('C’est transmis');
 });
+
+for (const [label, width, height, longText, by] of [
+  ['linked review at 390 x 600', 390, 600, false, 'click'],
+  ['three long linked questions at 390 x 844', 390, 844, true, 'click'],
+  ['three long linked questions at 844 x 390 with Enter', 844, 390, true, 'Enter'],
+  ['three long linked questions at 844 x 190', 844, 190, true, 'click'],
+  ['three long linked questions at 1440 x 900', 1440, 900, true, 'click'],
+] as const)
+  test(`AC-2 · ${label} always sends in finite presses after showing every question`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const rig = await open(page, undefined, true, true, {
+      prepare: (chat) => {
+        if (!longText) return;
+        for (const q of chat.decisions.entries) {
+          q.text = `${q.text} Voici les conséquences détaillées pour la revue avant d’envoyer la réponse. `.repeat(5).trim();
+        }
+      },
+    });
+    await reviewChoices(page);
+    await awake(page);
+    const send = card(page).getByRole('button', { name: /^Envoyer/ });
+    const questions = card(page).locator('[data-part=request-text]');
+    await expect(questions).toHaveCount(3);
+    const seen = new Set<number>();
+    const recordVisible = async () => {
+      const shown = await questions.evaluateAll((all) => {
+        const day = document.querySelector<HTMLElement>('[data-part=day]')!;
+        const acts = document.querySelector<HTMLElement>('[data-part=ask-decision] .acts');
+        const pinned = acts && getComputedStyle(acts).position === 'sticky' ? acts.offsetHeight : 0;
+        const { top, bottom } = day.getBoundingClientRect();
+        const limit = bottom - pinned;
+        return all.flatMap((el, i) => {
+          const r = el.getBoundingClientRect();
+          const vis = Math.min(r.bottom, limit) - Math.max(r.top, top);
+          return vis >= Math.min(r.height, 40) - 1 ? [i] : [];
+        });
+      });
+      for (const i of shown) seen.add(i);
+    };
+    await card(page).evaluate((el) => el.scrollIntoView({ block: 'end' }));
+    await recordVisible();
+    let presses = 0;
+    for (; presses < 6 && !rig.chat.decisions.calls.length; presses++) {
+      if (by === 'click') {
+        await send.scrollIntoViewIfNeeded();
+        await send.click();
+      } else {
+        await send.evaluate((el) => (el as HTMLElement).focus({ preventScroll: true }));
+        await page.keyboard.press('Enter');
+      }
+      await page.waitForTimeout(100);
+      if (!rig.chat.decisions.calls.length) await recordVisible();
+    }
+    expect(rig.chat.decisions.calls.length, `sent within ${presses} presses`).toBe(1);
+    expect([...seen].sort()).toEqual([0, 1, 2]);
+  });

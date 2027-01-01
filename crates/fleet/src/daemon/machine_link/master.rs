@@ -163,6 +163,8 @@ impl Links {
         }
     }
 
+    /// The caller sets its deadline. The placement read budget also bounds
+    /// how long a warm session gets to prove that it is still alive.
     pub async fn call(
         &self,
         host: &str,
@@ -190,7 +192,7 @@ impl Links {
             .map_err(|_| LinkError::NotSent("the machine's SSH sessions are busy".into()))?
             .map_err(|_| LinkError::NotSent("the machine's SSH sessions are closed".into()))?;
         let left = || limit.saturating_sub(began.elapsed());
-        let ready_by = Instant::now() + left().min(read);
+        let ready_by = Instant::now() + left().min(LOGIN);
         let before_ready = || ready_by.saturating_duration_since(Instant::now());
         let Some(master) = self.master(host, before_ready()).await? else {
             return call_using(&self.ssh, host, method, &params, left(), None)
@@ -200,7 +202,7 @@ impl Links {
         let warm = matches!(*master.state.borrow(), State::Ready);
         master.opened(before_ready()).await?;
         let ready = if warm {
-            before_ready() / 2
+            before_ready().min(read) / 2
         } else {
             before_ready()
         };

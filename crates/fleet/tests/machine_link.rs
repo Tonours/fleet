@@ -340,6 +340,33 @@ fn replaces_a_stale_master_within_the_read_budget() {
 }
 
 #[test]
+fn a_forwarded_call_uses_its_own_deadline_to_replace_a_stale_link() {
+    run(async {
+        let dir = temp_dir();
+        let links = Links::new(kept(dir.path()), ["mini".to_owned()]);
+        let (warm, (_, socket, _listener)) =
+            tokio::join!(read_link(&links), next_master(dir.path(), 0));
+        assert_eq!(warm, Ok(json!(7)));
+        fs::write(
+            dir.path().join("stale"),
+            socket.as_os_str().as_encoded_bytes(),
+        )
+        .unwrap();
+
+        let call = links.call("mini", "machine-call", json!({}), LIMIT, READ);
+        let login = async {
+            let (_, replacement) = master_started(dir.path(), 1).await;
+            sleep(READ).await;
+            UnixListener::bind(replacement).unwrap()
+        };
+        let (answer, _listener) = tokio::join!(call, login);
+        assert_eq!(answer, Ok(json!(7)));
+        assert_eq!(read_link(&links).await, Ok(json!(7)));
+        links.stop().await;
+    });
+}
+
+#[test]
 fn sends_a_start_only_after_ready_and_never_replays_a_lost_reply() {
     run(async {
         let dir = temp_dir();

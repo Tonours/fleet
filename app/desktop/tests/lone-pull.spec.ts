@@ -1111,6 +1111,33 @@ for (const width of [1440, 1240, 390])
     await expect(pullSheet(page).locator('.order-steps [aria-current]')).toContainText('Le retour');
   });
 
+test('M1 · A feedback that comes never moves the file one has the focus in, and goes first once one leaves it', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  let group = 'waiting';
+  const rig = await open(page, (b) => loneBoard(b, { group, fact: group === 'feedback' ? 'Changes requested' : 'Waiting for review' }), true, true, { now });
+  attachCommitPull(rig.chat, {});
+  await visit(page, 'Mes PR');
+  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await expect(pullSheet(page).getByText('fichier-de-a.ts').first()).toBeVisible();
+  const first = () => pullSheet(page).locator('[data-part=order-part]').first().getAttribute('data-step');
+  expect(await first()).not.toBe('reviewing');
+
+  const held = pullSheet(page).locator('[data-part=order-part][data-step=building] button:visible').first();
+  await held.focus();
+  await pullSheet(page).evaluate((el) => {
+    el.dataset.moved = '0';
+    new MutationObserver(() => void (el.dataset.moved = '1')).observe(el.querySelector('.lone-body')!, { childList: true });
+  });
+  group = 'feedback';
+  await poll(page);
+  await expect(pullSheet(page).getByRole('heading', { name: 'Le retour' })).toBeVisible();
+  await expect(held).toBeFocused();
+  await expect(pullSheet(page)).toHaveAttribute('data-moved', '0');
+
+  await held.blur();
+  await expect.poll(first).toBe('reviewing');
+});
+
 for (const kind of ['noSend', 'starting'] as const)
   test(`L2 · Reprendre pour agent is hidden when the agent cannot receive messages (${kind})`, { tag: '@flow' }, async ({ page }) => {
     await page.clock.install({ time: now });

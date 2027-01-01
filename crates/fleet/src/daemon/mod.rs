@@ -45,6 +45,7 @@ pub mod orders;
 pub mod panes;
 pub mod placement;
 pub mod pr_overview;
+pub(super) mod private_git;
 pub mod progress;
 pub mod projects;
 pub mod proofs;

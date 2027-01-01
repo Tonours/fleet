@@ -2960,3 +2960,61 @@ fn handles_many_shared_indices_and_symlinked_info_exclude() {
         daemon.stop().await.unwrap();
     });
 }
+
+#[test]
+fn fails_closed_when_hash_object_returns_fewer_digests_than_files() {
+    run(async {
+        let root = temp_dir();
+        let wt = WorktreeRepo::new(root.path(), "feat/shorthash");
+        let w = wt.worktree.to_str().unwrap();
+        fs::write(wt.worktree.join(".env"), "API=CANARY_SHORT_HASH\n").unwrap();
+        git(w, &["add", ".env"]);
+        git(w, &["commit", "--quiet", "-m", "secret"]);
+        git(w, &["push", "--quiet", "origin", "HEAD:main"]);
+        fs::write(wt.worktree.join("a.txt"), "normal\n").unwrap();
+        fs::write(wt.worktree.join("z.txt"), "API=CANARY_SHORT_HASH\n").unwrap();
+
+        let wrap = root.path().join("git-short-hash");
+        fs::write(
+            &wrap,
+            format!(
+                "#!/bin/sh\nfor a in \"$@\"; do if [ \"$a\" = hash-object ]; then {} \"$@\" | head -n 1; exit 0; fi; done\nexec {} \"$@\"\n",
+                git_path(),
+                git_path()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&wrap, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let setup = daemon_setup_with_git(root.path(), &wt.repo, wrap.to_str().unwrap(), "");
+        let daemon = start_daemon(setup.options()).await.unwrap();
+        let socket = daemon.socket_path.clone();
+        let db = Storage::open(setup.data_dir().join("fleet.sqlite")).unwrap();
+        let epoch = db.journal_epoch().unwrap();
+        insert_thread(
+            &db,
+            "t-shorthash",
+            Some(&wt.repo),
+            &wt.worktree,
+            Some(("feat/shorthash", "origin/main")),
+            ThreadKind::Thread,
+            ThreadState::Working,
+        );
+        let r = call(
+            &socket,
+            json!({"method": "desktop-agent-change", "params": {"epoch": epoch, "thread": "t-shorthash"}}),
+        )
+        .await;
+        assert_eq!(r["result"]["state"], "ok", "{r}");
+        assert_eq!(r["result"]["partial"], true, "{r}");
+        assert!(
+            !r.to_string().contains("CANARY_SHORT_HASH"),
+            "short hash-object output leaked secret: {r}"
+        );
+        for file in r["result"]["files"].as_array().unwrap() {
+            assert!(file["patch"].is_null(), "{file}");
+            assert_eq!(file["partial"], true, "{file}");
+        }
+        daemon.stop().await.unwrap();
+    });
+}

@@ -251,8 +251,7 @@ test('H1: with a proposal on top, own pastes never leak into it and the proposal
   await expect(chips).toHaveCount(1);
 
   // Open a proposal over the owner's draft ("En parler à Fleet" on a PR).
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk] button[data-pull]').first().click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await page.getByRole('button', { name: 'En parler à Fleet' }).first().click();
   await expect(box.locator('[data-part=about]')).toBeVisible();
   // Owner's chip is NOT shown in the proposal.
@@ -362,8 +361,7 @@ test('M3, M4, M5, M6: paste ahead stays under one key, reports refused storage, 
   await chips.nth(1).getByRole('button', { name: /Retirer/ }).click();
 
   // M3: opening a reference while a paste is ahead does not steal the ahead paste into the proposal.
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk] button[data-pull]').first().click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await page.getByRole('button', { name: 'En parler à Fleet' }).first().click();
   held.pass();
   await expect(box.locator('[data-part=about]')).toBeVisible();

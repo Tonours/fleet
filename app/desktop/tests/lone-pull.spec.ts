@@ -168,21 +168,27 @@ for (const again of [false, true])
     await expect(back.locator('[data-work]').filter({ hasText: 'Affiner les droits' }).first().locator(':focus')).toHaveCount(1);
   });
 
-test('A row in Mes PR opens the lone-PR sheet with a back button to Mes PR', { tag: '@flow' }, async ({ page }) => {
+const openLonePull = async (page: Page) => {
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('dialog', { name: 'Rechercher' });
+  await search.getByRole('searchbox').fill('Affiner les droits');
+  const prOption = search.getByRole('group', { name: 'PR' }).getByRole('option', { name: /Affiner les droits/ });
+  if (await prOption.count()) await prOption.first().click();
+  else await search.getByRole('option', { name: /Affiner les droits/ }).first().click();
+};
+
+test('A lone PR opens its sheet from Aujourd’hui without a Mes PR back button', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   const rig = await open(page, (b) => loneBoard(b, { group: 'feedback', fact: 'Changes requested' }), true, true, { now, today: true });
   attachPull(rig.chat);
-  await visit(page, 'Mes PR');
-  const row = page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ });
+  const row = dayPage(page).getByRole('button', { name: /Affiner les droits/ });
   await expect(row).toBeVisible();
   await row.click();
 
   await expect(pullSheet(page)).toBeVisible();
-  const back = pullSheet(page).locator('[data-part=up]');
-  await expect(back).toHaveText('Mes PR');
-  await back.click();
+  await expect(pullSheet(page).locator('[data-part=up]')).toHaveCount(0);
+  await visit(page, 'Aujourd’hui');
   await expect(row).toBeVisible();
-  await expect(row).toBeFocused();
 });
 
 test('Mine feedback sheet shows Le retour first, growing 4096-char agent handoff, and never offers merge', { tag: '@flow' }, async ({ page }) => {
@@ -375,8 +381,7 @@ test('Lone PR shows Résultat with pictures and point corrections when proofs ex
     { now, today: true },
   );
   attachPull(rig.chat);
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await openLonePull(page);
 
   await expect(pullStep(page, 'Résultat')).toBeVisible();
   const resultPart = pullSheet(page).locator('[data-part=order-part][data-step=result]');
@@ -485,8 +490,7 @@ test('H1 [A1, E4] · old commit files and read status never show under a new com
     { now },
   );
   attachCommitPull(rig.chat);
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await openLonePull(page);
   await expect(pullSheet(page).getByText('fichier-de-a.ts').first()).toBeVisible();
   await pullSheet(page).getByRole('button', { name: /Marquer lu/ }).first().click();
   await expect(pullAct(page)).toContainText('Plus aucun fichier à lire');
@@ -520,8 +524,7 @@ test('H1 [C4] · a push removes old diff lines immediately so no correction can 
     { now },
   );
   attachCommitPull(rig.chat);
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await openLonePull(page);
   await expect(pullSheet(page).locator('[data-line]').filter({ hasText: 'ligne de a' })).toHaveCount(1);
 
   const held = rig.holdRequest('personal');
@@ -546,8 +549,7 @@ test('H2 [F1, C1] · a push under silent GitHub never claims files read or offer
     { now },
   );
   attachCommitPull(rig.chat);
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await openLonePull(page);
   await pullSheet(page).getByRole('button', { name: /Marquer lu/ }).first().click();
   await expect(pullAct(page)).toContainText('Plus aucun fichier à lire');
   await expect(pullAct(page).getByRole('link', { name: /Fusionner #42/ })).toBeVisible();
@@ -587,8 +589,7 @@ for (const [label, from, to] of [
       { now },
     );
     attachCommitPull(rig.chat, { openThread: from === 'blocked' });
-    await visit(page, 'Mes PR');
-    await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+    await openLonePull(page);
     await expect(pullSheet(page).getByText('fichier-de-a.ts').first()).toBeVisible();
 
     await handoffBox(page).click();
@@ -618,8 +619,7 @@ test('H4 [A2] · words added after a waiting handoff are not wiped when Chief ta
   attachCommitPull(rig.chat);
   const held = rig.holdRequest('conversation');
   await page.reload();
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await dayPage(page).getByRole('button', { name: /Affiner les droits/ }).click();
   await handoffBox(page).fill('Première demande');
   await pullSheet(page).getByRole('button', { name: /Confier à Fleet/ }).click();
   await page.locator('[data-part=tabs] [data-tab]').filter({ hasText: 'Affiner' }).click();
@@ -646,8 +646,7 @@ for (const badHead of [null, 'abc1234'] as const)
       { now },
     );
     attachCommitPull(rig.chat);
-    await visit(page, 'Mes PR');
-    await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+    await openLonePull(page);
     await expect(pullSheet(page)).toContainText('Lecture détaillée indisponible');
     await expect(pullAct(page).getByRole('link', { name: /Fusionner/ })).toHaveCount(0);
   });
@@ -672,8 +671,7 @@ test('M2 [A6] · draft written before an agent takes the PR stays reachable and 
     if ('personal' in req) return commitAwarePull(req.personal as { head: string; files?: number; demo?: boolean });
     return original(req);
   };
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await openLonePull(page);
   await handoffBox(page).fill('Un long brouillon');
 
   hasAgent = true;
@@ -697,8 +695,7 @@ test('M3 [A5] · clearing the last character keeps the handoff field visible whi
     { now },
   );
   attachCommitPull(rig.chat);
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await openLonePull(page);
   await handoffBox(page).fill('ab');
   group = 'waiting';
   fact = 'Waiting for review';
@@ -732,8 +729,7 @@ test('M4 [A7] · multiple missions holding a PR name them instead of Personne n�
     { now },
   );
   attachCommitPull(rig.chat);
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await openLonePull(page);
   const header = pullSheet(page).locator('.order-who');
   await expect(header).not.toContainText('Personne');
   await expect(header).not.toContainText('n’est dessus');
@@ -771,7 +767,7 @@ test('M5 [D2] · opening and closing Échange on a phone does not re-fetch proof
   expect(demoCalls).toBe(1);
 });
 
-test('L1 [B2, E2] · absent PR returns to Mes PR on Escape and phone Back when opened from list, and offers a real way out from Aujourd’hui', { tag: '@flow' }, async ({ page }) => {
+test('L1 [B2, E2] · absent PR offers a real way out to Aujourd’hui and returns on phone Back', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await pocket(page);
   await page.clock.install({ time: now });
@@ -792,35 +788,27 @@ test('L1 [B2, E2] · absent PR returns to Mes PR on Escape and phone Back when o
   );
   attachCommitPull(rig.chat);
 
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await dayPage(page).getByRole('button', { name: /Affiner les droits/ }).first().click();
   await expect(pullSheet(page)).toBeVisible();
   gone = true;
   await poll(page);
   const missing = page.locator('[data-part=missing-pull]');
   await expect(missing).toBeVisible();
   await expect(missing).toBeFocused();
+  await expect(missing).not.toContainText('Sélectionne une autre PR dans la liste');
+  await expect(page.getByRole('button', { name: 'Retour à Aujourd’hui' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ouvrir Mes PR' })).toHaveCount(0);
   await goBack(page);
-  await expect(page.locator('[data-part=personal-desk]')).toBeVisible();
+  await expect(dayPage(page)).toBeVisible();
 
   gone = false;
   await poll(page);
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
-  gone = true;
-  await poll(page);
-  await expect(missing).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.locator('[data-part=personal-desk]')).toBeVisible();
-
-  gone = false;
-  await poll(page);
-  await visit(page, 'Aujourd’hui');
   await dayPage(page).getByRole('button', { name: /Affiner les droits/ }).first().click();
   gone = true;
   await poll(page);
   await expect(missing).toBeVisible();
-  await expect(missing).not.toContainText('Sélectionne une autre PR dans la liste');
-  await expect(page.getByRole('button', { name: 'Ouvrir Mes PR' })).toBeVisible();
+  await page.getByRole('button', { name: 'Retour à Aujourd’hui' }).click();
+  await expect(dayPage(page)).toBeVisible();
 });
 
 test('L2 [C3] · Attend GitHub persists across another detail or demo read on the same commit', { tag: '@flow' }, async ({ page }) => {
@@ -834,8 +822,7 @@ test('L2 [C3] · Attend GitHub persists across another detail or demo read on th
   );
   attachCommitPull(rig.chat);
   await links(page);
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await openLonePull(page);
   await expect(pullAct(page).getByRole('link', { name: /Fusionner #42/ })).toBeVisible();
   await page.clock.fastForward(400);
   await pullAct(page).getByRole('link', { name: /Fusionner #42/ }).click();
@@ -878,8 +865,7 @@ test('L4 & L5 · margin reaches right edge at 1440 px, absent page has no grey c
   );
   attachCommitPull(rig.chat, { openThread: true });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await openLonePull(page);
   await expect(pullSheet(page)).toBeVisible();
   /** Sheet fills the full 1440 px viewport (no 10 px white gutter on <main>) and paints its scrollbar track with the margin ground. */
   await expect.poll(() => pullSheet(page).evaluate((el) => Math.round(el.getBoundingClientRect().right))).toBe(1440);
@@ -1038,7 +1024,7 @@ test('Typing shortcut letters in Ce que l’agent doit faire acts as text only, 
 test.describe('Phone · Échange and Back with lone PR sheet', () => {
   test.use(small);
 
-  test('Back returns to Échange at the same message after opening a lone PR from Échange, and to its row from Mes PR', { tag: '@flow' }, async ({ page }) => {
+  test('Back returns to Échange at the same message after opening a lone PR from Échange, and to its row from Aujourd’hui', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
     const base = night();
     const rig = await day(page, {
@@ -1054,9 +1040,8 @@ test.describe('Phone · Échange and Back with lone PR sheet', () => {
     });
     attachPull(rig.chat);
 
-    // 1. Opened from « Mes PR »: Back returns to its row in « Mes PR ».
-    await visit(page, 'Mes PR');
-    const row = page.locator('[data-part=personal-desk] button[data-pull="atelier/portail#42"]');
+    // 1. Opened from « Aujourd’hui »: Back returns to its row in « Aujourd’hui ».
+    const row = dayPage(page).getByRole('button', { name: /Affiner les droits/ });
     await expect(row).toBeVisible();
     await row.tap();
     await expect(pullSheet(page)).toBeVisible();
@@ -1064,28 +1049,20 @@ test.describe('Phone · Échange and Back with lone PR sheet', () => {
     await expect(pullSheet(page)).toBeHidden();
     await expect(row).toBeVisible();
     await expect(row).toBeFocused();
-    await goBack(page);
-    await expect(dayPage(page)).toBeVisible();
 
-    // 2. Opened from a spoken message in « Échange » (Une PR -> Mes PR -> PR sheet): Back returns to row, then Échange at the same message.
+    // 2. Opened from a spoken message in « Échange » (Une PR without pulls[] -> Aujourd’hui): arrives on Aujourd’hui.
     await page.locator('#main-pane [data-part=open-exchange]').tap();
     await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
     const spokenPull = page.locator('#main-pane [data-part=transcript]').getByRole('button', { name: 'Une PR' });
     await spokenPull.scrollIntoViewIfNeeded();
     await expect(spokenPull).toBeInViewport();
     await spokenPull.tap();
+    await expect(dayPage(page)).toBeVisible();
     await expect(row).toBeVisible();
-    await row.tap();
-    await expect(pullSheet(page)).toBeVisible();
-    await goBack(page);
-    await expect(row).toBeVisible();
-    await expect(row).toBeFocused();
-    await goBack(page);
-    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
-    await expect(page.locator('[data-part=workspace]')).toHaveAttribute('data-exchange', 'true');
-    await expect(spokenPull).toBeInViewport();
 
     // 3. Opened directly from « Échange » scrolled to turn 7 (via search): Back returns straight to « Échange » at turn 7.
+    await page.locator('#main-pane [data-part=open-exchange]').tap();
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
     const main = page.locator('#main-pane > main');
     const targetTurn = page.locator('#main-pane [data-part=transcript] [data-part=message][data-turn-seq="7"]');
     await main.evaluate(
@@ -1115,8 +1092,7 @@ for (const width of [1440, 1240, 390])
     await page.clock.install({ time: now });
     const rig = await open(page, (b) => loneBoard(b, { group: 'feedback', fact: 'Changes requested' }), true, true, { now });
     attachCommitPull(rig.chat, { openThread: true });
-    await visit(page, 'Mes PR');
-    await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+    await openLonePull(page);
     await expect(pullSheet(page).getByText('fichier-de-a.ts').first()).toBeVisible();
 
     const steps = await pullSheet(page).evaluate((el) =>
@@ -1141,8 +1117,7 @@ test('M1 · A feedback that comes never moves the file one has the focus in, and
   let group = 'waiting';
   const rig = await open(page, (b) => loneBoard(b, { group, fact: group === 'feedback' ? 'Changes requested' : 'Waiting for review' }), true, true, { now });
   attachCommitPull(rig.chat, {});
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await openLonePull(page);
   await expect(pullSheet(page).getByText('fichier-de-a.ts').first()).toBeVisible();
   const first = () => pullSheet(page).locator('[data-part=order-part]').first().getAttribute('data-step');
   expect(await first()).not.toBe('reviewing');
@@ -1189,8 +1164,7 @@ for (const kind of ['noSend', 'starting'] as const)
       { now },
     );
     attachCommitPull(rig.chat, { openThread: true });
-    await visit(page, 'Mes PR');
-    await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+    await openLonePull(page);
     await handoffBox(page).fill('Un brouillon gardé');
     agentArrived = true;
     await poll(page);
@@ -1223,8 +1197,7 @@ test('L3 · pending Reprendre never leaks to a later agent or duplicates an edit
     { now },
   );
   attachCommitPull(rig.chat, { openThread: true });
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await openLonePull(page);
   await handoffBox(page).fill('Un long brouillon');
 
   // Agent g1 takes the PR and starts sending a message while Reprendre is pressed.
@@ -1301,8 +1274,7 @@ test('L4 · closing ResultDialog after a partial reading omits the PR keeps focu
     }
     return r;
   };
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await openLonePull(page);
   const comment = pullSheet(page).locator('[data-part=pr-comment]').nth(5);
   await expect(comment).toBeVisible();
   await comment.evaluate((el) => {
@@ -1357,8 +1329,7 @@ for (const width of [1440, 1024, 800, 390])
     );
     attachCommitPull(rig.chat, { openThread: true });
     const browser = await links(page);
-    await visit(page, 'Mes PR');
-    await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+    await openLonePull(page);
     await handoffBox(page).fill('Un long brouillon');
     agentArrived = true;
     await poll(page);

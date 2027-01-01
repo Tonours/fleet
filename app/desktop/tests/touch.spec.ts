@@ -315,9 +315,12 @@ const restOf = (part: Locator) =>
 async function result(page: Page, text = 1) {
   await open(page, undefined, true, true);
   if (text > 1) await enlarge(page, text);
-  await visit(page, 'Mes PR');
-  await page.locator('main').getByText('Affiner les droits').tap();
-  await page.getByRole('button', { name: 'Voir le résultat' }).tap();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).tap();
+  const entry = page.getByRole('button', { name: 'Voir le résultat' });
+  const sheet = page.locator('[data-part=sheet]');
+  await expect(sheet).toBeVisible();
+  if (!(await entry.isVisible())) await sheet.locator('.order-foot button').first().tap();
+  await entry.tap();
   return page.getByRole('dialog', { name: 'Résultat de la PR' });
 }
 
@@ -519,16 +522,6 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
     await send.tap();
     await confirm(page, 'Envoyer la demande');
     return [panel.getByLabel(/^Horodatage Slack/), panel.getByRole('button', { name: 'Vérifier dans Slack' })];
-  },
-  /** It acts as one types. */
-  async 'the filter of the reviews'(page, _, adjust) {
-    await open(page, (board) => {
-      adjust?.(board);
-      board.prs!.requests = Array.from({ length: 9 }, (_, i) => ({ repo: 'atelier/app', number: 100 + i, title: 'Avis ' + i }));
-    }, true, true);
-    await visit(page, 'Reviews');
-    const filter = page.getByRole('searchbox', { name: 'Filtrer les reviews' });
-    return [filter, filter];
   },
 };
 
@@ -855,7 +848,6 @@ for (const [what, held, phone, stale] of [
   ['a new order', 'sideways', sideways, true],
   ['a free answer', 'sideways', sideways, true],
   ['a free answer from the day', 'sideways', sideways, true],
-  ['the filter of the reviews', 'sideways', sideways, true],
 ] as const)
   test(`on a device that is full${stale ? ', with a source that is late' : ''}, the keyboard of a phone held ${held} covers neither ${what} nor its button`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize(phone[0]);
@@ -1299,10 +1291,17 @@ test('Enter starts a line, the button sends, so does Ctrl Enter, and no key is o
   const keys = page.locator('kbd:visible');
   await page.locator('[data-part=close-exchange]').tap();
   await page.getByRole('radio').first().tap();
+  await expect(page.getByRole('radio').first()).toBeChecked();
+  await awake(page);
   await expect(keys).toHaveCount(0);
-  await visit(page, 'Mes PR');
-  await expect(page.getByRole('checkbox', { name: 'Dernière heure' })).toBeVisible();
+  const row = page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ });
+  /** Once out of view, the question leaves its name among its acts: the card takes one more line before the finger comes. */
+  await row.scrollIntoViewIfNeeded();
+  await expect(page.locator('[data-part=request-acts] [data-variant=link]')).toBeVisible();
+  await row.tap();
+  await expect(page.getByRole('region', { name: 'PR GitHub' })).toBeVisible();
   await expect(keys).toHaveCount(0);
+  await page.locator('[data-tab=day]').tap();
   await expect((await menu(page)).getByRole('menuitem', { name: 'Raccourcis' })).toHaveCount(0);
   await expect(keys).toHaveCount(0);
   await page.keyboard.press('Escape');

@@ -395,14 +395,17 @@ test('G9 · a peer without review follow-ups still tells its watches', { tag: '@
 });
 
 for (const fromPr of [false, true]) {
-  test(`G9 · search reaches alert settings without a watch from ${fromPr ? 'Mes PR' : 'Aujourd’hui'}`, { tag: '@flow' }, async ({ page }) => {
+  test(`G9 · search reaches alert settings without a watch from ${fromPr ? 'a PR sheet' : 'Aujourd’hui'}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 650 });
     const { panel, changes } = await start(page, [], {
       prepare: chat => seedMessages(chat, 20),
     });
     await composer(page).fill('À reprendre demain');
     await expect(panel).toHaveCount(0);
-    if (fromPr) await visit(page, 'Mes PR');
+    if (fromPr) {
+      await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
+      await expect(page.getByRole('region', { name: 'PR GitHub' })).toBeVisible();
+    }
     for (const words of ['silence', 'alertes']) {
       await page.keyboard.press('Control+k');
       const search = page.getByRole('searchbox', { name: 'Rechercher une destination' });

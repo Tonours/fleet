@@ -719,7 +719,7 @@ test('AC-6 · what was put away or left out of the list is said', () => {
   ])
     assert.deepEqual(say(scene(spec)), expected);
   assert.deepEqual(lines(scene({ still: ['A'], prs: 1, deleted: 1, gap: true })), [
-    'Une PR a bougé | Dans Mes PR',
+    'Une PR a bougé | Dans Aujourd’hui',
     'Un n’a pas bougé',
     'Un a été rangé',
     'Une partie de l’historique manque',
@@ -776,7 +776,7 @@ test('AC-4 · the third column tells the same facts in the same order, one line 
       ['done', 'Photo de profil', 'PR fusionnée', 'subject'],
       ['closed', 'Ancien thème', 'PR fermée', 'subject'],
       ['going', 'Prix avec taxe', 'En cours', 'subject'],
-      [null, 'Trois PR ont bougé', 'Dans Mes PR', 'pulls'],
+      [null, 'Trois PR ont bougé', 'Dans Aujourd’hui', 'pulls'],
       [null, 'Quatre n’ont pas bougé', null, 'subjects'],
     ],
   );
@@ -1185,7 +1185,7 @@ test('AC-6 · after a mark, what this opening showed stays in the third column w
       'B | CI en échec, son agent s’en occupe',
       'A | PR fusionnée',
       'C | En cours',
-      'Au moins trois PR ont bougé | Dans Mes PR',
+      'Au moins trois PR ont bougé | Dans Aujourd’hui',
       'Au moins deux ont été rangés',
       'Une partie de l’historique manque',
     ],
@@ -1294,7 +1294,7 @@ test('AC-6 · a waiting mission with moved rows withholds marking until its requ
   assert.deepEqual(messagesOf(cleared).at(-1), ['A a fini, sa PR est fusionnée.']);
 });
 
-test('AC-6 · unheld PRs open their own list when one has left Mes PR', () => {
+test('AC-6 · unheld PRs keep their list when the daemon names them, even when open', () => {
   const endedPull = { url: 'https://github.com/demo/api/pull/42', subject: 'demo/api#42', at: ago(5) };
   const input = {
     board: boardOf([]),
@@ -1313,5 +1313,5 @@ test('AC-6 · unheld PRs open their own list when one has left Mes PR', () => {
     },
   });
   const openResult = opening({ ...input, board: openBoard });
-  assert.deepEqual(openResult.message.paragraphs[0][0][0].opens, { to: 'pulls' });
+  assert.deepEqual(openResult.message.paragraphs[0][0][0].opens, { to: 'pulls', pulls: [endedPull] });
 });

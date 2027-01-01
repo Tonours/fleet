@@ -17,18 +17,6 @@ const BUILTIN_CACHES: &[&str] = &[
 ];
 const TRASH_SUFFIX: &str = ".fleet-cache-trash";
 
-pub(super) const STATUS_ARGS: &[&str] = &[
-    "-c",
-    "core.fileMode=true",
-    "status",
-    "--porcelain",
-    "-z",
-    "--no-renames",
-    "--ignore-submodules=none",
-    "--untracked-files=all",
-    "--ignored=matching",
-];
-
 /// `**/<name>` is a folder of that name at any depth, never a file.
 fn path_matches(pattern: &str, path: &str, folder: bool) -> bool {
     if let Some(name) = pattern.strip_prefix("**/") {
@@ -564,6 +552,9 @@ impl Threads {
         }
         let mut caches = Vec::new();
         for cache in found.into_iter().filter_map(|path| Cache::new(root, path)) {
+            if fs::symlink_metadata(root.join(&cache.path).join(".git")).is_ok() {
+                continue;
+            }
             let tracked = self
                 .git_at(
                     dir,
@@ -643,6 +634,47 @@ impl Threads {
         thread: &ThreadRecord,
         head: &str,
     ) -> Result<bool, String> {
+        let origin_err =
+            || "cannot verify origin (check connectivity and authentication)".to_string();
+        let raw_url = self
+            .git_at(
+                repo,
+                &["config", "--includes", "--get-all", "remote.origin.url"],
+                false,
+                GIT_TIMEOUT_MS,
+            )
+            .await
+            .map_err(|_| origin_err())?;
+        let trimmed_url = match raw_url.lines().next() {
+            Some(first)
+                if !first.starts_with('-') && raw_url.lines().all(|url| !url.is_empty()) =>
+            {
+                first
+            }
+            _ => return Err(origin_err()),
+        };
+        let is_relative_local = !trimmed_url.contains("://")
+            && !Path::new(trimmed_url).is_absolute()
+            && trimmed_url
+                .split('/')
+                .next()
+                .is_none_or(|first| !first.contains(':'));
+        let remote_url = if is_relative_local {
+            Path::new(repo)
+                .join(trimmed_url)
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            trimmed_url.to_owned()
+        };
+
+        let scratch = match self.status_dir.as_deref() {
+            Some(rt) => super::super::private_git::ScratchDir::create(rt),
+            None => super::super::private_git::ScratchDir::create_ephemeral(),
+        }
+        .map_err(|_| origin_err())?;
+        let scratch_str = scratch.0.to_string_lossy().into_owned();
+
         let branch = thread
             .branch
             .as_ref()
@@ -661,28 +693,87 @@ impl Threads {
             .chain(base.iter())
             .chain(pr.iter())
             .map(String::as_str);
-        let argv = ["-C", repo, "ls-remote", "origin", "HEAD"]
-            .into_iter()
-            .chain(selectors)
-            .map(str::to_string)
-            .collect::<Vec<_>>();
-        let mut env = prune::git_env(repo, false);
+        // Run outside `repo` so repository-local sshCommand, uploadpack,
+        // credential.helper, hooks, fsmonitor and protocol overrides cannot execute.
+        let argv = [
+            "-C",
+            &scratch_str,
+            "--no-pager",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.pager=cat",
+            "-c",
+            "protocol.allow=never",
+            "-c",
+            "protocol.https.allow=always",
+            "-c",
+            "protocol.http.allow=always",
+            "-c",
+            "protocol.ssh.allow=always",
+            "-c",
+            "protocol.git.allow=always",
+            "-c",
+            "protocol.file.allow=always",
+            "ls-remote",
+            "--upload-pack=git-upload-pack",
+            "--",
+            &remote_url,
+            "HEAD",
+        ]
+        .into_iter()
+        .chain(selectors)
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+        let mut env: Vec<(String, String)> = std::env::vars()
+            .filter(|(key, _)| !key.starts_with("GIT_") || key == "GIT_SSH_COMMAND")
+            .collect();
         env.extend([
+            ("LC_ALL".into(), "C".into()),
+            ("GIT_CEILING_DIRECTORIES".into(), scratch_str.clone()),
             ("GIT_TERMINAL_PROMPT".into(), "0".into()),
             ("GIT_ASKPASS".into(), "/usr/bin/false".into()),
             ("SSH_ASKPASS_REQUIRE".into(), "never".into()),
+            ("GIT_PAGER".into(), "cat".into()),
+            ("PAGER".into(), "cat".into()),
         ]);
-        if !self
-            .git_at(
-                repo,
-                &["config", "--get", "core.sshCommand"],
-                false,
-                GIT_TIMEOUT_MS,
-            )
-            .await
-            .is_ok_and(|command| !command.trim().is_empty())
-        {
-            env.push(("GIT_SSH_COMMAND".into(), "ssh -o BatchMode=yes".into()));
+        let has_env_ssh = env
+            .iter()
+            .any(|(k, v)| k == "GIT_SSH_COMMAND" && !v.trim().is_empty());
+        if !has_env_ssh {
+            let ssh_args = [
+                "-C",
+                &scratch_str,
+                "--no-pager",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.pager=cat",
+                "config",
+                "--includes",
+                "--get",
+                "core.sshCommand",
+            ]
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+            let ssh_opts = ExecOptions {
+                health: self.storage.health_recorder(),
+                timeout_ms: GIT_TIMEOUT_MS,
+                max_buffer: READ_COMMAND_BYTES,
+                env: Some(env.clone()),
+                ..ExecOptions::default()
+            };
+            let has_owner_ssh = exec_file(&self.git, &ssh_args, &ssh_opts)
+                .await
+                .is_ok_and(|out| !out.stdout.trim().is_empty());
+            if !has_owner_ssh {
+                env.push(("GIT_SSH_COMMAND".into(), "ssh -o BatchMode=yes".into()));
+            }
         }
         let options = ExecOptions {
             health: self.storage.health_recorder(),
@@ -701,6 +792,7 @@ impl Threads {
                 }
                 .to_string()
             })?;
+        drop(scratch);
         let oids = result
             .stdout
             .lines()
@@ -717,7 +809,16 @@ impl Threads {
             return Ok(true);
         }
         let mut local_env = prune::git_env(&thread.dir, true);
-        local_env.push(("GIT_GRAFT_FILE".into(), "/dev/null".into()));
+        local_env.extend([
+            ("GIT_GRAFT_FILE".into(), "/dev/null".into()),
+            ("GIT_NO_LAZY_FETCH".into(), "1".into()),
+            ("GIT_ALLOW_PROTOCOL".into(), "fleet-none".into()),
+            ("GIT_TERMINAL_PROMPT".into(), "0".into()),
+            ("GIT_ASKPASS".into(), "/usr/bin/false".into()),
+            ("SSH_ASKPASS_REQUIRE".into(), "never".into()),
+            ("GIT_PAGER".into(), "cat".into()),
+            ("PAGER".into(), "cat".into()),
+        ]);
         let local = ExecOptions {
             health: self.storage.health_recorder(),
             timeout_ms: GIT_TIMEOUT_MS,
@@ -729,6 +830,15 @@ impl Threads {
             let args = [
                 "-C",
                 &thread.dir,
+                "--no-pager",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "core.pager=cat",
+                "-c",
+                "protocol.allow=never",
                 "--no-replace-objects",
                 "merge-base",
                 "--is-ancestor",
@@ -777,7 +887,10 @@ impl Threads {
         let Some(jobs) = self.jobs.borrow().clone() else {
             return Ok(());
         };
-        let status = match self.worktree_git(repo, &thread.dir, STATUS_ARGS).await {
+        let status = match self
+            .worktree_status(repo, &thread.dir, GIT_TIMEOUT_MS)
+            .await
+        {
             Ok(status) => status,
             Err(_) => return Ok(()),
         };

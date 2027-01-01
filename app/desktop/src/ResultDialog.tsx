@@ -841,7 +841,7 @@ export function ResultDialog({
     >
       {differentHead && (
         <StatusLabel as="p" data-part="revision-difference" tone="warning" className="mt-0 mb-2 text-sm/5">
-          Mes PR indique une autre révision · <span className="font-mono">{shortRevision(differentHead, heads)}</span>
+          GitHub indique une autre révision · <span className="font-mono">{shortRevision(differentHead, heads)}</span>
         </StatusLabel>
       )}
       {shown && (
@@ -1181,7 +1181,7 @@ export function ResultDialog({
             <Disclosure summary="Tests et diff" className="border-0">
               {local && (
                 <p>
-                  Dernier relevé de Mes PR · {pullState(local.fact, scope.board)} {local.head && '· ' + local.head}
+                  Dernier relevé GitHub · {pullState(local.fact, scope.board)} {local.head && '· ' + local.head}
                 </p>
               )}
               <div className={actions}>

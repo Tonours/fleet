@@ -33,6 +33,8 @@ function onlyReads(calls: ReturnType<typeof journal>) {
   for (const call of calls) {
     expect(Object.keys(call)).toHaveLength(1);
     if (call.read) expect(call.read.mark).toBe(false);
+    else if (call.proof) expect(call.proof.action).toBe('detail');
+    else if ('proof-file' in call) continue;
     else if (call.decision) expect('id' in call.decision && call.decision.id).toBeTruthy();
     else {
       expect(Object.keys(call)).toEqual(['conversation']);
@@ -66,7 +68,12 @@ async function unsettled(page: Page, shape = adjust) {
     shape(b);
     b.at = new Date(Date.parse(b.at) + 1000 * ++tick).toISOString();
   };
-  const rig = await open(page, later, true, true, { prepare: (chat) => seedMessages(chat, 2) });
+  const rig = await open(page, later, true, true, {
+    prepare(chat) {
+      seedMessages(chat, 2);
+      chat.factory.enabled = true;
+    },
+  });
   rig.chat.state.failAck = true;
   const held = rig.holdRequest('operation');
   const input = page.getByRole('textbox', { name: 'Message au Chief' });
@@ -74,20 +81,20 @@ async function unsettled(page: Page, shape = adjust) {
   await input.press('Enter');
   await expect.poll(held.waiting).toBe(true);
   await page.getByRole('main').focus();
-  await page.keyboard.press('p');
-  await expect(here(page)).toHaveAccessibleName('Mes PR');
+  await page.keyboard.press('u');
+  await expect(here(page)).toHaveAccessibleName('Usine');
   held.release('timeout');
   return rig;
 }
 
 for (const [name, words, option, lit, space, target] of [
-  ['an owner PR', '#42 réécrire', /Réécrire le guide/, 'Guide relu À relire', 'Mes PR', /^personal:atelier\/docs#42$/],
-  ['a review', 'atelier/docs#42 relu', /Guide relu/, 'Guide relu À relire', 'Reviews', /^reviews:atelier\/docs#42$/],
+  ['an owner PR', '#42 réécrire', /Réécrire le guide/, 'Guide relu À relire', 'Ta PR', /^personal:atelier\/docs#42$/],
+  ['a review', 'atelier/docs#42 relu', /Guide relu/, 'Guide relu À relire', 'Relecture', /^reviews:atelier\/docs#42$/],
   ['an inert decision', 'zendesk', /./, /^Aujourd’hui/, 'Aujourd’hui', /^question:/],
 ] as const)
   test(`T22 · S9 · the palette reaches ${name} and writes nothing`, { tag: '@flow' }, async ({ page }) => {
     const rig = await open(page, adjust, true, true);
-    await page.keyboard.press('p');
+    await page.keyboard.press('f');
     const before = await storage(page);
     const calls = journal(rig.chat);
     await find(page, words);
@@ -117,24 +124,12 @@ test('S9 · the two pull requests 42 stay apart', { tag: '@flow' }, async ({ pag
   const rows = palette(page).getByRole('option');
   await expect(rows).toHaveText([
     'Guide reludocs',
-    'Réécrire le guideAtelier/Docs #42 · Mes PR',
+    'Réécrire le guideAtelier/Docs #42 · Ta PR',
   ]);
 });
 
-test('S9 · the hour filter gives way to the row it hides', { tag: '@flow' }, async ({ page }) => {
-  await open(page, adjust, true, true);
-  await page.keyboard.press('p');
-  await page.keyboard.press('h');
-  await expect(page.getByRole('checkbox')).toBeChecked();
-  await expect(page.locator('summary', { hasText: 'Réécrire le guide' })).toHaveCount(0);
-  await find(page, 'réécrire');
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('checkbox')).not.toBeChecked();
-  await expect(page.locator('summary', { hasText: 'Réécrire le guide' })).toBeFocused();
-});
-
 for (const [name, words, space, forget] of [
-  ['PR', 'réécrire', 'Mes PR', (b: Reading) => b.prs!.groups!.forEach((g) => (g.items = []))],
+  ['PR', 'réécrire', 'Ta PR', (b: Reading) => b.prs!.groups!.forEach((g) => (g.items = []))],
   ['decision', 'zendesk', 'Aujourd’hui', (b: Reading) => (b.needsYou.questions.items = [])],
 ] as const)
   test(`S9 · a ${name} gone since is told on the title`, { tag: '@flow' }, async ({ page }) => {
@@ -160,13 +155,17 @@ for (const [name, words, space, forget] of [
     await expect.poll(() => after, { timeout: 15000 }).toBeGreaterThan(1);
     await expect(option).toBeVisible();
     await option.click();
-    if (space === 'Aujourd’hui') await expect(page.getByRole('region', { name: 'Aujourd’hui', exact: true })).toBeVisible();
-    else await expect(page.getByRole('main', { name: 'Fleet · ' + space })).toBeVisible();
-    await expect(page.getByText('Absent du dernier relevé')).toBeInViewport();
-    if (space === 'Aujourd’hui') await expect(headline(page)).toBeFocused();
-    else await expect(page.locator('h1:visible').first()).toBeFocused();
+    if (space === 'Aujourd’hui') {
+      await expect(page.getByRole('region', { name: 'Aujourd’hui', exact: true })).toBeVisible();
+      await expect(page.getByText('Absent du dernier relevé')).toBeInViewport();
+      await expect(headline(page)).toBeFocused();
+    } else {
+      await expect(page.locator('[data-part=missing-pull]')).toBeVisible();
+      await expect(page.locator('[data-part=missing-pull]')).toContainText('absente du dernier relevé');
+      await expect(page.locator('[data-part=missing-pull]')).toBeFocused();
+    }
     await page.getByRole('main').focus();
-    await page.keyboard.press('p');
+    await page.keyboard.press('f');
     await page.keyboard.press('0');
     await expect(page.getByText('Absent du dernier relevé')).toHaveCount(0);
   });
@@ -207,7 +206,7 @@ test('T22 · S9a · a pending message waits for a click', { tag: '@flow' }, asyn
 test('T22 · S9b · the key 0 checks a pending message from another space', { tag: '@flow' }, async ({ page }) => {
   const rig = await unsettled(page);
   const calls = await deferred(page, rig);
-  await page.keyboard.press('p');
+  await page.keyboard.press('u');
   await page.keyboard.press('0');
   await settled(page, calls);
 });
@@ -232,7 +231,7 @@ for (const from of ['inside Aujourd’hui', 'from another space'])
     await expect(here(page)).toHaveAccessibleName(what === 'An agent' ? 'Synchroniser les tickets En cours' : what === 'A machine' ? 'Ce poste' : /^Aujourd’hui/);
     if (what === 'An agent') {
       await page.keyboard.press('Escape');
-      await expect(here(page)).toHaveAccessibleName(from === 'inside Aujourd’hui' ? /^Aujourd’hui/ : 'Mes PR');
+      await expect(here(page)).toHaveAccessibleName(from === 'inside Aujourd’hui' ? /^Aujourd’hui/ : 'Usine');
       if (from !== 'inside Aujourd’hui') {
         await find(page, 'aujourd');
         await page.keyboard.press('Enter');
@@ -302,8 +301,8 @@ test(
     await page.keyboard.press('Control+k');
     const groups = palette(page).locator('[cmdk-group-heading]');
     await expect(groups).toHaveText(['À toi', 'Sans toi', 'Vues', 'Décisions']);
-    await expect(palette(page).getByRole('option', { name: 'Mes PR' }).locator('kbd')).toHaveText('1');
-    await expect(palette(page).getByRole('option').locator('kbd'), 'a space has a key, what waits has none').toHaveCount(3);
+    await expect(palette(page).getByRole('option', { name: 'Aujourd’hui' }).locator('kbd')).toHaveText('0');
+    await expect(palette(page).getByRole('option').locator('kbd'), 'a space has a key, what waits has none').toHaveCount(1);
     await expect(palette(page).getByText(/Écris un mot/)).toBeVisible();
     await box(page).fill('REVIEWS  introuvable');
     await expect(palette(page).getByRole('status')).toHaveText(
@@ -399,17 +398,17 @@ async function holdDraw(page: Page) {
 
 test('Enter on the search close button leaves the current space intact', { tag: '@flow' }, async ({ page }) => {
   await open(page, adjust, true, true);
-  await page.keyboard.press('p');
-  await expect(here(page)).toHaveAccessibleName('Mes PR');
+  await page.keyboard.press('f');
+  await expect(here(page)).toHaveAccessibleName('Le Chief');
   const draw = await holdDraw(page);
-  await find(page, 'Reviews');
+  await find(page, 'Aujourd');
   const close = palette(page).getByRole('button', { name: 'Fermer' });
   await close.focus();
   await expect(close).toBeFocused();
   await draw();
   await page.keyboard.press('Enter');
   await expect(palette(page)).toHaveCount(0);
-  await expect(here(page)).toHaveAccessibleName('Mes PR');
+  await expect(here(page)).toHaveAccessibleName('Le Chief');
 });
 
 test('What is written before the search is drawn goes to it, and sends no message', { tag: '@flow' }, async ({ page }) => {
@@ -420,10 +419,10 @@ test('What is written before the search is drawn goes to it, and sends no messag
   /** A busy window is long to draw. */
   await page.evaluate(() => void (window.requestAnimationFrame = () => 0));
   await page.keyboard.press('Control+k');
-  await page.keyboard.type('reviews');
-  await expect(box(page)).toHaveValue('reviews');
+  await page.keyboard.type('ce poste');
+  await expect(box(page)).toHaveValue('ce poste');
   await page.keyboard.press('Enter');
-  await expect(here(page)).toHaveAccessibleName('Reviews');
+  await expect(here(page)).toHaveAccessibleName('Ce poste');
   await expect(message).toHaveValue('Un début');
   expect(rig.chat.turns).toHaveLength(sent);
 });
@@ -501,7 +500,7 @@ test(
     );
 
     await page.getByRole('main').focus();
-    await page.keyboard.press('p');
+    await page.keyboard.press('f');
     const before = await storage(page);
     const calls = journal(rig.chat);
 
@@ -594,10 +593,7 @@ test('T1 · a palette jump selects the review in both the detail and the discuss
     board.desktop.history.items = [];
     board.prs!.requests!.unshift({ repo: 'atelier/portail', number: 42, title: 'Portail', author: 'alice' });
   }, true, true);
-  await page.getByRole('main').focus();
-  await page.keyboard.press('r');
-  const list = page.locator('[data-part=reviews-desk]');
-  await list.getByRole('button', { name: /Portail/ }).click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Portail/ }).click();
   const sheet = page.getByRole('region', { name: 'Détail de la review' });
   await expect(sheet.getByRole('heading', { level: 1 })).toHaveText('Portail');
   await find(page, 'atelier/docs#42 relu');
@@ -627,19 +623,17 @@ test('T2 · explain the pending decision instead of reporting another as missing
   held.release('timeout');
 });
 
-for (const key of ['p', 'r']) {
-  test(`T2 · slash from ${key} focuses the message after navigation`, { tag: '@flow' }, async ({ page }) => {
-    await open(page, undefined, true, true);
-    await page.getByRole('main').focus();
-    await page.keyboard.press(key);
-    await expect(here(page)).toContainText(key === 'p' ? 'Mes PR' : 'Reviews');
-    await page.keyboard.press('/');
-    const input = page.getByRole('textbox', { name: 'Message au Chief' });
-    await expect(input).toBeFocused();
-    await page.keyboard.press('p');
-    await expect(input).toHaveValue('p');
-  });
-}
+test('T2 · slash from Le Chief focuses the message after navigation', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  await page.getByRole('main').focus();
+  await page.keyboard.press('f');
+  await expect(here(page)).toContainText('Le Chief');
+  await page.keyboard.press('/');
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
+  await expect(input).toBeFocused();
+  await page.keyboard.press('p');
+  await expect(input).toHaveValue('p');
+});
 
 test('The search begins with À toi, Sans toi, Finis, and Enter on nothing starts a new work', { tag: '@flow' }, async ({ page }) => {
   const at = Date.parse('2026-12-16T08:45:00Z');
@@ -654,7 +648,7 @@ test('The search begins with À toi, Sans toi, Finis, and Enter on nothing start
   ];
   const going = Array.from({ length: 8 }, (_, i) => order(`go-${i + 1}`, 'building', at - i * 1000, { title: `Travail ${i + 1}`, project: 'portail' }));
   const done = Array.from({ length: 7 }, (_, i) => order(`done-${i + 1}`, 'delivered', at - i * 1000, { title: `Fini ${i + 1}`, project: 'portail' }));
-  await open(page, (b) => { b.desktop.missions = []; b.needsYou.questions.items = []; b.prs = { total: 0, read: 0, groups: [], requests: [] }; }, true, true, {
+  await open(page, (b) => { b.desktop.missions = []; b.desktop.watch = []; b.desktop.history.items = []; b.needsYou.questions.items = []; b.prs = { total: 0, read: 0, groups: [], requests: [] }; }, true, true, {
     now: at,
     today: true,
     prepare({ factory }) {

@@ -2,6 +2,7 @@ import { Tooltip } from '@base-ui/react/tooltip';
 import { invoke } from '@tauri-apps/api/core';
 import { ArrowUpRight, CircleDot, GitPullRequest } from 'lucide-react';
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { cn } from '#lib/utils';
 import { describe, pullUrl, referenceIndex, textReferences, webUrl, type Reference } from './references';
 import type { Reading } from './desktop';
 
@@ -55,13 +56,14 @@ export function useWebLink(href?: string) {
 }
 
 // Keep the webview on Fleet. Only an explicit activation invokes the native HTTPS opener.
-export function WebLink({ href, text, label, standalone = false, explicit = false }: {
+export function WebLink({ href, text, label, standalone = false, explicit = false, className }: {
   href?: string;
   text: string;
   /** Says where the link leads, in place of the host after its words. */
   label?: string;
   standalone?: boolean;
   explicit?: boolean;
+  className?: string;
 }) {
   const { item, activate, failure } = useWebLink(href);
   if (!item) {
@@ -78,9 +80,12 @@ export function WebLink({ href, text, label, standalone = false, explicit = fals
       role="link"
       aria-label={label}
       onClick={activate}
-      className={card
-        ? 'my-1 inline-block w-[min(100%,24rem)] cursor-pointer rounded-xl border p-3 align-middle hover:bg-accent'
-        : 'inline cursor-pointer rounded-sm text-left font-medium text-foreground underline decoration-muted-foreground/60 underline-offset-[3px] hover:decoration-current'}
+      className={cn(
+        card
+          ? 'my-1 inline-block w-[min(100%,24rem)] cursor-pointer rounded-xl border p-3 align-middle hover:bg-accent'
+          : 'inline cursor-pointer rounded-sm text-left font-medium text-foreground underline decoration-muted-foreground/60 underline-offset-[3px] hover:decoration-current',
+        className,
+      )}
     >
       {card ? <Preview item={item} caption={caption} /> : caption ?? item.label}
       {item.kind === 'web' && caption && !label && (
@@ -107,8 +112,8 @@ export function WebLink({ href, text, label, standalone = false, explicit = fals
   );
 }
 
-export function PullLink({ repo, number }: { repo: string; number: number }) {
-  return <WebLink href={pullUrl(repo, number)} text={'#' + number} />;
+export function PullLink({ repo, number, className }: { repo: string; number: number; className?: string }) {
+  return <WebLink href={pullUrl(repo, number)} text={'#' + number} className={className} />;
 }
 
 export function References({ text, repo }: { text: string; repo?: string }) {

@@ -24,6 +24,7 @@ async function start(page: Page, change: (turns: ReturnType<typeof turn>[]) => v
   }, true, false, {
     today: onDay,
     prepare(chat) {
+      chat.factory.enabled = true;
       const turns = Array.from({ length: 20 }, (_, n) => turn(n));
       change(turns);
       chat.turns.push(...turns);
@@ -130,7 +131,7 @@ test('a message under the hand is not measured again', { tag: '@flow' }, async (
 test('messages at rest are not measured again', { tag: '@flow' }, async ({ page }) => {
   await start(page);
   const times = await measured(page);
-  await page.keyboard.press('p');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await expect(messages(page).last()).toBeHidden();
   await page.keyboard.press('0');
   await expect(messages(page).last()).toBeVisible();
@@ -223,6 +224,10 @@ test('a message has the same height drawn or not, whatever space ends it', { tag
 
 test('a jump and a way back to Fleet leave no blank', { tag: '@flow' }, async ({ page }) => {
   await start(page);
+  await page.keyboard.press('0');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await page.keyboard.press('f');
+  await expect(messages(page).last()).toBeVisible();
   const blank = await blanks(page);
   const main = page.getByRole('main');
   for (const to of [0, 1e6, 3000]) {
@@ -233,7 +238,7 @@ test('a jump and a way back to Fleet leave no blank', { tag: '@flow' }, async ({
   for (const top of [3000, 1e6, 0]) {
     await main.evaluate((el, top) => (el.scrollTop = top), top);
     await drawn(page);
-    await page.keyboard.press('p');
+    await page.keyboard.press('Alt+1');
     await expect(messages(page).last()).toBeHidden();
     await page.keyboard.press('f');
     await expect(messages(page).last()).toBeVisible();
@@ -257,9 +262,13 @@ test('messages that come behind another space have their height as soon as Fleet
     };
   });
   await start(page);
+  await page.keyboard.press('0');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await page.keyboard.press('f');
+  await expect(messages(page).last()).toBeVisible();
   const at = await read(page);
   const before = await at();
-  await page.keyboard.press('p');
+  await page.keyboard.press('Alt+1');
   await expect(messages(page).last()).toBeHidden();
   /** Nothing is read there, but what the Chief says by itself comes with the board. */
   await messages(page).nth(3).evaluate((one) => {
@@ -311,7 +320,7 @@ for (const [width, height] of [[1280, 800], [900, 720], [412, 915]] as const)
     await honest(page);
   });
 
-for (const [away, key] of [['Aujourd’hui', '0'], ['Mes PR', 'p']] as const)
+for (const [away, key] of [['Aujourd’hui', '0'], ['Usine', 'u']] as const)
   test(`a phone that turns on ${away} comes back to what was read near the end`, { tag: '@flow' }, async ({ page, context }) => {
     const whole = await context.newPage();
     await drawsAll(whole);
@@ -403,7 +412,7 @@ const changes: Record<string, (page: Page, rig: Rig) => Promise<unknown>> = {
     await page.keyboard.press('f');
   },
   'a window that gets narrow behind another space': async (page) => {
-    await page.keyboard.press('p');
+    await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
     await drawn(page);
     await page.setViewportSize({ width: 700, height: 800 });
     await drawn(page);
@@ -623,7 +632,7 @@ test('messages that are taken away, measured or not, are not kept in memory', { 
   /** Less than one conversation, for six that were taken away. */
   expect((await nodes()) - measured).toBeLessThan(own);
 
-  await page.keyboard.press('p');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await expect(messages(page).last()).toBeHidden();
   const waiting = await nodes();
   await messages(page).evaluateAll(async (all) => {

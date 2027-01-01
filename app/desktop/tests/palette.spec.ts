@@ -247,6 +247,35 @@ for (const from of ['inside Aujourd’hui', 'from another space'])
     await settled(page, calls);
   });
 
+test('Escape before the page of an agent is fully drawn goes back where it was opened, and checks no pending message', { tag: '@flow' }, async ({ page }) => {
+  const rig = await unsettled(page, (board) => {
+    adjust(board);
+    Object.assign(board.desktop.missions[2].members[0], {
+      generation: '1'.repeat(64),
+      pane: { agent: 'Iris', state: 'working', harness: 'Codex' },
+    });
+  });
+  const calls = journal(rig.chat);
+  await find(page, 'iris');
+  const agent = palette(page).getByRole('group', { name: 'Agents' }).getByRole('option').first();
+  await expect(agent).toBeVisible();
+  /** In one task, React has no time for the drawing that it has put off. */
+  const opened = await agent.evaluate(async (el: HTMLElement) => {
+    el.click();
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    const shown = document.querySelector('nav [aria-current=page]')?.textContent;
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    return shown;
+  });
+  expect(opened).toContain('Synchroniser les tickets');
+  await expect(here(page)).toHaveAccessibleName('Usine');
+  await find(page, 'aujourd');
+  await page.keyboard.press('Enter');
+  await expect(here(page)).toHaveAccessibleName(/^Aujourd’hui/);
+  await expect(talk(page).getByText('Envoi à vérifier')).toBeVisible();
+  expect(calls.filter((q) => q.operation)).toEqual([]);
+});
+
 for (const [when, words] of [['nothing is chosen', null], ['a check is chosen in the search', 'oscar']] as const)
   test(`A message whose receipt is lost on Fleet is found at the next reading, when ${when}`, { tag: '@flow' }, async ({ page }) => {
     const rig = await open(page, (board) => {

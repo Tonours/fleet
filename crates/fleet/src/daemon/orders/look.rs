@@ -1001,23 +1001,26 @@ impl Orders {
         commit: &Value,
     ) -> Option<Vec<String>> {
         let any = |state| pull.checks.iter().any(|check| check.state == state);
-        if pull.state != "OPEN" || any(CheckState::Unread) {
+        if pull.state != "OPEN" {
             return None;
         }
         let running = any(CheckState::Running);
-        if !any(CheckState::Missing) {
+        let unread = any(CheckState::Unread);
+        if !unread && !any(CheckState::Missing) {
             return running.then(Vec::new);
         }
-        let Some(listed) = runs(commit) else {
-            return running.then(Vec::new);
-        };
-        let listed = listed.iter();
+        // A list cut short still names some that run.
+        let listed = commit["statusCheckRollup"]["contexts"]["nodes"].as_array();
+        let listed = listed.into_iter().flatten();
         let listed = listed.filter(|run| ended(run) == CheckState::Running);
         let required: Vec<&str> = pull.checks.iter().map(|check| &*check.name).collect();
         let names = listed.flat_map(|run| [&run["name"], &run["context"]]);
         let left = unended(names, &required);
         if running || !left.is_empty() {
             return Some(left);
+        }
+        if unread {
+            return None;
         }
         // A job that needs another is listed in its turn: only its workflow runs then.
         let head = format!("head={}", pull.head);

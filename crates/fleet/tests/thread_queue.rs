@@ -7,6 +7,7 @@ use common::git_path;
 use common::support::run;
 use fleet::config::schema::{LinearMode, ProjectLinear};
 use fleet::daemon::exchange::INTERLOCUTOR;
+use fleet::daemon::git_turns;
 use fleet::daemon::panes::{PaneRequest, PaneStartResult};
 use fleet::daemon::socket::CallError;
 use fleet::daemon::tasks::{Done, spawn_eager};
@@ -277,7 +278,7 @@ struct Place {
     /// worktrees, run at once. A `worktree add` on a branch named `broken`
     /// fails after its work.
     control: String,
-    gh: FakeGh,
+    _gh: FakeGh,
 }
 
 fn place(count: usize) -> Place {
@@ -366,7 +367,7 @@ exec '{git}' "$@"
         repos,
         paths,
         control,
-        gh,
+        _gh: gh,
     }
 }
 
@@ -384,11 +385,11 @@ impl Place {
         .await;
     }
 
-    /// Waits until `count` starts on a named branch want the fetch of their
-    /// base: each asks GitHub for its PRs in the same step.
+    /// Waits until `count` starts are in the fetch of `main`, the one that runs
+    /// it included.
     async fn until_wanting(&self, count: usize) {
         soon(async {
-            while self.gh.calls().len() < count {
+            while git_turns::wanting(&self.paths[0], "main") < count {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
@@ -1614,7 +1615,6 @@ fn starts_of_one_repository_share_the_fetch_that_begins_after_they_ask() {
         }
         let rest = spawn_pass(env);
         place.until_wanting(6).await;
-        tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(fetches(), 1);
         fs::remove_file(&slow).expect("free the fetch");
         soon(first.wait()).await;

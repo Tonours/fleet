@@ -143,7 +143,8 @@ fn canceled(
     }))
 }
 
-/// What the agent has to give now, none while a review runs or something is unknown.
+/// What the agent has to give now, none while a review runs or the PR is unknown.
+/// Required checks that could not all be read are its own once none is known to run.
 /// While GitHub runs required checks: one that failed or was skipped, and what does not
 /// depend on them.
 pub fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
@@ -175,7 +176,7 @@ pub fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
         Standing::Waiting => !red && !runs,
         _ => false,
     });
-    if others || any(CheckState::Unread) || pull.is_some_and(unsettled) {
+    if others || pull.is_some_and(unsettled) {
         return Vec::new();
     }
     if pull.is_none() && !is(PLAN, Standing::Missing) {

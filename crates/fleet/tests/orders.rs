@@ -7888,6 +7888,74 @@ fn the_order_of_a_recipe_gives_its_agent_nothing_while_github_runs() {
 }
 
 #[test]
+fn a_review_first_in_the_recipe_is_its_agents_only_when_it_is_woken_for_it() {
+    run(async {
+        let check = r#"{"name":"checks.required","from":"github"},"#;
+        let recipe = REVIEWED.replace(check, "").replace(
+            r#""when":"threat-lists-tests"}]"#,
+            r#""when":"threat-lists-tests"},{"name":"checks.required","from":"github"}]"#,
+        );
+        assert!(recipe.find("review.spec") < recipe.find("checks.required"));
+        let made = Reviewed::on(&recipe, None).await;
+        let env = &made.line.env;
+        // Nobody handed the version over. Without a rule, every check counts.
+        let jobs = jobs(&[("lint", 1, "SUCCESS"), ("test", 1, "")]);
+        made.line.unruled(jobs, &[suite(1, 1, "SUCCESS")]).await;
+        let shown = made.asleep(|_| true).await;
+        assert_eq!(shown["next"]["who"], "github", "{shown}");
+        assert!(
+            action(&shown).starts_with("checks.required: test runs"),
+            "{shown}"
+        );
+        assert!(wakes(env).is_empty());
+
+        // With a rule, the agent can hand it over meanwhile, and is woken for it.
+        made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
+        let shown = made.asleep(|_| !wakes(env).is_empty()).await;
+        assert_eq!(shown["next"]["who"], "agent", "{shown}");
+        assert!(action(&shown).contains("review.logic"), "{shown}");
+    });
+}
+
+#[test]
+fn required_checks_cut_short_by_a_page_wake_the_agent_once_none_is_known_to_run() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        // The second page does not come: no route answers it.
+        let cut = |lint: &str| {
+            let mut all = runs(&[("lint", 15, lint)]);
+            all["totalCount"] = json!(2);
+            all["pageInfo"] = json!({"endCursor": "one"});
+            let mut pull = needs_macos(&made.line, &[]);
+            set_runs(&mut pull, all);
+            made.line.answer(&[pull]);
+            let read = made.line.gh.state()["stdout"].clone();
+            made.line.gh.set(&json!({"routes": [
+                {"argv": ["api", "graphql", "-f"], "stdout": read},
+            ]}));
+        };
+        cut("");
+        for _ in 0..5 {
+            let shown = made.asleep(|_| true).await;
+            assert_eq!(shown["pull"]["checks"][0]["state"], "unread", "{shown}");
+            assert_eq!(shown["next"]["who"], "github", "{shown}");
+            assert!(action(&shown).contains("some still run: lint"), "{shown}");
+        }
+        assert!(wakes(env).is_empty());
+
+        cut("SUCCESS");
+        let shown = made.asleep(|_| !wakes(env).is_empty()).await;
+        assert_eq!(shown["next"]["who"], "agent", "{shown}");
+        assert!(
+            wakes(env)[0].contains("checks.required: macos is among too many checks to read"),
+            "{:?}",
+            wakes(env)
+        );
+    });
+}
+
+#[test]
 fn only_the_head_of_the_orders_own_pr_can_hold_the_wait() {
     run(async {
         let made = handed_to_macos().await;

@@ -102,7 +102,7 @@ impl Judgement {
     /// The piece to give first: the plan, then a check that did not pass, then
     /// the others in the recipe's order, and last what the owner arbitrates. What its
     /// agent can give now goes before what something outside runs for. While the checks
-    /// run, the archive, the base and the reviews come after them in any recipe.
+    /// run, all but the plan comes after them in any recipe.
     pub fn first_missing(&self) -> Option<&Piece> {
         let run = |piece: &Piece| piece.name == CHECKS && piece.state == Standing::Waiting;
         let run = self.evidence.iter().any(run);
@@ -110,9 +110,7 @@ impl Judgement {
             PLAN => 0,
             CHECKS if piece.state == Standing::Missing => 1,
             CHECKS => 2,
-            ARCHIVE | BASE if run => 3,
-            _ if run && piece.state == Standing::Waiting => 3,
-            _ if piece.contested == 0 => 2,
+            _ if !run && piece.contested == 0 => 2,
             _ => 3,
         };
         let missing = self.evidence.iter().filter(|piece| !piece.state.is_given());
@@ -167,6 +165,13 @@ fn checks(pull: &Pull) -> (Standing, Option<String>) {
                     Standing::Waiting,
                     format!(
                         "{names} waits for earlier checks on this commit: {}; awaited since {since}",
+                        wait.runs.join(", ")
+                    ),
+                ),
+                (CheckState::Unread, Some(wait), Some(since)) => (
+                    Standing::Waiting,
+                    format!(
+                        "{names} {says}, and some still run: {}; awaited since {since}",
                         wait.runs.join(", ")
                     ),
                 ),

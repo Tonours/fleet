@@ -204,13 +204,25 @@ export async function afterWorkspaceResize(page: Page) {
   }));
 }
 
-/** The owner reads further down. The app keeps the place that the browser has told it: a key pressed sooner loses it. */
+/**
+ * The owner reads further down. The app keeps the place that the browser has told it: a key pressed sooner loses it.
+ * It writes again until the page moves: a page that has nothing to scroll yet says nothing.
+ */
 export const scrolls = (box: Locator, to: number) =>
   box.evaluate(
     (el, to) =>
       new Promise<void>((told) => {
-        el.addEventListener('scroll', () => told(), { once: true });
-        el.scrollTop = to;
+        let there = false;
+        el.addEventListener('scroll', () => {
+          there = true;
+          told();
+        }, { once: true });
+        const go = () => {
+          if (there) return;
+          el.scrollTop = to;
+          requestAnimationFrame(go);
+        };
+        go();
       }),
     to,
   );
@@ -1035,6 +1047,13 @@ function marks(page: Page, asked: boolean) {
     /** The side of a ring that its scroller or the window hides, although that side of its box shows. */
     const isCut = (box: Element, part: string, style: CSSStyleDeclaration) => {
       const own = box.getBoundingClientRect();
+      const { scrollMarginTop, scrollMarginBottom } = getComputedStyle(box);
+      const tall = own.height + parseFloat(scrollMarginTop) + parseFloat(scrollMarginBottom);
+      /** A short window can leave less room than a block takes: its ring then needs room in all that scrolls. */
+      const fits = (at: Element) => {
+        const { overflowY, scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(at);
+        return !/auto|scroll/.test(overflowY) || tall <= at.clientHeight - (parseFloat(scrollPaddingTop) || 0) - (parseFloat(scrollPaddingBottom) || 0);
+      };
       /** How far it goes past its box, more so when what covers the box draws it. */
       const out = (side: 'left' | 'top' | 'right' | 'bottom') =>
         parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) - 0.5 - ((part && parseFloat(style[side])) || 0);
@@ -1049,7 +1068,8 @@ function marks(page: Page, asked: boolean) {
         if ((part || at !== box) && (overflowX !== 'visible' || overflowY !== 'visible')) {
           const area = at.getBoundingClientRect();
           const [x, y] = [area.left + at.clientLeft, area.top + at.clientTop];
-          if (hides(x, y, x + at.clientWidth, y + at.clientHeight)) return true;
+          const [top, bottom] = fits(at) ? [y, y + at.clientHeight] : [y - at.scrollTop, y - at.scrollTop + at.scrollHeight];
+          if (hides(x, top, x + at.clientWidth, bottom)) return true;
         }
         if (position === 'fixed') break;
       }

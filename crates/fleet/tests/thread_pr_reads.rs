@@ -675,10 +675,15 @@ fn a_write_error_rolls_back_the_group_before_reporting_it() {
             if offline {
                 t.gh.set(&json!({ "graphql": { "stderr": OFFLINE } }));
             }
-            let before = ci_reads(&t);
-            let log = t.env.log();
             let raw =
                 rusqlite::Connection::open(format!("{}/fleet.sqlite", t.env.dir)).expect("open");
+            raw.execute(
+                "INSERT INTO thread_pr_targets(thread,url) SELECT id,pr_url FROM threads WHERE id IN ('t1','t2')",
+                [],
+            )
+            .expect("target every PR");
+            let before = ci_reads(&t);
+            let log = t.env.log();
             raw.execute_batch(
                 "CREATE TRIGGER reject_read BEFORE UPDATE ON ci_reads
                  WHEN NEW.thread = 't2'
@@ -687,6 +692,7 @@ fn a_write_error_rolls_back_the_group_before_reporting_it() {
             .expect("reject one write");
             let error = t.env.threads.pr_sweep().await.expect_err("storage error");
             assert!(error.message().contains("reject t2"));
+            assert_eq!(t.kinds(), ["api graphql"]);
             assert_eq!(ci_reads(&t), before);
             assert_eq!(t.env.log(), log);
             raw.execute_batch("DROP TRIGGER reject_read")
@@ -740,6 +746,62 @@ fn a_thread_ended_during_a_shared_outage_keeps_its_previous_read() {
                 assert!(current.2);
             }
         }
+    });
+}
+
+#[test]
+fn the_group_is_read_again_if_checkout_validation_outlasts_the_answer() {
+    run(async {
+        let t = setup().await;
+        let checkout = format!("{}/slow-checkout", t.env.dir);
+        std::fs::create_dir(&checkout).expect("checkout");
+        git(&checkout, &["init", "-q"]);
+        git(
+            &checkout,
+            &["remote", "add", "origin", "https://github.com/acme/app.git"],
+        );
+        rusqlite::Connection::open(format!("{}/fleet.sqlite", t.env.dir))
+            .expect("open")
+            .execute("UPDATE threads SET dir = ? WHERE id = 't2'", [&checkout])
+            .expect("set checkout");
+        let pipe = format!("{checkout}/slow-config");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&pipe)
+                .status()
+                .expect("mkfifo")
+                .success()
+        );
+        let mut merged = pull(1, "SUCCESS");
+        merged["state"] = json!("MERGED");
+        let mut fresh_answer = on_branch(1, "SUCCESS");
+        fresh_answer["stdout"] = json!(json!([merged]).to_string());
+        t.gh.set(&json!({
+            "prs": [pull(1, "SUCCESS"), pull(2, "SUCCESS"), pull(3, "SUCCESS")],
+            "graphql": { "delayMs": 400 },
+            "routes": [fresh_answer],
+        }));
+        t.sweep_while(async {
+            git(
+                &checkout,
+                &["config", "--local", "--add", "include.path", &pipe],
+            );
+            let mut release = tokio::process::Command::new("sh");
+            release.kill_on_drop(true).args([
+                "-ec",
+                r#"exec 3>"$1"; sleep 3; rm "$1"; : >"$1"; exec 3>&-"#,
+                "release-config",
+                &pipe,
+            ]);
+            let status = tokio::time::timeout(std::time::Duration::from_secs(8), release.status())
+                .await
+                .expect("post-answer Git opened the config")
+                .expect("release config");
+            assert!(status.success());
+        })
+        .await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list", "pr list", "pr view"]);
+        assert_eq!(t.env.thread("t1").state, ThreadState::Resolved);
     });
 }
 

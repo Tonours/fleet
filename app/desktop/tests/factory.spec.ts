@@ -1030,7 +1030,7 @@ test('What is taken back from a line does not undo what the line becomes', { tag
   await expect(editor(page).getByRole('button', { name: /Revoir/ })).toHaveCount(0);
 });
 
-test('A line saved by an editor that was left leaves the next one open to write', { tag: '@flow' }, async ({ page }) => {
+test('A line saved while its page was left shows there and stays open to write', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await factory(page, []);
   const { handle } = chat;
   let save: (() => void) | undefined;
@@ -1044,11 +1044,12 @@ test('A line saved by an editor that was left leaves the next one open to write'
   await expect.poll(() => !!save).toBe(true);
   await editor(page).getByRole('button', { name: 'Aujourd’hui' }).click();
   await toProject(page);
-  await review.click();
-  await expect(guidance).toHaveCount(0);
+  await expect(review).toBeDisabled();
   save!();
+  await expect(editor(page).getByText(/^Enregistré\./)).toBeVisible();
   await fields(page);
-  await expect(guidance).toHaveValue('');
+  await expect(guidance).toHaveValue('Utilise pnpm.');
+  await guidance.fill('');
   await guidance.pressSequentially('Utilise npm.');
   await expect(guidance).toHaveValue('Utilise npm.');
 });

@@ -5,11 +5,18 @@ use std::path::Path;
 
 /// An open order `id` of `thread`, on `branch` of the checkout `repo`.
 pub fn carry(database: &Path, id: &str, thread: &str, repo: &str, branch: &str) {
-    Connection::open(database)
-        .expect("database")
+    let conn = Connection::open(database).expect("database");
+    conn.execute(
+        "UPDATE threads SET repo = ?2 WHERE id = ?1 AND repo IS NULL",
+        [thread, repo],
+    )
+    .expect("checkout");
+    conn
         .execute(
             "INSERT INTO factory_orders (id, request, project, slug, repo, thread, tier, recipe, recipe_digest, phase, seq, created_at, branch, branches)
-             VALUES (?1, ?1, 'p1', ?1, ?3, ?2, 'standard', '{}', 'd', 'building', 1, '2026-01-01T00:00:00.000Z', ?4, json_array(?4))",
+             SELECT ?1, ?1, coalesce(t.project, 'p1'), coalesce(t.slug, ?1), ?3, ?2, 'standard',
+                '{}', 'd', 'building', 1, coalesce(t.created_at, '2026-01-01T00:00:00.000Z'), ?4, json_array(?4)
+             FROM (SELECT 1) LEFT JOIN threads t ON t.id = ?2",
             [id, thread, repo, branch],
         )
         .expect("order");

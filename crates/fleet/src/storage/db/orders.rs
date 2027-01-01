@@ -292,7 +292,11 @@ impl Storage {
         self.with("read order thread by request", |conn| {
             query_one(
                 conn,
-                "SELECT * FROM threads WHERE id = (SELECT thread FROM factory_orders WHERE request = ? ORDER BY created_at DESC, rowid DESC LIMIT 1)",
+                &format!(
+                    "SELECT t.* FROM (SELECT * FROM factory_orders WHERE request = ?
+                        ORDER BY created_at DESC, rowid DESC LIMIT 1) o
+                     JOIN threads t ON {ADMITTED_THREAD} WHERE o.thread_pruned = 0"
+                ),
                 [request],
                 thread_row,
             )
@@ -367,8 +371,11 @@ impl Storage {
         self.with("read order by thread", |conn| {
             query_one(
                 conn,
-                "SELECT * FROM factory_orders WHERE thread = ? AND closed_at IS NULL
-                 ORDER BY rowid DESC LIMIT 1",
+                &format!(
+                    "SELECT o.* FROM factory_orders o WHERE o.thread = ? AND o.closed_at IS NULL
+                       AND o.thread_pruned = 0 AND EXISTS (SELECT 1 FROM threads t WHERE {ADMITTED_THREAD})
+                     ORDER BY o.rowid DESC LIMIT 1"
+                ),
                 [thread],
                 order_row,
             )

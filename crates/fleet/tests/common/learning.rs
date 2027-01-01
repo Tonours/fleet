@@ -2029,6 +2029,44 @@ fn a_reused_thread_with_the_same_time_preserves_a_pruned_unknown_count() {
 }
 
 #[test]
+fn a_replacement_thread_does_not_inherit_the_pruned_open_order() {
+    run(async {
+        let line = Line::new(RECIPE).await;
+        let storage = &line.env.storage;
+        let order = storage.order(&line.id).unwrap().unwrap();
+        let current = || storage.open_order_of(&order.thread).unwrap();
+        let requested = || storage.order_thread_for(&order.request).unwrap();
+        assert_eq!(current().unwrap().id, order.id);
+        assert_eq!(requested().unwrap().id, order.thread);
+
+        line.env
+            .end_session("s1", fleet::storage::db::SessionOutcome::Gone);
+        let conn = db(&line.env);
+        conn.execute(
+            "UPDATE threads SET state='resolved',resolution='owner',resolved_at=created_at WHERE id=?",
+            [&order.thread],
+        ).unwrap();
+        storage.prune("2099-01-01T00:00:00.000Z").unwrap();
+        assert!(storage.thread(&order.thread).unwrap().is_none());
+        assert!(current().is_none());
+
+        conn.execute(
+            "INSERT INTO threads (id, project, slug, repo, dir, task, state, created_by, created_at, updated_at)
+             SELECT thread, project, slug, repo, '/replacement', 'Different work', 'working', 'owner', created_at, created_at
+             FROM factory_orders WHERE id=?",
+            [&order.id],
+        ).unwrap();
+        assert!(current().is_none());
+        assert!(requested().is_none());
+        assert!(
+            storage
+                .move_order(&order, OrderPhase::Abandoned, "owner", "give up")
+                .unwrap()
+        );
+    });
+}
+
+#[test]
 fn a_closed_orders_pruned_thread_cannot_claim_a_replacement_session() {
     run(async {
         for (threads_only, upgrade) in [(false, false), (true, false), (false, true)] {

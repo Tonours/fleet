@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { Host, Pairing } from './host.mjs';
-import { APP, Page, adb, dismiss, enroll, finger, front, ime, keep, lock, see, shell, shown, unlock, until } from './phone.mjs';
+import { APP, Page, adb, backReady, dismiss, enroll, finger, front, ime, keep, lock, see, shell, shown, unlock, until } from './phone.mjs';
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true', 'This takes the Fleet and the sshd of the machine: on a runner only');
 const [, , bin, apk, out] = process.argv;
@@ -99,9 +99,12 @@ await step('the back button stays in the page of a new window', async () => {
   shell('settings put system font_scale 1.15');
   await until('a new page', async () => !(await (page = await Page.open()).evaluate('window.old')), 60_000);
   assert.equal(page.pid, pid);
+  await until('the new Fleet window in front', () => front()?.includes(APP) && shown());
   await page.evaluate('location.hash = "opened"');
+  await until('the opened history entry', () => page.evaluate('location.hash === "#opened" && history.length > 1'));
+  if (predictive) await until('the new window’s back callback', backReady, 20_000);
   shell('input keyevent BACK');
-  await until('the page before', async () => !(await page.evaluate('location.hash')));
+  await until('the page before', async () => !(await page.evaluate('location.hash')) && front()?.includes(APP) && shown());
 });
 
 /** The keyboard of Android takes its part of the page. */

@@ -26,7 +26,12 @@ export function auditWindowFor(day) {
 // A pre-upgrade database can have only some of these tables. An unavailable
 // counter is distinct from a measured zero and never changes the sample.
 function optional(read) {
-  try { return read(); } catch { return null; }
+  try {
+    return read();
+  } catch (error) {
+    if (error?.message === 'audit-source-limit') throw error;
+    return null;
+  }
 }
 
 function counts(records, field, keys) {

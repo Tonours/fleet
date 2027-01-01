@@ -153,6 +153,40 @@ function factoryTables(db, tables) {
   }
 }
 
+test('a factory order source over its limit leaves the week open for a retry', t => {
+  const { config, db } = database(t);
+  factoryTables(db, ['orders', 'order_studies']);
+  db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 10001)
+    INSERT INTO factory_orders SELECT i, 'request', 'project', 'fix', '/checkout', 'worker',
+      'normal', '{}', 'digest', 'delivered', 1, '2026-10-25', '${window.from}' FROM n`);
+
+  const audit = runWeekly(config, day);
+  assert.equal(audit.status, 'unavailable');
+  assert.equal(audit.reason, 'audit-source-limit');
+  assert.equal(existsSync(join(config.state, 'weeks', audit.week, 'audit.json')), false);
+
+  db.exec("DELETE FROM factory_orders WHERE id = '10001'");
+  const retry = runWeekly(config, day);
+  assert.equal(retry.status, 'completed');
+  assert.deepEqual(retry.factory.orders, { delivered: 10000, abandoned: 0 });
+});
+
+test('a learning source over its limit leaves the week open', t => {
+  const { config, db } = database(t);
+  factoryTables(db, ['orders', 'order_studies']);
+  db.exec(`INSERT INTO factory_orders VALUES ('revised', 'request', 'project', 'fix',
+    '/checkout', 'worker', 'normal', '{}', 'digest', 'delivered', 1, '2026-10-25', '${window.from}')`);
+  factoryTables(db, ['learning']);
+  db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 10001)
+    INSERT INTO factory_learning(order_id, kind, body, recorded_at)
+      SELECT 'revised', 'outcome', '{"outcome":"clear","cause":"unknown"}', '${window.from}' FROM n`);
+
+  const audit = runWeekly(config, day);
+  assert.equal(audit.status, 'unavailable');
+  assert.equal(audit.reason, 'audit-source-limit');
+  assert.equal(existsSync(join(config.state, 'weeks', audit.week, 'audit.json')), false);
+});
+
 test('the frozen audit counts factory activity independently from its sample and excludes private text', t => {
   const { config, db } = database(t);
   factoryTables(db, ['orders', 'order_studies']);

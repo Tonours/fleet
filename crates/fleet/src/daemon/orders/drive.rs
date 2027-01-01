@@ -82,7 +82,9 @@ fn last_read(facts: &[OrderFact]) -> Result<Option<Pull>, serde_json::Error> {
 }
 
 /// The checks that an earlier Fleet named in a wake, with the PR as it read it: those in
-/// the first state alone, and none while another ran, was unread or could still come.
+/// the first state alone, and none while another ran or was unread, or while a base that
+/// requires none could still get one. A required one yet to come held no wake back: it
+/// named the failed ones all the same.
 fn told_earlier(pull: &Pull) -> Vec<Check> {
     let mut states = pull.checks.iter().map(|check| check.state);
     let unsettled = states.any(|state| matches!(state, CheckState::Running | CheckState::Unread))

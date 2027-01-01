@@ -1,11 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { FullOrder } from '../src/factory';
-import { beside, news, now, says } from './beside';
+import { beside, cause, day as onDay, guests, news, now, place, portal, rule, says } from './beside';
 import { evidence, only, said } from './factory';
 import { act, agent, checking, contested, lineOf, links, mending, merged, other, part, passed, planning, pr, read, ready, rereading, reviewing, second, sheet, starting, step, steps, stepsAre, title, up, works, worker } from './sheet';
-import { enlarge, goBack, pocket, small } from './phone';
+import { enlarge, goBack, pocket, small, unfit } from './phone';
 import { changed } from './pull';
-import { caretAt, find, here, places, poll, scrolls, source, today, visit } from './rig';
+import { awake, caretAt, choose, filled, find, here, places, poll, request, scrolls, source, today, visit } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -2487,4 +2487,1009 @@ test('An order sheet act row does not set data-writes when nobody writes', { tag
   await read(page, ready());
   await expect(act(page).locator('[data-part=does]')).toBeVisible();
   await expect(page.locator('[data-writes]')).toHaveCount(0);
+});
+
+test.describe('Answering a question inside the sheet of an order', () => {
+  const askingOrder = () =>
+    checking({
+      id: 'ci',
+      title: 'Réparer la CI',
+      threadId: portal.id,
+      who: 'owner',
+      action: `answer its question: \`fleet context --question ${cause.id}\``,
+      waitsSince: now - 47 * 60_000,
+    });
+
+  test('At the desk, a question belonging to an order is answered inside its sheet', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await expect(title(page)).toHaveText('Réparer la CI');
+    await expect(step(page, 'Question')).toBeVisible();
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    await expect(card).toBeVisible();
+    await expect(card.getByRole('heading', { level: 2 })).toContainText('On corrige la cause de la panne');
+    await expect(act(page).getByRole('button', { name: 'Répondre', exact: true })).toHaveCount(0);
+    await expect.poll(() => card.locator('[data-part=request-acts]').evaluate((el) => getComputedStyle(el).bottom)).toBe('0px');
+
+    await awake(page);
+    await title(page).focus();
+    await page.keyboard.press('1');
+    await expect(card.getByRole('radio').first()).toBeChecked();
+    expect(await filled(page)).toEqual(['Envoyer «\u00a0Corriger la cause\u00a0»']);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
+    await expect(card).toHaveCount(0);
+    await expect(sheet(page).locator('[data-part=answered]')).toContainText('Réponse remise');
+    await expect(title(page)).toBeFocused();
+  });
+
+  test.describe('Sideways under a finger', () => {
+    test.use(small);
+    test('On a phone held sideways (844 × 390), the sheet question lays out in two columns when there is room, and one at 2× text', { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width: 844, height: 390 });
+      await pocket(page);
+      const ci = askingOrder();
+      const rig = await onDay(page, {
+        subjects: [{ ...portal, state: 'working' }],
+        asks: [cause],
+        today: true,
+        prepare({ factory }) {
+          Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+        },
+      });
+      await visit(page, 'Usine');
+      await lineOf(page, 'ci').tap();
+      const card = sheet(page).locator('[data-part=ask-decision]');
+      const prompt = card.locator('[data-part=question-prompt]');
+      const answers = card.locator('[data-part=question-answers]');
+      await expect(prompt).toBeVisible();
+      await expect(answers.getByRole('radio').first()).toBeVisible();
+      await expect.poll(async () => {
+        const [p, a] = await Promise.all([prompt.boundingBox(), answers.boundingBox()]);
+        return !!p && !!a && a.x >= p.x + p.width - 1 && Math.abs(a.y - p.y) < 40;
+      }).toBe(true);
+      expect(await unfit(page)).toEqual([]);
+
+      await enlarge(page, 2);
+      await expect.poll(async () => {
+        const [p, a] = await Promise.all([prompt.boundingBox(), answers.boundingBox()]);
+        return !!p && !!a && a.y >= p.y + p.height - 1;
+      }).toBe(true);
+      expect(await unfit(page)).toEqual([]);
+
+      await enlarge(page, 0.5);
+      await expect.poll(async () => {
+        const [p, a] = await Promise.all([prompt.boundingBox(), answers.boundingBox()]);
+        return !!p && !!a && a.x >= p.x + p.width - 1 && Math.abs(a.y - p.y) < 40;
+      }).toBe(true);
+      await awake(page);
+      await answers.getByRole('radio').first().tap();
+      await awake(page);
+      await card.getByRole('button', { name: /Envoyer/ }).tap();
+      await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
+      await expect(card).toHaveCount(0);
+    });
+
+    test('At 844 × 390, long options keep Envoyer sticky above the bar and keyboard, and .order-who has no grey band', { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width: 844, height: 390 });
+      await pocket(page);
+      const longAsk = {
+        ...cause,
+        text: (cause.text.split('. ').slice(0, 2).join('. ') + '. ').repeat(4) + 'On corrige ?',
+        options: Array.from({ length: 8 }, (_, i) => `Option ${i + 1}`),
+      };
+      const ci = askingOrder();
+      await onDay(page, {
+        subjects: [{ ...portal, state: 'working' }],
+        asks: [longAsk],
+        today: true,
+        prepare({ factory }) {
+          Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+        },
+      });
+      await visit(page, 'Usine');
+      await lineOf(page, 'ci').tap();
+      const card = sheet(page).locator('[data-part=ask-decision]');
+      await expect(card.locator('.choice-row').first()).toBeVisible();
+
+      /** B2: no grey band behind agent name at 844 x 390. */
+      const whoBg = await sheet(page).locator('.order-who').evaluate((el) => getComputedStyle(el).backgroundColor);
+      const sheetBg = await sheet(page).evaluate((el) => getComputedStyle(el).backgroundColor);
+      expect(whoBg === 'rgba(0, 0, 0, 0)' || whoBg === sheetBg).toBe(true);
+
+      /** M3: after picking option 2 on an 8-option question, Envoyer stays sticky in the viewport above the tab bar. */
+      await card.locator('.choice-row').nth(1).tap();
+      const sendBtn = card.getByRole('button', { name: /Envoyer/ });
+      await expect.poll(async () => {
+        const box = await sendBtn.boundingBox();
+        const barTop = await page.locator('header:has(#bar)').evaluate((el) => el.getBoundingClientRect().top);
+        return !!box && box.y >= 0 && box.y + box.height <= barTop + 1;
+      }).toBe(true);
+
+      /** Recalling an out-of-view question on a short screen keeps tight top margin (8 px, not 24 px). */
+      await sheet(page).evaluate((el) => el.scrollBy(0, 260));
+      await expect(card.locator('[data-part=asked-again]')).toBeVisible();
+      await card.locator('[data-part=asked-again]').tap();
+      await expect.poll(async () => {
+        const sTop = await sheet(page).evaluate((el) => el.getBoundingClientRect().top);
+        const cTop = await card.evaluate((el) => el.getBoundingClientRect().top);
+        return Math.round(cTop - sTop);
+      }).toBeLessThanOrEqual(16);
+
+      /** Keyboard open (844 x 190): field and Envoyer remain visible above the keyboard. */
+      await card.locator('[data-option-other]').tap();
+      await page.setViewportSize({ width: 844, height: 190 });
+      const field = card.getByRole('textbox');
+      await field.fill('Une réponse');
+      await expect.poll(async () => {
+        const f = await field.boundingBox();
+        const b = await sendBtn.boundingBox();
+        return !!f && !!b && f.y + f.height <= 190 && b.y + b.height <= 190;
+      }).toBe(true);
+    });
+
+    test('On phones (390 × 844 and 844 × 390), sheet question fields are at least 16 px and 44 px tall', { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await pocket(page);
+      const freeAsk = { ...cause, options: undefined, recommended: undefined };
+      const ci = askingOrder();
+      await onDay(page, {
+        subjects: [{ ...portal, state: 'working' }],
+        asks: [freeAsk],
+        today: true,
+        prepare({ factory }) {
+          Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+        },
+      });
+      await visit(page, 'Usine');
+      await lineOf(page, 'ci').tap();
+      const card = sheet(page).locator('[data-part=ask-decision]');
+      const field = card.getByRole('textbox');
+      await expect(field).toBeVisible();
+      for (const [w, h] of [[390, 844], [844, 390]] as const) {
+        await page.setViewportSize({ width: w, height: h });
+        const metrics = await field.evaluate((el) => ({
+          fontSize: parseFloat(getComputedStyle(el).fontSize),
+          rowHeight: el.closest('label')!.getBoundingClientRect().height,
+        }));
+        expect(metrics.fontSize).toBeGreaterThanOrEqual(16);
+        expect(metrics.rowHeight).toBeGreaterThanOrEqual(44);
+        expect(await unfit(page)).toEqual([]);
+      }
+    });
+
+    test('At 844 × 390, a question arriving above while scrolled lower shows a sticky foot act leading to it', { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width: 844, height: 390 });
+      await pocket(page);
+      const asks: typeof cause[] = [];
+      const ci = reviewing({ id: 'ci', title: 'Réparer la CI', threadId: portal.id });
+      const rig = await onDay(page, {
+        subjects: [{ ...portal, state: 'working' }],
+        asks,
+        today: true,
+        prepare({ factory }) {
+          Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+        },
+      });
+      await visit(page, 'Usine');
+      await lineOf(page, 'ci').tap();
+      await sheet(page).evaluate((el) => el.scrollTo(0, 400));
+      const checksTop = () => sheet(page).evaluate((el) => Math.round(el.querySelector('[data-step=checking]')!.getBoundingClientRect().top));
+      const beforeY = await checksTop();
+
+      rig.asks.push(cause);
+      Object.assign(rig.chat.factory.orders[0], askingOrder());
+      await poll(page);
+
+      const jump = act(page).getByRole('button', { name: 'Aller à la question' });
+      await expect(jump).toBeVisible();
+      await expect.poll(async () => {
+        const box = await jump.boundingBox();
+        const barTop = await page.locator('header:has(#bar)').evaluate((el) => el.getBoundingClientRect().top);
+        return !!box && box.y >= 0 && box.y + box.height <= barTop + 1;
+      }).toBe(true);
+      expect(Math.abs((await checksTop()) - beforeY)).toBeLessThanOrEqual(2);
+
+      await page.waitForTimeout(350);
+      await jump.tap();
+      await expect.poll(async () => {
+        const h2 = await sheet(page).locator('[data-part=ask-decision] h2').boundingBox();
+        return !!h2 && h2.y >= 0 && h2.y + h2.height <= 390;
+      }).toBe(true);
+    });
+  });
+
+  test('Opening an order question from the day returns to the exact focus and scroll left there', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 520 });
+    const ruleOrder = checking({
+      id: 'avoirs',
+      title: 'Exporter les avoirs',
+      threadId: rule.of,
+      who: 'owner',
+      action: `answer its question: \`fleet context --question ${rule.id}\``,
+      waitsSince: now - 25 * 60_000,
+    });
+    const extra = Array.from({ length: 6 }, (_, i) =>
+      ready({ id: `w${i}`, title: `Travail ${i + 1}`, threadId: `t-w${i}`, pr: { ...pr, number: 300 + i, url: `https://github.com/atelier/portail/pull/${300 + i}` } }),
+    );
+    const rig = await onDay(page, {
+      subjects: [
+        { ...portal, state: 'working' },
+        { id: rule.of, agent: 'droits-des-invites', project: 'portail', slug: 'droits-des-invites', state: 'working' },
+        { id: place.of, agent: 'filtres-de-recherche', project: 'portail', slug: 'filtres-de-recherche', state: 'working' },
+      ],
+      asks: [{ ...cause, minutes: 47 }, rule, place],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ruleOrder, ...extra] });
+      },
+    });
+    const dayPane = page.locator('[data-part=day]');
+    const row = dayPane.locator('[data-work] [data-item]').filter({ hasText: 'Exporter les avoirs' });
+    await expect(dayPane.locator('[data-part=lead] [data-part=ask-decision]').getByRole('radio').first()).toBeVisible();
+    await row.scrollIntoViewIfNeeded();
+    const beforeScroll = await dayPane.evaluate((el) => el.scrollTop);
+    const beforeY = Math.round((await row.boundingBox())!.y);
+    expect(beforeScroll).toBeGreaterThan(0);
+
+    await row.click();
+    await expect(title(page)).toHaveText('Exporter les avoirs');
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    await expect(card).toContainText('Deux agents ont besoin de la même règle');
+
+    await page.keyboard.press('Escape');
+    await expect(dayPane).toBeVisible();
+    await expect(row).toBeFocused();
+    await expect.poll(() => dayPane.evaluate((el) => el.scrollTop)).toBe(beforeScroll);
+    await expect.poll(async () => Math.round((await row.boundingBox())!.y)).toBe(beforeY);
+
+    /** Open again, answer inside the sheet, then return to Aujourd’hui. */
+    await row.click();
+    await expect(card).toBeVisible();
+    await awake(page);
+    await card.getByRole('radio').first().click();
+    await card.getByRole('button', { name: /Envoyer/ }).click();
+    await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
+    await expect(card).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dayPane).toBeVisible();
+    await expect(dayPane.locator('[data-group=going]')).toContainText('Exporter les avoirs');
+  });
+
+  test('Day row and Usine Répondre agree with the sheet even when missions omit the agent', { tag: '@flow' }, async ({ page }) => {
+    const ci = checking({
+      id: 'ci',
+      slug: 'reparer-la-ci',
+      title: 'Réparer la CI',
+      threadId: portal.id,
+      who: 'fleet',
+      action: 'review.logic: round 1 runs',
+      waitsSince: now - 47 * 60_000,
+    });
+    await onDay(page, {
+      subjects: [
+        { ...portal, state: 'working' },
+        { ...portal, id: 'zz', slug: 'autre', state: 'working' },
+      ],
+      asks: [{ ...rule, of: 'zz' }, { ...cause, of: portal.id }],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+      adjust(board) {
+        board.desktop.missions = board.desktop.missions.filter((m) => !m.members.some((member) => member.id === portal.id));
+      },
+    });
+    const row = page.locator('[data-part=day] [data-work] [data-item]').filter({ hasText: 'Réparer la CI' });
+    await expect(row).toBeVisible();
+    await row.click();
+    await expect(title(page)).toHaveText('Réparer la CI');
+    await expect(sheet(page).locator('[data-part=ask-decision]')).toBeVisible();
+    await expect(sheet(page).locator('[data-part=ask-decision] h2')).toContainText('On corrige la cause de la panne');
+  });
+
+  test('Clicking Répondre on an order row in Usine opens the question inside its sheet', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    await visit(page, 'Usine');
+    const row = page.locator('[data-order=ci]');
+    await row.getByRole('button', { name: 'Répondre' }).click();
+    await expect(title(page)).toHaveText('Réparer la CI');
+    await expect(sheet(page).locator('[data-part=ask-decision]')).toBeVisible();
+  });
+
+  test('One living Decision card: choice and text carry cleanly both ways between day and sheet', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const dayCard = page.locator('[data-part=lead] [data-part=ask-decision]');
+    const sheetCard = sheet(page).locator('[data-part=ask-decision]');
+    await expect(dayCard.getByRole('radio').first()).toBeVisible();
+    await awake(page);
+    await dayCard.getByRole('radio').nth(0).click();
+    await expect(dayCard.getByRole('radio').nth(0)).toBeChecked();
+
+    /** Switch to sheet: day unmounts its card, sheet reads the kept choice and overwrites it. */
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await expect(sheetCard.getByRole('radio').nth(0)).toBeChecked();
+    await expect(dayCard).toHaveCount(0);
+    await sheetCard.getByRole('radio').nth(1).click();
+    await expect(sheetCard.getByRole('radio').nth(1)).toBeChecked();
+
+    /** Switch back to day: sheet unmounts its card, day sees the updated choice (k1, never k0). */
+    await page.locator('[data-tab=day]').click();
+    await expect(dayCard.getByRole('radio').nth(1)).toBeChecked();
+    await expect(sheetCard).toHaveCount(0);
+
+    /** Type free text in the sheet, verify the day shows it, overwrite with radio on the day, verify the sheet shows the radio. */
+    await page.locator('[data-tab]').nth(1).click();
+    await sheetCard.locator('[data-option-other]').click();
+    await sheetCard.getByRole('textbox').fill('Mon texte long');
+    await page.locator('[data-tab=day]').click();
+    await expect(dayCard.getByRole('textbox')).toHaveValue('Mon texte long');
+    await dayCard.getByRole('radio').nth(1).click();
+    await page.locator('[data-tab]').nth(1).click();
+    await expect(sheetCard.getByRole('radio').nth(1)).toBeChecked();
+
+    /** Send from the day and confirm k1 is sent. */
+    await page.locator('[data-tab=day]').click();
+    await expect(dayCard.getByRole('radio').nth(1)).toBeChecked();
+    await dayCard.getByRole('button', { name: /Envoyer/ }).click();
+    await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
+    expect(rig.chat.decisions.calls[0].answers[0].keys).toEqual(['k1']);
+  });
+
+  test('In-flight send transfers between sheet and day without allowing a second answer', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const dayCard = page.locator('[data-part=lead] [data-part=ask-decision]');
+    const sheetCard = sheet(page).locator('[data-part=ask-decision]');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await expect(sheetCard.getByRole('radio').first()).toBeVisible();
+    await sheetCard.getByRole('radio').nth(0).click();
+    const held = rig.holdRequest('answer');
+    await sheetCard.getByRole('button', { name: /Envoyer/ }).click();
+    await expect.poll(held.waiting).toBe(true);
+
+    /** Switch to day mid-flight: day shows the send in flight and blocks editing or re-sending. */
+    await page.locator('[data-tab=day]').click();
+    await expect(dayCard.getByRole('button', { name: /Envoi/ })).toBeVisible();
+    await expect(dayCard.getByRole('radio').nth(1)).toHaveAttribute('aria-disabled', 'true');
+    held.pass();
+    await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
+    await expect(dayCard).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(':pending')).length)).toBe(0);
+  });
+
+  test('In-flight send started on the day finishes cleanly after opening the sheet', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const dayCard = page.locator('[data-part=lead] [data-part=ask-decision]');
+    const sheetCard = sheet(page).locator('[data-part=ask-decision]');
+    await expect(dayCard.getByRole('radio').first()).toBeVisible();
+    await awake(page);
+    await dayCard.getByRole('radio').nth(0).click();
+    const held = rig.holdRequest('answer');
+    await dayCard.getByRole('button', { name: /Envoyer/ }).click();
+    await expect.poll(held.waiting).toBe(true);
+
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await expect(title(page)).toHaveText('Réparer la CI');
+    await expect(sheetCard.getByRole('button', { name: /Envoi/ })).toBeVisible();
+    await expect(dayCard).toHaveCount(0);
+    held.pass();
+    await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
+    await expect(sheetCard).toHaveCount(0);
+    await expect(sheet(page).locator('[data-part=answered]')).toContainText('Réponse remise');
+  });
+
+  test('Uncertain receipt stays visible in both directions between sheet and day', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const baseHandle = rig.chat.handle;
+    let failLookup = true;
+    rig.chat.handle = (q) => {
+      if (failLookup && q.decision && 'operation' in q.decision) return Promise.resolve('unavailable');
+      return baseHandle(q);
+    };
+    const dayCard = page.locator('[data-part=lead] [data-part=ask-decision]');
+    const sheetCard = sheet(page).locator('[data-part=ask-decision]');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await sheetCard.getByRole('radio').nth(0).click();
+    rig.chat.decisions.flags.lost = true;
+    await sheetCard.getByRole('button', { name: /Envoyer/ }).click();
+    await expect(sheetCard).toContainText('Ta réponse est peut-être arrivée');
+    await expect(sheetCard.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+
+    await page.locator('[data-tab=day]').click();
+    await expect(dayCard).toContainText('Ta réponse est peut-être arrivée');
+    await expect(dayCard.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+
+    await page.locator('[data-tab]').nth(1).click();
+    await expect(sheetCard).toContainText('Ta réponse est peut-être arrivée');
+    await expect(sheetCard.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+
+    /** Once lookup works again, verifying on the day recovers the receipt without resending. */
+    failLookup = false;
+    await page.locator('[data-tab=day]').click();
+    await expect(dayCard).toHaveCount(0);
+    expect(rig.chat.decisions.calls.length).toBe(1);
+  });
+
+  test.describe('Phone talk pauses background decision reads', () => {
+    test.use(small);
+    test('Opening full-screen talk on a phone pauses background decision reads', { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await pocket(page);
+      const ci = askingOrder();
+      const rig = await onDay(page, {
+        subjects: [{ ...portal, state: 'working' }],
+        asks: [cause],
+        today: true,
+        prepare({ factory }) {
+          Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+        },
+      });
+      let reads = 0;
+      const baseHandle = rig.chat.handle;
+      rig.chat.handle = (q) => {
+        if (q.decision) reads++;
+        return baseHandle(q);
+      };
+      await visit(page, 'Usine');
+      await lineOf(page, 'ci').tap();
+      await expect(sheet(page).locator('[data-part=ask-decision] h2')).toBeVisible();
+      await agent(page).getByRole('button', { name: 'Échange' }).tap();
+      await expect(sheet(page)).toHaveAttribute('data-talk', 'true');
+      const whileOpen = reads;
+      await poll(page);
+      await expect.poll(() => reads).toBe(whileOpen);
+      await agent(page).getByRole('button', { name: /Fermer/ }).tap();
+      await poll(page);
+      await expect.poll(() => reads).toBeGreaterThan(whileOpen);
+    });
+  });
+
+  test('Sheet pins the active question while writing, counts others, and keeps focus and keys', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const ci = askingOrder();
+    const older = { ...place, id: 'older', of: portal.id, minutes: 120 };
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await card.locator('[data-option-other]').click();
+    const field = card.getByRole('textbox');
+    await field.fill('Je suis en train');
+
+    /** An older question of the same agent arrives: active card, text, and focus stay intact; count updates to 1 sur 2. */
+    rig.asks.unshift(older);
+    await poll(page);
+    await expect(card.locator('[data-part=request-stands]')).toContainText('Question 1 sur 2');
+    await expect(card.getByRole('heading', { level: 2 })).toContainText('On corrige la cause de la panne');
+    await expect(field).toBeFocused();
+    await page.keyboard.type('n');
+    await expect(field).toHaveValue('Je suis en trainn');
+    await expect(title(page)).toHaveText('Réparer la CI');
+
+    /** Answering the pinned question brings up the older one next. */
+    await card.getByRole('button', { name: /Envoyer/ }).click();
+    await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
+    await expect(card.getByRole('heading', { level: 2 })).toContainText('On met les filtres');
+    await expect(card.locator('[data-part=request-stands]')).toContainText('Réponse remise');
+  });
+
+  test('Remitted clears when the order asks a read-only follow-up or stops asking', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause, { ...place, id: 'two', of: portal.id }],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+      adjust(board) {
+        for (const q of board.needsYou.questions.items) if (q.id === 'two') q.actionable = false;
+      },
+    });
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await card.getByRole('radio').nth(0).click();
+    await card.getByRole('button', { name: /Envoyer/ }).click();
+    await expect(card).toHaveCount(0);
+    await expect(sheet(page).locator('[data-part=answered]')).toContainText('Réponse remise');
+    await expect(act(page).getByRole('button', { name: 'Répondre' })).toHaveCount(0);
+
+    /** A follow-up read-only question becomes the order's action: remitted clears and Répondre appears leading to the day. */
+    rig.chat.factory.orders[0].action = 'answer its question: `fleet context --question two`';
+    await poll(page);
+    await expect(sheet(page).locator('[data-part=answered]')).toHaveCount(0);
+    const answerBtn = act(page).getByRole('button', { name: 'Répondre' });
+    await expect(answerBtn).toBeVisible();
+    await page.waitForTimeout(350);
+    await answerBtn.click();
+    await expect(page.locator('[data-part=day] [data-part=readonly-decision]')).toBeVisible();
+  });
+
+  test('Remitted clears once the order stops asking', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await card.getByRole('radio').nth(0).click();
+    await card.getByRole('button', { name: /Envoyer/ }).click();
+    await expect(sheet(page).locator('[data-part=answered]')).toContainText('Réponse remise');
+    rig.chat.factory.orders[0].who = 'agent';
+    rig.chat.factory.orders[0].action = 'running checks';
+    await poll(page);
+    await expect(sheet(page).locator('[data-part=answered]')).toHaveCount(0);
+  });
+
+  test('Next question in the same sheet guards against a fast second click and Enter, without blocking Enter in the talk', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const second = {
+      ...place,
+      id: 'two',
+      of: portal.id,
+      options: ['Supprimer la base', 'Garder', 'Trois', 'Quatre', 'Cinq'],
+    };
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [{ ...cause, text: 'On y va ?', options: ['Oui', 'Non'] }, second],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    const talkField = agent(page).getByRole('textbox');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await talkField.fill('Note pour agent');
+    await card.getByRole('radio').nth(0).click();
+    await awake(page);
+    await card.getByRole('button', { name: /Envoyer/ }).click();
+    await expect(card.getByRole('heading', { level: 2 })).not.toContainText('On y va ?');
+
+    /** Immediately after replacement, the arrival guard blocks clicks (300 ms) and Enter (400 ms) inside the question, not in the talk. */
+    await expect(card).not.toHaveAttribute('data-awake');
+    const firstChoice = (await card.locator('.choice-row').first().boundingBox())!;
+    await page.mouse.click(firstChoice.x + 20, firstChoice.y + firstChoice.height / 2);
+    await expect(card.getByRole('radio').first()).not.toBeChecked();
+    await card.locator('[data-option-other]').focus();
+    await page.keyboard.press('Enter');
+    await expect(card.getByRole('textbox')).toHaveCount(0);
+    await talkField.focus();
+    await page.keyboard.press('Enter');
+    await expect(talkField).toHaveValue('');
+    await expect(agent(page)).toContainText('Note pour agent');
+
+    /** Once awake, Enter inside the question acts normally. */
+    await awake(page);
+    await card.locator('[data-option-other]').focus();
+    await page.keyboard.press('Enter');
+    await expect(card.getByRole('textbox')).toBeVisible();
+    expect(rig.chat.decisions.calls.length).toBe(1);
+  });
+
+  test('Answered elsewhere while writing keeps LostDecision with the draft and moves focus to the title', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await card.locator('[data-option-other]').click();
+    await card.getByRole('textbox').fill('Je suis en train');
+
+    rig.asks.splice(0);
+    await poll(page);
+    await expect(card).toContainText('Cette question n’attend plus ta réponse');
+    await expect(card).toContainText('Je suis en train');
+    await expect(title(page)).toBeFocused();
+
+    await awake(page);
+    await card.getByRole('button', { name: 'Fermer' }).click();
+    await expect(card).toHaveCount(0);
+    await expect(title(page)).toBeFocused();
+  });
+
+  test('Opening a conflict successor inside the sheet stays on the sheet', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const baseHandle = rig.chat.handle;
+    let firstAnswer = true;
+    rig.chat.handle = (q) => {
+      if (q.decision && 'id' in q.decision && q.decision.id === 'q-next') {
+        return Promise.resolve({
+          id: 'q-next',
+          revision: 'rev-next',
+          state: 'open',
+          questions: [
+            {
+              id: 'q-next',
+              thread: portal.id,
+              asker: `${portal.project}/${portal.slug}`,
+              project: portal.project,
+              text: 'Nouvelle version de la question ?',
+              mode: 'single',
+              status: 'open',
+              seen: 's-next',
+              opened: 'o-next',
+              options: [
+                { key: 'a', label: 'Oui, nouvelle version' },
+                { key: 'b', label: 'Non' },
+              ],
+            },
+          ],
+        });
+      }
+      if (q.answer && firstAnswer) {
+        firstAnswer = false;
+        return Promise.resolve({
+          id: cause.id,
+          revision: 'rev-conflict',
+          state: 'conflict',
+          successor: 'q-next',
+          questions: [
+            {
+              id: cause.id,
+              thread: portal.id,
+              asker: `${portal.project}/${portal.slug}`,
+              project: portal.project,
+              text: cause.text,
+              mode: 'single',
+              status: 'superseded',
+              seen: 's1',
+              opened: 'o1',
+              options: [
+                { key: 'k0', label: 'Corriger la cause' },
+                { key: 'k1', label: 'Retirer le test' },
+              ],
+            },
+          ],
+        });
+      }
+      return baseHandle(q);
+    };
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await card.getByRole('radio').nth(0).click();
+    await card.getByRole('button', { name: /Envoyer/ }).click();
+    await expect(card.getByRole('heading', { level: 2 })).toContainText('Nouvelle version de la question ?');
+    await expect(title(page)).toHaveText('Réparer la CI');
+  });
+
+  test('S1: board advancing before the answer reply never claims Rien n’est parti', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await card.getByRole('radio').nth(0).click();
+    const held = rig.holdRequest('answer');
+    await card.getByRole('button', { name: /Envoyer/ }).click();
+    await expect.poll(held.waiting).toBe(true);
+
+    /** Daemon commits and advances the order before the HTTP reply returns. */
+    held.does();
+    Object.assign(rig.chat.factory.orders[0], { who: 'agent', action: 'its agent works', waitsSince: null });
+    await poll(page);
+    await expect(card).toContainText('Envoi');
+    await expect(sheet(page)).not.toContainText('Rien n’est parti');
+
+    held.pass();
+    await expect(card).toHaveCount(0);
+    await expect(sheet(page)).not.toContainText('Rien n’est parti');
+    await expect(sheet(page).locator('[data-part=answered]')).toContainText(/Réponse remise|C’est transmis/);
+    await poll(page);
+    await expect(sheet(page)).not.toContainText('Rien n’est parti');
+    expect(rig.chat.decisions.calls.length).toBe(1);
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(':pending')).length)).toBe(0);
+  });
+
+  test.describe('S2c at 390 x 844', () => {
+    test.use(small);
+    test('Uncertain receipt keeps Vérifier l’envoi as the order advances and says C’est transmis once recovered', { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await pocket(page);
+      const ci = askingOrder();
+      const rig = await onDay(page, {
+        subjects: [{ ...portal, state: 'working' }],
+        asks: [cause],
+        today: true,
+        prepare({ factory }) {
+          Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+        },
+      });
+      const baseHandle = rig.chat.handle;
+      let cut = false;
+      rig.chat.handle = (q) => {
+        if (cut && ('decision' in q || 'answer' in q)) {
+          if ('answer' in q) {
+            void baseHandle(q);
+            Object.assign(rig.chat.factory.orders[0], { who: 'agent', action: 'its agent works', waitsSince: null });
+          }
+          return Promise.resolve('unavailable');
+        }
+        return baseHandle(q);
+      };
+      const card = sheet(page).locator('[data-part=ask-decision]');
+      await visit(page, 'Usine');
+      await lineOf(page, 'ci').tap();
+      await expect(card.locator('.choice-row').first()).toBeVisible();
+      await card.locator('.choice-row').nth(0).tap();
+      await awake(page);
+      cut = true;
+      await card.getByRole('button', { name: /Envoyer/ }).tap();
+      await expect(card).toContainText('Ta réponse est peut-être arrivée');
+      await expect(card.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+
+      /** While offline and the order has moved on, the sheet keeps Vérifier l'envoi instead of LostDecision. */
+      await poll(page);
+      await expect(card.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+      await expect(sheet(page)).not.toContainText('Rien n’est parti');
+
+      /** Network returns: receipt is recovered and confirmed with C'est transmis even though the order moved on. */
+      cut = false;
+      await poll(page);
+      await expect(card).toHaveCount(0);
+      await expect(sheet(page)).not.toContainText('Rien n’est parti');
+      await expect(sheet(page).locator('[data-part=answered]')).toContainText('C’est transmis');
+      await poll(page);
+      await expect(sheet(page).locator('[data-part=answered]')).toContainText('C’est transmis');
+      await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(':pending')).length)).toBe(0);
+      expect(rig.chat.decisions.calls.length).toBe(1);
+    });
+  });
+
+  for (const listed of [true, false]) {
+    test(`T1/T1w: successor stays shown across polls with typed text and focus (listed=${listed})`, { tag: '@flow' }, async ({ page }) => {
+      const ci = askingOrder();
+      let after = false;
+      const nextPrompt = {
+        id: 'q-next',
+        thread: portal.id,
+        asker: `${portal.project}/${portal.slug}`,
+        project: portal.project,
+        text: 'Nouvelle version de la question ?',
+        mode: 'single' as const,
+        status: 'open',
+        seen: 's-next',
+        opened: 1,
+        options: [
+          { key: 'a', label: 'Oui, nouvelle version' },
+          { key: 'b', label: 'Non' },
+        ],
+      };
+      const rig = await onDay(page, {
+        subjects: [{ ...portal, state: 'working' }],
+        asks: [cause],
+        today: true,
+        prepare({ factory }) {
+          Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+        },
+        adjust(board) {
+          if (!after) return;
+          const old = board.needsYou.questions.items.find((x) => x.id === cause.id);
+          board.needsYou.questions.items = listed && old ? [{ ...old, id: 'q-next', text: 'Nouvelle version de la question ?' }] : [];
+        },
+      });
+      const baseHandle = rig.chat.handle;
+      rig.chat.handle = (q) => {
+        if (q.decision && 'id' in q.decision && q.decision.id === 'q-next') {
+          return Promise.resolve({
+            version: 1,
+            id: 'q-next',
+            revision: 'rev-next',
+            state: 'open',
+            replaces: cause.id,
+            ancestors: [cause.id],
+            questions: [nextPrompt],
+          });
+        }
+        if (q.answer?.id === cause.id) {
+          return Promise.resolve({
+            version: 1,
+            id: cause.id,
+            revision: 'rev-conflict',
+            state: 'conflict',
+            successor: 'q-next',
+            questions: [{ ...nextPrompt, id: cause.id, status: 'superseded' }],
+          });
+        }
+        return baseHandle(q);
+      };
+      const card = sheet(page).locator('[data-part=ask-decision]');
+      await visit(page, 'Usine');
+      await lineOf(page, 'ci').click();
+      await card.getByRole('radio').nth(0).click();
+      await card.getByRole('button', { name: /Envoyer/ }).click();
+      await expect(card.getByRole('heading', { level: 2 })).toContainText('Nouvelle version de la question ?');
+
+      /** Type in the successor's free-text box, then poll as the old question leaves the board. */
+      await awake(page);
+      const check = card.getByRole('button', { name: 'Vérifier et continuer' });
+      if (await check.count()) {
+        await check.click();
+        await awake(page);
+      }
+      await card.locator('[data-option-other]').click();
+      const box = card.getByRole('textbox');
+      await box.fill('Je réponds à la nouvelle');
+      await box.focus();
+
+      after = true;
+      if (listed) rig.chat.factory.orders[0].action = 'answer its question: `fleet context --question q-next`';
+      await poll(page);
+      await expect(card.getByRole('heading', { level: 2 })).toContainText('Nouvelle version de la question ?');
+      await expect(sheet(page)).not.toContainText('Cette question n’attend plus ta réponse');
+      await expect(box).toBeFocused();
+      await expect(box).toHaveValue('Je réponds à la nouvelle');
+      await page.keyboard.type(' !');
+      await expect(box).toHaveValue('Je réponds à la nouvelle !');
+
+      /** A second poll keeps the successor and typed text intact. */
+      await poll(page);
+      await expect(box).toHaveValue('Je réponds à la nouvelle !');
+    });
+  }
+
+  for (const [end, where, expected] of [
+    ['rejected', 'list', 'Envoi refusé'],
+    ['conflict', 'list', 'Ta réponse n’est pas partie'],
+    ['rejected', 'pr', 'Envoi refusé'],
+  ] as const) {
+    test(`N4/S3: ${end} while away on ${where} is told once on return to the sheet`, { tag: '@flow' }, async ({ page }) => {
+      const ci = askingOrder();
+      const rig = await onDay(page, {
+        subjects: [{ ...portal, state: 'working' }, { ...guests, state: 'working' }],
+        asks: [{ ...rule, id: 'rule', of: guests.id }, cause],
+        today: true,
+        prepare({ factory }) {
+          Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+        },
+      });
+      const card = sheet(page).locator('[data-part=ask-decision]');
+      await visit(page, 'Usine');
+      await lineOf(page, 'ci').click();
+      await card.getByRole('radio').nth(0).click();
+      const held = rig.holdRequest('answer', true);
+      await card.getByRole('button', { name: /Envoyer/ }).click();
+      await expect.poll(held.waiting).toBe(true);
+
+      await visit(page, where === 'list' ? 'Usine' : 'Mes PR');
+
+      if (end === 'rejected') held.release('rejected');
+      else held.release({ version: 1, id: cause.id, state: 'conflict', revision: 'rev-2', questions: [] });
+      await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(':pending')).length)).toBe(0);
+
+      /** Returning to the sheet tells the refusal once. */
+      await page.locator('[data-tab]').nth(1).click();
+      await expect(card).toContainText(expected);
+
+      /** Leaving and returning a second time does not repeat the old refusal. */
+      await visit(page, 'Usine');
+      await page.locator('[data-tab]').nth(1).click();
+      await expect(card.getByRole('radio').nth(0)).toBeChecked();
+      await expect(card).not.toContainText(expected);
+    });
+  }
+
+  test('N4/M1: refusal received while reading another machine shows once on the right machine only', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await card.getByRole('radio').nth(0).click();
+    const held = rig.holdRequest('answer', true);
+    await card.getByRole('button', { name: /Envoyer/ }).click();
+    await expect.poll(held.waiting).toBe(true);
+
+    await choose(page, 'macbook-work');
+    await expect(page.locator('[data-part=ask-decision]:visible')).toHaveCount(0);
+    held.release('rejected');
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(':pending')).length)).toBe(0);
+    await expect(page.locator('body')).not.toContainText('Envoi refusé');
+
+    await choose(page, 'Ce poste');
+    await page.locator('[data-tab]').filter({ hasText: 'Réparer la CI' }).click();
+    await expect(card).toContainText('Envoi refusé');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await expect(card).not.toContainText('Envoi refusé');
+  });
 });

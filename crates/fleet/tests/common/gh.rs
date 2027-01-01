@@ -157,6 +157,7 @@ fn answer(state: &Mutex<Value>, call: &Call) -> Result<Reply, Reply> {
         ),
         stderr: steered["stderr"].as_str().unwrap_or("").into(),
         status: steered["exit"].as_u64().unwrap_or(0) as u8,
+        ..Reply::default()
     })
 }
 

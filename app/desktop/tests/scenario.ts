@@ -928,7 +928,7 @@ function decisionPeer(clock: () => number) {
     }
     return 'rejected';
   }
-  return { calls, flags, receipts, adapt, handle, item };
+  return { calls, flags, receipts, adapt, handle, item, entries };
 }
 
 import type { View, Plan, Mission, PlanningAPI } from '../src/planning';

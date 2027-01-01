@@ -756,6 +756,8 @@ fn an_unobserved_patch_needs_live_reconciliation_and_a_new_owner_preview() {
 
 #[path = "outgoing.rs"]
 mod outgoing;
+#[path = "since_read.rs"]
+mod since_read;
 
 #[test]
 fn personal_detail_reads_unlinked_work_and_discards_files_across_a_push() {
@@ -1612,5 +1614,1031 @@ fn requested_colleague_pull_guards_revisions_errors_identity_and_body_partial() 
             65_536
         );
         assert_eq!(v["detail"]["partial"], true);
+    });
+}
+
+/// Attaches a status check rollup to `pr` for its current head commit.
+fn set_checks(pr: &mut Value, nodes: Value, has_next: bool) {
+    let head = pr["headRefOid"].clone();
+    pr["commits"] = json!({"nodes": [{"commit": {
+        "oid": head,
+        "statusCheckRollup": {
+            "state": "FAILURE",
+            "contexts": {
+                "pageInfo": { "hasNextPage": has_next, "endCursor": has_next.then_some("c1") },
+                "nodes": nodes,
+            }
+        }
+    }}]});
+}
+
+fn actions_check(id: i64, name: &str, conclusion: &str) -> Value {
+    json!({
+        "__typename": "CheckRun",
+        "databaseId": id,
+        "name": name,
+        "status": "COMPLETED",
+        "conclusion": conclusion,
+        "detailsUrl": format!("https://github.com/acme/app/actions/runs/10/job/{id}"),
+        "checkSuite": {
+            "app": { "slug": "github-actions" },
+            "workflowRun": { "databaseId": 10 }
+        }
+    })
+}
+
+fn check_log_req(f: &Fake, pr: &Value, name: &str) -> Value {
+    json!({
+        "epoch": f.storage.journal_epoch().unwrap(),
+        "repo": "Acme/App",
+        "number": 7,
+        "head": pr["headRefOid"],
+        "check": name,
+    })
+}
+
+#[test]
+fn check_log_refused_for_unauthorized_or_non_failed_check() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        set_checks(
+            &mut pr,
+            json!([
+                actions_check(401, "tests", "FAILURE"),
+                actions_check(402, "lint", "SUCCESS"),
+            ]),
+            false,
+        );
+        write(&f, &pr);
+
+        let passing = get(check_log_req(&f, &pr, "lint")).await.unwrap();
+        assert_eq!(passing["state"], "refused", "{passing}");
+        assert!(passing.get("log").is_none());
+
+        let missing = get(check_log_req(&f, &pr, "unknown")).await.unwrap();
+        assert_eq!(missing["state"], "refused", "{missing}");
+
+        pr["author"] = json!({"login": "colleague"});
+        pr["reviewRequests"] = json!({ "pageInfo": { "hasNextPage": false }, "nodes": [] });
+        write(&f, &pr);
+        assert_eq!(
+            get(check_log_req(&f, &pr, "tests")).await.unwrap()["state"],
+            "refused"
+        );
+
+        pr["reviewRequests"] = json!({
+            "pageInfo": { "hasNextPage": false },
+            "nodes": [{ "requestedReviewer": { "__typename": "Team", "slug": "platform" } }]
+        });
+        write(&f, &pr);
+        assert_eq!(
+            get(check_log_req(&f, &pr, "tests")).await.unwrap()["state"],
+            "refused"
+        );
+
+        pr["reviewRequests"] = json!({
+            "pageInfo": { "hasNextPage": false },
+            "nodes": [{ "requestedReviewer": { "__typename": "User", "login": "owner" } }]
+        });
+        pr["isDraft"] = json!(true);
+        write(&f, &pr);
+        assert_eq!(
+            get(check_log_req(&f, &pr, "tests")).await.unwrap()["state"],
+            "refused"
+        );
+
+        pr["isDraft"] = json!(false);
+        write(&f, &pr);
+        fs::write(f.bin.join("withdraw_on_log"), "").unwrap();
+        let mid = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(mid["state"], "refused", "{mid}");
+        assert!(mid.get("log").is_none());
+    });
+}
+
+#[test]
+fn check_log_changed_when_head_or_base_moves() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        set_checks(
+            &mut pr,
+            json!([actions_check(401, "tests", "FAILURE")]),
+            false,
+        );
+        write(&f, &pr);
+
+        let mut moved_head = check_log_req(&f, &pr, "tests");
+        moved_head["head"] = json!("c".repeat(40));
+        let v = get(moved_head).await.unwrap();
+        assert_eq!(v["state"], "changed", "{v}");
+        assert!(v.get("log").is_none());
+
+        let mut moved_base = check_log_req(&f, &pr, "tests");
+        moved_base["base"] = json!("c".repeat(40));
+        let v = get(moved_base).await.unwrap();
+        assert_eq!(v["state"], "changed", "{v}");
+
+        fs::write(
+            f.bin.join("job_401"),
+            json!({
+                "id": 401,
+                "head_sha": "d".repeat(40),
+                "status": "completed",
+                "conclusion": "failure",
+                "name": "tests",
+                "steps": []
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let v = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(v["state"], "changed", "{v}");
+        fs::remove_file(f.bin.join("job_401")).unwrap();
+
+        fs::write(f.bin.join("push_on_log"), "").unwrap();
+        let v = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(v["state"], "changed", "{v}");
+        assert!(v.get("log").is_none());
+    });
+}
+
+#[test]
+fn check_log_unavailable_when_github_silent_or_log_expired() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        set_checks(
+            &mut pr,
+            json!([actions_check(401, "tests", "FAILURE")]),
+            false,
+        );
+        write(&f, &pr);
+
+        fs::write(f.bin.join("expired_log"), "").unwrap();
+        assert_eq!(
+            get(check_log_req(&f, &pr, "tests")).await.unwrap()["state"],
+            "unavailable"
+        );
+        fs::remove_file(f.bin.join("expired_log")).unwrap();
+
+        fs::write(f.bin.join("log_offline"), "").unwrap();
+        assert_eq!(
+            get(check_log_req(&f, &pr, "tests")).await.unwrap()["state"],
+            "unavailable"
+        );
+        fs::remove_file(f.bin.join("log_offline")).unwrap();
+
+        fs::write(f.bin.join("job_offline"), "").unwrap();
+        assert_eq!(
+            get(check_log_req(&f, &pr, "tests")).await.unwrap()["state"],
+            "unavailable"
+        );
+        fs::remove_file(f.bin.join("job_offline")).unwrap();
+
+        fs::write(f.bin.join("graphql_error"), "").unwrap();
+        assert_eq!(
+            get(check_log_req(&f, &pr, "tests")).await.unwrap()["state"],
+            "unavailable"
+        );
+        fs::remove_file(f.bin.join("graphql_error")).unwrap();
+
+        set_checks(&mut pr, json!([]), true);
+        write(&f, &pr);
+        assert_eq!(
+            get(check_log_req(&f, &pr, "tests")).await.unwrap()["state"],
+            "unavailable"
+        );
+    });
+}
+
+#[test]
+fn check_log_non_actions_check_keeps_name_and_link_without_error() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        set_checks(
+            &mut pr,
+            json!([
+                {
+                    "__typename": "StatusContext",
+                    "context": "ci/buildkite",
+                    "state": "FAILURE",
+                    "targetUrl": "https://buildkite.example.org/builds/42"
+                },
+                {
+                    "__typename": "CheckRun",
+                    "databaseId": 555,
+                    "name": "Vercel",
+                    "status": "COMPLETED",
+                    "conclusion": "FAILURE",
+                    "detailsUrl": "javascript:alert(1)",
+                    "checkSuite": { "app": { "slug": "vercel" }, "workflowRun": null }
+                }
+            ]),
+            false,
+        );
+        write(&f, &pr);
+
+        let status_ctx = get(check_log_req(&f, &pr, "ci/buildkite")).await.unwrap();
+        assert_eq!(status_ctx["state"], "ok", "{status_ctx}");
+        assert_eq!(status_ctx["log"]["actions"], false);
+        assert_eq!(status_ctx["log"]["name"], "ci/buildkite");
+        assert_eq!(status_ctx["log"]["status"], "FAILURE");
+        assert_eq!(
+            status_ctx["log"]["url"],
+            "https://buildkite.example.org/builds/42"
+        );
+        assert_eq!(status_ctx["log"]["lines"], json!([]));
+        assert_eq!(status_ctx["log"]["truncated"], false);
+
+        let third_party = get(check_log_req(&f, &pr, "Vercel")).await.unwrap();
+        assert_eq!(third_party["state"], "ok", "{third_party}");
+        assert_eq!(third_party["log"]["actions"], false);
+        assert_eq!(third_party["log"]["name"], "Vercel");
+        assert!(third_party["log"]["url"].is_null());
+
+        let log = fs::read_to_string(f.bin.join("calls")).unwrap();
+        assert!(!log.contains("actions/jobs/"), "unexpected job call: {log}");
+    });
+}
+
+#[test]
+fn check_log_late_spanning_and_over_32mib_downloads() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        set_checks(
+            &mut pr,
+            json!([actions_check(401, "tests", "FAILURE")]),
+            false,
+        );
+        write(&f, &pr);
+
+        fs::write(f.bin.join("log_late_step"), "").unwrap();
+        let late = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(late["state"], "ok", "{late}");
+        assert_eq!(
+            late["log"]["lines"],
+            json!(["late step context", "##[error]late failure"])
+        );
+        assert_eq!(late["log"]["truncated"], false);
+        fs::remove_file(f.bin.join("log_late_step")).unwrap();
+
+        fs::write(f.bin.join("log_spanning_2mib"), "").unwrap();
+        let span = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(span["state"], "ok", "{span}");
+        let lines = span["log"]["lines"].as_array().unwrap();
+        assert!(lines.len() <= 120);
+        assert_eq!(lines.last().unwrap(), "##[error]spanning failure");
+        assert_eq!(span["log"]["truncated"], true);
+        let joined = lines
+            .iter()
+            .map(|l| l.as_str().unwrap())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(joined.len() <= 16 * 1024);
+        fs::remove_file(f.bin.join("log_spanning_2mib")).unwrap();
+
+        fs::write(f.bin.join("log_over_32mib"), "").unwrap();
+        let over = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(over["state"], "unavailable", "{over}");
+        assert!(over.get("log").is_none());
+    });
+}
+
+#[test]
+fn check_log_same_second_next_step_keeps_truncated_false_and_excludes_next_error() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        set_checks(
+            &mut pr,
+            json!([actions_check(401, "tests", "FAILURE")]),
+            false,
+        );
+        write(&f, &pr);
+
+        fs::write(
+            f.bin.join("job_401"),
+            json!({
+                "id": 401,
+                "head_sha": pr["headRefOid"],
+                "status": "completed",
+                "conclusion": "failure",
+                "name": "tests",
+                "html_url": "https://github.com/acme/app/actions/runs/10/job/401",
+                "steps": [
+                    {
+                        "name": "Pair, read, decide, revoke",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "number": 1,
+                        "started_at": "2026-12-15T10:00:10Z",
+                        "completed_at": "2026-12-15T10:00:20Z"
+                    },
+                    {
+                        "name": "Upload artifact",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "number": 2,
+                        "started_at": "2026-12-15T10:00:20Z",
+                        "completed_at": "2026-12-15T10:00:21Z"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            f.bin.join("log_401"),
+            concat!(
+                "2026-12-15T10:00:10.100Z ##[group]Run chmod +x test.sh\n",
+                "2026-12-15T10:00:15.000Z assertion failed\n",
+                "2026-12-15T10:00:20.100Z ##[error]Process completed with exit code 1.\n",
+                "2026-12-15T10:00:20.200Z ##[group]Run actions/upload-artifact@v4\n",
+                "2026-12-15T10:00:20.300Z ##[error]No files were found\n",
+            ),
+        )
+        .unwrap();
+
+        let v = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(v["state"], "ok", "{v}");
+        assert_eq!(
+            v["log"]["lines"],
+            json!([
+                "##[group]Run chmod +x test.sh",
+                "assertion failed",
+                "##[error]Process completed with exit code 1."
+            ])
+        );
+        assert_eq!(v["log"]["truncated"], false);
+    });
+}
+
+#[test]
+fn check_log_consecutive_same_name_steps_keep_real_error_and_mark_ambiguous() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        set_checks(
+            &mut pr,
+            json!([actions_check(401, "tests", "FAILURE")]),
+            false,
+        );
+        write(&f, &pr);
+
+        fs::write(
+            f.bin.join("job_401"),
+            json!({
+                "id": 401,
+                "head_sha": pr["headRefOid"],
+                "status": "completed",
+                "conclusion": "failure",
+                "name": "tests",
+                "html_url": "https://github.com/acme/app/actions/runs/10/job/401",
+                "steps": [
+                    {
+                        "name": "Checkout",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "number": 1,
+                        "started_at": "2026-12-15T10:00:08Z",
+                        "completed_at": "2026-12-15T10:00:10Z"
+                    },
+                    {
+                        "name": "Run actions/cache@v4",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "number": 2,
+                        "started_at": "2026-12-15T10:00:10Z",
+                        "completed_at": "2026-12-15T10:00:12Z"
+                    },
+                    {
+                        "name": "Run actions/cache@v4",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "number": 3,
+                        "started_at": "2026-12-15T10:00:12Z",
+                        "completed_at": "2026-12-15T10:00:14Z"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            f.bin.join("log_401"),
+            concat!(
+                "2026-12-15T10:00:10.050Z checkout tail\n",
+                "2026-12-15T10:00:10.100Z ##[group]Run actions/cache@v4\n",
+                "2026-12-15T10:00:11.000Z cache restore failed\n",
+                "2026-12-15T10:00:12.100Z ##[error]Cache failed\n",
+                "2026-12-15T10:00:12.200Z ##[group]Run actions/cache@v4\n",
+                "2026-12-15T10:00:13.000Z second cache ok\n",
+            ),
+        )
+        .unwrap();
+
+        let v = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(v["state"], "ok", "{v}");
+        let lines = v["log"]["lines"].as_array().unwrap();
+        assert_eq!(lines.last().unwrap(), "##[error]Cache failed");
+        assert_eq!(v["log"]["truncated"], true);
+
+        fs::write(
+            f.bin.join("job_401"),
+            json!({
+                "id": 401,
+                "head_sha": pr["headRefOid"],
+                "status": "completed",
+                "conclusion": "failure",
+                "name": "tests",
+                "html_url": "https://github.com/acme/app/actions/runs/10/job/401",
+                "steps": [
+                    {
+                        "name": "Run actions/cache@v4",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "number": 2,
+                        "started_at": "2026-12-15T10:00:10Z",
+                        "completed_at": "2026-12-15T10:00:12Z"
+                    },
+                    {
+                        "name": "Run actions/cache@v4",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "number": 3,
+                        "started_at": "2026-12-15T10:00:15Z",
+                        "completed_at": "2026-12-15T10:00:18Z"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            f.bin.join("log_401"),
+            concat!(
+                "2026-12-15T10:00:10.100Z ##[group]Run actions/cache@v4\n",
+                "2026-12-15T10:00:11.000Z cache restore failed\n",
+                "2026-12-15T10:00:12.100Z ##[error]Cache failed\n",
+                "2026-12-15T10:00:15.200Z ##[group]Run actions/cache@v4\n",
+                "2026-12-15T10:00:16.000Z second cache ok\n",
+            ),
+        )
+        .unwrap();
+
+        let separated = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(separated["state"], "ok", "{separated}");
+        assert_eq!(
+            separated["log"]["lines"],
+            json!([
+                "##[group]Run actions/cache@v4",
+                "cache restore failed",
+                "##[error]Cache failed"
+            ])
+        );
+        assert_eq!(separated["log"]["truncated"], false);
+    });
+}
+
+#[test]
+fn check_log_selects_from_last_error_or_tail_when_no_error() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        set_checks(
+            &mut pr,
+            json!([actions_check(401, "tests", "FAILURE")]),
+            false,
+        );
+        write(&f, &pr);
+
+        let with_errors = concat!(
+            "2026-12-15T10:00:01.0000000Z setup line\n",
+            "2026-12-15T10:00:11.0000000Z step start\n",
+            "2026-12-15T10:00:12.0000000Z ##[error]first warning\n",
+            "2026-12-15T10:00:13.0000000Z assertion failed at foo.rs:42\n",
+            "2026-12-15T10:00:14.0000000Z ##[error]Process completed with exit code 101.\n",
+            "2026-12-15T10:00:15.0000000Z trailing noise inside step\n",
+            "2026-12-15T10:00:26.0000000Z post checkout cleanup\n",
+        );
+        fs::write(f.bin.join("log_401"), with_errors).unwrap();
+
+        let v = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(v["state"], "ok", "{v}");
+        assert_eq!(v["log"]["step"], "Run tests");
+        assert_eq!(
+            v["log"]["lines"],
+            json!([
+                "step start",
+                "##[error]first warning",
+                "assertion failed at foo.rs:42",
+                "##[error]Process completed with exit code 101."
+            ])
+        );
+        assert_eq!(v["log"]["truncated"], true);
+
+        let mut without_error = String::new();
+        for i in 1..=150 {
+            without_error.push_str(&format!("2026-12-15T10:00:15.0000000Z output line {i}\n"));
+        }
+        without_error.push_str("2026-12-15T10:00:26.0000000Z post checkout cleanup\n");
+        fs::write(f.bin.join("log_401"), without_error).unwrap();
+
+        let tail = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(tail["state"], "ok", "{tail}");
+        let lines = tail["log"]["lines"].as_array().unwrap();
+        assert_eq!(lines.len(), 120);
+        assert_eq!(lines[0], "output line 31");
+        assert_eq!(lines[119], "output line 150");
+        assert_eq!(tail["log"]["truncated"], true);
+    });
+}
+
+#[test]
+fn check_log_sanitizes_ansi_controls_timestamps_bidi_and_invalid_utf8() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        set_checks(
+            &mut pr,
+            json!([actions_check(401, "tests", "FAILURE")]),
+            false,
+        );
+        write(&f, &pr);
+
+        let mut raw = Vec::new();
+        raw.extend_from_slice(b"\xef\xbb\xbf");
+        raw.extend_from_slice(
+            b"2026-12-15T10:00:12.1234567Z \x1b[31mred\x1b[0m \x1b]8;;https://ex.test\x07link\x1b]8;;\x07 \x00\x07\x08\x7f\tindented\r\n",
+        );
+        raw.extend_from_slice(
+            "2026-12-15T10:00:13.0000000Z bidi \u{202e}spoof\u{2066}end\n".as_bytes(),
+        );
+        raw.extend_from_slice(b"2026-12-15T10:00:14.0000000Z invalid ");
+        raw.extend_from_slice(&[0xff, 0xfe, b' ', b'o', b'k', b'\n']);
+        raw.extend_from_slice(b"2026-12-15T10:00:15.0000000Z ");
+        raw.extend_from_slice(&vec![b'x'; 700]);
+        raw.push(b'\n');
+        raw.extend_from_slice(
+            b"2026-12-15T10:00:16.0000000Z ##[error]UNMASKED_SECRET_TOKEN_12345\n",
+        );
+        fs::write(f.bin.join("log_raw_401"), &raw).unwrap();
+
+        let v = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(v["state"], "ok", "{v}");
+        let lines = v["log"]["lines"].as_array().unwrap();
+        assert_eq!(lines[0], "red link     indented");
+        assert_eq!(lines[1], "bidi [U+202E]spoof[U+2066]end");
+        assert_eq!(lines[2], "invalid \u{fffd}\u{fffd} ok");
+        assert_eq!(lines[3].as_str().unwrap().len(), 512);
+        assert_eq!(lines[4], "##[error]UNMASKED_SECRET_TOKEN_12345");
+        assert_eq!(v["log"]["truncated"], true);
+        for line in lines {
+            let text = line.as_str().unwrap();
+            assert!(
+                !text.chars().any(char::is_control),
+                "control char in {text:?}"
+            );
+        }
+
+        let needle = b"UNMASKED_SECRET_TOKEN_12345";
+        for entry in fs::read_dir(f._dir.path()).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                let bytes = fs::read(&path).unwrap();
+                assert!(
+                    !bytes.windows(needle.len()).any(|w| w == needle),
+                    "check log secret leaked into {}",
+                    path.display()
+                );
+            }
+        }
+        assert!(
+            !f.log
+                .borrow()
+                .iter()
+                .any(|line| line.contains("UNMASKED_SECRET_TOKEN_12345")),
+            "check log secret must never reach daemon log"
+        );
+    });
+}
+
+#[test]
+fn check_log_picks_first_failed_step_when_several_steps_fail() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        set_checks(
+            &mut pr,
+            json!([actions_check(401, "tests", "FAILURE")]),
+            false,
+        );
+        write(&f, &pr);
+
+        fs::write(
+            f.bin.join("job_401"),
+            json!({
+                "id": 401,
+                "head_sha": pr["headRefOid"],
+                "status": "completed",
+                "conclusion": "failure",
+                "name": "tests",
+                "html_url": "https://github.com/acme/app/actions/runs/10/job/401",
+                "steps": [
+                    {
+                        "name": "Checkout",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "number": 1,
+                        "started_at": "2026-12-15T10:00:00Z",
+                        "completed_at": "2026-12-15T10:00:05Z"
+                    },
+                    {
+                        "name": "Run unit tests",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "number": 2,
+                        "started_at": "2026-12-15T10:00:10Z",
+                        "completed_at": "2026-12-15T10:00:20Z"
+                    },
+                    {
+                        "name": "Upload coverage",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "number": 3,
+                        "started_at": "2026-12-15T10:00:25Z",
+                        "completed_at": "2026-12-15T10:00:30Z"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            f.bin.join("log_401"),
+            concat!(
+                "2026-12-15T10:00:02.0000000Z checked out\n",
+                "2026-12-15T10:00:15.0000000Z unit test failed\n",
+                "2026-12-15T10:00:18.0000000Z ##[error]cargo test exited 101\n",
+                "2026-12-15T10:00:27.0000000Z coverage file missing\n",
+                "2026-12-15T10:00:28.0000000Z ##[error]upload failed\n",
+            ),
+        )
+        .unwrap();
+
+        let v = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(v["state"], "ok", "{v}");
+        assert_eq!(v["log"]["step"], "Run unit tests");
+        assert_eq!(
+            v["log"]["failedSteps"],
+            json!(["Run unit tests", "Upload coverage"])
+        );
+        assert_eq!(
+            v["log"]["lines"],
+            json!(["unit test failed", "##[error]cargo test exited 101"])
+        );
+        assert_eq!(v["log"]["truncated"], false);
+    });
+}
+
+#[test]
+fn check_log_allows_order_and_requested_colleague_private_prs() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        pr["author"] = json!({"login": "colleague"});
+        pr["reviewRequests"] = json!({
+            "pageInfo": { "hasNextPage": false },
+            "nodes": [{ "requestedReviewer": { "__typename": "User", "login": "owner" } }]
+        });
+        set_checks(
+            &mut pr,
+            json!([actions_check(401, "tests", "FAILURE")]),
+            false,
+        );
+        write(&f, &pr);
+
+        let colleague = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(colleague["state"], "ok", "{colleague}");
+        assert_eq!(colleague["log"]["actions"], true);
+
+        pr["author"] = json!({"login": "fleet-bot"});
+        pr["isDraft"] = json!(true);
+        pr["reviewRequests"] = json!({ "pageInfo": { "hasNextPage": false }, "nodes": [] });
+        write(&f, &pr);
+        assert_eq!(
+            get(check_log_req(&f, &pr, "tests")).await.unwrap()["state"],
+            "refused"
+        );
+
+        let thread = NewThread {
+            id: "t-order-check".into(),
+            project: "app".into(),
+            slug: "order-check".into(),
+            repo: Some(f._dir.path().to_string_lossy().into()),
+            dir: f._dir.path().to_string_lossy().into(),
+            task: "order check".into(),
+            created_by: "owner".into(),
+            kind: None,
+            parent: None,
+            harness: None,
+            profile: None,
+            model: None,
+            effort: None,
+            done_when: None,
+        };
+        let order = NewOrder {
+            id: "o-check-1".into(),
+            request: "req-check-1".into(),
+            tier: "standard".into(),
+            recipe: "{}".into(),
+            recipe_digest: "d".into(),
+            expectations: serde_json::Map::new(),
+        };
+        f.storage.record_order_thread(&thread, &order).unwrap();
+        let saved = f.storage.order("o-check-1").unwrap().unwrap();
+        let seen = json!({
+            "number": 7,
+            "url": "https://github.com/Acme/App/pull/7",
+            "head": pr["headRefOid"]
+        })
+        .to_string();
+        f.storage
+            .observe_order(&saved, OrderPhase::Checking, Some(&seen), &json!({}))
+            .unwrap();
+
+        let order_view = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(order_view["state"], "ok", "{order_view}");
+        assert_eq!(order_view["log"]["actions"], true);
+    });
+}
+
+#[test]
+fn check_log_retries_without_escape_flag_on_older_gh() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let recorder = fleet::health::Recorder::new(Rc::new(|_| {}), Rc::new(|| 0));
+        f.storage.set_health_recorder(recorder).unwrap();
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        set_checks(
+            &mut pr,
+            json!([actions_check(401, "tests", "FAILURE")]),
+            false,
+        );
+        write(&f, &pr);
+
+        fs::write(f.bin.join("old_gh"), "").unwrap();
+        let v = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(v["state"], "ok", "{v}");
+        assert_eq!(
+            v["log"]["lines"],
+            json!([
+                "test failed",
+                "##[error]Process completed with exit code 1."
+            ])
+        );
+        assert_eq!(calls(&f, "actions/jobs/401/logs"), 2);
+        let (metrics, _) = f
+            .storage
+            .metrics("1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.001Z")
+            .unwrap();
+        assert_eq!(metrics["health"]["command"]["gh"]["failed"], 0, "{metrics}");
+
+        fs::remove_file(f.bin.join("old_gh")).unwrap();
+        fs::write(f.bin.join("expired_log"), "").unwrap();
+        let expired = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(expired["state"], "unavailable", "{expired}");
+        assert_eq!(calls(&f, "actions/jobs/401/logs"), 3);
+    });
+}
+
+#[test]
+fn check_log_github_actions_non_job_check_keeps_name_and_link() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        set_checks(
+            &mut pr,
+            json!([
+                {
+                    "__typename": "CheckRun",
+                    "databaseId": 777,
+                    "name": "junit-report",
+                    "status": "COMPLETED",
+                    "conclusion": "FAILURE",
+                    "detailsUrl": "https://github.com/acme/app/runs/777",
+                    "checkSuite": {
+                        "app": { "slug": "github-actions" },
+                        "workflowRun": { "databaseId": 10 }
+                    }
+                },
+                {
+                    "__typename": "CheckRun",
+                    "databaseId": 778,
+                    "name": "mismatched-job",
+                    "status": "COMPLETED",
+                    "conclusion": "FAILURE",
+                    "detailsUrl": "https://github.com/acme/app/actions/runs/10/job/999",
+                    "checkSuite": {
+                        "app": { "slug": "github-actions" },
+                        "workflowRun": { "databaseId": 10 }
+                    }
+                }
+            ]),
+            false,
+        );
+        write(&f, &pr);
+
+        let report = get(check_log_req(&f, &pr, "junit-report")).await.unwrap();
+        assert_eq!(report["state"], "ok", "{report}");
+        assert_eq!(report["log"]["actions"], false);
+        assert_eq!(report["log"]["name"], "junit-report");
+        assert_eq!(report["log"]["url"], "https://github.com/acme/app/runs/777");
+        assert_eq!(report["log"]["lines"], json!([]));
+
+        let mismatched = get(check_log_req(&f, &pr, "mismatched-job")).await.unwrap();
+        assert_eq!(mismatched["state"], "ok", "{mismatched}");
+        assert_eq!(mismatched["log"]["actions"], false);
+        assert_eq!(
+            mismatched["log"]["url"],
+            "https://github.com/acme/app/actions/runs/10/job/999"
+        );
+
+        let log = fs::read_to_string(f.bin.join("calls")).unwrap();
+        assert!(!log.contains("actions/jobs/"), "unexpected job call: {log}");
+    });
+}
+
+#[test]
+fn check_log_guards_order_repo_job_id_rollup_oid_base_and_latest_check() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        let head = pr["headRefOid"].clone();
+        set_checks(
+            &mut pr,
+            json!([actions_check(401, "tests", "FAILURE")]),
+            false,
+        );
+        pr["author"] = json!({"login": "fleet-bot"});
+        pr["isDraft"] = json!(true);
+        pr["reviewRequests"] = json!({ "pageInfo": { "hasNextPage": false }, "nodes": [] });
+        write(&f, &pr);
+
+        let thread = NewThread {
+            id: "t-other-repo".into(),
+            project: "other".into(),
+            slug: "other-repo".into(),
+            repo: Some(f._dir.path().to_string_lossy().into()),
+            dir: f._dir.path().to_string_lossy().into(),
+            task: "other repo order".into(),
+            created_by: "owner".into(),
+            kind: None,
+            parent: None,
+            harness: None,
+            profile: None,
+            model: None,
+            effort: None,
+            done_when: None,
+        };
+        let order = NewOrder {
+            id: "o-other-repo".into(),
+            request: "req-other-repo".into(),
+            tier: "standard".into(),
+            recipe: "{}".into(),
+            recipe_digest: "d".into(),
+            expectations: serde_json::Map::new(),
+        };
+        f.storage.record_order_thread(&thread, &order).unwrap();
+        let saved = f.storage.order("o-other-repo").unwrap().unwrap();
+        let seen = json!({
+            "number": 7,
+            "url": "https://github.com/other/repo/pull/7",
+            "head": head
+        })
+        .to_string();
+        f.storage
+            .observe_order(&saved, OrderPhase::Checking, Some(&seen), &json!({}))
+            .unwrap();
+        assert_eq!(
+            get(check_log_req(&f, &pr, "tests")).await.unwrap()["state"],
+            "refused"
+        );
+
+        pr["author"] = json!({"login": "owner"});
+        pr["isDraft"] = json!(false);
+        write(&f, &pr);
+
+        fs::write(
+            f.bin.join("job_401"),
+            json!({
+                "id": 999,
+                "head_sha": head,
+                "status": "completed",
+                "conclusion": "failure",
+                "name": "tests",
+                "steps": []
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            get(check_log_req(&f, &pr, "tests")).await.unwrap()["state"],
+            "unavailable"
+        );
+        fs::remove_file(f.bin.join("job_401")).unwrap();
+
+        let mut bad_rollup = pr.clone();
+        bad_rollup["commits"]["nodes"][0]["commit"]["oid"] = json!("f".repeat(40));
+        write(&f, &bad_rollup);
+        assert_eq!(
+            get(check_log_req(&f, &pr, "tests")).await.unwrap()["state"],
+            "unavailable"
+        );
+        write(&f, &pr);
+
+        fs::write(f.bin.join("base_on_log"), "").unwrap();
+        let moved_base = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(moved_base["state"], "changed", "{moved_base}");
+        assert!(moved_base.get("log").is_none());
+        fs::remove_file(f.bin.join("base_on_log")).unwrap();
+        write(&f, &pr);
+
+        fs::write(
+            f.bin.join("log_401"),
+            "2026-12-15T10:00:15.0000000Z ##[error]older run\n",
+        )
+        .unwrap();
+        fs::write(
+            f.bin.join("log_409"),
+            "2026-12-15T10:00:15.0000000Z ##[error]latest run\n",
+        )
+        .unwrap();
+
+        set_checks(
+            &mut pr,
+            json!([
+                actions_check(410, "tests", "SUCCESS"),
+                actions_check(401, "tests", "FAILURE"),
+            ]),
+            false,
+        );
+        write(&f, &pr);
+        let failed_only = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(failed_only["state"], "ok", "{failed_only}");
+        assert_eq!(failed_only["log"]["lines"], json!(["##[error]older run"]));
+
+        for pair in [
+            json!([
+                actions_check(401, "tests", "FAILURE"),
+                actions_check(409, "tests", "FAILURE"),
+            ]),
+            json!([
+                actions_check(409, "tests", "FAILURE"),
+                actions_check(401, "tests", "FAILURE"),
+            ]),
+        ] {
+            set_checks(&mut pr, pair, false);
+            write(&f, &pr);
+            let latest = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+            assert_eq!(latest["state"], "ok", "{latest}");
+            assert_eq!(
+                latest["log"]["url"],
+                "https://github.com/acme/app/actions/runs/10/job/409"
+            );
+            assert_eq!(latest["log"]["lines"], json!(["##[error]latest run"]));
+        }
     });
 }

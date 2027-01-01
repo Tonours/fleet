@@ -277,8 +277,10 @@ test('The card of a work whose agent asks leads to the question, by its figure t
   await wait();
   await expect(call(page)).toHaveText(`Exporter les factures en CSV Une question Ouvrir ${first}`, { useInnerText: true });
   await page.keyboard.press('Alt+1');
-  await expect(request(page).locator('h2')).toContainText('On met les filtres au-dessus de la liste');
-  await expect(request(page)).toBeInViewport({ ratio: 1 });
+  const card = sheet(page).locator('[data-part=ask-decision]');
+  await expect(title(page)).toHaveText('Exporter les factures en CSV');
+  await expect(card.locator('h2')).toContainText('On met les filtres au-dessus de la liste');
+  await expect(card).toBeInViewport({ ratio: 1 });
   await expect(call(page)).toHaveCount(0);
 });
 

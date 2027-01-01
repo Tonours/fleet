@@ -41,6 +41,10 @@ pub struct Desktop {
     #[serde(default)]
     pub personal_detail: bool,
     #[serde(default)]
+    pub check_log: bool,
+    #[serde(default)]
+    pub since_read: bool,
+    #[serde(default)]
     pub review_request: bool,
     #[serde(default)]
     pub attention: bool,

@@ -14,11 +14,14 @@ struct Read {
     files: Option<usize>,
     demo: Option<bool>,
     base: Option<String>,
+    check: Option<String>,
+    since: Option<String>,
 }
 
 const MAX_BODY_CHARS: usize = 65_536;
 
-const PERSONAL_READ: &str = "query PersonalHead($owner:String!,$name:String!,$number:Int!) {
+pub(super) const PERSONAL_READ: &str =
+    "query PersonalHead($owner:String!,$name:String!,$number:Int!) {
   viewer { login }
   repository(owner:$owner,name:$name) {
     id nameWithOwner visibility pullRequest(number:$number) {
@@ -77,14 +80,14 @@ const DEMO: &str = "query Preview($owner:String!,$name:String!,$number:Int!) {
   }
 }";
 
-fn is_bidi(c: char) -> bool {
+pub(super) fn is_bidi(c: char) -> bool {
     matches!(
         c,
         '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
     )
 }
 
-fn https_url(v: &Value) -> Value {
+pub(super) fn https_url(v: &Value) -> Value {
     let Some(u) = v.as_str() else {
         return Value::Null;
     };
@@ -111,7 +114,7 @@ fn https_url(v: &Value) -> Value {
     Value::String(u.to_owned())
 }
 
-fn cut_bytes(s: &str, max: usize) -> (&str, bool) {
+pub(super) fn cut_bytes(s: &str, max: usize) -> (&str, bool) {
     if s.len() <= max {
         return (s, false);
     }
@@ -282,12 +285,16 @@ impl Proofs {
         let mut r: Read = serde_json::from_value(input).map_err(|_| invalid())?;
         r.repo.make_ascii_lowercase();
         let url = format!("https://github.com/{}/pull/{}", r.repo, r.number);
+        let modes = usize::from(r.files.is_some() || r.since.is_some())
+            + usize::from(r.demo.is_some())
+            + usize::from(r.check.is_some());
         if r.epoch != self.db.journal_epoch()?
             || !sha(&r.head)
             || pr_ref(&url) != Some((r.number, Some(r.repo.clone())))
             || r.repo.split('/').any(|p| matches!(p, "." | ".."))
             || r.files.is_some_and(|p| !(1..=150).contains(&p))
-            || (r.demo.is_some() && r.files.is_some())
+            || r.check.as_deref().is_some_and(|c| !bounded(c, 1024))
+            || modes > 1
         {
             return Err(invalid());
         }
@@ -296,6 +303,14 @@ impl Proofs {
             repo: r.repo,
             number: r.number,
         };
+        if let Some(check) = r.check {
+            return self.check_log(&k, &r.head, r.base.as_deref(), &check).await;
+        }
+        if let Some(since) = r.since.as_deref() {
+            return self
+                .since_read(&k, &r.head, r.base.as_deref(), since, r.files.unwrap_or(1))
+                .await;
+        }
         if r.demo == Some(true) {
             // Demo lookup stays strictly owner-only through `viewer_pull`.
             let Some((remote, pr)) = self.viewer_pull(&k, DEMO, None).await else {

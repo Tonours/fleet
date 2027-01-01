@@ -45,6 +45,7 @@ import { Help } from './Help';
 import { placeOfKey, singleKeys, useSingleKeys } from './singleKeys';
 import { comeBack, leave, takes, type Left } from './spot';
 import { holdTracking, trackingPlace } from './ReviewTracking';
+import type { Question } from './board';
 import {
   type Detail,
   type Draft,
@@ -110,7 +111,7 @@ import { named, useWalk } from './useWalk';
 import { useVisit } from './visits';
 import { about, agentOf, countOf, firstAsked, handed, waitingList, type Waiting } from './waiting';
 import { Personal } from './Work';
-import { dayOf, inTerminal, type Mine, type Work } from './works';
+import { dayOf, inTerminal, sheetQuestionsOf, type Mine, type Work } from './works';
 import type { ChatReference } from './writing';
 
 /**
@@ -574,11 +575,43 @@ export const Workspace = memo(function Workspace(props: Props) {
   // Keep the exact question being read. Another group sharing a member can
   // have different choices, and an omission does not prove a resolution.
   const kept = d.decisions ? (pending ?? held?.id) : undefined;
+  /** Remember the last read metadata of waiting questions so `unread` keeps its asker and members while a send or receipt is in flight. */
+  const [seenQuestions, setSeenQuestions] = useState<ReadonlyMap<string, Question>>(() => new Map());
+  const nextSeen = useMemo(() => {
+    let changed = false;
+    const map = new Map(seenQuestions);
+    for (const { question: q } of questionEntries) {
+      if (q.id && map.get(q.id) !== q) {
+        map.set(q.id, q);
+        changed = true;
+      }
+    }
+    for (const id of map.keys()) {
+      if (id !== kept && !questionEntries.some((entry) => entry.question.id === id)) {
+        map.delete(id);
+        changed = true;
+      }
+    }
+    return changed ? map : seenQuestions;
+  }, [questionEntries, kept, seenQuestions]);
+  if (nextSeen !== seenQuestions) setSeenQuestions(nextSeen);
+  const keptQuestion = kept ? nextSeen.get(kept) : undefined;
+  const keptDraft = !keptQuestion && kept ? draftOf(props, kept, props.drafts) : undefined;
+  const keptPrompt = keptDraft?.detail.questions[0];
   /** A decision that keeps the place is counted, even once it has left the reading. */
   const unread = useMemo(() => kept !== undefined && !questionEntries.some((entry) => entry.question.id === kept) && {
     key: `id:${kept}`,
-    question: { id: kept, asker: '', text: held?.text ?? 'Envoi en attente', actionable: true },
-  }, [kept, held?.text, questionEntries]);
+    question: keptQuestion
+      ? { ...keptQuestion, actionable: true }
+      : {
+          id: kept,
+          asker: keptPrompt?.asker ?? '',
+          project: keptPrompt?.project ?? null,
+          text: held?.text ?? keptDraft?.detail.title ?? keptPrompt?.text ?? 'Envoi en attente',
+          actionable: true,
+          ...(keptDraft && keptDraft.detail.questions.length > 1 && { members: keptDraft.detail.questions.map(({ id }) => id) }),
+        },
+  }, [kept, held?.text, questionEntries, keptQuestion, keptDraft, keptPrompt]);
   const waits = useMemo(
     () => waitingList({ questionEntries: unread ? [unread, ...questionEntries] : questionEntries, verifications }, board),
     [unread, questionEntries, verifications, board],
@@ -1012,8 +1045,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     const asked = opening?.querySelector('[data-part=lead]');
     /** On one page the owner can read something else by the time the answer is there: the page stays with them. */
     const there = !asked || isRead(asked);
-    const mine = !!opening?.contains(focused) ||
-      (there && (!focused || [document.body, main.current, dayPage()].some((el) => el === focused)));
+    const mine = day && (!!opening?.contains(focused) ||
+      (there && (!focused || [document.body, main.current, dayPage()].some((el) => el === focused))));
     const ids = [receipt.id, ...predecessors(draft?.detail), ...(draft?.detail.questions ?? []).map(({ id }) => id)];
     if (sent) moved.act();
     flushSync(() => {
@@ -2078,7 +2111,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (!(e.target instanceof HTMLElement) || !/^(Enter| )$/.test(e.key)) return;
       /** This key was for the question before the one that has just come. */
       const arriving = '[data-part=ask-decision]:not([data-awake])';
-      if (e.key === 'Enter') held ||= !!e.target.closest('[data-part=opening], [data-part=top]')?.querySelector(arriving);
+      if (e.key === 'Enter') held ||= !!e.target.closest('[data-part=opening], [data-part=top], [data-step=question]')?.querySelector(arriving);
       else if (e.target.matches('button, input[data-option-input]')) held ||= !!e.target.closest(arriving);
       if (!held) {
         if (e.altKey || e.ctrlKey || e.metaKey || !e.target.matches('button, summary, a, input:not([type=text], [type=search])')) return;
@@ -2129,6 +2162,14 @@ export const Workspace = memo(function Workspace(props: Props) {
   const handedOver = !!last?.recipients.length && last.recipients.every(({ state }) => state === 'delivered');
   if (last && !handedOver && last.operation !== slept) setSlept(last.operation);
   const remitted = !!deciding && handedOver && last.operation !== slept;
+  const activeSheetOrder =
+    space === 'factory' && inHand.on?.order && factory.page
+      ? factory.page.open.find(({ id }) => id === inHand.on?.order)
+      : undefined;
+  const sheetCarriesDay =
+    !!deciding &&
+    !!activeSheetOrder &&
+    sheetQuestionsOf(activeSheetOrder, board, waits, kept).some((one) => one.question?.id === deciding.id);
   const label = lost || asks ? 'À décider' : 'À vérifier';
   /** What the owner is asked. It has one drawing, whichever page shows it: its draft, and what is unfolded in it, go with it. */
   const requestCard = request && (
@@ -2157,35 +2198,37 @@ export const Workspace = memo(function Workspace(props: Props) {
           {...ways}
         />
       ) : deciding ? (
-        <>
-          {pending && blockedBySend === pending && (
-            <p role="status" className="mt-0 mb-2 text-sm/5">
-              Un envoi attend sa confirmation. Vérifie-le avant de changer de décision.
-            </p>
-          )}
-          <Decision
-            words={deciding.text || 'Décision'}
-            comes={inPlace.follows}
-            told={remitted ? 'Réponse remise' : undefined}
-            memory={props.drafts}
-            scope={props}
-            id={deciding.id}
-            open={selectDecisionById}
-            initialDetail={!pending && held?.kind === 'requested' ? held.detail : undefined}
-            onConflict={() => hold({ ...deciding, kind: 'conflict' })}
-            onDismiss={() => {
-              pick(undefined);
-              hold(undefined);
-            }}
-            onAsk={(question, name) => setAsking({ decision: deciding.id, question, name })}
-            onAnswered={confirm}
-            headingId={askedId}
-            keys={keys}
-            idle={!day || exchangeOpen}
-            refresh={retry}
-            {...ways}
-          />
-        </>
+        !sheetCarriesDay && (
+          <>
+            {pending && blockedBySend === pending && (
+              <p role="status" className="mt-0 mb-2 text-sm/5">
+                Un envoi attend sa confirmation. Vérifie-le avant de changer de décision.
+              </p>
+            )}
+            <Decision
+              words={deciding.text || 'Décision'}
+              comes={inPlace.follows}
+              told={remitted ? 'Réponse remise' : undefined}
+              memory={props.drafts}
+              scope={props}
+              id={deciding.id}
+              open={selectDecisionById}
+              initialDetail={!pending && held?.kind === 'requested' ? held.detail : undefined}
+              onConflict={() => hold({ ...deciding, kind: 'conflict' })}
+              onDismiss={() => {
+                pick(undefined);
+                hold(undefined);
+              }}
+              onAsk={(question, name) => setAsking({ decision: deciding.id, question, name })}
+              onAnswered={confirm}
+              headingId={askedId}
+              keys={keys}
+              idle={!day || exchangeOpen}
+              refresh={retry}
+              {...ways}
+            />
+          </>
+        )
       ) : first?.check ? (
         <Check
           item={first.check}
@@ -2755,6 +2798,23 @@ export const Workspace = memo(function Workspace(props: Props) {
                 const asked = thread && waits.find((one) => one.question && one.thread === thread);
                 return asked ? reach(asked) : undefined;
               }}
+              question={
+                d.decisions
+                  ? {
+                      of: (order) => sheetQuestionsOf(order, board, waits, kept),
+                      waits,
+                      committed,
+                      leftOut: counts.questions > 0,
+                      openQueue,
+                      reach,
+                      openAll: () => openList({ kind: 'waits' }),
+                      memory: props.drafts,
+                      open: selectDecisionById,
+                      onAnswered: confirm,
+                      refresh: retry,
+                    }
+                  : undefined
+              }
               work={(thread) => (thread && threadLink(thread)?.open) || undefined}
               order={inHand.on?.order}
               held={keptTabs.flatMap(({ order }) => order ?? [])}

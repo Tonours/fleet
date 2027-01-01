@@ -108,9 +108,44 @@ const ofState = {
 
 const isPaused = (order: OrderRow) => isMine(order) && isOrderPaused(order);
 /** The question that it waits for, by its id. */
-const questionOf = ({ action }: OrderRow) => /^answer its question: `fleet context --question ([^`]+)`/.exec(action)?.[1];
+export const questionOf = ({ action }: OrderRow) => /^answer its question: `fleet context --question ([^`]+)`/.exec(action)?.[1];
 /** The ids of some questions, with the ones that a group holds. An older daemon gives none. */
 const idsOf = (questions: readonly Question[]) => new Set<string | undefined>(questions.flatMap(({ id, members = [] }) => (id ? [id, ...members] : members)));
+
+/** Whether a waiting request belongs to an order, even when the reading omits its agent. */
+export function requestBelongsToOrder(
+  order: OrderRow,
+  one: Waiting,
+  missions: Reading['desktop']['missions'],
+): boolean {
+  const thread = order.threadId ?? threadOf(`${order.project}/${order.slug}`, missions) ?? undefined;
+  if (thread && one.thread === thread) return true;
+  if (!one.question) return false;
+  const qid = questionOf(order);
+  if (qid && idsOf([one.question]).has(qid)) return true;
+  const from = watchdog(one.question.text)?.thread ?? one.question.asker;
+  return !!from && (from === thread || from === `${order.project}/${order.slug}`);
+}
+
+/**
+ * The waiting questions that an order's sheet carries inline for its owner to answer.
+ * Single source of truth shared by the day (`dayOf`), Usine, and the order sheet.
+ */
+export function sheetQuestionsOf(
+  order: OrderRow,
+  board: Reading,
+  waits: readonly Waiting[],
+  kept?: string,
+): Waiting[] {
+  if (order.closedAt !== null || !board.desktop.decisions) return [];
+  const { missions } = board.desktop;
+  return waits.filter(
+    (one) =>
+      !!one.question?.id &&
+      (one.question.actionable || one.question.id === kept) &&
+      requestBelongsToOrder(order, one, missions),
+  );
+}
 
 /** Whether it waits for its owner in its terminal, whatever else this reading says of it. */
 export const inTerminal = ({ word }: Work) => word === callsFor('blocked');
@@ -184,14 +219,16 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
    * The thread that a request comes from. A check names its agent: by its terminal, else by the only one of that name.
    * A long reading leaves out the agent that asks, and not its order, which has its thread, its name or its question.
    */
-  function threadFrom({ thread, question, check }: Waiting): string | undefined {
+  function threadFrom(one: Waiting): string | undefined {
+    const { thread, check } = one;
     if (thread) return thread;
     const named = check ? [...members.values()].filter(({ id, slug, project, session, pane }) =>
       check.kind === 'blocked' && check.id ? check.id === session : !!check.agent && [id, slug, `${project}/${slug}`, pane?.agent].includes(check.agent)) : [];
     if (named.length) return named.length === 1 ? named[0].id : undefined;
-    const from = question ? (watchdog(question.text)?.thread ?? question.asker) : check?.agent;
-    const ids = idsOf(question ? [question] : []);
-    const order = orders.find((order) => ids.has(questionOf(order)) || (!!from && [threadOfOrder(order), `${order.project}/${order.slug}`].includes(from)));
+    const from = check?.agent;
+    const order = orders.find(
+      (order) => requestBelongsToOrder(order, one, missions) || (!!from && [threadOfOrder(order), `${order.project}/${order.slug}`].includes(from)),
+    );
     return order && threadOfOrder(order);
   }
   const asked = new Map<string, Waiting[]>();
@@ -277,8 +314,10 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
     /** It has its answer, or the Chief looks at it first: the daemon then says of the agent that it waits for a decision. */
     const settled = question && !open.has(question) &&
       (known.has(question) ? 'Ta réponse est partie' : agent && !calls && memberState(agent, board).text);
+    const inline = !!requests[0] && sheetQuestionsOf(order, board, waits).includes(requests[0]);
     // Its page tells better than its terminal what blocks its agent.
-    if (requests.some(({ check }) => check?.kind !== 'blocked')) day.waits.push({ ...work, ...asking(requests) });
+    if (requests.some(({ check }) => check?.kind !== 'blocked'))
+      day.waits.push({ ...work, ...asking(requests), ...(inline && { leads: work.leads }) });
     else if (!review && (isHalted(order) || isPaused(order))) day.halted.push({ ...work, mark: 'muted', says: word, paused: isPaused(order) });
     else if (own && !settled)
       day.waits.push({ ...work, ...ofState[own], mark, says: reason(order), since: sinceOf(order), priority: open.get(question)?.priority, asks: requests.map(({ key }) => key) });

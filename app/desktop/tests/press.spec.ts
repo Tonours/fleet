@@ -28,6 +28,11 @@ const middle = async (part: Locator) => {
   return { x: x + width / 2, y: y + height / 2 };
 };
 
+const under = async (part: Locator) => {
+  const { x, y } = await middle(part);
+  return { clientX: x, clientY: y };
+};
+
 const factory = (page: Page) =>
   open(page, undefined, true, true, {
     now,
@@ -442,22 +447,6 @@ test.describe('under a finger', () => {
   });
 });
 
-/**
- * A finger on the middle of a list of choices, then what its menu sends once it has taken the release. All in one turn of
- * the page: the scroll or the move that the click before has left to come would let go of it in between.
- */
-const tapped = (list: Locator, release: 'change' | 'blur') =>
-  list.evaluate((el, release) => {
-    const { left, top, width, height } = el.getBoundingClientRect();
-    const at = { clientX: left + width / 2, clientY: top + height / 2 };
-    el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', ...at }));
-    const marks = [...document.querySelectorAll('[data-press]')];
-    const pressed = marks.map((one) => (one === el ? 'select' : one === el.parentElement && one.matches('.word') ? 'word' : one.outerHTML.slice(0, 160)));
-    const shade = marks[0] && getComputedStyle(marks[0]).backgroundImage;
-    el.dispatchEvent(release === 'blur' ? new FocusEvent('blur') : new Event('change', { bubbles: true }));
-    return { pressed, shade, left: document.querySelectorAll('[data-press]').length };
-  }, release);
-
 test('A list of choices looks pressed under the hand, and lets go when its menu takes the release', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true, {
     now,
@@ -477,7 +466,13 @@ test('A list of choices looks pressed under the hand, and lets go when its menu 
   await page.getByRole('button', { name: 'Nouveau travail' }).click();
   const pick = page.getByRole('combobox', { name: 'Projet' });
   await expect(pick).toBeEnabled();
-  expect(await tapped(pick, 'change')).toEqual({ pressed: ['word'], shade: over(shades.light.press), left: 0 });
+  const word = pick.locator('..');
+  /** A finger at (0, 0) would be off the list: the scroll that a click has left to come would let go of it. */
+  await pick.dispatchEvent('pointerdown', { bubbles: true, pointerType: 'touch', ...(await under(pick)) });
+  await expect(word).toHaveAttribute('data-press', '');
+  await expect.poll(() => shade(word)).toBe(over(shades.light.press));
+  await pick.dispatchEvent('change', { bubbles: true });
+  await expect(page.locator('[data-press]')).toHaveCount(0);
 
   await find(page, 'Toutes les demandes');
   const list = page.getByRole('dialog', { name: 'Toutes les demandes' });
@@ -485,5 +480,9 @@ test('A list of choices looks pressed under the hand, and lets go when its menu 
   await list.getByRole('radio', { name: /Refuser/ }).check();
   const reason = list.getByRole('combobox', { name: 'Raison' });
   await expect(reason).toBeEnabled();
-  expect(await tapped(reason, 'blur')).toEqual({ pressed: ['select'], shade: over(shades.light.press), left: 0 });
+  await reason.dispatchEvent('pointerdown', { bubbles: true, pointerType: 'touch', ...(await under(reason)) });
+  await expect(reason).toHaveAttribute('data-press', '');
+  await expect.poll(() => shade(reason)).toBe(over(shades.light.press));
+  await reason.dispatchEvent('blur');
+  await expect(page.locator('[data-press]')).toHaveCount(0);
 });

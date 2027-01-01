@@ -160,6 +160,31 @@ test('what one cause holds stands apart, and starts again with it', () => {
     });
 });
 
+test('a work tells its order, and one that is over or that its owner put aside is known without a row', () => {
+  const [aside, pr] = [{ who: 'nobody', suspended: 'Plus tard', acts: ['resume'] }, { number: 7, url: url(7), weakened: [] }];
+  const past = [order('e', { phase: 'abandoned', closedAt: 1 }), order('f', { phase: 'delivered', closedAt: 1 })];
+  const day = read({ orders: [order('a', aside), order('b'), order('c', { pr })], past, members: [agent('t-d')], requests: [pull(7, '')] });
+  assert.deepEqual(reads(day), { Relectures: ['Ordre c: On te demande une relecture.'], 'Sans toi': ['Ordre b: Écrit le code', 'T d: En cours'] });
+  assert.deepEqual([...day.waits, ...day.going].map(({ order }) => order), ['c', 'b', undefined]);
+  assert.deepEqual(day.aside.map(({ says, order }) => [says, order]), [['Suspendu', 'a'], ['Abandonné', 'e'], ['Fusionné', 'f']]);
+
+  // Under a hand it says so where it stands, whatever it was at.
+  const became = { Suspendu: { orders: [order('a', aside)] }, Abandonné: { past: [order('a', { phase: 'abandoned', closedAt: 1 })] }, Fusionné: { past: [order('a', { phase: 'delivered', closedAt: 1 })] } };
+  for (const own of [{}, mine('PR #7 is closed: reopen it or abandon the order'), halts('/usr/bin/fleet is gone')])
+    for (const [word, now] of Object.entries(became)) {
+      const { waits, going, halted, more } = holding(read({ orders: [order('a', own)] }), read(now));
+      assert.deepEqual([...waits, ...going, ...halted].map(({ says, left, order }) => [says, left, order]), [[word, true, 'a']]);
+      assert.equal(more, 0);
+    }
+  // Its agent can go on without it: that is another work, which comes after.
+  for (const own of [{}, mine('PR #7 is closed: reopen it or abandon the order'), halts('/usr/bin/fleet is gone')]) {
+    const { waits, going, halted, came } = holding(read({ orders: [order('a', own)] }), read({ ...became.Abandonné, members: [agent('t-a')] }));
+    assert.deepEqual([...waits, ...going, ...halted].map(({ says, word, left, order }) => [says, word, left, order]), [['Abandonné', 'Abandonné', true, 'a']]);
+    assert.deepEqual(came.map(({ key, says }) => [key, says]), [['t-a', 'En cours']]);
+  }
+  assert.equal(haltOf([]), '');
+});
+
 test('two causes that hold works each say what makes them start again', () => {
   const held = (id) => order(id, halts('/usr/bin/fleet is gone'));
   const paused = (id) => order(id, mine('Fleet is paused: `fleet resume` starts its agent'));

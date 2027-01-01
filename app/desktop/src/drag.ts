@@ -220,7 +220,7 @@ const listens = 50;
  */
 const [flies, rolling] = [3_000, 100];
 
-/** What a finger holds. Once `takes` has it, lifting the finger chooses nothing. Moving it before is a scroll. */
+/** What a finger holds. Once it has stayed, lifting it chooses nothing, even when it only stopped the list. Moving it before is a scroll. */
 export function useHold<What>(takes: (what: What, on: HTMLElement) => void) {
   const finger = useRef<AbortController>(undefined);
   /** When a finger last made each part of the window scroll. One that scrolls without a finger keeps its place, or got shorter. */
@@ -245,17 +245,16 @@ export function useHold<What>(takes: (what: What, on: HTMLElement) => void) {
       finger.current?.abort();
       if (touches.length > 1) return;
       const { clientX, clientY } = touches[0];
-      let took = false;
+      let stayed = false;
       const answers = () => {
-        if (rolls(currentTarget, timeStamp)) return;
-        took = true;
-        takes(what, currentTarget);
+        stayed = true;
+        if (!rolls(currentTarget, timeStamp)) takes(what, currentTarget);
       };
       let soon = setTimeout(() => (soon = setTimeout(answers, listens)), stays - listens);
       const off = () => clearTimeout(soon);
       finger.current = heed(
         touches[0],
-        (e) => took && e.preventDefault(),
+        (e) => stayed && e.preventDefault(),
         (at) => Math.hypot(at.clientX - clientX, at.clientY - clientY) > still && off(),
       );
       finger.current.signal.addEventListener('abort', off);

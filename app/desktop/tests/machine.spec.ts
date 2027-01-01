@@ -1053,13 +1053,36 @@ test.describe('on a phone', () => {
     const sheet = page.getByRole('menu', { name: 'Garder la session ouverte' });
     await expect(sheet).toBeVisible();
     await hand.up();
-    await expect(sheet.getByRole('menuitem')).toHaveText(['Lire et fusionner', 'Ouvrir la PR#247']);
+    await expect(sheet.getByRole('menuitem')).toHaveText(['Lire et fusionner', 'Ouvrir la PR#247', 'Abandonner…']);
     await sheet.getByRole('menuitem').first().tap();
     await expect(sheet).toHaveCount(0);
     await expect(pane(page)).toHaveCount(0);
     await expect(opened(page)).toHaveText('Garder la session ouverte');
     await goBack(page);
     await expect(row).toBeFocused();
+  });
+
+  test('A work of a machine is suspended from its menu, over that page, and says so before it leaves', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const { chat } = await start(page, { orders: [session(), { ...theme(), acts: ['suspend'] }] });
+    await machine(page, 'atelier');
+    const row = work(page, 'Thème sombre du site');
+    await expect(row).toBeInViewport({ ratio: 1 });
+    const { x, y } = (await row.boundingBox())!;
+    const hand = await finger(page);
+    await hand.down({ x: x + 60, y: y + 12 });
+    const lines = page.getByRole('menu', { name: 'Thème sombre du site' }).getByRole('menuitem');
+    await expect(lines).toHaveText(['Ouvrir', 'Suspendre…', 'Abandonner…']);
+    await hand.up();
+    await lines.nth(1).tap();
+    const ask = page.getByRole('alertdialog', { name: 'Suspendre « Thème sombre du site » ?' });
+    await ask.getByLabel('Pourquoi').fill('Plus tard.');
+    await ask.getByRole('button', { name: 'Suspendre', exact: true }).tap();
+    await expect(ask).toHaveCount(0);
+    await expect(row).toContainText('Suspendu');
+    await expect(row).toHaveCount(0);
+    await expect(title(page)).toBeFocused();
+    expect(chat.factory.acted).toEqual([{ act: 'suspend', id: 'theme', reason: 'Plus tard.' }]);
   });
 
   test('The back button leads from a work to its machine, then to the day, then out of the app', { tag: '@flow' }, async ({ page }) => {

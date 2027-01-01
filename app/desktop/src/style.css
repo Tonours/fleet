@@ -833,7 +833,9 @@
   }
   @media (not (pointer: coarse)) {
     [data-part=day]:has([data-part=ask-decision] textarea:focus) { scroll-padding-bottom: 4.25rem }
-    [data-part=ask-decision]:has(textarea:focus) :is(.acts, .acts *) { scroll-margin-bottom: -4.25rem }
+    /* The room goes through the card: a rule that named every part of its foot would restyle the whole page at each focus. */
+    [data-part=ask-decision]:has(textarea:focus) { --lent: -4.25rem }
+    [data-part=ask-decision] .acts, [data-part=ask-decision] .acts * { scroll-margin-bottom: var(--lent, 0px) }
   }
   /* What waits stays at the top of the first column, from one edge to the other, and the conversation scrolls under it.
      The last message and the field keep their room: a longer request scrolls in its own. */

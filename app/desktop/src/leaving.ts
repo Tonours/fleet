@@ -91,7 +91,7 @@ const veilOf = (box: Element) =>
 
 /** Scroll containers whose scroll offset matters when freezing the leaving surface for the exit glide. */
 const scrollers =
-  '.scroller, [data-part=subject], [data-part=sheet], [data-part=day], [data-part=machine], [data-part=chief-page], [data-sheet-page], [data-part=factory], [data-part=project], main, .order-notes, pre';
+  '.scroller, [data-part=subject], [data-part=sheet], [data-part=day], [data-part=machine], [data-part=chief-page], [data-sheet-page], [data-part=project], main, .order-notes, pre';
 
 /** Monotonic tag identifying the exit pictures created by one gesture so cleanup never removes another gesture's picture. */
 let nextPictureTag = 0;
@@ -99,7 +99,7 @@ let nextPictureTag = 0;
 /** Clones only the visible branch of the leaving surface as an inert exit picture, stripping `name`/`id`/`role`. */
 function takePicture(front: HTMLElement, container: HTMLElement, layer: 'front' | 'swipe-card' = 'front', tag = '') {
   const style = getComputedStyle(front);
-  const paneHost = front.id === 'factory-pane' || front.id === 'day-pane';
+  const paneHost = front.id === 'order-pane' || front.id === 'day-pane';
   const picture = (paneHost ? front.cloneNode(false) : front.cloneNode(true)) as HTMLElement;
   const visibleChildren: HTMLElement[] = [];
   if (paneHost) {

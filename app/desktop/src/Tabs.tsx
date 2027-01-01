@@ -44,8 +44,6 @@ interface Props {
   leave: () => void;
   /** Writes a new work. */
   create?: () => void;
-  /** The menu of the other views. Its words leave when the works need the room. */
-  views: ReactNode;
 }
 
 /** Works after the day are reached by their figure, up to nine. */
@@ -194,7 +192,7 @@ function useTabMoves(
         const id = el.querySelector<HTMLElement>('[data-tab]')?.dataset.tab;
         return id ? [[id, el, true] as [string, HTMLElement, boolean]] : [];
       }),
-      ...[...root.querySelectorAll<HTMLElement>(':scope > [data-part=new-work], :scope > [data-part=views]')].map(
+      ...[...root.querySelectorAll<HTMLElement>(':scope > [data-part=new-work]')].map(
         (el) => [el.dataset.part!, el, false] as [string, HTMLElement, boolean],
       ),
     ];
@@ -282,7 +280,7 @@ function useTabMoves(
  * The works in hand, along the top: the day, then each work where it was opened, whatever happens in it. The one that
  * shows has the ground of its page.
  */
-export function Tabs({ day, hands, apart, lit, letters, open, close, leave, create, views }: Props) {
+export function Tabs({ day, hands, apart, lit, letters, open, close, leave, create }: Props) {
   const list = useRef<HTMLDivElement>(null);
   const handsBox = useRef<HTMLDivElement>(null);
   const ghosts = useRef<HTMLSpanElement>(null);
@@ -382,7 +380,6 @@ export function Tabs({ day, hands, apart, lit, letters, open, close, leave, crea
             <span>Nouveau travail</span>
           </Button>
         )}
-        {views}
       </div>
     </nav>
   );
@@ -420,7 +417,7 @@ const Letters = ({ part }: { part: RefObject<HTMLElement | null> }) => (
  * the others behind their number. With a larger text no name would be whole: their number takes the place of them all.
  * A press on the number, or on the work that shows, opens the list where one closes them, and takes that back.
  */
-export function ThumbTabs({ day, hands, apart, lit, open, close, leave, create, listed, list, undo, swipe }: Omit<Props, 'letters' | 'views'> & {
+export function ThumbTabs({ day, hands, apart, lit, open, close, leave, create, listed, list, undo, swipe }: Omit<Props, 'letters'> & {
   /** Its list is open. */
   listed: boolean;
   list: (open: boolean) => void;

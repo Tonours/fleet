@@ -99,7 +99,7 @@ function inPage(page: HTMLElement, field: Element | undefined, to: number, folde
   /** Another page can cover it. */
   if (!seen((top + bottom) / 2)) return [];
   const foot = pinned(page, field, 'bottom') ?? pinned(page, seen(bottom - 1), 'bottom');
-  if (to < half && field?.closest('#day-pane [data-part=ask-decision]') && page.closest('#main-pane')) return [];
+  if (to < half && field?.closest('#day-pane :is([data-part=ask-decision], [data-part=begin], [data-part=project])') && page.closest('#main-pane')) return [];
   const words = foot && field && foot.contains(field) ? field : undefined;
   const floor = bottom - (words ? folded : 0);
   /** Under the day, all that is left of the talk is its foot: its column goes over the day. */

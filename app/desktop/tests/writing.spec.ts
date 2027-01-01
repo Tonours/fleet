@@ -24,7 +24,7 @@ interface Place {
 type Rig = Awaited<ReturnType<typeof open>>;
 
 const now = Date.parse('2026-12-15T10:00:00Z');
-const usine = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
+const newWorkPage = (page: Page) => page.locator('[data-part=new-work-page]');
 
 const factory = (page: Page) =>
   open(page, undefined, true, true, {
@@ -39,8 +39,7 @@ const factory = (page: Page) =>
   });
 
 async function newOrder(page: Page) {
-  await visit(page, 'Usine');
-  await usine(page).getByRole('button', { name: 'Nouveau travail' }).click();
+  await page.getByRole('button', { name: 'Nouveau travail' }).click();
   return page.getByRole('form', { name: 'Nouveau travail' });
 }
 
@@ -51,7 +50,6 @@ async function rename(form: Locator) {
 }
 
 async function ends(page: Page, how: string) {
-  await visit(page, 'Usine');
   await look(page, 'Exporter');
   await (await other(page, how)).click();
   return page.getByRole('alertdialog');
@@ -135,7 +133,6 @@ const places: Record<string, Place> = {
   'the line of a project': {
     start: factory,
     async reach(page) {
-      await visit(page, 'Usine');
       const line = projectPage(page);
       if (!await line.isVisible()) await toProject(page);
       for (const [part, label] of [['Code', 'Consignes pour l’agent'], ['Réservé', 'Fichiers et dossiers réservés']])
@@ -773,9 +770,9 @@ test('A page goes down under a strip, with its first lines, once nobody writes t
   const field = (await one.reach(page)).getByLabel('Demande');
   await field.fill('Un mot');
   await field.blur();
-  await usine(page).evaluate((el) => (el.scrollTop = 0));
+  await newWorkPage(page).evaluate((el) => (el.scrollTop = 0));
   await late(page, rig, true);
-  await expect.poll(() => usine(page).evaluate((el) => el.scrollTop)).toBe(0);
+  await expect.poll(() => newWorkPage(page).evaluate((el) => el.scrollTop)).toBe(0);
 });
 
 test('A strip pushes no field under what is pinned, and no line of a long one', { tag: '@flow' }, async ({ page }) => {
@@ -785,11 +782,11 @@ test('A strip pushes no field under what is pinned, and no line of a long one', 
   const form = await one.reach(page);
   const field = form.getByLabel('Demande');
   await field.fill('Une ligne\n'.repeat(12));
-  const head = usine(page).locator('[data-part=factory-head]');
-  await put(usine(page), field, head, -30);
+  const head = page.locator('#notices');
+  await put(newWorkPage(page), field, head, -30);
   await stays(field, (is) => connected(page, rig, !is));
 
-  await put(usine(page), field, head, 10);
+  await put(newWorkPage(page), field, head, 10);
   await late(page, rig, true);
   await expect.poll(() => under(field, head)).toBe(0);
   const there = await topOf(field);
@@ -879,13 +876,13 @@ test('What the owner reads stays there too, far under what they write', { tag: '
   const form = await one.reach(page);
   await form.getByLabel('Demande').fill('Une ligne\n'.repeat(12));
   /** To its end, or that far from it. */
-  const down = (from = 0) => usine(page).evaluate((el, from) => (el.scrollTop = el.scrollHeight - el.clientHeight - from), from);
+  const down = (from = 0) => newWorkPage(page).evaluate((el, from) => (el.scrollTop = el.scrollHeight - el.clientHeight - from), from);
   const last = form.getByLabel('À ne pas changer');
   await down(20);
   await stays(last, (is) => connected(page, rig, !is));
 
   /** They go there while it is said, and the page ends higher once it no longer is. */
-  await usine(page).evaluate((el) => (el.scrollTop = 0));
+  await newWorkPage(page).evaluate((el) => (el.scrollTop = 0));
   await connected(page, rig, false);
   await down();
   const there = await topOf(last);

@@ -5,7 +5,7 @@ import { evidence, only, said } from './factory';
 import { act, agent, checking, contested, lineOf, links, mending, merged, other, part, passed, planning, pr, read, ready, rereading, reviewing, second, sheet, starting, step, steps, stepsAre, title, up, works, worker } from './sheet';
 import { enlarge, goBack, pocket, small, unfit } from './phone';
 import { changed } from './pull';
-import { awake, caretAt, choose, filled, find, here, places, poll, request, scrolls, source, today, visit } from './rig';
+import { awake, caretAt, choose, filled, find, here, places, poll, projectPage, request, scrolls, source, today, toProject, visit } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -224,7 +224,6 @@ test('A change is read file by file under its own title, and its step says what 
 test('Files that could not be read say so in their place, and are asked for again there', { tag: '@flow' }, async ({ page }) => {
   const { github } = await works(page, [reviewing()]);
   github.answer = (part) => (part === 'files 1' ? 'timeout' : undefined);
-  await visit(page, 'Usine');
   await lineOf(page, 'redirection').click();
   const change = part(page, 'Changement');
   await expect(change).toContainText('ChangementLa lecture de cette PR a échoué.');
@@ -260,8 +259,7 @@ for (const late of [false, true])
         board.sources[0].stale = late;
       },
     });
-    await visit(page, 'Usine');
-    await lineOf(page, 'redirection').click();
+      await lineOf(page, 'redirection').click();
     await expect(part(page, 'Changement').getByRole('link', { name: 'Lire les fichiers de la PR 241 sur GitHub' })).toBeVisible();
     await expect(step(page, 'Changement')).toHaveText('Changement');
   });
@@ -269,7 +267,6 @@ for (const late of [false, true])
 test('What a tool alone made is neither to read nor read', { tag: '@flow' }, async ({ page }) => {
   const { pull } = await works(page, [ready()]);
   pull.files = [changed('package-lock.json')];
-  await visit(page, 'Usine');
   await lineOf(page, 'redirection').click();
   await expect(part(page, 'Changement')).toContainText('package-lock.json');
   await expect(step(page, 'Changement')).toHaveText('Changement');
@@ -676,7 +673,6 @@ const tri = contested({ id: 'tri', title: 'Garder le tri', threadId: 't9' });
 /** The app on an order that can be merged, while another work waits. */
 async function followed(page: Page) {
   const rig = await works(page, [ready(), tri]);
-  await visit(page, 'Usine');
   await lineOf(page, 'redirection').click();
   await expect(act(page).getByRole('link')).toBeVisible();
   return rig;
@@ -1003,8 +999,8 @@ for (const [width, height] of [[1440, 900], [1024, 700], [390, 844], [844, 390]]
         names.push(one.name);
         await expect.poll(async () => (await reached(page))?.hidden, `${key} to ${one.name}`).toEqual([]);
       }
-      expect(names, key).toEqual(expect.arrayContaining(['Résultat, montré', 'Fusion, à toi', ...(key === 'Tab' ? [] : ['Usine', 'Autres actions'])]));
-      expect(names.length, key).toBeGreaterThan(11);
+      expect(names, key).toEqual(expect.arrayContaining(['Résultat, montré', 'Fusion, à toi', ...(key === 'Tab' ? [] : ['Autres actions'])]));
+      expect(names.length, key).toBeGreaterThan(10);
     }
   });
 
@@ -1074,8 +1070,7 @@ for (const [width, height] of [[1280, 700], [800, 700]])
     const words = (n: number) => `Réponse ${n}. ` + 'Le filtre reste dans l’adresse de la page, et un lien partagé montre la même liste. '.repeat(4);
     const say = (n: number) => says(rig, worker.id, words(n), now + n);
     for (let n = 1; n < 12; n++) say(n);
-    await visit(page, 'Usine');
-    await lineOf(page, 'redirection').click();
+      await lineOf(page, 'redirection').click();
     await agent(page).getByRole('button', { name: 'Échange', exact: true }).click();
     const talk = agent(page).getByRole('region', { name: 'Échange avec Claude' });
     const last = (n: number) => talk.getByText(`Réponse ${n}.`);
@@ -1132,7 +1127,7 @@ async function slides(page: Page) {
     Object.assign(window, { slid });
     const { animate } = Element.prototype;
     Element.prototype.animate = function (...how) {
-      if (this instanceof HTMLElement && this.dataset.order) slid.push(this.dataset.order);
+      if (this instanceof HTMLElement && this.dataset.work) slid.push(this.dataset.work);
       return animate.apply(this, how);
     };
   });
@@ -1143,8 +1138,8 @@ test('A line that changes place slides there, and the ones that stay do not, in 
   const slid = await slides(page);
   const [first, second, last] = ['un', 'deux', 'trois'].map((id) => reviewing({ id, title: `Travail ${id}`, threadId: undefined, pr: null }));
   const { chat } = await works(page, [first, second, last]);
-  await visit(page, 'Usine');
-  const lines = page.getByRole('list', { name: 'Ordres' }).locator('[data-order]');
+  await toProject(page, 'portail');
+  const lines = projectPage(page).locator('[data-work]');
   await expect(lines).toHaveCount(3);
   chat.factory.orders = [first, { ...second, ...contested({ expectations: undefined }), id: 'deux', title: 'Travail deux' }, last];
   await poll(page);
@@ -1156,12 +1151,13 @@ test('Leaving a sheet leads back to its line, where the list was', { tag: '@flow
   const slid = await slides(page);
   const others = Array.from({ length: 24 }, (_, i) => reviewing({ id: `autre-${i}`, title: `Autre travail ${i}`, threadId: undefined, pr: null }));
   await works(page, [...others, checking()]);
-  await visit(page, 'Usine');
-  const line = lineOf(page, 'redirection');
+  await toProject(page, 'portail');
+  const line = projectPage(page).locator('[data-work=redirection] [data-item]');
   const place = () => line.evaluate((el) => Math.round(el.getBoundingClientRect().top));
   await line.scrollIntoViewIfNeeded();
   const before = await place();
-  for (const leave of [() => page.keyboard.press('Escape'), () => sheet(page).getByRole('button', { name: 'Usine' }).click()]) {
+  for (const leave of [() => page.keyboard.press('Escape'), () => sheet(page).locator('[data-part=up]').click()]) {
+    await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
     await line.click();
     await expect(title(page)).toBeFocused();
     await expect(line).toBeHidden();
@@ -1173,16 +1169,16 @@ test('Leaving a sheet leads back to its line, where the list was', { tag: '@flow
   expect(await slid(), 'no line moved').toEqual([]);
 });
 
-test('The way back to the list is there for who came from it, and the others go back to their day', { tag: '@flow' }, async ({ page }) => {
+test('The way back to the project is there for who came from it, and the others go back to their day', { tag: '@flow' }, async ({ page }) => {
   await works(page, [ready()]);
-  await visit(page, 'Usine');
-  await lineOf(page, 'redirection').click();
-  const list = sheet(page).getByRole('button', { name: 'Usine' });
-  await expect(list).toBeVisible();
+  await toProject(page, 'portail');
+  await projectPage(page).locator('[data-work=redirection] [data-item]').click();
+  const back = sheet(page).locator('[data-part=up]');
+  await expect(back).toBeVisible();
   await visit(page, 'Aujourd’hui');
   await inHand(page, 'Corriger la redirection').click();
   await expect(title(page)).toBeFocused();
-  await expect(list).toHaveCount(0);
+  await expect(back).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(sheet(page)).toHaveCount(0);
   await expect(today(page)).toHaveAttribute('aria-current', 'page');
@@ -1195,11 +1191,17 @@ for (const [width, height] of [[1440, 640], [800, 640]])
     const rig = await works(page, [ready({ pr: { ...pr, checks } }), reviewing({ id: 'menu', title: 'Garder le menu', threadId: undefined, pr: null })]);
     for (let n = 1; n < 12; n++) says(rig, worker.id, `Réponse ${n}. ` + 'Un lien partagé montre la même liste. '.repeat(8), now + n);
     for (const id of ['menu', 'redirection']) {
-      await visit(page, 'Usine');
+      await visit(page, 'Aujourd’hui');
       await lineOf(page, id).click();
     }
     const mine = sheet(page).getByRole('article', { name: 'Corriger la redirection' });
-    const leaves = { 'another work': () => inHand(page, 'Garder le menu').click(), 'the day': () => today(page).click(), 'the list': () => visit(page, 'Usine') };
+    const leaves = {
+      'another work': () => inHand(page, 'Garder le menu').click(),
+      'the day': () => today(page).click(),
+      'Ce qu’il fait pour toi': async () => {
+        await find(page, 'Ce qu’il fait pour toi');
+      },
+    };
     /** What is read is in its place from the first frame, before anything else can put it there. */
     const keeps = async (read: Locator, own: (to: string) => Promise<void>) => {
       const one = await read.elementHandle();
@@ -1248,7 +1250,8 @@ test('What one wrote to an agent from its own page meanwhile is on its sheet, wh
   const own = beside(page).getByRole('textbox', { name: 'Message direct à Iris' });
   await expect(own).toHaveValue('Garde le tri');
   await own.fill('Garde aussi le filtre');
-  await visit(page, 'Usine');
+  await visit(page, 'Aujourd’hui');
+  await toProject(page, 'portail');
   await lineOf(page, 'redirection').click();
   await expect(field(page)).toHaveValue('Garde aussi le filtre');
   await caretAt(field(page), 5);
@@ -1346,8 +1349,7 @@ for (const width of [1440, 2400])
     const rig = await works(page, [checking()], { moved: news([worker]) });
     const reads = () => rig.calls.flatMap(({ read }) => (read?.space === 'feed' ? [read] : []));
     const marks = () => reads().filter(({ mark }) => mark).length;
-    await visit(page, 'Usine');
-    await lineOf(page, 'redirection').click();
+      await lineOf(page, 'redirection').click();
     /** Its owner comes back half an hour later, on this same page. */
     const before = reads().length;
     rig.state.latest = 1210;
@@ -1371,7 +1373,7 @@ for (const width of [1440, 2400])
 
 test('A title that a key leads to has a line over its page, and none under the hand', { tag: '@flow' }, async ({ page }) => {
   await works(page, [ready()]);
-  await visit(page, 'Usine');
+  await toProject(page, 'portail');
   const line = () => sheet(page).evaluate((el) => getComputedStyle(el, '::before').content !== 'none');
   await lineOf(page, 'redirection').click();
   await expect(title(page)).toBeFocused();
@@ -1553,8 +1555,7 @@ test.describe('on a phone', () => {
     await pocket(page);
     const moves = await closing(page);
     const { chat } = await works(page, [ready(), tri]);
-    await visit(page, 'Usine');
-    await lineOf(page, 'redirection').click();
+      await lineOf(page, 'redirection').click();
     await expect(act(page).getByRole('link')).toBeVisible();
     chat.factory.orders = [merged({ missingAtMerge: [], evidence: evidence() }), tri];
     await expect(onward(page)).toBeVisible();
@@ -1682,7 +1683,7 @@ test.describe('on a phone', () => {
     const talk = agent(page).getByRole('region', { name: 'Échange avec Claude' });
     await agent(page).getByRole('button', { name: 'Écrire à son agent, et lire tout l’échange' }).tap();
     await expect(talk).toBeVisible();
-    await visit(page, 'Usine');
+    await visit(page, 'Aujourd’hui');
     await lineOf(page, 'redirection').tap();
     await expect(talk).toBeVisible();
     await goBack(page);
@@ -2455,7 +2456,6 @@ test('A paused version with its detail but no file still shows the link to GitHu
     }
     return baseHandle(q);
   };
-  await visit(page, 'Usine');
   await lineOf(page, 'redirection').click();
   await expect.poll(() => detailDone).toBe(true);
   // A newer version arrives before files load: this version becomes past with detail loaded and 0 files.
@@ -2474,7 +2474,6 @@ test('A paused version that could not be read still shows the link to GitHub', {
   });
   const { handle } = rig.chat;
   rig.chat.handle = (q) => (q.personal ? Promise.resolve('unavailable') : handle(q));
-  await visit(page, 'Usine');
   await lineOf(page, 'redirection').click();
   const change = part(page, 'Changement');
   await expect(change.getByText('La lecture de cette PR a échoué.')).toBeVisible();
@@ -2501,6 +2500,12 @@ test.describe('Answering a question inside the sheet of an order', () => {
       action: `answer its question: \`fleet context --question ${cause.id}\``,
       waitsSince: now - 47 * 60_000,
     });
+  const openCi = async (page: Page, tap = false) => {
+    const link = page.locator('[data-part=day-projects] [data-project-link=portail]');
+    await (tap ? link.tap() : link.click());
+    await expect(projectPage(page)).toBeVisible();
+    await (tap ? lineOf(page, 'ci').tap() : lineOf(page, 'ci').click());
+  };
 
   test('At the desk, a question belonging to an order is answered inside its sheet', { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -2513,8 +2518,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
         Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
       },
     });
-    await visit(page, 'Usine');
-    await lineOf(page, 'ci').click();
+      await openCi(page);
     await expect(title(page)).toHaveText('Réparer la CI');
     await expect(step(page, 'Question')).toBeVisible();
     const card = sheet(page).locator('[data-part=ask-decision]');
@@ -2549,8 +2553,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
           Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
         },
       });
-      await visit(page, 'Usine');
-      await lineOf(page, 'ci').tap();
+          await openCi(page, true);
       const card = sheet(page).locator('[data-part=ask-decision]');
       const prompt = card.locator('[data-part=question-prompt]');
       const answers = card.locator('[data-part=question-answers]');
@@ -2599,8 +2602,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
           Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
         },
       });
-      await visit(page, 'Usine');
-      await lineOf(page, 'ci').tap();
+          await openCi(page, true);
       const card = sheet(page).locator('[data-part=ask-decision]');
       await expect(card.locator('.choice-row').first()).toBeVisible();
 
@@ -2653,8 +2655,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
           Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
         },
       });
-      await visit(page, 'Usine');
-      await lineOf(page, 'ci').tap();
+          await openCi(page, true);
       const card = sheet(page).locator('[data-part=ask-decision]');
       const field = card.getByRole('textbox');
       await expect(field).toBeVisible();
@@ -2683,8 +2684,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
           Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
         },
       });
-      await visit(page, 'Usine');
-      await lineOf(page, 'ci').tap();
+      await openCi(page, true);
       await scrolls(sheet(page), 400);
       const checksTop = () => sheet(page).evaluate((el) => Math.round(el.querySelector('[data-step=checking]')!.getBoundingClientRect().top));
       const beforeY = await checksTop();
@@ -2768,7 +2768,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
     await expect(dayPane.locator('[data-group=going]')).toContainText('Exporter les avoirs');
   });
 
-  test('Day row and Usine Répondre agree with the sheet even when missions omit the agent', { tag: '@flow' }, async ({ page }) => {
+  test('Day row agrees with the sheet even when missions omit the agent', { tag: '@flow' }, async ({ page }) => {
     const ci = checking({
       id: 'ci',
       slug: 'reparer-la-ci',
@@ -2800,23 +2800,6 @@ test.describe('Answering a question inside the sheet of an order', () => {
     await expect(sheet(page).locator('[data-part=ask-decision] h2')).toContainText('On corrige la cause de la panne');
   });
 
-  test('Clicking Répondre on an order row in Usine opens the question inside its sheet', { tag: '@flow' }, async ({ page }) => {
-    const ci = askingOrder();
-    await onDay(page, {
-      subjects: [{ ...portal, state: 'working' }],
-      asks: [cause],
-      today: true,
-      prepare({ factory }) {
-        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
-      },
-    });
-    await visit(page, 'Usine');
-    const row = page.locator('[data-order=ci]');
-    await row.getByRole('button', { name: 'Répondre' }).click();
-    await expect(title(page)).toHaveText('Réparer la CI');
-    await expect(sheet(page).locator('[data-part=ask-decision]')).toBeVisible();
-  });
-
   test('One living Decision card: choice and text carry cleanly both ways between day and sheet', { tag: '@flow' }, async ({ page }) => {
     const ci = askingOrder();
     const rig = await onDay(page, {
@@ -2835,8 +2818,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
     await expect(dayCard.getByRole('radio').nth(0)).toBeChecked();
 
     /** Switch to sheet: day unmounts its card, sheet reads the kept choice and overwrites it. */
-    await visit(page, 'Usine');
-    await lineOf(page, 'ci').click();
+      await openCi(page);
     await expect(sheetCard.getByRole('radio').nth(0)).toBeChecked();
     await expect(dayCard).toHaveCount(0);
     await sheetCard.getByRole('radio').nth(1).click();
@@ -2877,8 +2859,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
     });
     const dayCard = page.locator('[data-part=lead] [data-part=ask-decision]');
     const sheetCard = sheet(page).locator('[data-part=ask-decision]');
-    await visit(page, 'Usine');
-    await lineOf(page, 'ci').click();
+      await openCi(page);
     await expect(sheetCard.getByRole('radio').first()).toBeVisible();
     await sheetCard.getByRole('radio').nth(0).click();
     const held = rig.holdRequest('answer');
@@ -2914,8 +2895,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
     await dayCard.getByRole('button', { name: /Envoyer/ }).click();
     await expect.poll(held.waiting).toBe(true);
 
-    await visit(page, 'Usine');
-    await lineOf(page, 'ci').click();
+      await openCi(page);
     await expect(title(page)).toHaveText('Réparer la CI');
     await expect(sheetCard.getByRole('button', { name: /Envoi/ })).toBeVisible();
     await expect(dayCard).toHaveCount(0);
@@ -2943,8 +2923,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
     };
     const dayCard = page.locator('[data-part=lead] [data-part=ask-decision]');
     const sheetCard = sheet(page).locator('[data-part=ask-decision]');
-    await visit(page, 'Usine');
-    await lineOf(page, 'ci').click();
+      await openCi(page);
     await sheetCard.getByRole('radio').nth(0).click();
     rig.chat.decisions.flags.lost = true;
     await sheetCard.getByRole('button', { name: /Envoyer/ }).click();
@@ -2986,8 +2965,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
         if (q.decision) reads++;
         return baseHandle(q);
       };
-      await visit(page, 'Usine');
-      await lineOf(page, 'ci').tap();
+          await openCi(page, true);
       await expect(sheet(page).locator('[data-part=ask-decision] h2')).toBeVisible();
       await agent(page).getByRole('button', { name: 'Échange' }).tap();
       await expect(sheet(page)).toHaveAttribute('data-talk', 'true');
@@ -3013,8 +2991,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
       },
     });
     const card = sheet(page).locator('[data-part=ask-decision]');
-    await visit(page, 'Usine');
-    await lineOf(page, 'ci').click();
+      await openCi(page);
     await card.locator('[data-option-other]').click();
     const field = card.getByRole('textbox');
     await field.fill('Je suis en train');
@@ -3050,8 +3027,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
       },
     });
     const card = sheet(page).locator('[data-part=ask-decision]');
-    await visit(page, 'Usine');
-    await lineOf(page, 'ci').click();
+      await openCi(page);
     await card.getByRole('radio').nth(0).click();
     await card.getByRole('button', { name: /Envoyer/ }).click();
     await expect(card).toHaveCount(0);
@@ -3080,8 +3056,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
       },
     });
     const card = sheet(page).locator('[data-part=ask-decision]');
-    await visit(page, 'Usine');
-    await lineOf(page, 'ci').click();
+      await openCi(page);
     await card.getByRole('radio').nth(0).click();
     await card.getByRole('button', { name: /Envoyer/ }).click();
     await expect(sheet(page).locator('[data-part=answered]')).toContainText('Réponse remise');
@@ -3109,8 +3084,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
     });
     const card = sheet(page).locator('[data-part=ask-decision]');
     const talkField = agent(page).getByRole('textbox');
-    await visit(page, 'Usine');
-    await lineOf(page, 'ci').click();
+      await openCi(page);
     await talkField.fill('Note pour agent');
     await card.getByRole('radio').nth(0).click();
     await awake(page);
@@ -3149,8 +3123,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
       },
     });
     const card = sheet(page).locator('[data-part=ask-decision]');
-    await visit(page, 'Usine');
-    await lineOf(page, 'ci').click();
+      await openCi(page);
     await card.locator('[data-option-other]').click();
     await card.getByRole('textbox').fill('Je suis en train');
 
@@ -3232,8 +3205,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
       return baseHandle(q);
     };
     const card = sheet(page).locator('[data-part=ask-decision]');
-    await visit(page, 'Usine');
-    await lineOf(page, 'ci').click();
+      await openCi(page);
     await card.getByRole('radio').nth(0).click();
     await card.getByRole('button', { name: /Envoyer/ }).click();
     await expect(card.getByRole('heading', { level: 2 })).toContainText('Nouvelle version de la question ?');
@@ -3251,8 +3223,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
       },
     });
     const card = sheet(page).locator('[data-part=ask-decision]');
-    await visit(page, 'Usine');
-    await lineOf(page, 'ci').click();
+      await openCi(page);
     await card.getByRole('radio').nth(0).click();
     const held = rig.holdRequest('answer');
     await card.getByRole('button', { name: /Envoyer/ }).click();
@@ -3302,8 +3273,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
         return baseHandle(q);
       };
       const card = sheet(page).locator('[data-part=ask-decision]');
-      await visit(page, 'Usine');
-      await lineOf(page, 'ci').tap();
+          await openCi(page, true);
       await expect(card.locator('.choice-row').first()).toBeVisible();
       await card.locator('.choice-row').nth(0).tap();
       await awake(page);
@@ -3388,8 +3358,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
         return baseHandle(q);
       };
       const card = sheet(page).locator('[data-part=ask-decision]');
-      await visit(page, 'Usine');
-      await lineOf(page, 'ci').click();
+          await openCi(page);
       await card.getByRole('radio').nth(0).click();
       await card.getByRole('button', { name: /Envoyer/ }).click();
       await expect(card.getByRole('heading', { level: 2 })).toContainText('Nouvelle version de la question ?');
@@ -3445,14 +3414,13 @@ test.describe('Answering a question inside the sheet of an order', () => {
         },
       });
       const card = sheet(page).locator('[data-part=ask-decision]');
-      await visit(page, 'Usine');
-      await lineOf(page, 'ci').click();
+          await openCi(page);
       await card.getByRole('radio').nth(0).click();
       const held = rig.holdRequest('answer', true);
       await card.getByRole('button', { name: /Envoyer/ }).click();
       await expect.poll(held.waiting).toBe(true);
 
-      if (where === 'list') await visit(page, 'Usine');
+      if (where === 'list') await toProject(page, 'portail');
       else {
         await page.keyboard.press('Control+k');
         await page.getByRole('dialog', { name: 'Rechercher' }).getByRole('searchbox').fill('affiner');
@@ -3469,7 +3437,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
       await expect(card).toContainText(expected);
 
       /** Leaving and returning a second time does not repeat the old refusal. */
-      await visit(page, 'Usine');
+      await visit(page, 'Aujourd’hui');
       await page.locator('[data-tab]').nth(1).click();
       await expect(card.getByRole('radio').nth(0)).toBeChecked();
       await expect(card).not.toContainText(expected);
@@ -3487,8 +3455,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
       },
     });
     const card = sheet(page).locator('[data-part=ask-decision]');
-    await visit(page, 'Usine');
-    await lineOf(page, 'ci').click();
+    await openCi(page);
     await card.getByRole('radio').nth(0).click();
     const held = rig.holdRequest('answer', true);
     await card.getByRole('button', { name: /Envoyer/ }).click();
@@ -3503,8 +3470,8 @@ test.describe('Answering a question inside the sheet of an order', () => {
     await choose(page, 'Ce poste');
     await page.locator('[data-tab]').filter({ hasText: 'Réparer la CI' }).click();
     await expect(card).toContainText('Envoi refusé');
-    await visit(page, 'Usine');
-    await lineOf(page, 'ci').click();
+    await visit(page, 'Aujourd’hui');
+    await openCi(page);
     await expect(card).not.toContainText('Envoi refusé');
   });
 });

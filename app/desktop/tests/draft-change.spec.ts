@@ -438,7 +438,7 @@ test('pagination (Lire la suite) and Relire keep the open file, scroll place and
   expect(chat.draftChange.calls.map((c) => c.page)).toEqual([1, 2, 1, 2]);
 });
 
-test('returning from Usine, another order or a tab keeps Relire, Lire la suite and in-flight opens working', { tag: '@flow' }, async ({ page }) => {
+test('returning from Aujourd’hui, another order or a tab keeps Relire, Lire la suite and in-flight opens working', { tag: '@flow' }, async ({ page }) => {
   const secondOrder = building({ id: 'ord-b', slug: 'second', title: 'Second ordre', threadId: 't1' });
   const makePage = (versionTag: number, pageNum: number) => {
     const all = Array.from({ length: 25 }, (_, i) =>
@@ -496,11 +496,11 @@ test('returning from Usine, another order or a tab keeps Relire, Lire la suite a
 
   const draft = sheet(page).locator('[data-part=draft-change]');
 
-  // 1. Leave to Usine while the first read is in flight, come back, and finish loading cleanly.
+  // 1. Leave to Aujourd’hui while the first read is in flight, come back, and finish loading cleanly.
   holdFirstOpen = true;
   await draft.getByRole('button', { name: 'Voir le brouillon' }).click();
   await expect.poll(() => releaseOpen !== null).toBe(true);
-  await visit(page, 'Usine');
+  await visit(page, 'Aujourd’hui');
   await lineOf(page, 'redirection').click();
   await sheet(page).waitFor();
   releaseOpen!();
@@ -508,8 +508,8 @@ test('returning from Usine, another order or a tab keeps Relire, Lire la suite a
   await expect(draft.locator('[data-row="src/mod/v1-f-01.ts"]')).toBeVisible();
   await expect(draft.getByRole('button', { name: 'Relire' })).toHaveAttribute('aria-disabled', 'false');
 
-  // 2. Round-trip via Usine, then Relire must succeed and re-enable.
-  await visit(page, 'Usine');
+  // 2. Round-trip via Aujourd’hui, then Relire must succeed and re-enable.
+  await visit(page, 'Aujourd’hui');
   await lineOf(page, 'redirection').click();
   await sheet(page).waitFor();
   rev = 2;
@@ -518,18 +518,18 @@ test('returning from Usine, another order or a tab keeps Relire, Lire la suite a
   await expect(draft.getByRole('button', { name: 'Relire' })).toHaveAttribute('aria-disabled', 'false');
 
   // 3. Round-trip via another order, then Lire la suite must load page 2.
-  await visit(page, 'Usine');
+  await visit(page, 'Aujourd’hui');
   await lineOf(page, 'ord-b').click();
   await expect(sheet(page).getByRole('heading', { level: 1 })).toHaveText('Second ordre');
-  await visit(page, 'Usine');
+  await visit(page, 'Aujourd’hui');
   await lineOf(page, 'redirection').click();
   await expect(sheet(page).getByRole('heading', { level: 1 })).toHaveText(/Corriger la redirection/);
   await draft.getByRole('button', { name: 'Lire la suite' }).click();
   await expect(draft.locator('[data-row="src/mod/v2-f-25.ts"]')).toBeVisible();
   await expect(draft.getByRole('button', { name: 'Lire la suite' })).toHaveCount(0);
 
-  // 4. Round-trip via Usine and back by the top tab, then Relire must succeed.
-  await visit(page, 'Usine');
+  // 4. Round-trip via Aujourd’hui and back by the top tab, then Relire must succeed.
+  await visit(page, 'Aujourd’hui');
   await page.getByRole('navigation', { name: 'Travaux ouverts' }).getByRole('button', { name: /Corriger la redirection/ }).first().click();
   await sheet(page).waitFor();
   rev = 3;
@@ -1154,7 +1154,7 @@ test('closing cancels an in-flight read and a late reply from another epoch or a
   epochNow = 'epoch-2';
   await poll(page);
   if (!(await sheet(page).isVisible())) {
-    await visit(page, 'Usine');
+    await visit(page, 'Aujourd’hui');
     await lineOf(page, 'ord-a').click();
     await sheet(page).waitFor();
   }
@@ -1172,7 +1172,7 @@ test('closing cancels an in-flight read and a late reply from another epoch or a
   await code.getByRole('button', { name: 'Relire' }).click();
   await expect.poll(() => pending.length).toBe(1);
   const staleAgent = pending.shift()!;
-  await visit(page, 'Usine');
+  await visit(page, 'Aujourd’hui');
   await lineOf(page, 'ord-b').click();
   await expect(sheet(page).getByRole('heading', { level: 1 })).toHaveText('Second ordre');
   await code.getByRole('button', { name: 'Voir le brouillon' }).click();
@@ -1467,7 +1467,7 @@ test('window connected to another machine reads Brouillon there and ignores late
   await expect(page.getByText('STALE_LOCAL')).toHaveCount(0);
 
   // Open the order on macbook-work and read Brouillon from that connected machine.
-  await visit(page, 'Usine');
+  await visit(page, 'Aujourd’hui');
   await lineOf(page, 'redirection').click();
   await sheet(page).waitFor();
   await code.getByRole('button', { name: 'Voir le brouillon' }).click();

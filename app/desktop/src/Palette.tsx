@@ -46,6 +46,15 @@ export interface Goal {
   agentRef?: AgentExactRef;
   /** An activity that belongs to no subject: « Tous les sujets » holds it. */
   agentsSection?: boolean;
+  /** Opens a project page (or study-only page when empty string). */
+  project?: string;
+}
+
+export interface ProjectEntry {
+  /** Project name, or empty string for study-only mode when no project exists. */
+  id: string;
+  name: string;
+  detail?: string;
 }
 
 /** A pull request indexed for search, with optional author and current state or causes. */
@@ -77,6 +86,7 @@ function list(
   offline: boolean,
   tools: Tool[],
   committed?: readonly string[],
+  projectEntries: readonly ProjectEntry[] = [],
 ): [string, Entry[]][] {
   const isWork = (work: Work) => !!(work.order || work.thread || work.pr);
   const ofWork = (work: Work, finished = false): Entry => ({
@@ -179,11 +189,26 @@ function list(
     };
   });
 
+  const suspended = works.aside.filter((work) => isWork(work) && work.suspended);
+  const finished = works.aside.filter((work) => isWork(work) && !work.suspended);
+
   return [
     ['À toi', works.waits.filter(isWork).map((work) => ofWork(work))],
     ['Sans toi', [...works.going, ...works.halted].filter(isWork).map((work) => ofWork(work))],
-    ['Finis', works.aside.filter(isWork).map((work) => ofWork(work, true))],
-    ['Vues', spacesOf(board.desktop).map((space) => ({ id: space, space, name: spaces[space] }))],
+    ['Suspendus', suspended.map((work) => ofWork(work, true))],
+    ['Finis', finished.map((work) => ofWork(work, true))],
+    [
+      'Projets',
+      projectEntries.map((p) => ({
+        id: 'project:' + (p.id || 'study'),
+        space: 'project',
+        project: p.id,
+        name: p.name,
+        detail: p.detail ?? (p.id ? 'Projet' : 'Analyse des traces'),
+        also: p.id ? `projet ${p.name}` : 'analyse des traces etude ameliorations',
+      })),
+    ],
+    ['Vues', spacesOf().map((space) => ({ id: space, space, name: spaces[space] }))],
     [
       'Décisions',
       view.questions
@@ -260,6 +285,7 @@ export function Palette({
   committed,
   loaded,
   tools,
+  projects = [],
   go,
   create,
   close,
@@ -272,11 +298,12 @@ export function Palette({
   committed?: readonly string[];
   loaded: Loaded[];
   tools: Tool[];
+  projects?: readonly ProjectEntry[];
   go: (goal: Goal) => void;
   create?: (text: string) => void;
   close: () => void;
 }) {
-  const [groups] = useState(() => list(board, works, loaded, target, connection, offline, tools, committed));
+  const [groups] = useState(() => list(board, works, loaded, target, connection, offline, tools, committed, projects));
   const [query, setQuery] = useState('');
   const letters = useSingleKeys();
   const input = useRef<HTMLInputElement>(null);
@@ -390,7 +417,7 @@ export function Palette({
                       )}
                     </div>
                   </div>
-                  {entry.id === entry.space && letters && !host && <Kbd aria-hidden>{keyOf(entry.space, spacesOf(board.desktop))}</Kbd>}
+                  {entry.id === entry.space && letters && !host && <Kbd aria-hidden>{keyOf(entry.space, spacesOf())}</Kbd>}
                 </Command.Item>
               ))}
             </Command.Group>

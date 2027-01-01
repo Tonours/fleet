@@ -1,5 +1,5 @@
-import { ArrowUpRight, Check, Minus, X } from 'lucide-react';
-import { useId, useState, type ReactNode, type Ref, type SVGProps } from 'react';
+import { ArrowUpRight } from 'lucide-react';
+import { useId, useState, type ReactNode, type Ref } from 'react';
 import { StatusLabel, StatusMark, type Tone } from '#components/status-label';
 import { Running } from '#components/turning';
 import { Button, usePast, type Variant } from '#components/ui/button';
@@ -14,25 +14,6 @@ import { ToFiles } from './PullSection';
 import { shortRevision } from './Revision';
 import { useSecond } from './useOrders';
 import { useWebLink, WebLink } from './WebLink';
-
-const signs: Partial<Record<Mark, typeof Check>> = { done: Check, bad: X, stopped: Minus };
-
-/** Its agent asks something. */
-const QuestionMark = (props: SVGProps<SVGSVGElement>) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" {...props}>
-    <path d="M7.5 8.5a4.5 4.5 0 1 1 6.8 3.9c-1.4.8-2.3 1.6-2.3 3.1M12 20.5h.01" />
-  </svg>
-);
-
-/** The state of a step, on the line of its order. */
-export function Sign({ mark, ask }: { mark: Mark; ask?: boolean }) {
-  const Icon = ask && mark === 'mine' ? QuestionMark : signs[mark];
-  return (
-    <span aria-hidden data-mark={mark} className="step-mark">
-      {Icon && <Icon strokeWidth={2.75} />}
-    </span>
-  );
-}
 
 /** How long ago, told each second. The hour of the daemon can differ from the one of this window. */
 export function Since({ at, skew, ago }: { at: number | null; skew: number; ago?: boolean }) {
@@ -52,18 +33,18 @@ const patience = 60_000;
  * Opens the PR on GitHub. The merge itself stays there: where the act has room for words, it says that it waits for it.
  * It is not off meanwhile, and opens the PR again.
  */
-export function PullButton({ pr, merge, verb, variant = 'outline', short, className }: { pr: Pick<NonNullable<OrderRow['pr']>, 'number' | 'url'>; merge: boolean; verb?: string; variant?: Variant; short?: boolean; className?: string }) {
+export function PullButton({ pr, merge, verb, variant = 'outline', className }: { pr: Pick<NonNullable<OrderRow['pr']>, 'number' | 'url'>; merge: boolean; verb?: string; variant?: Variant; className?: string }) {
   const { activate, failure } = useWebLink(pr.url);
   const [asked, ask] = useState<{ since: number; last: number }>();
   const lasts = usePast(asked?.since, 300);
   const over = usePast(asked?.last, patience);
-  const waits = merge && !short && lasts && !over && !failure;
+  const waits = merge && lasts && !over && !failure;
   return (
     <>
       <Button
         variant={variant}
         role="link"
-        className={cn('whitespace-nowrap', short && 'py-0.25', className)}
+        className={cn('whitespace-nowrap', className)}
         onKeyDown={(e) => {
           if (e.repeat && /^(Enter| )$/.test(e.key)) e.preventDefault();
         }}
@@ -83,8 +64,8 @@ export function PullButton({ pr, merge, verb, variant = 'outline', short, classN
         ) : (
           <span>
             {verb ?? (merge ? 'Fusionner' : 'Ouvrir')}
-            <span className={short ? 'sr-only' : undefined}> #{pr.number}</span>
-            {!short && <span data-part="where"> sur GitHub</span>}
+            <span> #{pr.number}</span>
+            <span data-part="where"> sur GitHub</span>
           </span>
         )}
         <ArrowUpRight aria-hidden className="size-4" />
@@ -559,14 +540,5 @@ export function Course({ flow: { steps: [plan, code] }, order, started }: { flow
     <Part step={started ? 'planning' : undefined} name="Parcours" says={counts.length ? `En tout : ${counts.join(', ')}.` : undefined}>
       {started && <Proofs pieces={[...plan.pieces, ...code.pieces.filter(isGiven)]} mark={plan.mark} />}
     </Part>
-  );
-}
-
-/** The five marks of an order on its line, for who sees them. The words are said beside. */
-export function Marks({ flow, ask }: { flow: Flow; ask: boolean }) {
-  return (
-    <span aria-hidden className="order-marks">
-      {flow.steps.map(({ phase, mark }) => <Sign key={phase} mark={mark} ask={ask} />)}
-    </span>
   );
 }

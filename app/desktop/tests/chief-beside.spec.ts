@@ -21,8 +21,8 @@ const today = (page: Page) => page.getByRole('region', { name: 'Aujourd’hui', 
 
 async function start(page: Page, { seeded = 12, pending = false, skills = false } = {}) {
   const base = night();
-  const dark = order('dark', 'reviewing', now, { title: 'Thème sombre', threadId: 't-dark' });
-  const exporter = order('export', 'building', now, { title: 'Exporter les factures', threadId: 't-export' });
+  const dark = order('dark', 'reviewing', now, { title: 'Thème sombre', project: 'portail', threadId: 't-dark' });
+  const exporter = order('export', 'building', now, { title: 'Exporter les factures', project: 'portail', threadId: 't-export' });
   const rig = await day(page, {
     subjects: [
       { ...portal, state: 'working' },
@@ -101,7 +101,7 @@ async function start(page: Page, { seeded = 12, pending = false, skills = false 
   return { ...rig, calls };
 }
 
-test('One mounted Conversation survives Aujourd’hui, Usine, order, PR sheet, Ce qu’il fait pour toi, Machine and back without extra reads or double sends', { tag: '@flow' }, async ({ page }) => {
+test('One mounted Conversation survives Aujourd’hui, Project, order, PR sheet, Ce qu’il fait pour toi, Machine and back without extra reads or double sends', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
   const { calls, holdRequest } = await start(page, { seeded: 24, pending: true });
   const main = page.locator('#main-pane main');
@@ -148,11 +148,11 @@ test('One mounted Conversation survives Aujourd’hui, Usine, order, PR sheet, C
   const convReadsBefore = calls.filter((q) => q.conversation).length;
   const sendsBefore = calls.filter((q) => q.message).length;
 
-  // 1. Usine (list)
-  await visit(page, 'Usine');
-  await expect(page.getByRole('list', { name: 'Ordres' })).toBeVisible();
+  // 1. Project page
+  await page.locator('[data-part=day-projects] button').first().click();
+  await expect(page.locator('[data-part=project]')).toBeVisible();
   // 2. An order (work sheet)
-  await page.getByRole('list', { name: 'Ordres' }).getByRole('button', { name: /Thème sombre/ }).click();
+  await page.locator('[data-part=project]').getByRole('button', { name: /Thème sombre/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
   // 3. A colleague review sheet
   await visit(page, 'Aujourd’hui');
@@ -221,22 +221,15 @@ test('Readable left-page width rule holds to the exact pixel on both sides of ea
   await expect(page.locator('[data-part=chief-page] h1')).toHaveText('Ce qu’il fait pour toi');
   await checkSheetEdge('Ce qu’il fait pour toi');
 
-  // Usine (orders list): beside at >= 1200 px, under at 1199 px, hidden when an order opens.
-  await visit(page, 'Usine');
-  await page.setViewportSize({ width: 1200, height: 700 });
-  await expect(transcript(page), 'Usine at 1200x700').toBeVisible();
-  const [fac1200, chief1200] = await Promise.all([
-    page.locator('#factory-pane').boundingBox(),
-    page.locator('#main-pane').boundingBox(),
-  ]);
-  expect(fac1200!.width).toBeGreaterThanOrEqual(800);
-  expect(fac1200!.x + fac1200!.width).toBeLessThanOrEqual(chief1200!.x + 1);
-
-  await page.setViewportSize({ width: 1199, height: 700 });
-  await expect(transcript(page), 'Usine at 1199x700').toBeHidden();
+  // Project page: same beside edge as other sheet spaces, hidden when an order opens.
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await visit(page, 'Aujourd’hui');
+  await page.locator('[data-part=day-projects] button').first().click();
+  await expect(page.locator('[data-part=project]')).toBeVisible();
+  await checkSheetEdge('Projet');
 
   await page.setViewportSize({ width: 1280, height: 700 });
-  await page.getByRole('list', { name: 'Ordres' }).getByRole('button', { name: /Thème sombre/ }).click();
+  await page.locator('[data-part=project]').getByRole('button', { name: /Thème sombre/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
   await expect(transcript(page), 'Order sheet hides talk').toBeHidden();
 });
@@ -697,8 +690,8 @@ test('Hidden conversation skips reads on polls under a review sheet and an order
   expect(calls.filter((q) => q.conversation).length - readsBeforePr, '0 reads during 6 polls on Reviews').toBe(0);
 
   // 2. Six polls under the sheet of an order: 0 conversation reads.
-  await visit(page, 'Usine');
-  await page.getByRole('list', { name: 'Ordres' }).getByRole('button', { name: /Thème sombre/ }).click();
+  await visit(page, 'Aujourd’hui');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Thème sombre/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
   const readsBeforeSheet = calls.filter((q) => q.conversation).length;
   chat.turns.push({

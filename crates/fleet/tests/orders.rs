@@ -9016,8 +9016,13 @@ fn what_rest_denies_or_shows_closed_is_refused_at_once() {
         type Change<'a> = &'a dyn Fn(&mut Rest);
         let same = |_: &mut Rest| {};
         let fork = |rest: &mut Rest| rest_of(rest, "/pulls?")[0]["head"]["repo"]["id"] = json!(2);
+        // GitHub answers with the new branch for the old name of one.
+        let renamed = |rest: &mut Rest| rest_of(rest, "/branches/main")["name"] = json!("trunk");
+        let unnamed = |rest: &mut Rest| rest_of(rest, "/branches/main")["name"] = json!(null);
         for (part, stderr, change, why) in [
-            ("check-runs", sso, &same as Change, Some("SAML")),
+            ("no path", "", &renamed as Change, Some("is gone")),
+            ("no path", "", &unnamed, None),
+            ("check-runs", sso, &same, Some("SAML")),
             ("acme/web", gone, &same, Some("HTTP 404")),
             ("/branches/main", gone, &same, Some("is gone")),
             ("/rules/", plan, &same, None),
@@ -9215,6 +9220,55 @@ fn changes_during_the_last_reads(again: bool) {
                 "main"
             };
             assert_eq!(read["base"], base, "{what}");
+        }
+    });
+}
+
+/// The last optional check ends while the required one that comes after it is not there
+/// yet: two reads that differ by this alone do not agree.
+#[test]
+fn an_optional_check_that_ends_before_the_required_one_starts_is_read_once_more() {
+    run(async {
+        for (starts, state) in [(true, "passed"), (false, "missing")] {
+            skew_clock(16 * MINUTE);
+            let line = Line::new(HANDED).await;
+            line.hand_plan();
+            let passed = line.rest();
+            let upstream = |status: &str, end: Value| {
+                let mut rest = passed.clone();
+                let told = rest_of(&mut rest, "check-runs");
+                let mut run = told["check_runs"][0].clone();
+                run["name"] = json!("upstream");
+                (run["status"], run["conclusion"]) = (json!(status), end);
+                *told = json!({"total_count": 1, "check_runs": [run]});
+                rest
+            };
+            let runs = upstream("in_progress", json!(null));
+            let between = upstream("completed", json!("success"));
+            // The first confirmation is between the two, and the next ones are after.
+            let mut then = rest_then(&between, if starts { &passed } else { &between });
+            turns_after(&mut then, "check-runs", 1);
+            let mut now = rest_then(&runs, &between);
+            let last = now.len() - 1;
+            now[last]["becomes"] = json!(then);
+            turns_after(&mut now, "check-runs", 2);
+            line.gh.set(&json!({ "routes": now }));
+            line.gh.forget_calls();
+            let orders = line.orders();
+            line.hand(&orders, "all pass").await.expect("taken");
+            let calls = line.gh.calls();
+            let asked = |call: &&Value| {
+                let path = call["argv"][1].as_str();
+                path.is_some_and(|path| path.contains("check-runs"))
+            };
+            // Two before the confirmations, then one more than the two that differ.
+            let more = calls.iter().filter(asked).count();
+            assert_eq!(more, if starts { 5 } else { 4 }, "{state}");
+            let facts = line.facts("pull");
+            assert!(!facts.is_empty());
+            for told in facts {
+                assert_eq!(told["pull"]["checks"][0]["state"], state, "{told}");
+            }
         }
     });
 }

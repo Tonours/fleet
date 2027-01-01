@@ -10,8 +10,9 @@ use std::path::PathBuf;
 
 /// How long a secondary limit lasts when GitHub does not say.
 const SECONDARY_MS: i64 = 60_000;
-/// No limit of GitHub lasts longer: a later time is a mistake.
-pub(super) const HORIZON_MS: i64 = 24 * 3_600_000;
+/// The longest that Fleet waits, far over what GitHub asks for: a header that makes no
+/// sense does not stop it for good.
+pub(super) const HORIZON_MS: i64 = 30 * 24 * 3_600_000;
 
 /// The two APIs, which each have a budget of their own.
 #[derive(Clone, Copy)]
@@ -54,26 +55,35 @@ impl Limits {
         }
     }
 
-    /// Keeps the time that came with an error, when it is a limit. Two calls can be on
+    /// Keeps the times that came with an error, when it is a limit, no later than the
+    /// horizon: the one for every call, and the one of `api` alone. Two calls can be on
     /// their way at once: the later of their times holds.
     pub fn note(&self, api: Api, unread: &Unread) -> std::io::Result<()> {
         let Some(limit) = unread.wait else {
             return Ok(());
         };
         let now = now_ms();
-        let guess = limit.secondary.then_some(now + SECONDARY_MS);
-        let Some(until) = limit.back.or(guess) else {
-            return Ok(());
+        let times = if limit.secondary {
+            let every = limit.back.unwrap_or(now + SECONDARY_MS);
+            [(EVERY, Some(every)), (api as usize, limit.own)]
+        } else {
+            [(EVERY, None), (api as usize, limit.back)]
         };
-        let at = if limit.secondary { EVERY } else { api as usize };
-        let why = unread.said();
-        let told = Held { until, why };
-        let known = |held: &Held| held.holds(now) && held.until >= until;
-        if !told.holds(now) || self.slots.borrow()[at].as_ref().is_some_and(known) {
-            return Ok(());
+        let mut moved = false;
+        for (at, until) in times {
+            let Some(until) = until.map(|until| until.min(now + HORIZON_MS)) else {
+                continue;
+            };
+            let why = unread.said();
+            let told = Held { until, why };
+            let known = |held: &Held| held.holds(now) && held.until >= until;
+            let slot = &mut self.slots.borrow_mut()[at];
+            if told.holds(now) && !slot.as_ref().is_some_and(known) {
+                *slot = Some(told);
+                moved = true;
+            }
         }
-        self.slots.borrow_mut()[at] = Some(told);
-        self.save()
+        if moved { self.save() } else { Ok(()) }
     }
 
     fn save(&self) -> std::io::Result<()> {
@@ -96,6 +106,7 @@ impl Limits {
                 wait: Some(Limit {
                     back: Some(held.until),
                     secondary: at == EVERY,
+                    own: None,
                 }),
                 sure: false,
                 head: None,
@@ -113,7 +124,11 @@ mod tests {
     fn told(back: Option<i64>, secondary: bool) -> Unread {
         Unread {
             why: "gh failed: x\ngh: rate limit".into(),
-            wait: Some(Limit { back, secondary }),
+            wait: Some(Limit {
+                back,
+                secondary,
+                own: None,
+            }),
             sure: false,
             head: None,
         }
@@ -131,9 +146,8 @@ mod tests {
         let back = |api| limits.held(api).and_then(|held| held.wait?.back);
         note(Api::Graph, None, false);
         note(Api::Graph, Some(now_ms() - 1), false);
-        note(Api::Graph, Some(now_ms() + 2 * HORIZON_MS), false);
         limits.note(Api::Graph, &"HTTP 401".into()).expect("none");
-        assert!(back(Api::Graph).is_none(), "no time that can be");
+        assert!(back(Api::Graph).is_none(), "no time to wait for");
         let soon = now_ms() + 100_000;
         note(Api::Graph, Some(soon), false);
         note(Api::Graph, Some(soon - 50_000), false);
@@ -149,7 +163,41 @@ mod tests {
             let wait = held.wait.expect("a limit");
             assert_eq!((wait.back, wait.secondary), (Some(long), true));
         }
+        // GitHub can ask for more than a day.
+        let days = now_ms() + 90_000_000;
+        note(Api::Rest, Some(days), true);
+        assert_eq!(back(Api::Graph), Some(days));
+        let before = now_ms();
+        note(Api::Rest, Some(before + 2 * HORIZON_MS), true);
+        for limits in [&limits, &Limits::open(file.clone())] {
+            let held = limits.held(Api::Graph).and_then(|held| held.wait?.back);
+            let held = held.expect("a longer time than Fleet waits is no mistake");
+            assert!((before + HORIZON_MS..=now_ms() + HORIZON_MS).contains(&held));
+        }
         std::fs::write(&file, "{").expect("write");
         assert!(Limits::open(file).held(Api::Graph).is_none());
+    }
+
+    #[test]
+    fn a_budget_used_up_under_a_secondary_limit_holds_its_own_api_alone() {
+        let folder = tempfile::tempdir().expect("folder");
+        for after in [None, Some(300_000)] {
+            let limits = Limits::open(folder.path().join(format!("{after:?}.json")));
+            let now = now_ms();
+            let own = now + 600_000;
+            let mut unread = told(after.map(|after| now + after), true);
+            unread.wait.as_mut().expect("a limit").own = Some(own);
+            limits.note(Api::Graph, &unread).expect("saved");
+            for api in [Api::Graph, Api::Rest] {
+                let held = limits.held(api).and_then(|held| held.wait);
+                let held = held.expect("every call waits");
+                let late = held.back.expect("a time") - now - after.unwrap_or(60_000);
+                assert!(held.secondary && (0..1_000).contains(&late), "{late}");
+            }
+            // Once the time for every call is over.
+            limits.slots.borrow_mut()[super::EVERY] = None;
+            let back = |api| limits.held(api).and_then(|held| held.wait?.back);
+            assert_eq!((back(Api::Graph), back(Api::Rest)), (Some(own), None));
+        }
     }
 }

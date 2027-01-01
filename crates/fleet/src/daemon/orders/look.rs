@@ -219,18 +219,24 @@ impl Pull {
         self.behind || matches!(onto, Onto::Tip(tip) if *tip == self.fork)
     }
 
+    /// Whether a required check is missing while an optional one, which it can come
+    /// after, still runs.
+    fn waits_for_optional(&self) -> bool {
+        self.unruled.is_none()
+            && self
+                .checks
+                .iter()
+                .any(|check| check.state == CheckState::Missing)
+            && (self.waits_optional || self.optional.as_ref().is_some_and(|opt| opt.running))
+    }
+
     /// As its order keeps it. Where the owner `merges`, or merged, its optional
     /// checks are told as unread until a look gives them. Anywhere else they go:
     /// a read that differs by them alone would drop a wake that is on its way. When
     /// the base requires no check, none is optional: each one counts.
     pub fn kept(self, merges: bool) -> Self {
         let told = merges && self.unruled.is_none();
-        let waits_optional = self.unruled.is_none()
-            && self
-                .checks
-                .iter()
-                .any(|check| check.state == CheckState::Missing)
-            && (self.waits_optional || self.optional.as_ref().is_some_and(|opt| opt.running));
+        let waits_optional = self.waits_for_optional();
         Self {
             optional: told.then(|| self.optional.unwrap_or_default()),
             waits_optional,
@@ -1481,10 +1487,13 @@ impl Orders {
             let Some((now, running)) = now else {
                 return Ok(None);
             };
-            let waits = |pull: &Pull| pull.unruled.as_ref().map(|unruled| unruled.waits);
-            let known = (pull.checks.clone(), waits(&pull));
+            let judged = |pull: &Pull| {
+                let waits = pull.unruled.as_ref().map(|unruled| unruled.waits);
+                (pull.checks.clone(), waits, pull.waits_for_optional())
+            };
+            let known = judged(&pull);
             pull = pull.with(now, order, running);
-            if known == (pull.checks.clone(), waits(&pull)) {
+            if known == judged(&pull) {
                 return Ok(Some(pull));
             }
         }

@@ -7,7 +7,7 @@ use super::look::Unread;
 use super::{Orders, drive, plan_digest};
 use crate::daemon::gh::Limit;
 use crate::daemon::socket::{CallError, CallResult};
-use crate::storage::db::{Order, OrderFact};
+use crate::storage::db::{Order, OrderFact, Storage, StorageError};
 use crate::time::{iso_string, now_ms, parse_ms};
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -87,6 +87,28 @@ fn next_try(limit: Limit, tries: u32, now: i64) -> i64 {
     let soonest = if sure { now } else { now + delay };
     let back = limit.back.unwrap_or(soonest);
     back.clamp(soonest, now + HORIZON_MS)
+}
+
+/// Puts on record that `dropped` no longer holds. False, and nothing is, when it is not
+/// what `facts` have last, or when `order`, read before them, moved since.
+fn drop_kept(
+    storage: &Storage,
+    order: &Order,
+    facts: &[OrderFact],
+    dropped: &OrderFact,
+    why: &str,
+) -> Result<bool, StorageError> {
+    // A merge closed it, its owner put it aside, or its agent handed over another
+    // meanwhile.
+    if order.closed_at.is_some()
+        || drive::suspended(facts).is_some()
+        || kept(facts) != Some(dropped)
+    {
+        return Ok(false);
+    }
+    let why = why.trim_start_matches("order submit refused: ");
+    let body = json!({ "head": dropped.body["head"], "why": why });
+    storage.step_order(order, order.phase, DROPPED, "daemon", &body)
 }
 
 impl Orders {
@@ -169,17 +191,9 @@ impl Orders {
     fn give_back(&self, id: &str, dropped: &OrderFact, why: &str) -> CallResult<()> {
         let order = self.known(id)?;
         let facts = self.storage.order_facts(id)?;
-        // A merge closed it, its owner put it aside, or its agent handed over another
-        // meanwhile.
-        if order.closed_at.is_some()
-            || drive::suspended(&facts).is_some()
-            || kept(&facts) != Some(dropped)
-        {
+        if !drop_kept(&self.storage, &order, &facts, dropped, why)? {
             return Ok(());
         }
-        let head = &dropped.body["head"];
-        let why = why.trim_start_matches("order submit refused: ");
-        self.note(id, DROPPED, &json!({ "head": head, "why": why }))?;
         self.tell_dropped(&order, &self.storage.order_facts(id)?)
     }
 
@@ -209,12 +223,75 @@ impl Orders {
 
 #[cfg(test)]
 mod tests {
-    use super::{Limit, next_try};
+    use super::{DROPPED, Limit, PENDING, drop_kept, kept, next_try};
+    use crate::storage::db::{NewOrder, NewThread, Storage};
+    use serde_json::{Map, json};
+
+    #[test]
+    fn a_submission_newer_than_the_facts_that_were_read_is_never_dropped() {
+        let dir = tempfile::tempdir().expect("folder");
+        let path = dir.path().join("fleet.sqlite");
+        let storage = Storage::open(path.to_str().expect("path")).expect("storage");
+        for newer in [None, Some(PENDING), Some("submit")] {
+            let id = format!("o-{}", newer.unwrap_or("none"));
+            let thread = NewThread {
+                id: format!("t-{id}"),
+                project: "p".into(),
+                slug: id.clone(),
+                repo: Some("/r".into()),
+                dir: format!("/d/{id}"),
+                task: "t".into(),
+                created_by: "owner".into(),
+                kind: None,
+                parent: None,
+                model: None,
+                effort: None,
+                harness: None,
+                profile: None,
+                done_when: None,
+            };
+            let order = NewOrder {
+                id: id.clone(),
+                request: id.clone(),
+                tier: "standard".into(),
+                recipe: "{}".into(),
+                recipe_digest: "d".into(),
+                expectations: Map::new(),
+            };
+            storage.record_order_thread(&thread, &order).expect("order");
+            let read = || storage.order(&id).expect("read").expect("an order");
+            let say = |kind: &str, head: &str| {
+                let order = read();
+                let body = json!({ "head": head });
+                let said = storage.step_order(&order, order.phase, kind, "agent", &body);
+                assert!(said.expect("a fact"));
+            };
+            say(PENDING, "first");
+            let (order, facts) = (read(), storage.order_facts(&id).expect("facts"));
+            // Another daemon writes between that read and the drop.
+            if let Some(kind) = newer {
+                say(kind, "second");
+            }
+            let first = kept(&facts).expect("kept");
+            let dropped = drop_kept(&storage, &order, &facts, first, "x").expect("a word");
+            assert_eq!(dropped, newer.is_none(), "{newer:?}");
+            let facts = storage.order_facts(&id).expect("facts");
+            let last = facts.last().expect("a fact");
+            assert_eq!(last.kind, newer.unwrap_or(DROPPED));
+            let head = if newer.is_some() { "second" } else { "first" };
+            assert_eq!(last.body["head"], head);
+        }
+    }
 
     #[test]
     fn github_says_when_to_ask_again_and_a_limit_that_lasts_is_asked_less() {
         let at = |back: Option<i64>, secondary, tries| {
-            next_try(Limit { back, secondary }, tries, 1_000) - 1_000
+            let limit = Limit {
+                back,
+                secondary,
+                own: None,
+            };
+            next_try(limit, tries, 1_000) - 1_000
         };
         assert_eq!(at(Some(601_000), false, 0), 600_000);
         assert_eq!(at(Some(0), false, 0), 0, "it is over");
@@ -224,6 +301,7 @@ mod tests {
         assert_eq!(at(None, false, 9), 3_600_000);
         assert_eq!(at(Some(2_000), true, 0), 60_000);
         assert_eq!(at(Some(301_000), true, 0), 300_000);
-        assert_eq!(at(Some(i64::MAX), false, 0), 24 * 3_600_000);
+        assert_eq!(at(Some(90_001_000), true, 0), 90_000_000, "over a day");
+        assert_eq!(at(Some(i64::MAX), false, 0), 30 * 24 * 3_600_000);
     }
 }

@@ -78,6 +78,9 @@ pub struct Limit {
     pub back: Option<i64>,
     /// Whether GitHub asks for no call at all until then.
     pub secondary: bool,
+    /// Under a secondary limit, when the hourly budget of the API that was asked comes
+    /// back, if it is used up too. It says nothing of the other API.
+    pub own: Option<i64>,
 }
 
 impl Limit {
@@ -126,8 +129,9 @@ pub fn limit(error: &str, headers: &str) -> Option<Limit> {
     let reset = number("x-ratelimit-reset").filter(|_| used_up || !secondary);
     let reset = reset.map(|at| at.saturating_mul(1000).saturating_add(RESET_MARGIN_MS));
     Some(Limit {
-        back: after.or(reset),
+        back: if secondary { after } else { reset },
         secondary,
+        own: reset.filter(|_| secondary),
     })
 }
 
@@ -191,7 +195,16 @@ mod tests {
         let secondary = "gh failed: x\ngh: You have exceeded a secondary rate limit";
         let left = "X-Ratelimit-Remaining: 12\nX-Ratelimit-Reset: 1798734243";
         let told = limit(secondary, left).expect("a limit");
-        assert_eq!((told.back, told.secondary), (None, true));
+        assert_eq!((told.back, told.own, told.secondary), (None, None, true));
+        // Used up too, it is the end of its own API alone, whatever the time for every call.
+        let own = Some(1_798_734_248_000);
+        let told = limit(secondary, headers).expect("a limit");
+        assert_eq!((told.back, told.own, told.secondary), (None, own, true));
+        let both = format!("{headers}\r\nRetry-After: 90000");
+        let before = crate::time::now_ms();
+        let told = limit(secondary, &both).expect("a limit");
+        assert_eq!((told.own, told.secondary), (own, true));
+        assert!(told.back.expect("a time") >= before + 90_000_000);
         let before = crate::time::now_ms();
         let told = limit(secondary, "retry-after: 60").expect("a limit");
         assert!(told.back.expect("a time") >= before + 60_000);
@@ -220,7 +233,11 @@ mod tests {
 
     #[test]
     fn the_first_api_back_is_asked_unless_github_wants_no_call() {
-        let of = |back, secondary| Limit { back, secondary };
+        let of = |back, secondary| Limit {
+            back,
+            secondary,
+            own: None,
+        };
         assert_eq!(
             of(Some(5), false).or(of(Some(9), false)),
             of(Some(5), false)

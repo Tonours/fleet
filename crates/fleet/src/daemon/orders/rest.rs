@@ -191,7 +191,9 @@ async fn get(orders: &Orders, gh: &str, slug: &str, place: &str) -> Result<Value
     read.map_err(Unread::or_later)
 }
 
-/// The commit that a branch is at, with all that GitHub says of it. None once it is gone.
+/// The commit that a branch is at, with all that GitHub says of it. None once it is gone,
+/// or has another name: GitHub answers with the new branch for one that was renamed, and
+/// GraphQL has null. An open PR follows its base to the new name.
 async fn tip(
     orders: &Orders,
     gh: &str,
@@ -203,11 +205,10 @@ async fn tip(
         Err(error) if error.why.contains("(HTTP 404)") => return Ok(None),
         told => told?,
     };
-    let tip = told["commit"]["sha"].as_str();
-    // GitHub answers with the new branch for one that was renamed.
-    let tip = tip.filter(|_| told["name"] == branch).map(str::to_string);
-    let tip = tip.ok_or_else(|| lacks("base branch"))?;
-    Ok(Some((tip, told)))
+    let read = told["name"].as_str().zip(told["commit"]["sha"].as_str());
+    let (name, tip) = read.ok_or_else(|| lacks("base branch"))?;
+    let tip = (name == branch).then(|| tip.to_string());
+    Ok(tip.map(|tip| (tip, told)))
 }
 
 impl<'a> Rest<'a> {

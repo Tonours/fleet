@@ -510,6 +510,8 @@ export const sinceOf = ({ waitsSince, movedAt, createdAt }: OrderRow) => waitsSi
  * daemon does not try the command for it, and gives it the read to wait for.
  */
 export const isHalted = ({ who, hold }: OrderRow) => who === 'owner' && lost.test(hold ?? '');
+/** Fleet has it on record, and its agent is not there yet. */
+export const isStarting = ({ who, action }: OrderRow) => who === 'fleet' && action === 'starts its agent';
 /** Its owner has the next move. */
 export const isMine = (order: OrderRow) => order.who === 'owner' && !isHalted(order);
 

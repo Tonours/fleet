@@ -19,7 +19,7 @@ import { Stopped } from '#components/stopped';
 import { Button, firstClick } from '#components/ui/button';
 import { Kbd, underThumb } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
-import { AgentField, halts, targetOf, useAgentDialogue, type Dialogue } from './AgentDialogue';
+import { AgentField, atRest, halts, targetOf, useAgentDialogue, type Dialogue } from './AgentDialogue';
 import { Details } from './AgentDetail';
 import { inFull, standing, toldApart, type AgentExactRef, type ObservedAgent, type ObservedRoster } from './agents';
 import { movement, type Asking } from './beside';
@@ -37,6 +37,7 @@ import { OptionImages } from './OptionPreview';
 import { PullSection, seenPull } from './PullSection';
 import { watchdog } from './question';
 import { lastSaid, parted, worked, type Entry } from './session';
+import { SendBack } from './SendBack';
 import { useSingleKeys } from './singleKeys';
 import { useStill } from './still';
 import { tones } from './SubjectList';
@@ -44,6 +45,7 @@ import { kindOf } from './subjects';
 import { named } from './useWalk';
 import type { Waiting } from './waiting';
 import { Leaving } from './waiting-line';
+import { Withdrawn } from './Withdrawn';
 import type { ChatReference } from './writing';
 
 const gone = 'Cette activité a changé ou ne figure plus dans le dernier relevé. Aucune autre session n’a été substituée.';
@@ -237,6 +239,7 @@ export function Notice({ dialogue, some, reads, live, stopped, focus }: {
 function Exchange({
   scope,
   target,
+  pull,
   name,
   moved,
   shown,
@@ -265,6 +268,8 @@ function Exchange({
 }: {
   scope: Scope;
   target: AgentTarget | null;
+  /** Its pull request, whose corrections leave from the field. */
+  pull?: ReturnType<typeof seenPull>;
   name: string;
   moved: string;
   shown: boolean;
@@ -297,9 +302,9 @@ function Exchange({
 }) {
   const now = scope.board.at;
   const dialogue = useAgentDialogue({
-    scope, target, name, moved: moved + (asked?.id ?? ''), shown, reads, often, onSent, reference, onReferenced,
+    scope, target, pull, name, moved: moved + (asked?.id ?? ''), shown, reads, often, onSent, reference, onReferenced,
   });
-  const { entries, done, earlier, ready, kept, take, pending, call } = dialogue;
+  const { entries, done, earlier, ready, kept, take, pending, call, waits, locked, unsaved } = dialogue;
   // Re-anchor scroll synchronously on every Exchange commit (e.g. prepending older messages)
   // rather than waiting a frame for Subject's ResizeObserver. A letter moves nothing but its field.
   const letters = useRef(dialogue.written);
@@ -387,6 +392,7 @@ function Exchange({
   useLayoutEffect(() => {
     if (sent) toEnd();
   }, [sent]);
+  const act = useRef<HTMLButtonElement>(null);
   const focus = () => heading.current?.focus({ preventScroll: true });
   /** What a click brings into the field. While it cannot be clicked, what waits there. */
   const drafted = stopped === gone && !dialogue.leaves ? kept : dialogue.written;
@@ -455,7 +461,7 @@ function Exchange({
             </div>
           )}
           {respond && (
-            <Button variant={ready && live ? 'outline' : 'default'} className="-mt-2 w-fit px-6 phone:min-h-11" onClick={respond}>
+            <Button variant={(ready && live) || waits.length ? 'outline' : 'default'} className="-mt-2 w-fit px-6 phone:min-h-11" onClick={respond}>
               Y répondre
               <CornerDownLeft aria-hidden className="hidden size-4 group-has-[h2:focus-visible]/page:block phone:hidden!" />
             </Button>
@@ -463,6 +469,7 @@ function Exchange({
         </div>
       </div>
       {children}
+      {pull && <Withdrawn scope={scope} pull={pull} shown={shown} />}
       {hasFoot && (
         <div ref={foot} className="foot">
           {calls}
@@ -499,13 +506,19 @@ function Exchange({
           {finished
             ? talk && <AtRest words="Demander une suite au Chief…" act={talk} hinted={!respond} />
             : !live && target && (
-                <AtRest
-                  words={drafted || 'Écrire à l’agent…'}
-                  label={drafted ? 'Écrire à l’agent' : undefined}
-                  act={write}
-                  off={stopped === gone}
-                  hinted={!respond}
-                />
+                <>
+                  {!dialogue.foldsWord && <AtRest
+                    words={drafted || atRest(waits)}
+                    label={drafted ? 'Écrire à l’agent' : undefined}
+                    act={write}
+                    off={stopped === gone}
+                    hinted={!respond}
+                    sends={!waits.length}
+                  />}
+                  {waits.length > 0 && (
+                    <SendBack dialogue={dialogue} name={name} act={act} word={write} off={!!stopped || locked || !!pending || unsaved} leave={focus} />
+                  )}
+                </>
               )}
         </div>
       )}
@@ -514,7 +527,7 @@ function Exchange({
 }
 
 /** The shape of a field, with its words or the draft it holds. A click brings the live one. */
-export function AtRest({ words, label, act, off, hinted }: {
+export function AtRest({ words, label, act, off, hinted, sends = true }: {
   words: string;
   /** Said before a draft. */
   label?: string;
@@ -522,6 +535,8 @@ export function AtRest({ words, label, act, off, hinted }: {
   off?: boolean;
   /** Enter on the title does the same. */
   hinted: boolean;
+  /** Its own button sends it, once it is alive. */
+  sends?: boolean;
 }) {
   return (
     <button
@@ -530,18 +545,20 @@ export function AtRest({ words, label, act, off, hinted }: {
       onClick={() => !off && act()}
       className="composer-box w-full text-left text-base text-muted-foreground not-aria-disabled:hover:border-muted-foreground aria-disabled:cursor-default aria-disabled:bg-secondary"
     >
-      <span className="at-rest truncate">
+      <span className={cn('at-rest truncate', !sends && '[--under:0.6875rem]')}>
         {label && <span className="sr-only">{label} : </span>}
         {words}
       </span>
-      <span aria-hidden className={cn('justify-end', off && 'invisible')}>
-        <Kbd className={cn('h-5 min-w-4.5 bg-transparent px-0.5 phone:hidden', hinted ? 'group-has-[h2:focus-visible]/page:bg-chip' : 'group-has-[h2:focus-visible]/page:invisible')}>
-          <CornerDownLeft className="size-3.5" />
-        </Kbd>
-        <span className={cn('flex size-8 items-center justify-center rounded-md bg-chip', underThumb)}>
-          <ArrowUp className="size-4" />
+      {sends && (
+        <span aria-hidden className={cn('justify-end', off && 'invisible')}>
+          <Kbd className={cn('h-5 min-w-4.5 bg-transparent px-0.5 phone:hidden', hinted ? 'group-has-[h2:focus-visible]/page:bg-chip' : 'group-has-[h2:focus-visible]/page:invisible')}>
+            <CornerDownLeft className="size-3.5" />
+          </Kbd>
+          <span className={cn('flex size-8 items-center justify-center rounded-md bg-chip', underThumb)}>
+            <ArrowUp className="size-4" />
+          </span>
         </span>
-      </span>
+      )}
     </button>
   );
 }
@@ -694,6 +711,8 @@ export const Subject = memo(
           aria-label="Conversation de l’agent"
           tabIndex={0}
           data-part="subject"
+          /** To correct its lines is to write to it: this page stays, and its field is the live one. */
+          onFocus={({ target }) => writable && !live && target.closest('[data-part=remark]') && write()}
           className="column scroller min-h-0 flex-1 overscroll-contain [overflow-anchor:none]"
         >
           <div className="flex min-h-full flex-col">
@@ -704,6 +723,7 @@ export const Subject = memo(
               key={JSON.stringify(target)}
               scope={scope}
               target={target}
+              pull={pull}
               name={name}
               moved={member ? movement(member) : ''}
               shown={shows}
@@ -735,6 +755,7 @@ export const Subject = memo(
                   pull={pull}
                   opens={one ? 0 : three ? Infinity : 1}
                   active={shows && (!walked || stayed)}
+                  corrects={writable && !!board.desktop.agentSend && !!item?.hears}
                   title={title}
                 />
               )}

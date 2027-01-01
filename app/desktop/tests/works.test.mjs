@@ -24,7 +24,7 @@ const mine = (action, edit = {}) => ({ who: 'owner', action, ...edit });
 
 /** A day, from what the daemon gives. `answered` has left the window and not the reading yet. Agents that share `decisions` are of one mission. */
 const read = (given) => reading(given).day;
-function reading({ members = [], decisions, orders = [], past = [], needs = {}, groups = {}, requests = [], answered = [] }) {
+function reading({ corrections, members = [], decisions, orders = [], past = [], needs = {}, groups = {}, requests = [], answered = [] }) {
   const mission = (id, members, decisions = []) => ({ id: `m-${id}`, name: id, fact: '', members, decisions });
   const list = (items = []) => ({ items, more: 0 });
   const board = {
@@ -40,7 +40,7 @@ function reading({ members = [], decisions, orders = [], past = [], needs = {}, 
     },
   };
   const { items } = observedAgents(board, { offline: false, target: 'local', connection: 'c', sleeping: true, finished: true });
-  return { agents: items, day: dayOf({ board, agents: items, waits: waitingList(present(board, { committed: answered }), board), orders, past }) };
+  return { agents: items, day: dayOf({ corrections, board, agents: items, waits: waitingList(present(board, { committed: answered }), board), orders, past }) };
 }
 
 /** The page as it reads: each gesture, then its rows as « name: why ». */
@@ -71,6 +71,16 @@ test('an order, its agent and its PR are one work, under a name that does not ch
   assert.deepEqual(reads(read({ orders: [order('a', { threadId: undefined })], members })), {
     'Sans toi': ['Ordre a: Écrit le code'],
   });
+});
+
+test('the day and the tab count only corrections waiting on this PR', () => {
+  const orders = [order('a', { pr: { number: 7, url: url(7), weakened: [] } }), order('b')];
+  for (const [count, says] of [[1, '1 correction non envoyée'], [2, '2 corrections non envoyées']]) {
+    const { going } = read({ orders, corrections: new Map([['personal:atelier/portail#7', count]]) });
+    assert.equal(going[0].word, 'À renvoyer');
+    assert.equal(going[0].says, says);
+    assert.equal(going[1].word, 'Écrit le code');
+  }
 });
 
 test('two orders of one project are two works', () => {

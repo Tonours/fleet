@@ -77,6 +77,7 @@ import type { Pull } from './proofs';
 import { identity } from './requests';
 import { takeBack } from './correction';
 import { Calling, CallRow, useCall, useVoice, type Seat } from './Call';
+import { useCorrectionCounts } from './corrections';
 import { Conversation } from './Conversation';
 import { Stage, Today } from './Day';
 import { Machine } from './Machine';
@@ -165,7 +166,7 @@ interface Position {
 const placeOf = (space: Space, tab?: string) => (tab ? `${space}/${tab}` : space);
 
 /** What scrolls sideways keeps the arrows that move it. */
-const slides = (el: HTMLElement) => el.matches('pre') || (el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX));
+const slides = (el: HTMLElement) => !!el.closest('pre') || (el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX));
 
 const READABLE_BLOCK_SELECTOR = 'h1, h2, h3, h4, p, li, pre, blockquote, [data-part=web-link]';
 
@@ -509,9 +510,10 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** The orders are on their way. Without them the day would count too few works. */
   const reading = orders && !factory.page && !factory.failure;
   const closedOrders = factory.closed;
+  const corrections = useCorrectionCounts(props);
   const works = useMemo(
-    () => dayOf({ board, agents: roster.items, waits, orders: openOrders ?? [], past: closedOrders }),
-    [board, roster, waits, openOrders, closedOrders],
+    () => dayOf({ corrections, board, agents: roster.items, waits, orders: openOrders ?? [], past: closedOrders }),
+    [corrections, board, roster, waits, openOrders, closedOrders],
   );
   const known = picked && waits.find(({ key }) => key === picked.key);
   const lost = picked?.question?.id && d.decisions && picked.question.actionable &&
@@ -743,9 +745,9 @@ export const Workspace = memo(function Workspace(props: Props) {
   const lit = day ? 'day' : (inHand.on?.id ?? 'apart');
   const sheeted = space === 'factory' && factory.page ? inHand.on?.order : undefined;
   /** The last one that was read after it had just started: until then the page where it was asked for stays. */
-  const [begun, sheets] = useState<string>();
+  const [begun, sheets] = useState<Aim>();
   /** The sheet of an order takes the whole window. */
-  const alone = !!sheeted && !(led?.starts && led.id === sheeted && begun !== sheeted);
+  const alone = !!sheeted && !(led?.starts && led.id === sheeted && begun !== led);
   const flanked = roomy && space === 'factory' && !alone;
   const home = space === 'chief' || sheet || flanked;
   const low = useMedia('(height < 30rem)');
@@ -1117,7 +1119,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       go(space, false, true, tab);
       setTrail(behind.slice(0, -1));
     }
-  }, listed ? 'page' : false);
+  }, sheeted || listed ? 'page' : false);
   /** The button that brings the column back takes the place of the one that hid it. */
   function hideColumn() {
     flushSync(pages.hide);
@@ -1453,7 +1455,9 @@ export const Workspace = memo(function Workspace(props: Props) {
     if (composing(e) || !(e.target instanceof HTMLElement)) return;
     const undoKey = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z';
     if (undoKey && (listed || !behindModal(e)) && !e.defaultPrevented && !e.target.matches('input:not([type=checkbox], [type=radio]), textarea') && !e.target.isContentEditable) {
-      if (undo.take()) e.preventDefault();
+      undo.take();
+      /** Outside a field the browser would undo the last edit in a field that has lost focus. */
+      e.preventDefault();
       return;
     }
     if (behindModal(e)) return;
@@ -2044,8 +2048,9 @@ export const Workspace = memo(function Workspace(props: Props) {
             aim={led}
             open={(id) => openOrder({ id, here: true })}
             started={(id, name, left) => {
+              const closed = inHand.met(id) === 'closed';
               begin(id, name);
-              if (!left) acts.current.openOrder({ id, starts: true }, name);
+              if (!left && !closed) acts.current.openOrder({ id, starts: true }, name);
             }}
             chose={chose}
             onward={{

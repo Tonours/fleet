@@ -1,6 +1,7 @@
+import { expect, type Locator, type Page } from '@playwright/test';
 import type { Member } from '../src/desktop';
 import type { ChangedFile, Check } from '../src/pull';
-import { now, portal, search, type day } from './beside.ts';
+import { name, now, portal, search, type day } from './beside.ts';
 
 type Day = Parameters<typeof day>[1];
 type Request = { number: number; head: string; base?: string; files?: number };
@@ -19,6 +20,30 @@ export const changed = (path: string, more: Partial<ChangedFile> = {}, words = p
   patch: `@@ -1,3 +1,4 @@ export function rates()\n const day = today();\n-old ${words}\n+new ${words}\n+more ${words}`,
   ...more,
 });
+
+/**
+ * A file with changes to correct: a function, a line wider than any column, then a table higher than a window. `start` is
+ * where the function begins, and `total` what the changes make of its total.
+ */
+export const table = ({ path = 'src/rates.ts', start = 6, total = 'sum(all)' } = {}) => {
+  const days = Array.from({ length: 30 }, (_, i) => (i % 5 === 2 ? [`-  day${i}: rate(${i}),`, `+  day${i}: rate(${i}, day),`] : [`   day${i}: rate(${i}),`]));
+  return changed(path, {
+    patch: [
+      `@@ -6,6 +${start},8 @@ import { rate } from './rate';`,
+      ' export function rates(day: string) {',
+      '   const [all, setAll] = useRates(day);',
+      '-  const total = all.length;',
+      `+  const total = ${total};`,
+      '+  const next = { ...all, total };',
+      '   if (!total) {',
+      '     return null;',
+      '   }',
+      `+  // ${'Ce que la table montre pour ce jour, avec son total. '.repeat(4)}`,
+      `@@ -40,30 +${start + 36},30 @@ const table = {`,
+      ...days.flat(),
+    ].join('\n'),
+  });
+};
 
 /** As many files, whose changes hold these words. */
 export const many = (count: number, words: string) =>
@@ -107,4 +132,21 @@ export function pulls({ subjects, adjust, prepare, ...today }: Day = { subjects:
       prepare?.(chat);
     },
   };
+}
+
+/** The lines of a file that is unfolded there. */
+export const codeIn = (where: Locator, path = 'src/rates.ts') => where.getByRole('group', { name: 'Changements de ' + path });
+/** One of them by its number after the change, or by the one it had before when the change took it away. */
+export const lineIn = (code: Locator, number: number, taken = false) =>
+  code
+    .locator(`[data-part=code-line]${taken ? '[data-sign="-"]' : ':not([data-sign="-"])'}`)
+    .filter({ has: code.page().locator(`[data-part=number] > :nth-child(${taken ? 1 : 2})`).getByText(String(number), { exact: true }) });
+
+/** The page of this agent, by its name. */
+export async function opens(page: Page, agent: string) {
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox').fill(agent);
+  await expect(page.getByRole('option')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(name(page)).toHaveText(agent);
 }

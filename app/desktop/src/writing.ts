@@ -313,11 +313,14 @@ export function surplus(about: Pick<Proposal, 'canonical'> | undefined, words: s
   return limited(words, { bytes }, weight(rest && rest + '\n\n'));
 }
 
-/** An agent has a message, and its receipt holds nothing else: the text that made it has left. */
-export function delivered({ own, proposals }: Writing, message: string): Writing {
-  const left = proposals.find((one) => letter(one, one.text) === message);
+/**
+ * An agent has a message, and its receipt holds nothing else: the text that made it has left. What was `told` over it, as
+ * the corrections that it goes with, is no text of its field.
+ */
+export function delivered({ own, proposals }: Writing, message: string, told = ''): Writing {
+  const left = proposals.find((one) => letter(one, told, one.text) === message);
   if (left) return { own, proposals: proposals.filter((one) => one !== left) };
-  return { own: own === message ? '' : own, proposals };
+  return { own: letter(undefined, told, own) === message ? '' : own, proposals };
 }
 
 /**

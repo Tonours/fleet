@@ -32,6 +32,7 @@ export function useOrders(scope: Scope, connection: string | null) {
   /** Every closed order that is known by now. */
   const closed = useMemo(() => joined(past.rows, apart), [past.rows, apart]);
   const [failure, setFailure] = useState<string>();
+  const [moreFailure, setMoreFailure] = useState<string>();
   /** Counts what the owner did here, which is read at once. */
   const [acted, setActed] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -50,6 +51,7 @@ export function useOrders(scope: Scope, connection: string | null) {
     connEpoch.current += 1;
     loadingMore.current = false;
     setBusy(false);
+    setMoreFailure(undefined);
     return () => {
       connEpoch.current += 1;
       loadingMore.current = false;
@@ -99,13 +101,14 @@ export function useOrders(scope: Scope, connection: string | null) {
     const run = connEpoch.current;
     loadingMore.current = true;
     setBusy(true);
+    setMoreFailure(undefined);
     try {
       const reply = (await exchange(scope, 'orders', { before })) as OrderPage;
       if (connEpoch.current !== run) return;
       setPast((known) => (known.next === before ? { rows: joined(known.rows, reply.closed), next: reply.next } : known));
     } catch (error) {
       if (connEpoch.current !== run) return;
-      setFailure(why(error));
+      setMoreFailure(why(error));
     } finally {
       if (connEpoch.current === run) {
         loadingMore.current = false;
@@ -113,7 +116,7 @@ export function useOrders(scope: Scope, connection: string | null) {
       }
     }
   }
-  return { page, past, closed, meet: (order: OrderRow) => setApart((all) => joined([order], all)), more, busy, skew, acted, act: () => setActed((n) => n + 1), failure: scope.lost ?? failure };
+  return { page, past, closed, meet: (order: OrderRow) => setApart((all) => joined([order], all)), more, busy, moreFailure, skew, acted, act: () => setActed((n) => n + 1), failure: scope.lost ?? failure };
 }
 export type Orders = ReturnType<typeof useOrders>;
 

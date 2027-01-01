@@ -205,8 +205,9 @@ test('finishedProjects merges known projects and closed-order projects without d
   );
 });
 
-test('finishedTitle reports exact totals when complete and au moins when paginated', () => {
+test('finishedTitle reports exact totals when complete, au moins when paginated, and unavailable when unread', () => {
   assert.equal(finishedTitle(0, false, null), 'Aucun travail fini');
+  assert.equal(finishedTitle(0, false, null, false), 'Travaux finis indisponibles');
   assert.equal(finishedTitle(0, false, 'portail'), 'Aucun travail fini dans portail');
   assert.equal(finishedTitle(0, true, 'portail'), 'Aucun travail fini chargé dans portail');
   assert.equal(finishedTitle(1, false, null), 'Un travail fini');

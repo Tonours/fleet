@@ -170,9 +170,12 @@ export function finishedProjects(closed: readonly Pick<OrderRow, 'project'>[], k
 }
 
 /** Headline of « Travaux finis »: exact when all pages are loaded, « Au moins » when older pages remain. */
-export function finishedTitle(count: number, hasMore: boolean, project: string | null): string {
+export function finishedTitle(count: number, hasMore: boolean, project: string | null, loaded = true): string {
   const where = project ? ` dans ${project}` : '';
-  if (count === 0) return hasMore ? `Aucun travail fini chargé${where}` : `Aucun travail fini${where}`;
+  if (count === 0) {
+    if (!loaded) return 'Travaux finis indisponibles';
+    return hasMore ? `Aucun travail fini chargé${where}` : `Aucun travail fini${where}`;
+  }
   if (hasMore) return `Au moins ${count} ${count > 1 ? 'travaux finis' : 'travail fini'}${where}`;
   const noun = count === 1 ? 'Un travail fini' : capital(`${inWords(count)} travaux finis`);
   return `${noun}${where}`;

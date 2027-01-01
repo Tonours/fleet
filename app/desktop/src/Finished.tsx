@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { StatusLabel, StatusMark } from '#components/status-label';
 import { Button, useFalls } from '#components/ui/button';
 import { dateLabel } from './board';
@@ -11,10 +11,14 @@ import type { Work } from './works';
 
 interface Props {
   hasOrders: boolean;
+  ordersLoaded: boolean;
   closed: readonly OrderRow[];
   projects: readonly string[];
+  project: string | null;
+  setProject: (project: string | null) => void;
   hasMore: boolean;
   loadingMore: boolean;
+  moreError?: string;
   loadMore: () => void;
   /** Finished non-order works, used only when this daemon has no orders capability. */
   aside: readonly Work[];
@@ -35,10 +39,14 @@ interface Props {
  */
 export function Finished({
   hasOrders,
+  ordersLoaded,
   closed,
   projects: knownProjects,
+  project,
+  setProject,
   hasMore,
   loadingMore,
+  moreError,
   loadMore,
   aside,
   offline,
@@ -55,14 +63,26 @@ export function Finished({
   const page = useRef<HTMLElement>(null);
   const over = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const moreFrom = useRef<number | null>(null);
   const names = useId();
   const hand = useHand(visit);
-  const [project, setProject] = useState<string | null>(null);
 
-  // Hold the displayed list steady while a pointer, finger, or keyboard focus rests on it.
+  // Hold the displayed list steady while a pointer, finger, or keyboard focus rests on it,
+  // except older rows appended at the tail by « Charger plus », which move nothing above them and show at once.
   const [kept, setKept] = useState(closed);
+  const tail =
+    hand.on && kept.length > 0 && closed.length > kept.length
+      ? (() => {
+          const seenIds = new Set(kept.map((row) => row.id));
+          const lastIdx = closed.findIndex((row) => row.id === kept[kept.length - 1].id);
+          if (lastIdx < 0) return null;
+          const appended = closed.slice(lastIdx + 1).filter((row) => !seenIds.has(row.id));
+          return appended.length ? [...kept, ...appended] : null;
+        })()
+      : null;
   if (!hand.on && kept !== closed) setKept(closed);
-  const shownClosed = hand.on ? kept : closed;
+  else if (tail) setKept(tail);
+  const shownClosed = hand.on ? (tail ?? kept) : closed;
 
   const projectList = useMemo(() => finishedProjects(shownClosed, knownProjects), [shownClosed, knownProjects]);
   const activeProject = project && projectList.includes(project) ? project : null;
@@ -71,6 +91,24 @@ export function Finished({
     [shownClosed, activeProject],
   );
   const dayGroups = useMemo(() => byDay(filtered, now), [filtered, now]);
+
+  // After « Charger plus » loads the next/last page, move focus to the first newly revealed row instead of jumping to h1.
+  useLayoutEffect(() => {
+    if (moreFrom.current === null) return;
+    if (filtered.length > moreFrom.current) {
+      const from = moreFrom.current;
+      moreFrom.current = null;
+      if (document.activeElement === document.body || document.activeElement?.matches('[data-part=load-more]')) {
+        list.current?.querySelectorAll<HTMLElement>('[data-finished-order] button')[from]?.focus({ preventScroll: true });
+      }
+    } else if (!loadingMore && !hasMore) {
+      moreFrom.current = null;
+      if (document.activeElement === document.body) {
+        const rows = list.current?.querySelectorAll<HTMLElement>('[data-finished-order] button');
+        rows?.[rows.length - 1]?.focus({ preventScroll: true });
+      }
+    }
+  }, [filtered.length, loadingMore, hasMore]);
 
   const walk = useRows(page);
   // Only guard against background list shifts from the daemon, never the owner's own project filter switch.
@@ -99,7 +137,7 @@ export function Finished({
             tabIndex={-1}
             className="outline-none"
             onKeyDown={(e) => {
-              if (e.key !== 'Enter' || !write) return;
+              if (e.key !== 'Enter' || e.repeat || !write) return;
               e.preventDefault();
               write();
             }}
@@ -107,7 +145,7 @@ export function Finished({
             {reading
               ? 'Lecture des travaux finis…'
               : hasOrders
-                ? finishedTitle(filtered.length, hasMore, activeProject)
+                ? finishedTitle(filtered.length, hasMore, activeProject, ordersLoaded)
                 : finishedTitle(aside.length, false, null)}
           </h1>
         </header>
@@ -170,7 +208,7 @@ export function Finished({
                             .filter(Boolean)
                             .join('\u00a0');
                           return (
-                            <li key={order.id} data-finished-order={order.id}>
+                            <li key={order.id} data-finished-order={order.id} data-work={`order:${order.id}`}>
                               <button
                                 type="button"
                                 data-item
@@ -220,30 +258,38 @@ export function Finished({
                 <h2>Résultat</h2>
                 <div className="min-w-0">
                   <p>
-                    {activeProject
-                      ? hasMore
-                        ? `Aucun travail fini chargé dans ${activeProject}.`
-                        : `Aucun travail fini dans ${activeProject}.`
-                      : 'Rien de fini pour l’instant.'}
+                    {!ordersLoaded
+                      ? 'Les travaux finis ne sont pas dans ce relevé.'
+                      : activeProject
+                        ? hasMore
+                          ? `Aucun travail fini chargé dans ${activeProject}.`
+                          : `Aucun travail fini dans ${activeProject}.`
+                        : 'Rien de fini pour l’instant.'}
                   </p>
                 </div>
               </section>
             )}
           </div>
           {hasMore && (
-            <div className="mt-3 pt-2">
+            <div className="mt-3 flex flex-wrap items-center gap-3 pt-2">
               <Button
                 variant="outline"
                 data-part="load-more"
                 disabled={loadingMore || offline}
                 waiting={loadingMore && 'Lecture…'}
                 onClick={() => {
+                  moreFrom.current = filtered.length;
                   hand.release();
                   loadMore();
                 }}
               >
                 Charger plus
               </Button>
+              {moreError && (
+                <StatusLabel as="p" tone="warning" role="alert" data-part="more-error" className="m-0 text-sm/5">
+                  Impossible de charger les ordres plus anciens ({moreError.toLowerCase()}).
+                </StatusLabel>
+              )}
             </div>
           )}
         </div>

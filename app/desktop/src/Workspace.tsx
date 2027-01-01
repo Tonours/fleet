@@ -460,6 +460,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const positions = useRef<Record<string, Position | undefined>>({});
   /** The groups of the day, and the works of the machine, that the owner unfolded. */
   const unfolded = useRef<readonly string[]>([]);
+  const [finishedProject, setFinishedProject] = useState<string | null>(null);
   const move = useRef(false);
   // The place kept in Reviews belongs to the review that was being read, not its focus.
   const readAnotherReview = useCallback(() => {
@@ -2124,10 +2125,14 @@ export const Workspace = memo(function Workspace(props: Props) {
   const finishedPage = space === 'finished' && daySlot && createPortal(
     <Finished
       hasOrders={orders}
-      closed={closedOrders}
+      ordersLoaded={!!factory.page}
+      closed={factory.past.rows}
       projects={factory.page?.projects ?? []}
+      project={finishedProject}
+      setProject={setFinishedProject}
       hasMore={!!factory.past.next}
       loadingMore={factory.busy}
+      moreError={factory.moreFailure}
       loadMore={factory.more}
       aside={works.aside}
       offline={!connection}

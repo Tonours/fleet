@@ -219,12 +219,83 @@ test('Odd order: empty list and failing orders source both stay clean and honest
   await expect(finishedPage(page).locator('h1')).toHaveText('Aucun travail fini');
 });
 
-test('Odd order: failing orders source shows warning without freezing', { tag: '@flow' }, async ({ page }) => {
+test('M3: failing orders source shows warning without claiming Aucun travail fini', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
   await start(page, { failOrders: true });
   await page.locator('[data-part=day-links]').getByRole('button', { name: 'Travaux finis' }).click();
   await expect(finishedPage(page)).toBeVisible();
   await expect(finishedPage(page)).toContainText('Il manque les ordres à cette page.');
+  await expect(finishedPage(page).locator('h1')).not.toHaveText('Aucun travail fini');
+});
+
+test('M4: rows appended by Charger plus show at once even while the pointer stays on the list', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const manyClosed = Array.from({ length: 60 }, (_, i) =>
+    order(`done-${i}`, 'delivered', now - (i + 2) * hour, {
+      project: i % 2 ? 'factures' : 'portail',
+      title: `Clos ${i}`,
+      threadId: `t-m4-${i}`,
+      pr: { number: 300 + i, url: `https://github.com/atelier/portail/pull/${300 + i}`, weakened: [] },
+      closedAt: now - (i + 1) * minute,
+    }),
+  );
+  const rig = await start(page, { orders: manyClosed, pageSize: 25 });
+  const { handle } = rig.chat.factory;
+  let free!: () => void;
+  const gate = new Promise<void>((done) => (free = done));
+  rig.chat.factory.handle = (async (q: Parameters<typeof handle>[0]) => {
+    if ('before' in q) await gate;
+    return handle(q);
+  }) as typeof handle;
+
+  await page.locator('[data-part=day-links]').getByRole('button', { name: 'Travaux finis' }).click();
+  const more = finishedPage(page).locator('[data-part=load-more]');
+  await more.click();
+  const box = (await more.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2 + 3, box.y + box.height / 2 + 1);
+  free();
+  await expect(finishedPage(page).locator('[data-finished-order]')).toHaveCount(50);
+});
+
+test('M5: failed Charger plus reports the error beside its button without marking the whole list stale', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const manyClosed = Array.from({ length: 60 }, (_, i) =>
+    order(`done-${i}`, 'delivered', now - (i + 2) * hour, {
+      project: i % 2 ? 'factures' : 'portail',
+      title: `Clos ${i}`,
+      threadId: `t-m5-${i}`,
+      closedAt: now - (i + 1) * minute,
+    }),
+  );
+  const rig = await start(page, { orders: manyClosed, pageSize: 25 });
+  const { handle } = rig.chat.factory;
+  rig.chat.factory.handle = (async (q: Parameters<typeof handle>[0]) => ('before' in q ? 'timeout' : handle(q))) as typeof handle;
+
+  await page.locator('[data-part=day-links]').getByRole('button', { name: 'Travaux finis' }).click();
+  await finishedPage(page).locator('[data-part=load-more]').click();
+  const err = finishedPage(page).locator('[data-part=more-error]');
+  await expect(err).toBeVisible();
+  await expect(err).toBeInViewport();
+  await expect(finishedPage(page).locator('[data-part=top]')).not.toContainText('datent de');
+});
+
+test('L6: loading the last page via keyboard moves focus to the first newly loaded row, not h1', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const manyClosed = Array.from({ length: 40 }, (_, i) =>
+    order(`done-${i}`, 'delivered', now - (i + 2) * hour, {
+      project: 'portail',
+      title: `Clos ${i}`,
+      threadId: `t-l6-${i}`,
+      closedAt: now - (i + 1) * minute,
+    }),
+  );
+  await start(page, { orders: manyClosed, pageSize: 25 });
+  await page.locator('[data-part=day-links]').getByRole('button', { name: 'Travaux finis' }).click();
+  await finishedPage(page).locator('[data-part=load-more]').focus();
+  await page.keyboard.press('Enter');
+  await expect(finishedPage(page).locator('[data-finished-order]')).toHaveCount(40);
+  await expect(finishedPage(page).locator('h1')).not.toBeFocused();
+  await expect(finishedPage(page).getByRole('button', { name: /Clos 25/ })).toBeFocused();
 });
 
 test('Responsive, both themes, keyboard, reduced motion and rig checks hold on Travaux finis', { tag: '@component' }, async ({ page }) => {
@@ -279,5 +350,30 @@ test.describe('Phone touch targets and back gesture on Travaux finis', () => {
     await page.setViewportSize(small.viewport);
     await goBack(page);
     await expect(page.locator('[data-part=day]')).toBeVisible();
+  });
+
+  test('M6 [P9]: phone back from an order sheet restores project filter, scroll position, and row focus', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const manyClosed = Array.from({ length: 40 }, (_, i) =>
+      order(`done-${i}`, 'delivered', now - (i + 2) * hour, {
+        project: i % 2 ? 'factures' : 'portail',
+        title: `Clos ${i}`,
+        threadId: `t-p9-${i}`,
+        pr: { number: 300 + i, url: `https://github.com/atelier/portail/pull/${300 + i}`, weakened: [] },
+        closedAt: now - (i + 1) * minute,
+      }),
+    );
+    await start(page, { orders: manyClosed, pageSize: 25 });
+    await page.locator('[data-part=day-links]').getByRole('button', { name: 'Travaux finis' }).tap();
+    await finishedPage(page).getByRole('group', { name: 'Projet' }).getByRole('button', { name: 'factures' }).tap();
+    await expect(finishedPage(page).locator('h1')).toHaveText(/dans factures/);
+    const target = finishedPage(page).getByRole('button', { name: /Clos 23/ });
+    await target.tap();
+    await expect(page.locator('[data-part=sheet]')).toBeVisible();
+    await goBack(page);
+    await expect(finishedPage(page)).toBeVisible();
+    await expect(finishedPage(page).locator('h1')).toHaveText(/dans factures/);
+    await expect(finishedPage(page).getByRole('button', { name: /Clos 23/ })).toBeInViewport();
+    await expect(finishedPage(page).getByRole('button', { name: /Clos 23/ })).toBeFocused();
   });
 });

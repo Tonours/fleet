@@ -2685,7 +2685,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
       });
       await visit(page, 'Usine');
       await lineOf(page, 'ci').tap();
-      await sheet(page).evaluate((el) => el.scrollTo(0, 400));
+      await scrolls(sheet(page), 400);
       const checksTop = () => sheet(page).evaluate((el) => Math.round(el.querySelector('[data-step=checking]')!.getBoundingClientRect().top));
       const beforeY = await checksTop();
 

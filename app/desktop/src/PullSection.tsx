@@ -251,7 +251,7 @@ function KnownPull({
     ) {
       void since.load();
     }
-  }, [active, activeView, sinceStays, since.status, since.baseStale, since.busy, since.stale, since.load]);
+  }, [active, activeView, sinceStays, since.status, since.baseStale, since.stagedFiles, since.busy, since.stale, since.load]);
 
   const [rechecked, setRechecked] = useState(0);
   const [changedTries, setChangedTries] = useState(0);

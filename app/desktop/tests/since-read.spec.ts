@@ -1148,6 +1148,63 @@ test('B1 & L5 · changed, gone on base move, and outage return never loop endles
   expect(await sheet(page).evaluate((el) => el.scrollTop)).toBeGreaterThanOrEqual(scrolledTop - 40);
 });
 
+test('a base move reads every loaded since page again when a reply comes before the window is drawn', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  await seedReadHeads(page, [['atelier/portail#42', head1]]);
+  const b2 = 'd'.repeat(40);
+  let base = baseSha;
+  let at = now;
+  const calls: PersonalRequest[] = [];
+  const files = Array.from({ length: 50 }, (_, i) => changed(`src/f-${String(i).padStart(2, '0')}.ts`));
+  const answer = (req: PersonalRequest) => {
+    const p = req.files ?? 1;
+    return {
+      version: 1, state: 'ok', at: new Date(at).toISOString(), head: req.head, base, since: req.since, rewritten: false,
+      total: 50, more: p * 20 < 50, truncated: false, files: files.slice((p - 1) * 20, p * 20),
+    };
+  };
+  const rig = await open(page, (b) => {
+    setupBoard(b, { head: head2, sinceRead: true, withAgent: true });
+    b.at = new Date(at).toISOString();
+  }, true, true, { now, today: true });
+  attachPersonal(rig, makePullHandler({ filesByHead: { [head2]: files }, calls, getBase: () => base, getAt: () => at, onSince: answer }));
+  await openPull(page, 'Affiner les droits', true);
+  await sinceBtn(page).click();
+  for (const count of [40, 50]) {
+    await sheet(page).getByRole('button', { name: 'Fichiers suivants' }).click();
+    await expect(fileRows(page)).toHaveCount(count);
+  }
+  const row = fileList(page).locator('[data-row="src/f-45.ts"]');
+  await row.locator('summary').click();
+  await row.locator('[data-sign="+"]').first().click();
+  const box = sheet(page).getByRole('textbox', { name: /^Correction/ });
+  await box.pressSequentially('abc');
+  base = b2;
+  at = now + 7 * 60_000;
+  await page.evaluate(
+    (replies) => {
+      type Invoke = (name: string, query: { request?: { personal?: { since?: string; files?: number } } }) => Promise<unknown>;
+      const native = window as unknown as { __TAURI_INTERNALS__: { invoke: Invoke }; asked: number[] };
+      const invoke = native.__TAURI_INTERNALS__.invoke;
+      native.asked = [];
+      native.__TAURI_INTERNALS__.invoke = (name, query) => {
+        const ask = query?.request?.personal;
+        if (!ask?.since || !ask.files) return invoke(name, query);
+        native.asked.push(ask.files);
+        return Promise.resolve(replies[ask.files - 1]);
+      };
+    },
+    [1, 2, 3].map((files) => answer({ head: head2, since: head1, files } as PersonalRequest)),
+  );
+  const before = calls.length;
+  await poll(page);
+  await expect.poll(() => calls.slice(before).some((c) => !c.since && !c.files)).toBe(true);
+  await expect(page.locator('main')).toHaveAttribute('aria-busy', 'false');
+  await box.press('Escape');
+  await expect.poll(() => page.evaluate(() => (window as unknown as { asked: number[] }).asked)).toEqual([1, 2, 3]);
+  await expect(fileRows(page)).toHaveCount(50);
+});
+
 test('M1 & H4 · past 20 files, a base move keeps all loaded since pages, scroll place, and correction line', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.clock.install({ time: now });

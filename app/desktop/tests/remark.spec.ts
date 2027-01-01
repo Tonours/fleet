@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ChangedFile } from '../src/pull';
 import { beside, day, name, now, portal, says as speaks, search, type Ask } from './beside';
 import { changed, codeIn, lineIn, many, opens, pulls, table } from './pull';
-import { poll } from './rig';
+import { caretAt, poll } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -644,7 +644,7 @@ for (const folded of ['src/rates.ts', 'src/'])
     await expect(field(page, 1)).toBeFocused();
     for (const part of [number(line(page, 43)), box(page, 1)]) await expect(part).toBeInViewport({ ratio: 1 });
     expect(await bottom(box(page, 1))).toBeLessThanOrEqual(await top(foot(page)));
-    await page.keyboard.press('Home');
+    await caretAt(field(page, 1), 0);
     await leads(page, 2).click();
     await expect(field(page, 2)).toBeFocused();
     await leads(page, 1).click();
@@ -1006,7 +1006,7 @@ test('A correction that was withdrawn comes back with its words and its number, 
   await corrects(page, line(page, 43), 'Compte.', 3);
   await withdraws(page, 2);
   await field(page, 3).click();
-  await page.keyboard.press('Control+z');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(field(page, 3)).not.toHaveValue('Compte.');
   await expect(boxes(page)).toHaveCount(1);
 });
@@ -1087,4 +1087,23 @@ test('No key takes away the page of an agent while its corrections leave', { tag
   await page.keyboard.press('ArrowDown');
   await expect(name(page)).toHaveText('Iris');
   held.pass();
+});
+
+test('A shown undo with nothing to undo takes no key', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await name(page).focus();
+  const press = () =>
+    page.evaluate(() => {
+      const event = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true });
+      document.activeElement!.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+  expect(await press(), 'nothing to undo leaves the key alone').toBe(false);
+  await corrects(page, line(page, 43), 'Compte-les.');
+  await withdraws(page, 1);
+  await expect(undo(page)).toBeVisible();
+  expect(await press(), 'an offered undo takes the key').toBe(true);
+  await expect(boxes(page)).toHaveCount(1);
+  await name(page).focus();
+  expect(await press(), 'once taken back, the key is free again').toBe(false);
 });

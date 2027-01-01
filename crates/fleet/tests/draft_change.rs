@@ -11,7 +11,7 @@ use common::{
     FleetFixture, fake_binary, files, git_path, project_file_default, temp_dir, write_fleet,
 };
 use fleet::daemon::daemon::start_daemon;
-use fleet::storage::db::{NewDispatch, NewThread, Storage, ThreadKind, ThreadState};
+use fleet::storage::db::{NewThread, Storage, ThreadKind, ThreadState};
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -1129,7 +1129,7 @@ FLEET_SOCKET='{}' exec '{}' machine serve
         let hub_epoch = hub_db.journal_epoch().unwrap();
 
         hub_db
-            .record_dispatch(&NewDispatch {
+            .record_dispatch(&fleet::storage::db::NewDispatch {
                 id: "d-rem".into(),
                 project: "p1".into(),
                 slug: "rem".into(),
@@ -1648,6 +1648,31 @@ fn respects_global_and_repo_ignores_tagbase_and_split_index() {
             !raw_json.contains("CANARY_INFO_EXCL"),
             "info/exclude missed: {reply}"
         );
+        assert_eq!(reply["result"]["partial"], false, "{reply}");
+
+        let config = fake_home.join(".gitconfig");
+        let excludes = |path: &str| format!("[core]\n\texcludesFile = {path}\n");
+        let too_long = fake_home.join("too-long");
+        fs::write(&too_long, "#\n".repeat(200_000)).unwrap();
+        for (content, partial) in [
+            (excludes("/dev/null"), false),
+            (
+                excludes(&fake_home.join("absent").display().to_string()),
+                false,
+            ),
+            (excludes(&too_long.display().to_string()), true),
+            (excludes(&fake_home.display().to_string()), true),
+            ("[core\n".to_string(), true),
+        ] {
+            fs::write(&config, &content).unwrap();
+            let reply = call(
+                &socket,
+                json!({"method": "desktop-agent-change", "params": {"epoch": epoch, "thread": "t-ign"}}),
+            )
+            .await;
+            assert_eq!(reply["result"]["state"], "ok", "{content}: {reply}");
+            assert_eq!(reply["result"]["partial"], partial, "{content}: {reply}");
+        }
         assert_scratch_empty(&setup.data_dir().join("draft-change"));
         daemon.stop().await.unwrap();
     });
@@ -1772,14 +1797,20 @@ fn tracks_submodules_without_children_and_reads_sha256_and_sparse() {
         assert!(
             Command::new(git_path())
                 .args([
-                    "clone",
+                    "init",
                     "--quiet",
-                    s256_origin.to_str().unwrap(),
+                    "--object-format=sha256",
+                    "-b",
+                    "main",
                     s256_repo.to_str().unwrap()
                 ])
                 .status()
                 .unwrap()
                 .success()
+        );
+        git(
+            s256_repo.to_str().unwrap(),
+            &["remote", "add", "origin", s256_origin.to_str().unwrap()],
         );
         fs::write(s256_repo.join("a.txt"), "one\n").unwrap();
         fs::write(s256_repo.join(".env"), "CANARY_256_SECRET\n").unwrap();

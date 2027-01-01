@@ -34,7 +34,7 @@ use std::time::{Duration, SystemTime};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, timeout, timeout_at};
 
 pub const METHOD: &str = "desktop-agent-change";
 
@@ -49,6 +49,7 @@ const MAX_TREE_ENTRY_BYTES: usize = 64 * 1024;
 const MAX_SECRET_BLOBS: usize = 16_384;
 const MAX_CHILDREN: usize = 32;
 const CONCURRENCY: usize = 4;
+const REAP_GRACE: Duration = Duration::from_millis(250);
 const ID_FLAGS: &str = "--no-pager --no-optional-locks --no-replace-objects \
     -c advice.graftFileDeprecated=false -c core.hooksPath=/dev/null \
     -c core.fsmonitor=false -c core.pager=cat -c protocol.allow=never";
@@ -319,13 +320,14 @@ impl DraftChange {
             deadline,
             spawned: 0,
             signal,
+            permit,
         };
         let (head, base) = r.resolve_commits(dir, base_ref).await?;
         let rt = self.runtime_dir.clone();
         let scratch = Arc::new(
             run_blocking(deadline, signal, permit, move || ScratchDir::create(&rt)).await?,
         );
-        let global_ign = r.resolve_global_ignore(&scratch.0).await?;
+        let (global_ign, ign_partial) = r.resolve_global_ignore(&scratch.0).await?;
         let sha256 = head.len() == 64;
         let (priv_git, exclude, excl_partial) = run_blocking(deadline, signal, permit, {
             let (s, wt, h) = (Arc::clone(&scratch), wt.clone(), head.clone());
@@ -334,7 +336,7 @@ impl DraftChange {
         .await?;
         let (list_env, repo_env) = (priv_env(&priv_git, dir), priv_env(&priv_git, &scratch.0));
 
-        let mut partial = excl_partial;
+        let mut partial = excl_partial || ign_partial;
         let mut ex = OsString::from("core.excludesFile=");
         ex.push(&exclude);
         let mut s_args = vec![OsString::from("-c"), ex];
@@ -929,19 +931,24 @@ fn setup_private_git(
         )?;
     }
     let mut excl = Vec::new();
-    if let Some(p) = global_ignore
-        && let Ok((b, _, _)) = File::options()
+    let mut excl_partial = false;
+    if let Some(p) = global_ignore.filter(|&p| p != Path::new("/dev/null")) {
+        match File::options()
             .read(true)
             .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC)
             .open(p)
             .and_then(|f| read_fd_bounded(f, 256 * 1024))
-    {
-        excl.extend_from_slice(&b);
-        if !excl.is_empty() && !excl.ends_with(b"\n") {
-            excl.push(b'\n');
+        {
+            Ok((b, _, _)) => {
+                excl.extend_from_slice(&b);
+                if !excl.is_empty() && !excl.ends_with(b"\n") {
+                    excl.push(b'\n');
+                }
+            }
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
+            Err(_) => excl_partial = true,
         }
     }
-    let mut excl_partial = false;
     let common_fd = open_dir_nofollow(&wt.common, ReadError::Unavailable)?;
     match open_at_bytes(&common_fd, b"info", libc::O_RDONLY | libc::O_DIRECTORY) {
         Ok(fd) => match read_at_opt(&fd, b"exclude", 256 * 1024) {
@@ -1132,7 +1139,7 @@ pub(crate) fn is_secret_path(path: &str) -> bool {
     const SEGMENTS: &str = ".ssh .aws .azure .gnupg .netrc _netrc .git-credentials .gitconfig .npmrc .pypirc .docker .kube .claude.json .htpasswd .pgpass .my.cnf .dockercfg";
     const EXTS: &str = ".pem .key .p12 .pfx .p8 .pkcs8 .pkcs12 .jks .keystore .kdbx .ppk .ovpn .age .gpg .tfvars .tfvars.json";
     const SSH: &str = "id_rsa id_dsa id_ecdsa id_ed25519 id_ecdsa_sk id_ed25519_sk";
-    const BASES: &str = "credentials credentials.json credentials.toml credentials.yml credentials.yaml secrets.json secrets.toml secrets.yml secrets.yaml secret.json secret.toml secret.yml secret.yaml tokens.json auth.json .token terraform.tfstate";
+    const BASES: &str = "credentials .credentials.json settings.local.json credentials.json credentials.toml credentials.yml credentials.yaml secrets.json secrets.toml secrets.yml secrets.yaml secret.json secret.toml secret.yml secret.yaml tokens.json auth.json .token terraform.tfstate";
 
     let lower = path.replace('\\', "/").to_ascii_lowercase();
     let segs: Vec<&str> = lower.split('/').filter(|s| !s.is_empty()).collect();
@@ -1223,6 +1230,7 @@ struct GitRunner<'a> {
     deadline: Instant,
     spawned: usize,
     signal: &'a AbortSignal,
+    permit: &'a Arc<OwnedSemaphorePermit>,
 }
 
 impl GitRunner<'_> {
@@ -1282,10 +1290,11 @@ impl GitRunner<'_> {
         Ok((head, base_oid))
     }
 
+    /// The owner's ignore file, and whether their configuration could not say.
     async fn resolve_global_ignore(
         &mut self,
         scratch: &Path,
-    ) -> Result<Option<PathBuf>, ReadError> {
+    ) -> Result<(Option<PathBuf>, bool), ReadError> {
         let mut env = git_env(
             "LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat PAGER=cat",
             &[("GIT_CEILING_DIRECTORIES", scratch.as_os_str())],
@@ -1296,7 +1305,7 @@ impl GitRunner<'_> {
                 .filter_map(|k| std::env::var_os(k).map(|v| (k.into(), v))),
         );
         let args = os(&["config", "--global", "--path", "--get", "core.excludesFile"]);
-        if let GitRaw::Exited(Some(0), b) = self
+        let unset = match self
             .run(
                 scratch,
                 "--no-pager --no-optional-locks",
@@ -1306,15 +1315,23 @@ impl GitRunner<'_> {
             )
             .await?
         {
-            let raw = b.trim_ascii_end();
-            return Ok((!raw.is_empty()).then(|| PathBuf::from(OsStr::from_bytes(raw))));
-        }
+            GitRaw::Exited(Some(0), b) => {
+                let raw = b.strip_suffix(b"\n").unwrap_or(&b);
+                let path = (!raw.is_empty()).then(|| PathBuf::from(OsStr::from_bytes(raw)));
+                return Ok((path, false));
+            }
+            GitRaw::Exited(code, _) => code == Some(1),
+            GitRaw::Truncated(_) => false,
+        };
         let env_p = |k, sub| {
             std::env::var_os(k)
                 .filter(|v| !v.is_empty())
                 .map(|d| PathBuf::from(d).join(sub))
         };
-        Ok(env_p("XDG_CONFIG_HOME", "git/ignore").or_else(|| env_p("HOME", ".config/git/ignore")))
+        let path =
+            env_p("XDG_CONFIG_HOME", "git/ignore").or_else(|| env_p("HOME", ".config/git/ignore"));
+        let partial = !unset && path.is_some();
+        Ok((path, partial))
     }
 
     async fn collect_secret_blobs(
@@ -1455,9 +1472,25 @@ impl GitRunner<'_> {
         };
         drop(guard);
         if !matches!(res, Ok(Some(_))) {
-            let _ = child.wait().await;
+            let wait = async move {
+                let _ = child.wait().await;
+            };
+            reap(wait, self.permit).await;
         }
         res
+    }
+}
+
+/// Waits a moment for a killed child. One that the kernel still holds keeps
+/// its permit, so stuck reads stay bounded, but no longer keeps the request.
+async fn reap(wait: impl Future<Output = ()> + Send + 'static, permit: &Arc<OwnedSemaphorePermit>) {
+    let mut wait = Box::pin(wait);
+    if timeout(REAP_GRACE, &mut wait).await.is_err() {
+        let hold = Arc::clone(permit);
+        tokio::spawn(async move {
+            wait.await;
+            drop(hold);
+        });
     }
 }
 
@@ -1622,8 +1655,10 @@ fn header_matches(line: &[u8], old: &[u8], new: &[u8]) -> bool {
             b.strip_prefix(pfx)?.strip_prefix(exp)
         }
     }
-    line.strip_prefix(b"diff --git ")
-        .and_then(|r| tok(r.trim_ascii_end(), b"a/", old))
+    line.strip_suffix(b"\n")
+        .unwrap_or(line)
+        .strip_prefix(b"diff --git ")
+        .and_then(|r| tok(r, b"a/", old))
         .and_then(|r| r.strip_prefix(b" "))
         .and_then(|r| tok(r, b"b/", new))
         .is_some_and(<[u8]>::is_empty)
@@ -1723,10 +1758,16 @@ mod tests {
             "service-account-prod.json",
             ".cargo/credentials",
             ".cargo/credentials.toml",
+            ".claude/.credentials.json",
+            ".claude/settings.local.json",
+            ".codex/auth.json",
+            ".pi/agent/auth.json",
         ] {
             assert!(is_secret_path(secret), "expected secret: {secret}");
         }
         for safe in [
+            ".claude/settings.json",
+            ".claude/skills/review/SKILL.md",
             "src/tokens.rs",
             "src/auth.ts",
             "src/key.rs",
@@ -1760,16 +1801,46 @@ mod tests {
     #[test]
     fn child_budget_enforces_max_children_bound() {
         let signal = AbortSignal::default();
+        let permit = Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap();
         let mut runner = GitRunner {
             git: "git",
             deadline: Instant::now() + Duration::from_secs(10),
             spawned: 0,
             signal: &signal,
+            permit: &Arc::new(permit),
         };
         for _ in 0..32 {
             assert!(runner.take_slot().is_ok());
         }
         assert!(runner.take_slot().is_err());
+    }
+
+    #[test]
+    fn a_file_name_that_ends_with_a_space_keeps_its_patch() {
+        let header = b"diff --git a/foo  b/foo \n";
+        assert!(header_matches(header, b"foo ", b"foo "));
+        assert!(!header_matches(header, b"foo ", b"foo"));
+    }
+
+    #[tokio::test]
+    async fn a_child_that_cannot_be_reaped_keeps_its_permit_and_not_the_request() {
+        let slots = Arc::new(Semaphore::new(1));
+        let permit = Arc::new(Arc::clone(&slots).acquire_owned().await.unwrap());
+        let (end, ended) = tokio::sync::oneshot::channel::<()>();
+        let reaped = reap(
+            async move {
+                let _ = ended.await;
+            },
+            &permit,
+        );
+        tokio::time::timeout(Duration::from_secs(5), reaped)
+            .await
+            .expect("the request must not wait for the child");
+        drop(permit);
+        assert_eq!(slots.available_permits(), 0);
+        end.send(()).unwrap();
+        let freed = tokio::time::timeout(Duration::from_secs(5), slots.acquire()).await;
+        assert!(freed.is_ok_and(|slot| slot.is_ok()));
     }
 
     #[test]

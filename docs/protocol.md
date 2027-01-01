@@ -583,6 +583,7 @@ with the thread's base branch), `head` (current `HEAD` commit SHA), `uncommitted
 `deletions`, `partial`, `patch` (unified diff hunks up to 4,000 characters, `null` when omitted),
 `binary`, `tooLarge` and `secret`. Untracked non-ignored files are listed; files ignored by
 `.gitignore`, the repository's `info/exclude` or the owner's global ignore file are never listed.
+When `info/exclude` or the global ignore file cannot be read, the reply has `partial: true`.
 Bidirectional marks and control characters are stripped from paths and patches (keeping `\n` and
 `\t` in patches) and re-verified on replies forwarded from remote machines. File contents,
 patches and line counts are read solely through Fleet's no-follow regular-file reader, never

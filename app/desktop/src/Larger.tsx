@@ -37,6 +37,8 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
   const large = low > 0;
   /** Near the start, expanding can bring the first line into view and lose the original offset. */
   const place = useRef<{ top: number; at: number; width: number; value: string }>(undefined);
+  /** Whether the hidden scroller was at its end when expanding, so closing returns to its new end. */
+  const pageAtEnd = useRef(false);
   /** What has left leaves a small box. Who deletes all of it goes on in the large one. */
   useLayoutEffect(() => {
     if (reset) set(0);
@@ -46,12 +48,16 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
     if (on === large) return;
     const el = field.current!;
     const foot = el.closest<HTMLElement>('.foot')!;
+    const page = foot.closest<HTMLElement>('.scroller')!;
     const box = el.closest<HTMLElement>('.composer-box')!;
     const top = box.getBoundingClientRect().top;
     const { scrollTop, selectionStart, selectionEnd, selectionDirection, clientWidth, value } = el;
     const caret = selectionDirection === 'backward' ? selectionStart : selectionEnd;
     const end = scrollTop + el.clientHeight;
-    if (on) place.current = { top: scrollTop, at: caret, width: clientWidth, value };
+    if (on) {
+      place.current = { top: scrollTop, at: caret, width: clientWidth, value };
+      pageAtEnd.current = page.scrollHeight - page.clientHeight - page.scrollTop <= 2;
+    }
     const before = place.current;
     flushSync(() => set(on ? foot.offsetHeight : 0));
     if (!on && before && before.value === value && before.at === caret && before.width === el.clientWidth) {
@@ -107,6 +113,7 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
     const isSheetBeside = () =>
       page.matches('[data-part=sheet]') && matchMedia('(min-width: 56.25rem), (min-width: 40rem) and (max-height: 35rem)').matches;
     let lockedTop = page.scrollTop;
+    const atEnd = pageAtEnd.current;
     /** Keeps the hidden page still even on engines without `scrollbar-gutter` or programmatic focus scroll. */
     const holdScroll = () => {
       if (isSheetBeside()) {
@@ -136,6 +143,7 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
     return () => {
       split?.style.removeProperty('--large-foot');
       place.current = undefined;
+      pageAtEnd.current = false;
       sizes.disconnect();
       page.removeEventListener('scroll', holdScroll);
       document.removeEventListener('focusin', leaves);
@@ -143,6 +151,7 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
       page.removeAttribute('data-covered');
       foot.style.height = '';
       foot.style.removeProperty('--climb');
+      if (atEnd && !isSheetBeside()) page.scrollTop = page.scrollHeight - page.clientHeight;
     };
   }, [low]);
 

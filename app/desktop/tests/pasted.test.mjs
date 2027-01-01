@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  assemble, inOpenFence, joinPastes, lineCount, normalizePaste, parsePastes, pastedLimit, pasteLabel, readNextDraft, shouldFold,
-  writeNextDraft,
+  assemble, inOpenFence, joinPastes, lineCount, normalizePaste, parsePastes, pastedLimit, pasteLabel, readAhead, shouldFold,
+  splitAhead,
 } from '../src/pasted.ts';
 import { limited } from '../src/writing.ts';
 
@@ -84,16 +84,19 @@ test('pastedLimit keeps the full limit message, marks overflowing chips, and bou
   assert.equal(mapped2.over.has('p2'), true);
 });
 
-test('parsePastes ignores legacy at offsets and malformed entries, and next-draft encoding roundtrips under one key', () => {
+test('parsePastes ignores legacy at offsets and malformed entries, and N4 keeps :next:draft strings only while rich drafts stay whole', () => {
   assert.deepEqual(parsePastes(null), []);
   assert.deepEqual(parsePastes('{bad'), []);
   assert.deepEqual(
     parsePastes(JSON.stringify([{ id: '1', text: 'ok', at: 42 }, { id: '2', text: 9 }, null])),
     [{ id: '1', text: 'ok' }],
   );
-  assert.equal(writeNextDraft('', []), null);
-  assert.equal(writeNextDraft('Suite', []), 'Suite');
-  assert.deepEqual(readNextDraft('Suite'), { words: 'Suite', pastes: [] });
-  const encoded = writeNextDraft('Suite', [{ id: '1', text: 'P1' }]);
-  assert.deepEqual(readNextDraft(encoded), { words: 'Suite', pastes: [{ id: '1', text: 'P1' }] });
+  assert.deepEqual(splitAhead('', []), { plain: null, rich: null });
+  assert.deepEqual(splitAhead('Suite', []), { plain: 'Suite', rich: null });
+  const rich = splitAhead('Suite', [{ id: '1', text: 'P1' }]);
+  assert.equal(rich.plain, null, ':next:draft never holds an object');
+  assert.deepEqual(rich.rich, { words: 'Suite', pastes: [{ id: '1', text: 'P1' }] });
+  assert.deepEqual(readAhead('Suite', null), { words: 'Suite', pastes: [] });
+  assert.deepEqual(readAhead(null, rich.rich), { words: 'Suite', pastes: [{ id: '1', text: 'P1' }] });
+  assert.deepEqual(readAhead('Autre', rich.rich), { words: 'Suite\n\nAutre', pastes: [{ id: '1', text: 'P1' }] });
 });

@@ -6,8 +6,11 @@ export interface Paste {
   text: string;
 }
 
-/** What the owner prepares while a message is in flight, kept under a single `:next:draft` key. */
-export type NextDraft = string | { words: string; pastes: readonly Paste[] };
+/** What the owner prepares with chips while a message is in flight, kept whole under `:next:rich:draft`. */
+export interface RichDraft {
+  words: string;
+  pastes: readonly Paste[];
+}
 
 export const FOLD_LINES = 25;
 export const FOLD_CHARACTERS = 1500;
@@ -78,20 +81,19 @@ export const joinPastes = (a: string, ap: readonly Paste[], b: string, bp: reado
   pastes: [...ap, ...bp],
 });
 
-/** Reads a `:next:draft` value (plain string from older windows or `{ words, pastes }`). */
-export function readNextDraft(raw: NextDraft | null): { words: string; pastes: Paste[] } {
-  if (!raw) return { words: '', pastes: [] };
-  if (typeof raw === 'string') return { words: raw, pastes: [] };
-  if (typeof raw !== 'object') return { words: '', pastes: [] };
-  return {
-    words: typeof raw.words === 'string' ? raw.words : '',
-    pastes: Array.isArray(raw.pastes) ? raw.pastes.filter(isPaste).map(clean) : [],
-  };
+/** Reads `:next:draft` (plain strings only, for older windows) and `:next:rich:draft` (whole `{ words, pastes }`). */
+export function readAhead(plain: unknown, rich: unknown): { words: string; pastes: Paste[] } {
+  const plainWords = typeof plain === 'string' ? plain : '';
+  const richWords = rich && typeof rich === 'object' && typeof Reflect.get(rich, 'words') === 'string' ? (Reflect.get(rich, 'words') as string) : '';
+  const rawPastes = rich && typeof rich === 'object' ? Reflect.get(rich, 'pastes') : undefined;
+  const pastes = Array.isArray(rawPastes) ? rawPastes.filter(isPaste).map(clean) : [];
+  return joinPastes(richWords, pastes, plainWords, []);
 }
 
-/** Encodes a `:next:draft` value under one key, keeping plain strings when no chip is attached. */
-export const writeNextDraft = (words: string, pastes: readonly Paste[]): NextDraft | null =>
-  pastes.length ? { words, pastes: pastes.map(clean) } : words || null;
+/** Splits an ahead draft so `:next:draft` holds strings only and rich drafts go whole under `:next:rich:draft`. */
+export function splitAhead(words: string, pastes: readonly Paste[]): { plain: string | null; rich: RichDraft | null } {
+  return pastes.length ? { plain: null, rich: { words, pastes: pastes.map(clean) } } : { plain: words || null, rich: null };
+}
 
 /** Maps a full-message byte limit back to plain words and attached chips, keeping the exact limit sentence. */
 export function pastedLimit(

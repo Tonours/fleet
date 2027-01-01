@@ -78,7 +78,7 @@ import {
   type Subject,
   type Turn,
 } from './dialogue';
-import { assemble, joinPastes, pastedLimit, readNextDraft, writeNextDraft, type NextDraft, type Paste } from './pasted';
+import { assemble, joinPastes, pastedLimit, readAhead, splitAhead, type Paste, type RichDraft } from './pasted';
 import { PastedRow, usePasted } from './PastedText';
 import type { Given } from './useAnswers';
 import {
@@ -805,9 +805,10 @@ export function Conversation({
   /** What the owner has just sent. It shows at once, and its words stay in the draft until its receipt. */
   const [leaving, leave] = useState<StoredPendingMessage & { files: string[]; sent: number }>();
   const [wait, tell] = useState<Wait>();
-  /** What the owner writes while a message leaves. It joins the field once the receipt says what stays there. */
-  const next = draftAt<NextDraft>(prefix + (subject?.id ?? 'global') + ':next:draft');
-  const { words: ahead, pastes: aheadPastes } = readNextDraft(next.use());
+  /** What the owner writes while a message leaves. Plain strings stay in `:next:draft`; drafts with chips go whole in `:next:rich:draft`. */
+  const next = draftAt<string>(prefix + (subject?.id ?? 'global') + ':next:draft');
+  const nextRich = draftAt<RichDraft>(prefix + (subject?.id ?? 'global') + ':next:rich:draft');
+  const { words: ahead, pastes: aheadPastes } = readAhead(next.use(), nextRich.use());
   const hasAhead = !!ahead || aheadPastes.length > 0;
   const draftPastes = pastesOf(writing);
   const leaves = !!leaving && (busy || uncertain);
@@ -857,6 +858,7 @@ export function Conversation({
     wrote.current.add(kept.proposals.at(-1)?.canonical);
     /** Gone first: a device that is full has the room for them once. */
     next.set(null);
+    nextRich.set(null);
     const combined = joinPastes(inField(kept), pastesOf(kept), ahead, aheadPastes);
     write(typed(kept, combined.words, combined.pastes));
   }, [!page, ahead, aheadPastes.length, busy, uncertain]);
@@ -907,7 +909,10 @@ export function Conversation({
   /** The owner changes what the field shows. */
   function type(text: string, pastes?: readonly Paste[]) {
     if (apart) {
-      next.set(writeNextDraft(text, pastes ?? readNextDraft(next.get()).pastes));
+      const cur = readAhead(next.get(), nextRich.get());
+      const { plain, rich } = splitAhead(text, pastes ?? cur.pastes);
+      nextRich.set(rich);
+      next.set(plain);
       return;
     }
     wrote.current.add(about?.canonical);
@@ -962,7 +967,7 @@ export function Conversation({
     write(next);
     if (was && !fullField(next)) {
       collapseLarger.current?.();
-      resetPasted.current?.();
+      if (!mine) resetPasted.current?.();
     }
     setAttachments((all) => housed(all.filter((item) => !gone.has(item.id)), next));
     for (const about of wrote.current)
@@ -1618,6 +1623,7 @@ export function Conversation({
       sent.current.add(op);
       place.leaves();
       larger.sent();
+      resetPasted.current?.();
       arrived(pendingRecord);
       onSent?.();
       composerInput.current?.focus({ preventScroll: true });
@@ -1638,6 +1644,7 @@ export function Conversation({
     sent.current.add(op);
     place.leaves();
     larger.sent();
+    resetPasted.current?.();
     leave({ ...pendingRecord, files: ids, sent: Date.now() });
     sequence.current++;
     setBusy(true);
@@ -1746,7 +1753,7 @@ export function Conversation({
       </Button>
     </StatusLabel>
   );
-  const unkept = (storageIssue || next.refused()) && (
+  const unkept = (storageIssue || next.refused() || nextRich.refused()) && (
     <StatusLabel key="storage" as="p" tone="warning" role="alert" className="m-0">
       Stockage local indisponible. Le brouillon ne sera pas conservé.
     </StatusLabel>
@@ -1885,7 +1892,7 @@ export function Conversation({
     change: ({ words: nextWords, pastes: nextPastes }) => type(nextWords, nextPastes),
     readOnly: (busy || uncertain) && !leaves,
     filesFirst: true,
-    scope: `${id.current ?? subject?.id ?? 'global'}:${about?.canonical ?? ''}:${apart ? 'apart' : ''}`,
+    scope: `${id.current ?? subject?.id ?? 'global'}:${topics.at(-1)?.canonical ?? ''}`,
     onFiles: (dropped) => {
       if (!canStageFiles) return;
       void addFiles(dropped);

@@ -21,7 +21,7 @@ import {
 import { draftAt } from './draft';
 import { useLarger } from './Larger';
 import { folded, useMedia } from './media';
-import { assemble, joinPastes, pastedLimit, readNextDraft, writeNextDraft, type NextDraft, type Paste } from './pasted';
+import { assemble, joinPastes, pastedLimit, readAhead, splitAhead, type Paste, type RichDraft } from './pasted';
 import { PastedRow, usePasted } from './PastedText';
 import { away, onReturn, onToField } from './phone';
 import type { Pull } from './proofs';
@@ -100,7 +100,7 @@ export function waitsFor(scope: Scope, target: AgentTarget) {
 /** Until its receipt, the message on its way stays on disk. Only what follows it belongs to the field. */
 export function hasAgentDraft(scope: Scope, target: AgentTarget) {
   const key = threadKey(scope, target);
-  const ahead = readNextDraft(draftAt<NextDraft>(key + ':next:draft').get());
+  const ahead = readAhead(draftAt<string>(key + ':next:draft').get(), draftAt<RichDraft>(key + ':next:rich:draft').get());
   if (ahead.words.trim() || ahead.pastes.some((paste) => paste.text.trim())) return true;
   const writing = waiting(key);
   return !(pendingOperation(key + ':pending') && letterOf(writing)) && !!fullField(uncovered(writing)).trim();
@@ -109,10 +109,10 @@ export function hasAgentDraft(scope: Scope, target: AgentTarget) {
 /** The same for a thread that this reading does not have: what waits for each agent that worked in it. */
 export function draftsOf(scope: Scope, thread: string) {
   const own = `${cachePrefix(scope)}agent:{"thread":${JSON.stringify(thread)},`;
-  const keys = new Set([...memory.keys(), ...localKeys()].flatMap((key) => (key.startsWith(own) ? key.replace(/(:about|:next|:pasted)?:draft$/, '') : [])));
+  const keys = new Set([...memory.keys(), ...localKeys()].flatMap((key) => (key.startsWith(own) ? key.replace(/(:about|:next:rich|:next|:pasted)?:draft$/, '') : [])));
   return [...keys]
     .flatMap((key) => {
-      const ahead = readNextDraft(draftAt<NextDraft>(key + ':next:draft').get());
+      const ahead = readAhead(draftAt<string>(key + ':next:draft').get(), draftAt<RichDraft>(key + ':next:rich:draft').get());
       return [fullField(uncovered(waiting(key))), assemble(ahead.words, ahead.pastes)];
     })
     .filter((words) => words.trim());
@@ -238,9 +238,10 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
   const [pending, remember] = useState(() => (target ? pendingOperation(receipt) : null));
   /** What was sent stays in the discussion until its receipt, and the field goes on with what comes next. */
   const [sendingText, setSendingText] = useState(() => (pending && letterOf(writing)) || '');
-  /** What the owner writes while a message leaves. It joins the field once the receipt says what stays there. */
-  const next = draftAt<NextDraft>(key + ':next:draft');
-  const { words: ahead, pastes: aheadPastes } = readNextDraft(next.use());
+  /** What the owner writes while a message leaves. Plain strings stay in `:next:draft`; drafts with chips go whole in `:next:rich:draft`. */
+  const next = draftAt<string>(key + ':next:draft');
+  const nextRich = draftAt<RichDraft>(key + ':next:rich:draft');
+  const { words: ahead, pastes: aheadPastes } = readAhead(next.use(), nextRich.use());
   const hasAhead = !!ahead || aheadPastes.length > 0;
   const leaves = !!pending && !!sendingText;
   const { words: written, pastes: activePastes } = leaves
@@ -286,11 +287,21 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
     if (left.current) back();
     return () => void (left.current = true);
   }, []);
-  /** Another window updated this agent's draft: read what is stored now. */
+  /** Another window updated this agent's draft: read the draft only, never the other window's pending receipt. */
+  const syncDraft = useEffectEvent(() => {
+    if (!target || busy) return;
+    change(waiting(key));
+  });
   useEffect(() => {
     if (!target) return;
     const onStorage = (e: StorageEvent) => {
-      if (e.key === null || e.key.startsWith(key + ':')) back();
+      if (
+        e.key === null ||
+        e.key === key + ':draft' ||
+        e.key === key + ':about:draft' ||
+        e.key === key + ':pasted:draft'
+      )
+        syncDraft();
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
@@ -411,6 +422,7 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
     if (!hasAhead || busy || pending || pendingOperation(receipt)) return;
     /** Gone first: a device that is full has the room for them once. */
     next.set(null);
+    nextRich.set(null);
     const kept = waiting(key);
     const combined = joinPastes(inField(kept), pastesOf(kept), ahead, aheadPastes);
     write(typed(kept, combined.words, combined.pastes));
@@ -675,7 +687,10 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
     kept: fullField(uncovered(writing)).trim(),
     edit(value: string, pastes?: readonly Paste[]) {
       if (leaves) {
-        next.set(writeNextDraft(value, pastes ?? readNextDraft(next.get()).pastes));
+        const cur = readAhead(next.get(), nextRich.get());
+        const { plain, rich } = splitAhead(value, pastes ?? cur.pastes);
+        nextRich.set(rich);
+        next.set(plain);
         return;
       }
       write(typed(writing, value, pastes));
@@ -729,7 +744,7 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
     pending,
     missing,
     error,
-    unsaved: unsaved || next.refused() || refused,
+    unsaved: unsaved || next.refused() || nextRich.refused() || refused,
     desk,
     small,
     foldsWord: small && !!waits.length && !adds && !text && !draftPastes.length && !about && !hasAhead,
@@ -844,7 +859,7 @@ export function AgentField({ dialogue, name, field, stopped, line, held, staleVe
     pastes,
     change: ({ words: nextWords, pastes: nextPastes }) => edit(nextWords, nextPastes),
     readOnly: still,
-    scope: `${dialogue.key}:${proposals.at(-1)?.canonical ?? ''}:${leaves ? 'leaves' : ''}`,
+    scope: `${dialogue.key}:${proposals.at(-1)?.canonical ?? ''}`,
     onFiles: (files) => {
       const image = files.some((file) => file.type.startsWith('image/'));
       dialogue.warn(
@@ -920,7 +935,10 @@ export function AgentField({ dialogue, name, field, stopped, line, held, staleVe
             } else if (submitsMessage(e.nativeEvent) && (!pending || leaves) && !unsaved) {
               e.preventDefault();
               /** Held on the title of its page, the key leads here and goes on. */
-              if (!e.repeat && !pending) void send(false);
+              if (!e.repeat && !pending) {
+                pasted.reset();
+                void send(false);
+              }
             }
           }}
           onChange={(e) => pasted.onEdit(e.target.value)}
@@ -941,6 +959,7 @@ export function AgentField({ dialogue, name, field, stopped, line, held, staleVe
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={firstClick((e) => {
                       if (!e.detail) field.current?.focus({ preventScroll: true });
+                      pasted.reset();
                       void send(false);
                     })}
                   >

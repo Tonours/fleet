@@ -337,18 +337,18 @@ test('M3, M4, M5, M6: paste ahead stays under one key, reports refused storage, 
   await expect.poll(held.waiting).toBe(true);
   await expect(field).toHaveValue('');
 
-  // M6: paste ahead is kept under the single :next:draft key (no :next:pasted:draft key).
+  // M6/N4: paste ahead is kept whole under :next:rich:draft while :next:draft stays free of objects.
   await pasteText(field, lines25);
   await expect(chips).toHaveCount(1);
   const keys = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes(':next:')));
-  expect(keys.every((k) => k.endsWith(':next:draft'))).toBe(true);
+  expect(keys.every((k) => k.endsWith(':next:rich:draft'))).toBe(true);
 
-  // M5: when storage refuses :next:draft, Chief surfaces the storage warning.
+  // M5: when storage refuses :next:rich:draft, Chief surfaces the storage warning.
   await page.evaluate(() => {
     const orig = Storage.prototype.setItem;
     (window as unknown as { __origSetItem?: typeof orig }).__origSetItem = orig;
     Storage.prototype.setItem = function (k, v) {
-      if (k.endsWith(':next:draft')) throw new DOMException('full', 'QuotaExceededError');
+      if (k.endsWith(':next:rich:draft')) throw new DOMException('full', 'QuotaExceededError');
       return orig.call(this, k, v);
     };
   });
@@ -588,4 +588,252 @@ test('#498 repairs: send from another window collapses large field, unclosed fen
   await poll(page);
   await expect(field).toHaveValue('');
   await expect(reduce).toBeHidden();
+});
+
+test('N1: unfolding via insertHTML preserves exact value and clean 3x undo/redo for newlines, 60k chars, and HTML entities', { tag: '@flow' }, async ({ context }) => {
+  const samples = [
+    Array.from({ length: 25 }, (_, i) => `Ligne ${i + 1}: <a & b>\tval`).join('\n') + '\n',
+    '\n' + Array.from({ length: 25 }, (_, i) => `Début ${i + 1}`).join('\n') + '\n',
+    Array.from({ length: 2500 }, (_, i) => `Ligne ${i + 1}: <a & b>\t0123456789`).join('\n') + '\n',
+  ];
+  for (const payload of samples) {
+    const page = await context.newPage();
+    const { field, form } = await openNewWork(page);
+    await field.focus();
+    await page.keyboard.type('Bonjour, ');
+    await pasteText(field, payload);
+    await expect(form.locator('[data-part=pasted-chip]')).toHaveCount(1);
+    await page.keyboard.type('regarde.');
+    await expect(field).toHaveValue('Bonjour, regarde.');
+    await caretAt(field, 9);
+    await form.locator('[data-part=pasted-chip]').getByRole('button', { name: /Lire le texte collé/ }).click();
+    await page.getByRole('dialog', { name: 'Texte collé' }).getByRole('button', { name: 'Remettre dans le message' }).click();
+    const expected = `Bonjour, ${payload}regarde.`;
+    await expect(form.locator('[data-part=pasted-chip]')).toHaveCount(0);
+    await expect(field).toHaveValue(expected);
+    // 3 cycles of (3x Ctrl+Z, 3x Ctrl+Shift+Z): exact words every time, never duplicated.
+    for (let cycle = 0; cycle < 3; cycle++) {
+      await page.keyboard.press('Control+z');
+      await expect(field).toHaveValue('Bonjour, regarde.');
+      await page.keyboard.press('Control+z');
+      await expect(field).toHaveValue('Bonjour, ');
+      await page.keyboard.press('Control+z');
+      const afterThreeUndo = await field.inputValue();
+      expect(afterThreeUndo === '' || afterThreeUndo === 'B').toBe(true);
+      await page.keyboard.press('Control+Shift+z');
+      await expect(field).toHaveValue('Bonjour, ');
+      await page.keyboard.press('Control+Shift+z');
+      await expect(field).toHaveValue('Bonjour, regarde.');
+      await page.keyboard.press('Control+Shift+z');
+      await expect(field).toHaveValue(expected);
+    }
+    await page.evaluate(() => localStorage.clear());
+    await page.close();
+  }
+});
+
+test('N2: Ctrl+Z after a chip act is forgotten when another window changed the field value', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const boxA = page.locator('[data-part=composer] .composer-box');
+  const fieldA = boxA.getByRole('textbox', { name: 'Message à Fleet' });
+  const second = await page.context().newPage();
+  await open(second, undefined, true, true);
+  const boxB = second.locator('[data-part=composer] .composer-box');
+  const fieldB = boxB.getByRole('textbox', { name: 'Message à Fleet' });
+
+  // Case 1: unfold in A, edit in B, Ctrl+Z in A must NOT erase B's text.
+  await fieldA.fill('Un ');
+  await pasteText(fieldA, lines25);
+  await caretAt(fieldA, 3);
+  await boxA.locator('[data-part=pasted-chip]').getByRole('button', { name: /Lire le texte collé/ }).click();
+  await page.getByRole('dialog', { name: 'Texte collé' }).getByRole('button', { name: 'Remettre dans le message' }).click();
+  await expect(fieldB).toHaveValue(`Un ${lines25}`);
+  await fieldB.fill(`Un ${lines25} suite de B`);
+  await expect(fieldA).toHaveValue(`Un ${lines25} suite de B`);
+  await fieldA.focus();
+  await page.keyboard.press('Control+z');
+  await expect(fieldA).toHaveValue(/suite de B/);
+  await expect(fieldB).toHaveValue(/suite de B/);
+
+  // Case 2: paste replacing selection in A, edit in B, Ctrl+Z in A must NOT overwrite B's text.
+  await fieldA.fill('Avant milieu après');
+  await fieldA.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(6, 12));
+  await pasteText(fieldA, chars1500);
+  await expect(fieldB).toHaveValue('Avant  après');
+  await fieldB.fill('Écrit par B');
+  await expect(fieldA).toHaveValue('Écrit par B');
+  await fieldA.focus();
+  await page.keyboard.press('Control+z');
+  await expect(fieldA).toHaveValue('Écrit par B');
+  await second.close();
+});
+
+test('N3: two windows on the same agent never double ahead text or show verify banner during a normal send', { tag: '@flow' }, async ({ page }) => {
+  const { rig, field: fieldA } = await openAgent(page, 'Iris');
+  const second = await page.context().newPage();
+  await day(second, morning());
+  const listB = await every(second);
+  await listB.getByRole('listitem').getByRole('button').filter({ hasText: 'Iris' }).first().click();
+  const fieldB = beside(second).getByRole('textbox');
+  const wakeB = beside(second).getByRole('button', { name: /^Écrire à l’agent/ });
+  await fieldB.or(wakeB).first().waitFor();
+  if (!(await fieldB.count())) await wakeB.click();
+
+  let doubled = 0;
+  for (let i = 0; i < 30; i++) {
+    const held = rig.holdRequest('agent-message');
+    await fieldA.fill(`Msg ${i}`);
+    await fieldA.press('Enter');
+    await expect.poll(held.waiting).toBe(true);
+    // LOW: second window must NOT display "Envoi à vérifier" during a normal send in window A.
+    await expect(beside(second).locator('[data-part=stopped]')).toHaveCount(0);
+    await fieldA.fill(`suite-${i}`);
+    held.pass();
+    await expect.poll(async () => await fieldA.inputValue()).toContain(`suite-${i}`);
+    await page.waitForTimeout(25);
+    const valA = await fieldA.inputValue();
+    const valB = await fieldB.inputValue();
+    if (valA !== `suite-${i}` || valB !== `suite-${i}`) doubled++;
+    await fieldA.fill('');
+  }
+  expect(doubled).toBe(0);
+  await second.close();
+});
+
+test('N4: :next:draft stays a plain string while a rich ahead draft with chips goes whole under :next:rich:draft', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const box = page.locator('[data-part=composer] .composer-box');
+  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const chips = box.locator('[data-part=pasted-chip]');
+
+  const held = rig.holdRequest('message');
+  await field.fill('Premier.');
+  await field.press('Enter');
+  await expect.poll(held.waiting).toBe(true);
+  await field.fill('Un');
+  await pasteText(field, lines25);
+  await expect(chips).toHaveCount(1);
+
+  const storage = await page.evaluate(() => {
+    const plainKey = Object.keys(localStorage).find((k) => k.endsWith(':next:draft'));
+    const richKey = Object.keys(localStorage).find((k) => k.endsWith(':next:rich:draft'));
+    return {
+      plain: plainKey ? JSON.parse(localStorage.getItem(plainKey)!) : null,
+      rich: richKey ? JSON.parse(localStorage.getItem(richKey)!) : null,
+    };
+  });
+  expect(storage.plain === null || typeof storage.plain === 'string').toBe(true);
+  expect(storage.rich?.words).toBe('Un');
+  expect(storage.rich?.pastes).toHaveLength(1);
+  held.pass();
+  await expect(field).toHaveValue('Un');
+  await expect(chips).toHaveCount(1);
+  await expect(field).not.toHaveValue(/\[object Object\]/);
+});
+
+test('N5: unfolding inserts at selectionEnd without replacing selected text', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const box = page.locator('[data-part=composer] .composer-box');
+  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const chips = box.locator('[data-part=pasted-chip]');
+
+  await field.fill('Mes mots');
+  await pasteText(field, lines25);
+  await expect(chips).toHaveCount(1);
+  await field.focus();
+  await field.press('Control+a');
+  await chips.getByRole('button', { name: /Lire le texte collé/ }).click();
+  await page.getByRole('dialog', { name: 'Texte collé' }).getByRole('button', { name: 'Remettre dans le message' }).click();
+  await expect(chips).toHaveCount(0);
+  await expect(field).toHaveValue(`Mes mots${lines25}`);
+});
+
+test('N6: UndoLine after removing an ahead chip stays when the send receipt arrives', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const box = page.locator('[data-part=composer] .composer-box');
+  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const chips = box.locator('[data-part=pasted-chip]');
+
+  const held = rig.holdRequest('message');
+  await field.fill('Premier.');
+  await field.press('Enter');
+  await expect.poll(held.waiting).toBe(true);
+  await pasteText(field, lines25);
+  await expect(chips).toHaveCount(1);
+  await chips.getByRole('button', { name: /Retirer/ }).click();
+  await expect(chips).toHaveCount(0);
+  const undoStatus = page.locator('[data-part=composer] [role=status]').filter({ hasText: 'Texte collé retiré' });
+  await expect(undoStatus).toBeVisible();
+
+  held.pass();
+  await expect(undoStatus).toBeVisible();
+  await field.focus();
+  await page.keyboard.press('Control+z');
+  await expect(chips).toHaveCount(1);
+});
+
+test('N7: closing an expanded composer keeps the view at the end when a long reply arrived', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true, {
+    prepare(chat) {
+      seedMessages(chat, 15);
+    },
+  });
+  const box = page.locator('[data-part=composer] .composer-box');
+  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const scroller = page.locator('[data-part=composer]').locator('xpath=ancestor::*[contains(@class, "scroller")]').first();
+  await expect.poll(() => scroller.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(2);
+
+  await field.fill('Ligne 1\nLigne 2\nLigne 3');
+  await box.getByRole('button', { name: 'Agrandir le champ' }).click();
+  await expect(box.getByRole('button', { name: 'Réduire le champ' })).toBeVisible();
+
+  // Long reply arrives while composer is expanded.
+  rig.chat.turns.push({
+    conversation: 'global',
+    seq: (rig.chat.turns.at(-1)?.seq ?? 0) + 1,
+    previous: rig.chat.turns.at(-1)?.seq ?? 0,
+    operation: 'long-reply-op',
+    recipient: 'chief-of-staff',
+    message: 'Question',
+    sent: Date.now(),
+    reply: Array.from({ length: 60 }, (_, i) => `Paragraphe ${i + 1} de la longue réponse du Chief.`).join('\n\n'),
+    finished: Date.now(),
+    state: 'answered',
+  } as never);
+  await poll(page);
+  await box.getByRole('button', { name: 'Réduire le champ' }).click();
+  await expect.poll(() => scroller.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(2);
+});
+
+test('LOW: two removals in a row restore both chips in reverse order on two Ctrl+Z without touching typed words', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const box = page.locator('[data-part=composer] .composer-box');
+  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const chips = box.locator('[data-part=pasted-chip]');
+
+  await field.focus();
+  await page.keyboard.type('Mes mots');
+  await pasteText(field, lines25);
+  await pasteText(field, lines25b);
+  await expect(chips).toHaveCount(2);
+
+  // Remove first, then remove second.
+  await chips.nth(0).getByRole('button', { name: /Retirer/ }).click();
+  await expect(chips).toHaveCount(1);
+  await chips.nth(0).getByRole('button', { name: /Retirer/ }).click();
+  await expect(chips).toHaveCount(0);
+
+  // Two Ctrl+Z bring both back, last removed first, without removing "Mes mots".
+  await page.keyboard.press('Control+z');
+  await expect(chips).toHaveCount(1);
+  await expect(field).toHaveValue('Mes mots');
+  await page.keyboard.press('Control+z');
+  await expect(chips).toHaveCount(2);
+  await expect(field).toHaveValue('Mes mots');
+  // Verify original order preserved: chip 0 is lines25, chip 1 is lines25b.
+  await chips.nth(0).getByRole('button', { name: /Lire le texte collé/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Texte collé' }).locator('pre')).toHaveText(lines25);
+  await page.keyboard.press('Escape');
+  await chips.nth(1).getByRole('button', { name: /Lire le texte collé/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Texte collé' }).locator('pre')).toHaveText(lines25b);
 });

@@ -12,14 +12,14 @@ import { inOpenFence, normalizePaste, pasteLabel, shouldFold, type Paste } from 
 import { onToField } from './phone';
 import { UndoLine } from './undo';
 
+type RemovedEntry = { paste: Paste; index: number };
 type LastAct =
-  | { kind: 'paste'; paste: Paste; replaced: boolean; wordsBefore: string; start: number; end: number }
-  | { kind: 'remove'; paste: Paste; index: number }
-  | { kind: 'unfold'; paste: Paste; index: number; wordsBefore: string; start: number; end: number; native: boolean };
+  | { kind: 'paste'; paste: Paste; replaced: boolean; value: string }
+  | { kind: 'remove'; entries: RemovedEntry[]; value: string }
+  | { kind: 'unfold'; paste: Paste; index: number; value: string };
 
 const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-/** Above this length `insertHTML` slows down; `setRangeText` stays instantaneous in both engines. */
-const INSERT_HTML_MAX = 4000;
+const SCROLL_FAST_MAX = 4000;
 
 function clipboardFiles(e: ClipboardEvent<HTMLTextAreaElement>) {
   const files = Array.from(e.clipboardData?.files ?? []);
@@ -34,8 +34,9 @@ function clipboardFiles(e: ClipboardEvent<HTMLTextAreaElement>) {
 
 /**
  * Attaches long pasted texts (>= 25 lines or >= 1,500 chars) as chips over a field, except inside an
- * open code fence or via Ctrl/Cmd+Shift+V. Reverses only the immediately preceding chip action on
- * Ctrl/Cmd+Z (forgetting it at the first input after) and offers `UndoLine` after removing a chip.
+ * open code fence or via Ctrl/Cmd+Shift+V. Reverses only the immediately preceding chip action (or
+ * consecutive chip removals) on Ctrl/Cmd+Z while the field still holds the value it left, forgetting it
+ * at the first input after, and offers `UndoLine` after removing a chip.
  */
 export function usePasted({
   field, words, pastes, change, readOnly = false, onFiles, filesFirst = false, scope,
@@ -50,7 +51,7 @@ export function usePasted({
   scope?: string;
 }) {
   const [viewing, setViewing] = useState<string>();
-  const [removed, setRemoved] = useState<{ paste: Paste; index: number; token: number }>();
+  const [removed, setRemoved] = useState<{ entries: RemovedEntry[]; token: number }>();
   const [notice, setNotice] = useState({ id: 0, text: '' });
   const lastAct = useRef<LastAct | null>(null);
   const plainPaste = useRef(false);
@@ -74,16 +75,26 @@ export function usePasted({
   const opened = viewing ? pastes.find((p) => p.id === viewing) : undefined;
   useLayoutEffect(() => { if (viewing && !opened) setViewing(undefined); }, [viewing, opened]);
 
-  function restoreRemoved(entry: { paste: Paste; index: number }) {
+  function putBack(entry: RemovedEntry) {
     const current = latest.current.pastes;
     if (current.some((item) => item.id === entry.paste.id)) return;
     const next = [...current];
     next.splice(Math.min(entry.index, next.length), 0, entry.paste);
-    lastAct.current = null;
-    setRemoved(undefined);
     change({ words: latest.current.words, pastes: next });
     announce('Texte collé rétabli.');
     onToField(field.current);
+  }
+
+  function restoreFromLine() {
+    if (!removed?.entries.length) return;
+    const entry = removed.entries.at(-1)!;
+    const rest = removed.entries.slice(0, -1);
+    setRemoved(rest.length ? { entries: rest, token: removed.token + 1 } : undefined);
+    if (lastAct.current?.kind === 'remove') {
+      const remaining = lastAct.current.entries.filter((item) => item.paste.id !== entry.paste.id);
+      lastAct.current = remaining.length ? { ...lastAct.current, entries: remaining } : null;
+    }
+    putBack(entry);
   }
 
   function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
@@ -101,19 +112,15 @@ export function usePasted({
     if (!raw || rawOnly || inOpenFence(el.value, start) || !shouldFold(raw)) return;
     e.preventDefault();
     const replaced = end > start;
-    const wordsBefore = el.value;
     if (replaced) {
-      muted(() => {
-        document.execCommand('delete');
-        if (el.value === wordsBefore) el.setRangeText('', start, end, 'end');
-      });
+      muted(() => { document.execCommand('delete'); });
     } else {
       // Break native typing coalescing so words typed before the paste stay on their own undo step.
       el.setRangeText('', start, start, 'end');
     }
     const text = normalizePaste(raw);
     const added: Paste = { id: operationId(), text };
-    lastAct.current = { kind: 'paste', paste: added, replaced, wordsBefore, start, end };
+    lastAct.current = { kind: 'paste', paste: added, replaced, value: el.value };
     setRemoved(undefined);
     change({ words: el.value, pastes: [...latest.current.pastes, added] });
     announce(`Texte long collé, ${pasteLabel(text)}.`);
@@ -129,24 +136,31 @@ export function usePasted({
     const act = lastAct.current;
     const el = field.current;
     if (!act || !el) return false;
-    lastAct.current = null;
+    // If another window or external update changed the field since this act, forget it and let the browser handle Ctrl/Cmd+Z.
+    if (el.value !== act.value) {
+      lastAct.current = null;
+      return false;
+    }
     e.preventDefault();
-    if (act.kind === 'remove') { restoreRemoved(act); return true; }
+    if (act.kind === 'remove') {
+      const entry = act.entries.at(-1)!;
+      const rest = act.entries.slice(0, -1);
+      lastAct.current = rest.length ? { kind: 'remove', entries: rest, value: act.value } : null;
+      setRemoved((prev) => {
+        const next = (prev?.entries ?? []).filter((item) => item.paste.id !== entry.paste.id);
+        return next.length ? { entries: next, token: (prev?.token ?? 0) + 1 } : undefined;
+      });
+      putBack(entry);
+      return true;
+    }
+    lastAct.current = null;
     if (act.kind === 'paste') {
-      if (act.replaced) {
-        muted(() => {
-          document.execCommand('undo');
-          if (el.value !== act.wordsBefore) { el.value = act.wordsBefore; el.setSelectionRange(act.start, act.end); }
-        });
-      }
+      if (act.replaced) muted(() => { document.execCommand('undo'); });
       change({ words: el.value, pastes: latest.current.pastes.filter((item) => item.id !== act.paste.id) });
       announce('Collage annulé.');
       return true;
     }
-    muted(() => {
-      if (act.native) document.execCommand('undo');
-      if (el.value !== act.wordsBefore) { el.value = act.wordsBefore; el.setSelectionRange(act.start, act.end); }
-    });
+    muted(() => { document.execCommand('undo'); });
     const next = [...latest.current.pastes];
     if (!next.some((item) => item.id === act.paste.id)) next.splice(Math.min(act.index, next.length), 0, act.paste);
     change({ words: el.value, pastes: next });
@@ -160,8 +174,13 @@ export function usePasted({
     if (index < 0) return;
     const paste = latest.current.pastes[index];
     if (viewing === id) setViewing(undefined);
-    lastAct.current = { kind: 'remove', paste, index };
-    setRemoved((prev) => ({ paste, index, token: (prev?.token ?? 0) + 1 }));
+    const value = field.current?.value ?? latest.current.words;
+    const entry = { paste, index };
+    lastAct.current =
+      lastAct.current?.kind === 'remove' && lastAct.current.value === value
+        ? { kind: 'remove', entries: [...lastAct.current.entries, entry], value }
+        : { kind: 'remove', entries: [entry], value };
+    setRemoved((prev) => ({ entries: [...(prev?.entries ?? []), entry], token: (prev?.token ?? 0) + 1 }));
     change({ words: latest.current.words, pastes: latest.current.pastes.filter((item) => item.id !== id) });
     onToField(field.current);
   }
@@ -173,34 +192,24 @@ export function usePasted({
     const paste = latest.current.pastes[index];
     const remaining = latest.current.pastes.filter((item) => item.id !== id);
     setViewing(undefined);
-    setRemoved(undefined);
     const el = field.current;
-    if (!el) {
-      lastAct.current = null;
-      change({ words: latest.current.words + paste.text, pastes: remaining });
-      announce('Texte collé remis dans le message.');
-      return;
-    }
+    if (!el) return;
     const wordsBefore = el.value;
-    const [start, end] = [el.selectionStart, el.selectionEnd];
-    const expected = wordsBefore.slice(0, start) + paste.text + wordsBefore.slice(end);
+    const at = el.selectionEnd;
+    const expected = wordsBefore.slice(0, at) + paste.text + wordsBefore.slice(at);
     el.focus({ preventScroll: true });
-    el.setSelectionRange(start, end);
-    let native = false;
+    el.setSelectionRange(at, at);
+    let ok = false;
     muted(() => {
-      if (paste.text.length <= INSERT_HTML_MAX) {
-        document.execCommand('insertHTML', false, `<pre>${escapeHtml(paste.text)}</pre>`);
-        native = el.value === expected;
-        if (!native && el.value !== wordsBefore) document.execCommand('undo');
-      }
-      if (!native) {
-        if (el.value !== wordsBefore) el.value = wordsBefore;
-        el.setRangeText(paste.text, start, end, 'end');
-      }
+      document.execCommand('insertHTML', false, `<pre>\n${escapeHtml(paste.text)}\n</pre>`);
+      ok = el.value === expected;
+      if (!ok && el.value !== wordsBefore) document.execCommand('undo');
     });
-    lastAct.current = { kind: 'unfold', paste, index, wordsBefore, start, end, native };
+    if (!ok) return;
+    setRemoved(undefined);
+    lastAct.current = { kind: 'unfold', paste, index, value: el.value };
     change({ words: el.value, pastes: remaining });
-    if (el.value.length <= INSERT_HTML_MAX) showLine(el);
+    if (el.value.length <= SCROLL_FAST_MAX) showLine(el);
     else setTimeout(() => {
       if (el.isConnected && el.value.length)
         el.scrollTop = Math.max(0, (el.selectionEnd / el.value.length) * el.scrollHeight - el.clientHeight / 2);
@@ -223,7 +232,7 @@ export function usePasted({
       <>
         {removed && !readOnly && (
           <div className="mb-2">
-            <UndoLine key={removed.token} undo={() => restoreRemoved(removed)} forget={() => setRemoved(undefined)}>
+            <UndoLine key={removed.token} undo={restoreFromLine} forget={() => setRemoved(undefined)}>
               Texte collé retiré
             </UndoLine>
           </div>

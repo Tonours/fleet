@@ -2,6 +2,7 @@ import { Revision, shortRevision } from './Revision';
 import { keySelection, localStore } from './localKeys';
 import { Fragment, useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
+import { ImagePreview } from '#components/image-preview';
 import { StatusLabel, type BadgeTone } from '#components/status-label';
 import { CopyButton } from '#components/copy-button';
 import { AlertDialog } from '#components/ui/alert-dialog';
@@ -30,12 +31,20 @@ import {
   type ResultView,
   type Preview,
 } from './proofs';
+import { decodeImage } from './result';
 import { parts } from './tally';
 import { Leaving, underway, until, WaitingLine } from './waiting-line';
 import { limited } from './writing';
 
-const label = { passed: 'Réussi', failed: 'Échec', blocked: 'Bloqué', untested: 'À vérifier' };
-const tone: Record<keyof typeof label, BadgeTone> = {
+/** French verdict labels shared between the Result section and the verification dialog. */
+export const proofLabel: Record<Proof['check']['result'], string> = {
+  passed: 'Réussi',
+  failed: 'Échec',
+  blocked: 'Bloqué',
+  untested: 'À vérifier',
+};
+/** Badge tones matching each proof verdict. */
+export const proofTone: Record<Proof['check']['result'], BadgeTone> = {
   passed: 'success',
   failed: 'destructive',
   blocked: 'warning',
@@ -46,7 +55,7 @@ const by = {
   implementation: 'Agent de réalisation',
   verification: 'Agent de vérification',
 };
-type Pair = [string, string];
+type Pair = [string | null, string | null];
 type Editor = { editId?: string; slot: string; action: 'record' | 'correct'; check: Check; request: string };
 const corrections = keySelection((names, prefix) =>
   names.filter((key) => key.startsWith(prefix) && key.endsWith(':correct:draft')),
@@ -92,6 +101,50 @@ const blank: Editor = {
   check: { title: '', scenario: '', kind: 'manual', result: 'passed', steps: '' },
   request: '',
 };
+/** Plain-text body of one proof check, shared by `Observation` and the Result section's picture-free list. */
+export function PlainObservation({ proof }: { proof: Proof }) {
+  const c = proof.check;
+  return (
+    <li className="rounded-lg border border-border bg-background p-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <span className="font-medium text-foreground">{c.title}</span>
+        <StatusLabel badge tone={proofTone[c.result]}>
+          {proofLabel[c.result]}
+        </StatusLabel>
+      </div>
+      {c.kind === 'api' && (c.input || c.output) && (
+        <div className={sides}>
+          {c.input && (
+            <figure className="min-w-0">
+              <figcaption className={side}>Entrée</figcaption>
+              <pre className={text}>{c.input}</pre>
+            </figure>
+          )}
+          {c.output && (
+            <figure className="min-w-0">
+              <figcaption className={side}>Sortie observée</figcaption>
+              <pre className={text}>{c.output}</pre>
+            </figure>
+          )}
+        </div>
+      )}
+      {c.kind === 'ui' && (c.before || c.after) && (
+        <div className="mt-2 grid gap-1 text-sm text-muted-foreground">
+          {c.before && <p className="m-0">Avant : {c.before}</p>}
+          {c.after && <p className="m-0 text-foreground">Après : {c.after}</p>}
+        </div>
+      )}
+      {c.kind === 'manual' && c.after && <p className="mt-1.5 mb-0 text-sm text-foreground">{c.after}</p>}
+      {c.reason && <p className="mt-1.5 mb-0 text-sm text-muted-foreground">{c.reason}</p>}
+      {(c.reason || c.result === 'untested') && c.steps && (
+        <p className="mt-1 mb-0 text-xs text-muted-foreground">
+          <strong>À reproduire</strong> · {c.steps}
+        </p>
+      )}
+    </li>
+  );
+}
+
 function Observation({ proof, pair, at, past, peers = [] }: {
   proof: Proof;
   pair?: Pair;
@@ -108,8 +161,8 @@ function Observation({ proof, pair, at, past, peers = [] }: {
           data-blocked={!past && c.result === 'blocked' ? '' : undefined}
           className="scroll-my-3 rounded-sm focus:bg-secondary"
         >{c.title}</h3>
-        <StatusLabel badge tone={tone[c.result]}>
-          {label[c.result]}
+        <StatusLabel badge tone={proofTone[c.result]}>
+          {proofLabel[c.result]}
         </StatusLabel>
       </div>
       <small className="text-sm">
@@ -121,13 +174,24 @@ function Observation({ proof, pair, at, past, peers = [] }: {
           {(['Avant', 'Après'] as const).map((name, i) => (
             <figure key={name} className="min-w-0 rounded-lg border p-3">
               <figcaption className={side}>{name}</figcaption>
-              {pair && (
-                <img
-                  src={pair[i]}
-                  alt={name + ' · ' + c.title}
-                  className="block h-auto w-full rounded-sm border border-edge"
-                />
-              )}
+              {pair &&
+                (pair[i] ? (
+                  <ImagePreview
+                    src={pair[i]!}
+                    name={name + ' · ' + c.title}
+                    className="block w-full cursor-zoom-in rounded-sm p-0"
+                  >
+                    <img
+                      src={pair[i]!}
+                      alt={name + ' · ' + c.title}
+                      className="block h-auto w-full rounded-sm border border-edge"
+                    />
+                  </ImagePreview>
+                ) : (
+                  <p role="status" data-part="broken-image" className="my-2 rounded-sm bg-surface-subtle p-3 text-center text-sm text-muted-foreground">
+                    Image illisible.
+                  </p>
+                ))}
               <p>{i === 0 ? c.before : c.after}</p>
             </figure>
           ))}
@@ -464,9 +528,26 @@ export function ResultDialog({
     const started = era.current;
     const wanted = () => alive.current && started === era.current;
     try {
-      const get = (side: 'before' | 'after') => picture(scope, pr, p, side, wanted);
-      const pair = await until(Promise.all([get('before'), get('after')]), { says: 'Fleet lit les captures.', told: say });
-      if (wanted()) display((old) => ({ ...old, [p.id]: pair }));
+      const get = async (side: 'before' | 'after') => {
+        const src = await picture(scope, pr, p, side, wanted);
+        await decodeImage(src);
+        return src;
+      };
+      const results = await until(Promise.allSettled([get('before'), get('after')]), {
+        says: 'Fleet lit les captures.',
+        told: say,
+      });
+      if (!wanted()) return;
+      const pair: Pair = [
+        results[0].status === 'fulfilled' ? results[0].value : null,
+        results[1].status === 'fulfilled' ? results[1].value : null,
+      ];
+      if (!pair[0] && !pair[1]) {
+        blame('Captures incomplètes ou illisibles. Réessaie.');
+        return;
+      }
+      display((old) => ({ ...old, [p.id]: pair }));
+      if (!pair[0] || !pair[1]) blame('Une capture est illisible. L’autre reste consultable.');
     } catch {
       if (wanted()) blame('Captures incomplètes ou illisibles. Réessaie.');
     } finally {
@@ -521,12 +602,12 @@ export function ResultDialog({
       <section key={p.id} className={past ? 'pb-2' : entry}>
         <Observation proof={p} pair={pairs[p.id]} at={scope.board.at} past={past} peers={heads} />
         <div className={actions}>
-          {p.images && !pairs[p.id] && (
+          {p.images && (!pairs[p.id] || !pairs[p.id][0] || !pairs[p.id][1]) && (
             <Button variant="outline" disabled={busy || scope.disabled} during="Lecture…" onClick={() => loadPair(p)}>
               Voir les captures
             </Button>
           )}
-          {!past && pairs[p.id] && !p.upload && (
+          {!past && pairs[p.id]?.[0] && pairs[p.id]?.[1] && !p.upload && (
             <Button
               variant="outline"
               disabled={disabled}
@@ -673,7 +754,7 @@ export function ResultDialog({
                           kind: 'manual',
                           result: c.result,
                         },
-                  images: c.kind === 'ui' ? (files as Pair) : undefined,
+                  images: c.kind === 'ui' ? (files as [string, string]) : undefined,
                 },
           ),
         )}

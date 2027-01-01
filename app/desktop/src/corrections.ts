@@ -1,7 +1,7 @@
 import type { Wait } from '#components/ui/button';
 import {
-  followed, foundAt, leftToSend, nearOf, nextNumber, placed, readCorrections, shows, withdrawn, written,
-  type Correction, type Corrections,
+  followed, foundAt, isPoint, leftToSend, nearOf, nextNumber, placed, readCorrections, shows, withdrawn, written,
+  type Correction, type Corrections, type LineCorrection, type Point, type PointCorrection,
 } from './correction';
 import { pullAt, type Scope } from './desktop';
 import { cachePrefix, operationId } from './dialogue';
@@ -10,6 +10,7 @@ import { localKeys } from './localKeys';
 import type { Pull } from './proofs';
 import type { Line, Same } from './pull';
 import { identity } from './requests';
+import { reanchorPoint, type LivePicture, type LivePictures } from './result';
 
 /** What the owner writes on the lines of a pull request, for all that shows it. */
 function desk(key: string) {
@@ -38,7 +39,9 @@ function desk(key: string) {
   }
   /** Those that show on this version: of a file, or all of them. */
   const of = (head: string, file?: string) =>
-    listed(`${head} ${file ?? ''}`, (own) => shows(own, head) && (file === undefined || own.file === file));
+    listed(`${head} ${file ?? ''}`, (own) => shows(own, head) && (file === undefined || (!isPoint(own) && own.file === file)));
+  const pointsOf = (head: string) =>
+    listed(`points ${head}`, (own): own is PointCorrection => isPoint(own) && shows(own, head)) as readonly PointCorrection[];
   const use = (list: () => readonly Correction[]) => {
     kept.useOf(list);
     return open.useOf(list);
@@ -57,7 +60,8 @@ function desk(key: string) {
     flight,
     failed,
     useAll: (head: string) => use(() => of(head)),
-    useFile: (file: string, head: string) => use(() => of(head, file)),
+    useFile: (file: string, head: string) => use(() => of(head, file)) as readonly LineCorrection[],
+    usePoints: (head: string) => use(() => pointsOf(head)) as readonly PointCorrection[],
     /** Those that left before this version, for what became of them. */
     useHandled: (head: string) => use(() => listed('handled ' + head, (one) => !!one.sent && !shows(one, head))),
     /** Those that have not left, and the one whose box has just opened. */
@@ -65,11 +69,28 @@ function desk(key: string) {
     useWords: (id: string) => kept.useOf(({ words }) => words[id] ?? ''),
     useLeaves: (id: string) => kept.useOf(({ leaving }) => !!leaving?.ids.includes(id)),
     /** The one that waits on this line, or a new one. */
-    on(file: string, lines: readonly (Line | Same)[], index: number, head: string): Correction {
-      const known = of(head, file).find((one) => !one.sent && foundAt(lines, one) === index);
+    on(file: string, lines: readonly (Line | Same)[], index: number, head: string): LineCorrection {
+      const known = (of(head, file) as readonly LineCorrection[]).find((one) => !one.sent && foundAt(lines, one) === index);
       const { items } = kept.get();
       return known ?? { id: operationId(), n: nextNumber(items, head), file, line: lines[index] as Line, near: nearOf(lines, index), head };
     },
+    /** A new correction on a point of a picture, numbered with those of the lines. */
+    onPoint(point: Point, head: string): PointCorrection {
+      const { items } = kept.get();
+      return { id: operationId(), n: nextNumber(items, head), point, head };
+    },
+    /** Confirms a point correction on the seen commit and live picture; refused while leaving or sent. */
+    reanchor(one: PointCorrection, to: LivePicture) {
+      let next: PointCorrection | undefined;
+      kept.change((state) => {
+        const after = reanchorPoint(state, one.id, to);
+        if (after !== state) next = after.items.find((item): item is PointCorrection => item.id === one.id && isPoint(item));
+        return after;
+      });
+      if (next && open.get()?.id === one.id) open.set(next);
+    },
+    /** Verified live after-pictures for the commit displayed on the sheet. */
+    pictures: shared<LivePictures | undefined>(undefined),
     /** They are read on this version from now on. */
     follow(found: ReturnType<typeof placed>, head: string) {
       if (followed(kept.get(), found, head) !== kept.get()) kept.change((state) => followed(state, found, head));

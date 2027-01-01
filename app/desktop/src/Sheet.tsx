@@ -20,11 +20,12 @@ import { Act, actOf, addressOf, adrift, Margin, type Onward } from './Margin';
 import { beside, folded, useMedia } from './media';
 import { fixDraftAt, Objection } from './Objection';
 import { fixWent, objectionModeOf, objectionStamp } from './settle';
-import { Change, Checks, Course, Plan, planAt, Result, Reviews, Sigil, standOf, type Look } from './OrderFlow';
+import { Change, Checks, Course, Plan, planAt, Reviews, Sigil, standOf, type Look } from './OrderFlow';
 import { moving, rise } from './motion';
 import { onToField } from './phone';
 import { figure } from './pull';
 import { PullSection, seenPull } from './PullSection';
+import { ResultSection, type ResultStatus } from './ResultSection';
 import { useStill } from './still';
 import { useWebLink } from './WebLink';
 import { Withdrawn } from './Withdrawn';
@@ -312,6 +313,7 @@ export function Sheet({ scope, order, full, outcome, listing, state, member, by,
   const [handled, under] = useState<HTMLElement | null>(null);
   /** How many files of the change its owner has not read, once some are there. */
   const [unread, count] = useState<number>();
+  const [resultStatus, setResultStatus] = useState<ResultStatus>({ shown: false });
   const { cause } = state;
   const holds = cause && heldBy(cause, { scope, order, full, member, by, now, start });
   const falls = useFalls(cause?.kind);
@@ -441,6 +443,14 @@ export function Sheet({ scope, order, full, outcome, listing, state, member, by,
   const title = order.title || order.slug;
   const heard = heardOf(version.order);
   const stand = expected && standOf(expected, heard);
+  const resultEntry =
+    resultStatus.step?.[0] === 'destructive'
+      ? { id: 'result' as const, name: 'Résultat', look: resultStatus.step[0], says: resultStatus.step[1] }
+      : stand
+        ? { id: 'result' as const, name: 'Résultat', ...(heard === 'again' ? again : { look: stand[0], says: stand[1] }) }
+        : resultStatus.shown
+          ? { id: 'result' as const, name: 'Résultat', look: resultStatus.step?.[0] ?? ('muted' as const), says: resultStatus.step?.[1] ?? 'à voir' }
+          : undefined;
   const counted = objected ? `${objected} ${objected > 1 ? 'objections' : 'objection'}` : version.order.remarks ? remarksOf(version.order.remarks) : undefined;
   const parts: Entry[] = [
     ...(cause
@@ -449,7 +459,7 @@ export function Sheet({ scope, order, full, outcome, listing, state, member, by,
           { id: 'ways' as const, name: 'Reprendre', look: 'attention' as const, says: markSays.mine },
         ]
       : []),
-    ...(!started ? [{ id: plan.phase, name: plan.name, count: planAt(plan, order), ...stateIn(plan, !!cause) }] : stand ? [{ id: 'result' as const, name: 'Résultat', ...(heard === 'again' ? again : { look: stand[0], says: stand[1] }) }] : []),
+    ...(!started ? [{ id: plan.phase, name: plan.name, count: planAt(plan, order), ...stateIn(plan, !!cause) }] : resultEntry ? [resultEntry] : []),
     {
       ...{ id: code.phase, name: started ? 'Changement' : code.name, ...stateIn(code, !!cause) },
       ...(unread !== undefined && { count: unread ? `${figure(unread)} à lire` : 'tout lu' }),
@@ -687,7 +697,22 @@ export function Sheet({ scope, order, full, outcome, listing, state, member, by,
           <div className="order-body" data-wide={wide || undefined}>
             <div>
               {outcome}
-              {!started ? <Plan step={plan} look={stateIn(plan, !!cause).look} order={version.order} by={by} skew={skew} offline={offline} /> : expected && <Result all={expected} heard={heard} />}
+              {!started ? (
+                <Plan step={plan} look={stateIn(plan, !!cause).look} order={version.order} by={by} skew={skew} offline={offline} />
+              ) : (
+                <ResultSection
+                  scope={scope}
+                  pull={change}
+                  head={known?.head ?? pr?.head}
+                  expectations={expected}
+                  heard={heard}
+                  active={shown && (sided || !whole)}
+                  corrects={!!member && !isFinished(member) && hears(member) && !!target && !!scope.board.desktop.agentSend}
+                  past={waits}
+                  margin={sided && !whole ? levels : null}
+                  onStatus={setResultStatus}
+                />
+              )}
               <Change step={code} order={version.order} head={known?.head} slot={hold}>
                 {change && (known || held || writing) ? (
                   <PullSection
@@ -723,7 +748,10 @@ export function Sheet({ scope, order, full, outcome, listing, state, member, by,
           full={full}
           state={state}
           member={member}
-          pull={pull}
+          pull={change}
+          seenHead={known?.head ?? pr?.head}
+          staleVersion={waits}
+          onReadLatest={toLatest}
           held={merging && !waits}
           by={by}
           skew={skew}

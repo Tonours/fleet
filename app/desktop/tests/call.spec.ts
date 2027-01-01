@@ -1077,7 +1077,8 @@ test('Two agents waiting on the pull request on screen neither call with a card'
     },
   });
   await visit(page, 'Mes PR');
-  await expect(page.locator('[data-part=personal-desk] [data-pull="atelier/portail#42"]').first()).toBeVisible();
+  await page.locator('[data-part=personal-desk] [data-pull="atelier/portail#42"]').first().click();
+  await expect(page.getByRole('region', { name: 'Détail GitHub' })).toBeVisible();
   // Both agents begin to wait while their shared PR is on screen.
   blocked = true;
   await poll(page);

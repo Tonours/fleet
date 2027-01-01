@@ -59,6 +59,7 @@ test(
     const rig = await open(page, personal, true);
     const request = rig.holdRequest('personal');
     await page.keyboard.press('p');
+    await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
     await expect.poll(request.calls).toBe(1);
     const reply = personalPage({ head: 'a'.repeat(40) }, Date.now());
     if (!('detail' in reply)) throw new Error('Missing PR fixture');
@@ -66,12 +67,13 @@ test(
       '## What\n\n| File | Change |\n| --- | --- |\n| `api.ts` | Fix |\n\n> first\n> second\n\nfoo\\_bar\n\n<details>\nexample\n</details>\n\n![image](https://example.org/a)\n\n<img src="/external">';
     request.release(reply);
     const panel = page.getByRole('region', { name: 'Détail GitHub' });
-    await expect(panel.getByRole('heading', { name: 'What' })).toBeVisible();
-    await expect(panel.getByRole('cell', { name: 'api.ts' })).toBeVisible();
-    await expect(panel.locator('blockquote')).toHaveText('first second');
-    await expect(panel.getByText('foo_bar')).toBeVisible();
-    await expect(panel.getByText('<details> example </details>')).toHaveCSS('white-space', 'pre-wrap');
-    await expect(panel.locator('img,iframe,script,details')).toHaveCount(0);
+    const desc = panel.locator('[data-step=description]');
+    await expect(desc.getByRole('heading', { name: 'What' })).toBeVisible();
+    await expect(desc.getByRole('cell', { name: 'api.ts' })).toBeVisible();
+    await expect(desc.locator('blockquote')).toHaveText('first second');
+    await expect(desc.getByText('foo_bar')).toBeVisible();
+    await expect(desc.getByText('<details> example </details>')).toHaveCSS('white-space', 'pre-wrap');
+    await expect(desc.locator('img,iframe,script,details')).toHaveCount(0);
   },
 );
 
@@ -117,8 +119,9 @@ test('PR headings distinguish the change from its scope', { tag: '@flow' }, asyn
     true,
   );
   await page.keyboard.press('p');
+  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Refresh expired sessions/ }).click();
   await expect(page.getByRole('heading', { name: 'Refresh expired sessions', exact: true })).toBeVisible();
-  await expect(page.getByText('Correction · auth').first()).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Détail GitHub' }).getByText('Correction · auth')).toBeVisible();
   await page.keyboard.press('3');
   await expect(page.getByText('Add filters').first()).toBeVisible();
   await page.keyboard.press('Control+k');
@@ -212,26 +215,30 @@ test(
     );
     const request = rig.holdRequest('personal');
     await page.keyboard.press('p');
+    const main = page.locator('main');
+    const row10 = page.locator('[data-part=personal-desk]').getByRole('button', { name: /Modification 10\b/ });
+    await row10.scrollIntoViewIfNeeded();
+    const offset = await main.evaluate((e) => e.scrollTop);
+    expect(offset).toBeGreaterThan(200);
+    await row10.click();
     await expect.poll(request.calls).toBe(1);
     const reply = personalPage({ head: 'a'.repeat(40) }, Date.now());
     if (!('detail' in reply)) throw new Error('Missing PR fixture');
     reply.detail.body = 'Une longue description.\n\n'.repeat(200);
     request.release(reply);
-    const main = page.locator('main');
-    const list = page.getByRole('complementary', { name: 'Liste des PR' });
-    const status = page.getByRole('complementary', { name: 'État de la PR' });
-    const y = async () =>
-      Promise.all([list, status].map((side) => side.evaluate((e) => e.getBoundingClientRect().top)));
-    await expect(status.getByText(/Build/)).toBeVisible();
-    const top = await y();
-    const offset = await list.evaluate((e) => (e.scrollTop = 500));
-    await main.evaluate((e) => (e.scrollTop = 1600));
-    expect(await main.evaluate((e) => e.scrollTop)).toBeGreaterThan(1000);
-    await expect.poll(y).toEqual(top);
-    await list.getByText('Modification 10', { exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Modification 10' })).toBeVisible();
-    expect(await list.evaluate((e) => e.scrollTop)).toBe(offset);
-    expect(await main.evaluate((e) => e.scrollTop)).toBe(0);
+    const sheet = page.getByRole('region', { name: 'Détail GitHub' });
+    const status = sheet.getByRole('complementary', { name: 'État de la PR' });
+    const head = status.locator('.order-who');
+    await expect(sheet.getByText('Build', { exact: true })).toBeVisible();
+    const top = await head.evaluate((e) => e.getBoundingClientRect().top);
+    await sheet.evaluate((e) => (e.scrollTop = 1600));
+    expect(await sheet.evaluate((e) => e.scrollTop)).toBeGreaterThan(1000);
+    await expect.poll(() => head.evaluate((e) => e.getBoundingClientRect().top)).toBe(top);
+    await sheet.locator('[data-part=up]').click();
+    expect(await main.evaluate((e) => e.scrollTop)).toBe(offset);
+    await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Modification 12\b/ }).click();
+    await expect(page.getByRole('heading', { name: 'Modification 12' })).toBeVisible();
+    expect(await page.getByRole('region', { name: 'Détail GitHub' }).evaluate((e) => e.scrollTop)).toBe(0);
   },
 );
 
@@ -330,6 +337,7 @@ test(
     const rig = await open(page, personal, true);
     const request = rig.holdRequest('personal');
     await page.keyboard.press('p');
+    await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
     await expect.poll(request.calls).toBe(1);
     const reply = personalPage({ head: 'a'.repeat(40) }, Date.now());
     if (!('detail' in reply)) throw new Error('Missing PR fixture');
@@ -375,14 +383,11 @@ test(
     });
     expect(inks).toEqual({ h2Fg: true, pFg: true, tdWrap: 'break-word' });
 
-    await panel.getByRole('button', { name: 'Commentaires', exact: true }).click();
     await expect(panel.locator('strong', { hasText: 'Point important' })).toBeVisible();
     await expect(panel.locator('code', { hasText: 'api.ts' })).toBeVisible();
     await expect(panel.locator('img')).toHaveCount(0);
 
-    const ciTab = panel.getByRole('button', { name: 'CI', exact: true });
-    await expect(panel).toContainText('CI partielle · 7 contrôles reçus · 3 en échec · 1 réussi · 1 autre · 2 ignorés');
-    await ciTab.click();
+    await expect(panel).toContainText('Contrôles partiels · 7 contrôles reçus');
     const unitY = (await panel.getByText('Unit tests').boundingBox())!.y;
     const bootY = (await panel.getByText('Boot failure').boundingBox())!.y;
     const actionY = (await panel.getByText('Needs approval').boundingBox())!.y;
@@ -447,18 +452,16 @@ test(
     const prSearch = page.getByRole('searchbox', { name: 'Filtrer mes PR' });
     await prSearch.fill('PR sujet 5');
     await expect(page.getByText(/PR absente du relevé partiel/)).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'PR sujet 0' })).toBeVisible();
+    await expect(page.locator('[data-part=personal-desk]').getByRole('button', { name: /PR sujet 5/ })).toBeVisible();
 
-    // Below 64rem, picking a PR via keyboard returns focus to the list toggle.
+    // Below 64rem, picking a PR via keyboard opens its sheet and focuses its heading.
     await prSearch.fill('');
     await page.setViewportSize({ width: 900, height: 720 });
-    const toggle = page.getByRole('button', { name: /Liste des PR/ });
-    await toggle.click();
-    const prRow = page.getByRole('button', { name: /PR sujet 2/ });
+    const prRow = page.locator('[data-part=personal-desk]').getByRole('button', { name: /PR sujet 2/ });
     await prRow.focus();
     await page.keyboard.press('Enter');
-    await expect(toggle).toBeFocused();
     await expect(page.getByRole('heading', { name: 'PR sujet 2' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'PR sujet 2' })).toBeFocused();
 
     // Below 64rem with list collapsed, jumping via palette from Fleet or Mes PR focuses the new PR heading.
     for (const startKey of ['1', 'p'] as const) {
@@ -825,7 +828,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     for (const view of ['Mes PR', 'Reviews'] as const) {
       await visit(page, view);
       await page.keyboard.press('j');
-      const row = page.locator('aside [data-item]:focus-visible');
+      const row = page.locator('[data-part=personal-desk] [data-item]:focus-visible, aside [data-item]:focus-visible');
       await expect(row).toBeVisible({ timeout: 2000 });
       expect(await focusMark(page, row)).toMatchObject({ ring: { width: 2 }, asked: { width: 2, ink: true } });
     }

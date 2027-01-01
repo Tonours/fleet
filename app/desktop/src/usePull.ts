@@ -7,7 +7,7 @@ export type Discussion = {
   partial: boolean;
   items: { text: string; author: string | null; at: string | null; url: string | null }[];
 };
-type Detail = {
+export type PullDetail = {
   body: string;
   author: string;
   branch: string;
@@ -25,6 +25,7 @@ type Detail = {
   partial: boolean;
   checks: Checks;
 };
+type Detail = PullDetail;
 type Page = {
   state: string;
   head?: string;
@@ -47,6 +48,8 @@ export type PersonalRead = [
   },
   Page,
 ];
+
+const noFiles: ChangedFile[] = [];
 
 /**
  * What GitHub says of a pull request at the commit the snapshot gives, read one part at a time.
@@ -132,7 +135,28 @@ export function usePull(scope: Scope, pr: Pick<Personal, 'repo' | 'number' | 'he
     }
   }
   const valid = !!pr.head && /^[0-9a-f]{40}$/i.test(pr.head);
+  const sameRevision = revision.current === pr.head;
+  const matching = sameRevision && page?.head === pr.head;
+  const currentPage = matching ? page : undefined;
+  const currentDetail = currentPage?.detail;
+  const currentFiles = matching ? files : noFiles;
+  const currentFileTime = matching ? fileTime : '';
+  const currentDemo = sameRevision && demo?.head === pr.head ? demo : undefined;
+  const currentBusy = sameRevision ? busy : false;
+  const currentProblem = sameRevision ? problem : undefined;
   /** True from the first frame, before the reading starts: what says so would move what is below it. */
-  const unread = valid && !stale && !problem && !busy && !page;
-  return { page, detail, files, fileTime, demo, busy, stale, problem, valid, unread, load };
+  const unread = valid && !stale && !currentProblem && !currentBusy && !currentPage;
+  return {
+    page: currentPage,
+    detail: currentDetail,
+    files: currentFiles,
+    fileTime: currentFileTime,
+    demo: currentDemo,
+    busy: currentBusy,
+    stale,
+    problem: currentProblem,
+    valid,
+    unread,
+    load,
+  };
 }

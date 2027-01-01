@@ -13,7 +13,7 @@ import type { Reading } from '../src/desktop';
 
 type Rpc = (name: string, query: Query) => unknown;
 
-export const talk = (page: Page) => page.getByRole('region', { name: 'Fleet' });
+export const talk = (page: Page) => page.getByRole('region', { name: 'Le Chief' });
 
 /** The button at the end of the bar: the machine, and in its name how fresh its reading is. */
 export const source = (page: Page) => page.getByRole('button', { name: /^Machine : / });
@@ -114,27 +114,18 @@ export const hide = (page: Page, hidden: boolean) =>
 /** What stops the owner, where it shows: above the field, or over a list. The cause, what is kept and the way out. */
 export const stopped = (page: Page) => page.locator('[data-part=stopped]:visible');
 
-/** What waits for the owner, counted, at the head of the first column. */
-export const headline = (page: Page) => page.locator('[data-part=opening] h1');
+/** The heading of the day. */
+export const headline = (page: Page) => page.locator('[data-part=day] h1');
 
-/** What the first column asks, one request at a time. */
-export const request = (page: Page) => page.locator('[data-part=priority]');
+/** What stands open at the top of the day, one request at a time. */
+export const request = (page: Page) => page.locator('[data-part=lead]');
 
-/** The button beside the headline while only checks wait. */
-export const seeChecks = (page: Page) => page.locator('[data-part=see-checks]');
-
-/** A check never takes the place by itself: opens the one that waits, or the first one of the list with `words`. */
+/** Opens a verification that waits on the day, matching `words` when several wait. */
 export async function openCheck(page: Page, words: string | RegExp = '') {
-  const alone = (await seeChecks(page).textContent()) === 'Voir laquelle';
-  await seeChecks(page).click();
-  if (!alone)
-    await page
-      .getByRole('complementary', { name: 'Ce qui t’attend' })
-      .getByRole('listitem')
-      .getByRole('button')
-      .filter({ hasText: words })
-      .first()
-      .click();
+  const day = page.locator('[data-part=day]');
+  const row = words ? day.locator('.work').filter({ hasText: words }).first() : day.locator('[data-group=free] .work').first();
+  if (await row.count()) await row.click();
+  else await day.locator('[data-part=lead] button').first().click();
   await expect(request(page)).toHaveAccessibleName('À vérifier');
 }
 
@@ -151,7 +142,7 @@ export const here = (page: Page) => places(page).locator('[aria-current=page]');
 /** The day, first along the top. It says how many works wait there after its name. */
 export const today = (page: Page) => places(page).locator('[data-tab=day]');
 /** The views of before. One menu holds them. */
-export type View = 'Fleet' | 'Usine' | 'Mes PR' | 'Reviews';
+export type View = 'Usine' | 'Mes PR' | 'Reviews';
 export const viewOf = (page: Page, view: View) => page.getByRole('menuitem', { name: new RegExp(`^${view}`) });
 export const otherViews = (page: Page) => page.getByRole('button', { name: 'Autres vues' });
 /** Goes to the day, or to one of the other views. Without an order, Usine writes the first one. */
@@ -161,6 +152,8 @@ export async function visit(page: Page, view: View | 'Aujourd’hui') {
     await toTools(page);
     await otherViews(page).click();
     await viewOf(page, view).click();
+    /** It keeps the keys while it leaves. */
+    await expect(page.getByRole('menu')).toHaveCount(0);
   }
   if (view === 'Usine' && await projectPage(page).isVisible()) {
     await expect(here(page)).toHaveText(await projectPage(page).getByRole('heading', { level: 1 }).innerText());
@@ -528,16 +521,6 @@ export async function open(
       get: (date, key) => (key === 'now' ? () => date.now() + ahead : Reflect.get(date, key)),
     });
   }, now ?? readAt);
-  // Before the first frame, then a press of the pointer: the day never shows, and no key gave the focus.
-  if (!today)
-    await page.addInitScript(() =>
-      new MutationObserver((_, bar) => {
-        if (!document.querySelector('header nav')) return;
-        bar.disconnect();
-        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
-        document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-      }).observe(document, { childList: true, subtree: true }),
-    );
   await page.goto('https://fleet.test');
   if (drawn) await expect(page.getByRole('navigation').first()).toBeVisible();
   /** What a test adds from here on is news: the conversation was read once. */
@@ -730,7 +713,7 @@ export async function tour(page: Page, visit: Visit) {
   const rig = await open(page, undefined, true, true);
   const dialog = page.getByRole('dialog');
   const card = page.locator('[data-part=ask-decision]');
-  await expect(page.locator('[data-part=return]')).toBeVisible();
+  if ((page.viewportSize()?.width ?? 1280) >= 900) await expect(page.locator('[data-part=return]')).toBeVisible();
   await expect(card.getByRole('radio').first()).toBeVisible();
   await visit('Fleet · décision', null);
 
@@ -771,7 +754,7 @@ export async function tour(page: Page, visit: Visit) {
   await page.getByRole('main').focus();
   for (const [key, name] of [
     ['p', 'Mes PR'],
-    ['3', 'Reviews'],
+    ['r', 'Reviews'],
   ]) {
     await page.keyboard.press(key);
     await visit(name, null);
@@ -1223,12 +1206,13 @@ export function shapes(page: Page) {
  * What wears the attention colour: `pastille` for a dot, the label beside a sign, and
  * `mots · …` for words, which never do: orange is too light for them on a tinted line.
  */
-export function attention(page: Page) {
-  return page.evaluate(() => {
+export function attention(page: Page, allowed?: string) {
+  return page.evaluate((allowed) => {
     const probe = document.body.appendChild(document.createElement('i'));
     probe.style.color = 'var(--attention)';
     const orange = getComputedStyle(probe).color;
     probe.remove();
+    const ok = allowed ? new Set([...document.querySelectorAll(allowed)].map((el) => el.textContent ?? '')) : null;
     return [...document.querySelectorAll('body *')]
       .filter((el) => el.checkVisibility() && !el.parentElement!.closest('svg'))
       .filter((el) => {
@@ -1242,8 +1226,9 @@ export function attention(page: Page) {
       })
       .map((el) =>
         el.matches('[data-part=dot]') ? 'pastille' : el.matches('svg') ? el.parentElement!.textContent! : 'mots · ' + el.textContent,
-      );
-  });
+      )
+      .filter((text) => !ok?.has(text));
+  }, allowed);
 }
 
 /**

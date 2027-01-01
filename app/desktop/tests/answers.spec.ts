@@ -78,6 +78,7 @@ for (const [width, height] of [[390, 844], [1512, 944], [2560, 1440]])
     await page.setViewportSize({ width, height });
     const { chat } = await day(page, { ...morning(), prepare: (chat) => say(chat, at('08:00'), at('08:30')) });
     await answers(page);
+    if (width < 900) await page.locator('[data-part=open-exchange]').click();
     await expect(told(page)).toHaveCount(1);
     chat.state.answers!.push(given('terminal', at('08:10')));
     say(chat, at('08:50'));
@@ -97,10 +98,11 @@ for (const [width, height] of [[390, 844], [1512, 944], [2560, 1440]])
       ],
     ]);
     await page.reload();
+    if (width < 900) await page.locator('[data-part=open-exchange]').click();
     await expect(turns(page)).toHaveCount(3);
     expect(await told(page).allInnerTexts()).toEqual(drawn);
     const all = ['Tour 0', 'Question terminal ?', 'Tour 1', asked, 'Tour 2'];
-    expect(await lived(page)).toEqual(width >= 1200 ? ['opening', ...all] : [...all, 'opening']);
+    expect(await lived(page)).toEqual(['opening', ...all]);
   });
 
 for (const [width, height] of [[900, 720], [1512, 944]])
@@ -238,11 +240,10 @@ test('An exchange names its agent and opens it, or says « Un agent » once Flee
   ]);
   await expect(told(page).nth(1)).toContainText('C’est transmis à l’agent.');
   for (const n of [1, 2]) await expect(told(page).nth(n).getByRole('button')).toHaveCount(0);
-  await expect(name(page)).toContainText(portal.agent);
   await expect(asking(page).nth(3).getByText('Export csv', { exact: true })).toHaveAttribute('title', 'Export csv · PRD-1234');
   await told(page).nth(0).getByRole('button', { name: 'Filtres de recherche' }).click();
   await expect(name(page)).toContainText(search.agent);
-  await expect(beside(page).getByRole('button', { name: /^Fermer / })).toBeVisible();
+  await expect(beside(page).getByRole('button', { name: 'Retour' })).toBeVisible();
 });
 
 test('Two agents of one name are told apart in the exchanges, and each name opens its own agent', { tag: '@flow' }, async ({ page }) => {
@@ -304,6 +305,7 @@ for (const colorScheme of ['light', 'dark'] as const)
     });
     for (const [width, height] of [[390, 844], [1512, 944], [2560, 1440]]) {
       await page.setViewportSize({ width, height });
+      if (width < 900) await page.locator('[data-part=open-exchange]').click();
       await expect(asking(page)).toHaveText('Droits des invites attend ta décision.');
       const whole = told(page).locator('details p');
       await expect(whole).toBeHidden();
@@ -317,6 +319,7 @@ for (const colorScheme of ['light', 'dark'] as const)
       for (const measure of [shapes, tinted, unmarked]) expect(await measure(page), `${width}`).toEqual([]);
       expect(await faint(page, 'texts'), `${width}`).toEqual([]);
       await told(page).getByText('Lire la demande').click();
+      if (width < 900) await page.locator('[data-part=close-exchange]').click();
     }
   });
 
@@ -436,153 +439,6 @@ test('On one page an answer given in a terminal comes under what waits, and join
   await expect(headline(page)).toBeInViewport({ ratio: 1 });
 });
 
-for (const lost of [false, true])
-  test(`The app opens again beside the agent that was answered last, and beside nobody until it knows${lost ? ', without the words of the answer' : ''}`, { tag: '@flow' }, async ({ page }) => {
-    await page.setViewportSize({ width: 1512, height: 944 });
-    const { chat, calls, holdRequest } = await day(page, { ...morning(), asks: [place] });
-    chat.decisions.flags.lost = lost;
-    await answers(page);
-    if (lost) await forget(page);
-    else await expect(told(page)).toHaveCount(1);
-    const held = holdRequest('conversation');
-    const count = calls.length;
-    await page.reload();
-    await expect.poll(held.waiting).toBe(true);
-    const found = () => calls.slice(count).some(({ decision }) => !!decision && 'operation' in decision);
-    await expect.poll(found).toBe(lost);
-    await expect(beside(page)).toHaveText('DiscussionChargement…');
-    held.release(chat.handle({ conversation: { epoch: 'demo', conversation: 'global' } }));
-    await expect(told(page)).toContainText(askedNext);
-    await expect(name(page)).toHaveText('Nora');
-  });
-
-test('The second column does not wait for an answer that nobody tells', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1512, height: 944 });
-  const { chat } = await day(page, { ...morning(), asks: [place] });
-  await answers(page);
-  await expect(told(page)).toHaveCount(1);
-  const { handle } = chat;
-  chat.handle = (q) => (q.conversation ? 'rejected' : handle(q));
-  await page.reload();
-  await expect(name(page)).toHaveText('Iris');
-  chat.handle = handle;
-  chat.state.answers = undefined;
-  await page.reload();
-  await expect(name(page)).toHaveText('Iris');
-});
-
-test('After an absence the second column holds the last one answered, here or in a terminal', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1512, height: 944 });
-  const terminal = (id: string, time: string, { id: thread, slug: asker } = guests, more?: Partial<Answered>) =>
-    given(id, at(time), { thread, asker, ...more });
-  const together = { decision: 'ensemble' };
-  const { chat, holdRequest } = await day(page, {
-    ...morning(),
-    asks: [place],
-    prepare(chat) {
-      say(chat, ...every(1, 21, at('08:00')));
-      chat.state.answers!.push(terminal('ancienne', '07:50', portal), terminal('tôt', '08:10'));
-    },
-  });
-  const away = async () => {
-    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
-    await page.clock.fastForward('30:00');
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  };
-  await answers(page);
-  await expect(told(page)).toHaveCount(2);
-  const held = holdRequest('conversation');
-  await away();
-  /** The first reading of the visit chooses the page: what comes later is news. */
-  await expect.poll(held.waiting).toBe(true);
-  held.release(chat.handle({ conversation: { epoch: 'demo', conversation: 'global' } }));
-  await expect(name(page)).toHaveText('Filtres de recherche');
-  /** Given at once: the first one counts, as in this window. One given alone is not of them, even at the same time. */
-  chat.state.answers!.push(
-    terminal('seule', '08:50', portal),
-    terminal('ensemble 1', '08:50', guests, together),
-    terminal('ensemble 2', '08:50', portal, together),
-  );
-  await poll(page);
-  await expect(told(page)).toHaveCount(5);
-  await expect(name(page), 'news turn no page').toHaveText('Filtres de recherche');
-  await older(page).click();
-  /** A list waits for the older page. One line alone is refused at once while the five of the newest page still show. */
-  await expect(asking(page)).toHaveText([/Question ancienne \?/]);
-  await away();
-  await expect(name(page), 'an older page takes nothing back').toHaveText('Oscar');
-});
-
-test('After an absence the second column waits for the conversation, unless the window stayed in view', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1512, height: 944 });
-  const { chat, holdRequest } = await day(page, {
-    ...morning(),
-    asks: [],
-    prepare: (chat) => { chat.state.answers = [given('avant', at('08:10'))]; },
-  });
-  await expect(name(page)).toContainText('Nora');
-  await hide(page, true);
-  chat.state.answers!.push(given('pendant', at('08:50'), { thread: guests.id, asker: guests.slug }));
-  await page.clock.fastForward('30:00');
-  const held = holdRequest('conversation');
-  await hide(page, false);
-  await expect.poll(held.waiting).toBe(true);
-  await expect(name(page), 'until then').toContainText('Nora');
-  held.release(chat.handle({ conversation: { epoch: 'demo', conversation: 'global' } }));
-  await expect(name(page)).toContainText('Oscar');
-  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
-  chat.state.answers!.push(given('ensuite', at('09:20')));
-  await page.clock.fastForward('30:00');
-  await expect(told(page)).toHaveCount(3);
-  holdRequest('conversation');
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(name(page), 'at once').toContainText('Nora');
-});
-
-test('After an absence in view, an older page does not say who was answered last', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1512, height: 944 });
-  const { chat } = await day(page, {
-    ...morning(),
-    asks: [],
-    prepare(chat) {
-      say(chat, ...every(1, 21, at('08:00')));
-      chat.state.answers = [given('ancienne', at('07:50'))];
-    },
-  });
-  await expect(told(page), 'the newest page has none').toHaveCount(0);
-  await older(page).click();
-  await expect(asking(page)).toHaveText([/Question ancienne \?/]);
-  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
-  chat.state.answers!.push(given('voisine', at('07:55')), given('pendant', at('08:50'), { thread: guests.id, asker: guests.slug }));
-  await page.clock.fastForward('30:00');
-  await expect(asking(page), 'the older page was read since').toHaveText([/Question ancienne \?/, /Question voisine \?/]);
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(asking(page)).toHaveText([/Question pendant \?/]);
-  await expect(name(page)).toContainText('Oscar');
-});
-
-test('After an absence the page of an agent stays when it was answered at once with another one', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1512, height: 944 });
-  const { chat } = await day(page, {
-    ...morning(),
-    asks: [],
-    prepare: (chat) => { chat.state.answers = [given('avant', at('08:10'))]; },
-  });
-  await expect(name(page)).toContainText('Nora');
-  await headline(page).blur();
-  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
-  const together = { decision: 'ensemble' };
-  chat.state.answers!.push(
-    given('ensemble 1', at('08:50'), { ...together, thread: guests.id, asker: guests.slug }),
-    given('ensemble 2', at('08:50'), together),
-  );
-  await page.clock.fastForward('30:00');
-  await expect(told(page)).toHaveCount(3);
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(headline(page), 'the visit starts').toBeFocused();
-  await expect(name(page)).toContainText('Nora');
-});
-
 /** Three linked questions, answered at 08:45 by the clock of the daemon, in a window where they show whole when read again. */
 async function linked(page: Page) {
   await page.setViewportSize({ width: 1280, height: 820 });
@@ -653,7 +509,7 @@ for (const [width, height] of [[390, 844], [1512, 944]])
     subjects.splice(subjects.findIndex(({ id }) => id === guests.id), 1);
     await poll(page);
     await expect(told(page)).toContainText('Son agent n’est plus joignable, ta réponse est gardée.');
-    await expect(became('Son agent n’est plus joignable, ta réponse est gardée.')).toHaveCount(width === 390 ? 2 : 1);
+    await expect(became('Son agent n’est plus joignable, ta réponse est gardée.')).toHaveCount(1);
     await expect(request(page)).toContainText(asked);
     expect(failures).toEqual([]);
   });

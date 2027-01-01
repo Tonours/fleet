@@ -506,10 +506,9 @@ test(
     await page.keyboard.press('Escape');
     quiet();
 
-    // Same entry from the follow-ups of the conversation in Fleet.
-    await page.keyboard.press('1');
-    await page.getByText('Ce que je suis pour toi').click();
-    await page.locator('[data-part=followup]').getByText('Consulter la demande existante').click();
+    // Same entry from the follow-ups on Ce qu’il fait pour toi.
+    await page.keyboard.press('f');
+    await page.locator('[data-part=chief-page] [data-part=followup]').getByText('Consulter la demande existante').click();
     await expect(panel.getByText('Examiner le retour')).toBeVisible();
     expect(calls.filter((q) => q.proof)).toEqual([]);
   },

@@ -47,13 +47,13 @@ export function Hearing({ hears, children }: { hears: boolean; children: ReactNo
 }
 
 /**
- * The card, for the foot that says where it is. `inSight` when the question that stands there is in view. The foot of a
- * page that is out of sight says nothing: no card has it drawn again.
+ * The card, for the foot that says where it is. The foot of a page that is out of sight says nothing: no card has it
+ * drawn again.
  */
-export function useCall(here: Seat | false, inSight = true): ReactNode {
+export function useCall(here: Seat | false): ReactNode {
   const given = here ? use(Calls) : undefined;
   const below = here === 'talk' && given?.seat === 'talk-row';
-  const works = !given || given.away || (!below && given.seat !== here) ? [] : given.works.filter((work) => !inSight || work !== given.stands);
+  const works = !given || given.away || (!below && given.seat !== here) ? [] : given.works.filter((work) => work !== given.stands);
   const [work] = works;
   const falls = useFalls(work?.turn);
   if (!given || !work) return null;

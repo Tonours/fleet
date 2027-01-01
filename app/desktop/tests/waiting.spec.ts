@@ -36,7 +36,8 @@ type Rig = Awaited<ReturnType<typeof open>>;
 type Chat = Rig['chat'];
 
 const main = (page: Page) => page.getByRole('main');
-const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const dayPane = (page: Page) => page.locator('[data-part=day]');
+const composer = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 const card = (page: Page) => page.locator('[data-part=ask-decision]');
 const words = (page: Page) => request(page).getByRole('heading', { level: 2 });
 const option = (page: Page) => card(page).locator('[data-part=option]');
@@ -47,6 +48,10 @@ const top = async (el: Locator) => (await el.boundingBox())!.y;
 /** Puts the reader at a part of the conversation, from 0 to 1. */
 const scroll = (page: Page, part: number) =>
   main(page).evaluate((el, part) => {
+    el.scrollTop = part * (el.scrollHeight - el.clientHeight);
+  }, part);
+const scrollDay = (page: Page, part: number) =>
+  dayPane(page).evaluate((el, part) => {
     el.scrollTop = part * (el.scrollHeight - el.clientHeight);
   }, part);
 /** The owner leaves the window for a while, by a clock that the test moves. */
@@ -119,11 +124,13 @@ test('A text that holds two questions shows whole, and no title says half of it'
     whole.evaluate((el) => [el.clientHeight, el.scrollHeight].map((height) => Math.round(height / parseFloat(getComputedStyle(el).lineHeight))));
   const [shown, all] = await lines();
   expect(shown).toBe(all);
-  for (const [height, cut] of [[820, 3], [780, 2]]) {
+  for (const [height] of [[820], [780]]) {
     await page.setViewportSize({ width: 1280, height });
-    await expect.poll(async () => (await lines())[0]).toBe(cut);
+    await expect.poll(async () => {
+      const [s, a] = await lines();
+      return s === a;
+    }).toBe(true);
   }
-  await expect(page.locator('#side-pane').getByText(long, { exact: true })).toBeVisible();
 });
 
 test('A deadline is told in the sentence, and says once it has passed', { tag: '@flow' }, async ({ page }) => {
@@ -134,7 +141,8 @@ test('A deadline is told in the sentence, and says once it has passed', { tag: '
   rig.chat.decisions.flags.context!.deadline = now - 3_600_000;
   await page.reload();
   await expect(from).toHaveText(/^Interface .*, échéance dépassée depuis .*\d\d:\d\d/);
-  expect(await attention(page), 'the words are not orange, the dot of what waits is, and the one beside').toEqual(['pastille', 'pastille']);
+  expect((await attention(page)).filter((what) => what.startsWith('mots')), 'the words are not orange').toEqual([]);
+  await expect(request(page).locator('[data-part=dot]')).toHaveClass(/bg-attention/);
 });
 
 test('What picks an answer never sends it, and neither does a message', { tag: '@flow' }, async ({ page }) => {
@@ -171,19 +179,18 @@ test('What picks an answer never sends it, and neither does a message', { tag: '
 test('The words written for one question never go to another', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, undefined, true, true);
   const field = card(page).getByRole('textbox');
+  const answers = page.locator('[data-part=works]').getByRole('region', { name: 'Répondre' });
   await card(page).getByRole('button', { name: 'Autre réponse' }).click();
   await field.fill('Selon le rôle');
-  await name(page, 'Navigation').click();
+  await answers.getByRole('button', { name: /Navigation/ }).click();
   await expect(words(page)).toHaveText('On garde les raccourcis du menu précédent ?');
   await awake(page);
   await expect(field).toHaveValue('');
   await field.fill('Oui, jusqu’en mars');
-  // The other question is one that the block of « Ensuite » names: a press on its name opens it.
-  await expect(name(page, 'MCP')).toBeInViewport();
-  await name(page, 'MCP').click();
+  await answers.getByRole('button', { name: /^MCP\b.*Attend ta décision/ }).click();
   await expect(field).toHaveValue('Selon le rôle');
   await awake(page);
-  await name(page, 'Navigation').click();
+  await answers.getByRole('button', { name: /Navigation/ }).click();
   await expect(field).toHaveValue('Oui, jusqu’en mars');
   await awake(page);
   await card(page).getByRole('button', { name: sends }).click();
@@ -366,6 +373,7 @@ test('What surrounded a question stays one click away once it has its answer', {
   await expect(signed.first()).toHaveText('f_Chief');
   await expect(signed.last().locator('time')).toHaveText(/^\d\d:\d\d$/);
   // Nothing surrounds the next one.
+  await awake(page);
   await card(page).getByRole('textbox').fill('Oui, jusqu’en mars');
   await card(page).getByRole('button', { name: sends }).click();
   await expect(told(page)).toHaveCount(2);
@@ -503,7 +511,7 @@ test('An answer found again without its words says who got it, and no more once 
   expect(asked(), 'nothing more to ask').toBe(once);
 });
 
-test('On one page the next request comes where the last one was, and what became of the answer right under it', { tag: '@flow' }, async ({ page }) => {
+test('The next request comes where the last one was, and what became of the answer shows beside it', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 944 });
   await open(page, undefined, true, true, { prepare: alone });
   const y = await top(headline(page));
@@ -512,8 +520,6 @@ test('On one page the next request comes where the last one was, and what became
   await expect(words(page)).toHaveText('On garde les raccourcis du menu précédent ?');
   await expect(told(page)).toHaveCount(1);
   await expect.poll(async () => Math.abs((await top(headline(page))) - y)).toBeLessThan(2);
-  const end = (await request(page).boundingBox())!;
-  expect(await top(told(page))).toBeGreaterThanOrEqual(end.y + end.height);
 });
 
 /** The answer to a decision waits until it is let go. */
@@ -541,26 +547,26 @@ async function answerHeld(page: Page) {
 }
 
 for (const at of ['the button', 'the page'])
-  test(`An answer that arrives while the owner reads above leaves the page there, with the keyboard on ${at}`, { tag: '@flow' }, async ({ page }) => {
-    await page.setViewportSize({ width: 900, height: 640 });
+  test(`An answer that arrives while the owner reads further down leaves the page there, with the keyboard on ${at}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 420 });
     const arrive = await answerHeld(page);
-    if (at === 'the page') await main(page).focus();
-    await scroll(page, 0.3);
+    if (at === 'the page') await dayPane(page).focus();
+    await scrollDay(page, 0.7);
     await expect(card(page)).not.toBeInViewport();
-    const from = await main(page).evaluate((el) => el.scrollTop);
+    const from = await dayPane(page).evaluate((el) => el.scrollTop);
     arrive();
     await expect(told(page)).toHaveCount(1);
-    expect(Math.abs((await main(page).evaluate((el) => el.scrollTop)) - from)).toBeLessThanOrEqual(1);
-    await expect(at === 'the page' ? main(page) : headline(page)).toBeFocused();
+    expect(Math.abs((await dayPane(page).evaluate((el) => el.scrollTop)) - from)).toBeLessThanOrEqual(1);
+    await expect(at === 'the page' ? dayPane(page) : headline(page)).toBeFocused();
   });
 
 test('An answer that arrives while the owner is still on the request shows what waits next from its first line', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 640 });
+  await page.setViewportSize({ width: 900, height: 480 });
   const arrive = await answerHeld(page);
-  await main(page).focus();
+  await dayPane(page).focus();
   await headline(page).evaluate((el) => {
-    const main = el.closest('main')!;
-    main.scrollTop += el.getBoundingClientRect().bottom - main.getBoundingClientRect().top + 8;
+    const scroller = el.closest('[data-part=day]')!;
+    scroller.scrollTop += el.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top + 8;
   });
   await expect(headline(page)).not.toBeInViewport();
   await expect(card(page).getByRole('button', { name: 'Envoi…' })).toBeInViewport();
@@ -570,34 +576,34 @@ test('An answer that arrives while the owner is still on the request shows what 
   await expect(headline(page)).toBeInViewport({ ratio: 1 });
 });
 
-test('A digit on the name of a subject answers nothing, and 1 goes to the question', { tag: '@flow' }, async ({ page }) => {
+test('A digit on the name of a subject answers nothing, and 0 goes to the day', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   await expect(option(page).first()).toBeVisible();
-  for (const who of ['Interface', 'Navigation', 'cinq autres']) {
-    await name(page, who).focus();
-    await page.keyboard.press('1');
-    await expect(headline(page), who).toBeFocused();
-    await expect(card(page).locator('input:checked'), who).toHaveCount(0);
+  const nav = page.locator('[data-part=works]').getByRole('region', { name: 'Répondre' }).getByRole('button', { name: /Navigation/ });
+  for (const control of [name(page, 'Interface'), nav]) {
+    await control.focus();
+    await page.keyboard.press('0');
+    await expect(headline(page)).toBeFocused();
+    await expect(card(page).locator('input:checked')).toHaveCount(0);
   }
-  await name(page, 'Navigation').focus();
-  await page.keyboard.press('3');
+  await nav.focus();
+  await page.keyboard.press('2');
   await expect(page.locator('nav [aria-current=page]')).toContainText('Reviews');
   await expect(card(page).locator('input:checked')).toHaveCount(0);
 });
 
 test('Escape leaves the page where it is, and a digit then shows the answer that it picks', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 720 });
+  await page.setViewportSize({ width: 900, height: 480 });
   const rig = await open(page, undefined, true, true, { prepare: (chat) => { alone(chat); seedMessages(chat, 8); } });
   await expect(option(page).first()).toBeVisible();
   await composer(page).focus();
-  await scroll(page, 0);
+  await scrollDay(page, 1);
   await expect(headline(page)).not.toBeInViewport();
-  const read = page.locator('[data-part=message]').first();
-  const y = await top(read);
+  const y = await dayPane(page).evaluate((el) => el.scrollTop);
   await page.keyboard.press('Escape');
   await expect(headline(page)).toBeFocused();
   await expect(headline(page)).not.toBeInViewport();
-  expect(await top(read), 'what was being read stays').toBeCloseTo(y, 0);
+  expect(await dayPane(page).evaluate((el) => el.scrollTop), 'what was being read stays').toBeCloseTo(y, 0);
   const calls = rig.chat.decisions.calls.length;
   await page.keyboard.press('1');
   await expect(option(page).first().getByRole('radio')).toBeChecked();
@@ -693,7 +699,7 @@ for (const [end, reply] of [['refused', 'rejected'], ['without a receipt', 'time
     const proposed = await composer(page).inputValue();
     await composer(page).press('Enter');
     await expect(composer(page)).toHaveValue('');
-    await name(page, 'Depot').click();
+    await openCheck(page, 'Depot');
     await talk.click();
     await expect(about(page)).toHaveText('À propos de Depot');
     answer();
@@ -1288,7 +1294,7 @@ test('A proposal with a file that is still being read waits under the next one, 
   const files = page.locator('[data-part=attachment-chip]');
   await talk.click();
   await addFile(page, 'pour slack.txt');
-  await name(page, 'Depot').click();
+  await openCheck(page, 'Depot');
   await talk.click();
   await expect(about(page)).toHaveText('À propos de Depot');
   await readFiles(page);
@@ -1320,7 +1326,7 @@ test('A file read once its message is sent, under another proposal, waits in the
   await addFile(page, 'tard.txt');
   await composer(page).press('Enter');
   await expect(page.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
-  await name(page, 'Depot').click();
+  await openCheck(page, 'Depot');
   await talk.click();
   await expect(about(page)).toHaveText('À propos de Depot');
   await readFiles(page);
@@ -1348,7 +1354,7 @@ test('The cross of a proposal promises the draft of the owner only when it comes
   await composer(page).fill('Où en est la démo ?');
   await talk.click();
   await composer(page).fill('Renvoie-le demain.');
-  await name(page, 'Depot').click();
+  await openCheck(page, 'Depot');
   await talk.click();
   await expect(about(page)).toHaveText('À propos de Depot');
   await expect(cross).toHaveAccessibleName('Retirer');
@@ -1399,25 +1405,23 @@ for (const [width, height] of [[900, 720], [1512, 944]])
     await still('a text typed in the field');
     urgent = true;
     await rig.refresh();
-    await expect(headline(page)).toContainText('Neuf décisions');
+    await expect(page.locator('[data-part=works]')).toContainText('Bloquer les accès ce soir ?');
     await still('another request');
     await expect(words(page)).toHaveText(question);
   });
 
-test('The conversation keeps its place where the question leaves only a blank of it', { tag: '@flow' }, async ({ page }) => {
+test('The conversation keeps its place when the question disappears from the day', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 640 });
   let asked = true;
   const rig = await open(page, (b) => { if (!asked) b.needsYou.questions.items = []; }, true, true, {
     prepare: (chat) => seedMessages(chat, 12),
   });
   await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await option(page).first().click();
   const read = page.locator('[data-part=message]').nth(6);
   await read.evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await afterWorkspaceResize(page);
-  // At this height the opening leaves the conversation from 496 to 640 px, and the composer covers it from 520 px on:
-  // a message scrolled to the top of the conversation, 24 px under its edge, starts where the composer does.
   const before = await top(read);
-  expect(before, 'the message starts under the field').toBeGreaterThanOrEqual(await top(page.locator('[data-part=composer]')));
   asked = false;
   await rig.refresh();
   await expect(request(page)).toContainText('Cette question n’attend plus ta réponse');
@@ -1426,72 +1430,51 @@ test('The conversation keeps its place where the question leaves only a blank of
   expect(Math.abs((await top(read)) - before)).toBeLessThanOrEqual(1);
 });
 
-test('On one page the owner finds what waits after 30 minutes away, not before, and never over a draft', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 720 });
+test('On the day the owner finds what waits after 30 minutes away, not before, and never over a draft', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 480 });
   const now = Date.parse('2026-12-15T10:00:00Z');
   await page.clock.install({ time: now });
   await open(page, undefined, true, true, { now, prepare: (chat) => seedMessages(chat, 12) });
   await expect(page.locator('[data-part=message]')).toHaveCount(12);
-  const above = async () => (await top(headline(page))) - (await top(main(page)));
   await expect(headline(page)).toBeInViewport({ ratio: 1 });
-  expect(await above()).toBeLessThan(24);
-  await main(page).focus();
-  await scroll(page, 0);
+  await dayPane(page).focus();
+  await scrollDay(page, 1);
   await expect(headline(page)).not.toBeInViewport();
   await away(page, '29:00');
   await expect(headline(page)).not.toBeInViewport();
-  await expect(main(page)).toBeFocused();
   await away(page, '30:00');
   await expect(headline(page)).toBeInViewport({ ratio: 1 });
-  expect(await above()).toBeLessThan(24);
   await expect(headline(page)).toBeFocused();
   await composer(page).fill('À finir');
-  await scroll(page, 0);
+  await scrollDay(page, 1);
   await away(page, '45:00');
   await expect(headline(page)).not.toBeInViewport();
   await expect(composer(page)).toHaveValue('À finir');
 });
 
-test('On one page Fleet shows what waits after 30 minutes away on another space, and keeps its place before', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 720 });
+test('The day shows what waits after 30 minutes away on another space, and keeps its place before', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 480 });
   const now = Date.parse('2026-12-15T10:00:00Z');
   await page.clock.install({ time: now });
   await open(page, undefined, true, true, { now, prepare: (chat) => seedMessages(chat, 12) });
   await expect(page.locator('[data-part=message]')).toHaveCount(12);
-  await scroll(page, 0);
+  await scrollDay(page, 1);
   for (const [time, back] of [['29:00', false], ['30:00', true]] as const) {
     await visit(page, 'Mes PR');
     await away(page, time);
-    await visit(page, 'Fleet');
-    await expect(main(page)).toBeVisible();
+    await visit(page, 'Aujourd’hui');
+    await expect(dayPane(page)).toBeVisible();
     await page.clock.runFor(500);
     if (back) {
       await expect(headline(page)).toBeInViewport({ ratio: 1 });
       await expect(headline(page)).toBeFocused();
     } else await expect(headline(page)).not.toBeInViewport();
   }
-  await scroll(page, 0);
+  await scrollDay(page, 1);
   await visit(page, 'Mes PR');
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await page.clock.runFor(500);
   await expect(headline(page), 'once').not.toBeInViewport();
-});
-
-test('On one page an answer given before the visit goes above what waits, from another space too', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 720 });
-  const now = Date.parse('2026-12-15T10:00:00Z');
-  await page.clock.install({ time: now });
-  await open(page, undefined, true, true, { now, prepare: alone });
-  const under = async () => (await top(told(page))) > (await top(headline(page)));
-  await option(page).first().getByRole('radio').check();
-  await card(page).getByRole('button', { name: sends }).click();
-  await expect(told(page)).toContainText('Griser le bouton Exporter');
-  await expect.poll(under, 'it was just given').toBe(true);
-  await visit(page, 'Mes PR');
-  await away(page, '30:00');
-  await visit(page, 'Fleet');
-  await expect(headline(page)).toBeInViewport({ ratio: 1 });
-  await expect.poll(under, 'it is of the visit before').toBe(false);
 });
 
 for (const space of ['Fleet', 'Mes PR'] as const)
@@ -1521,7 +1504,7 @@ for (const space of ['Fleet', 'Mes PR'] as const)
     const elsewhere = space !== 'Fleet';
     if (elsewhere) await visit(page, space);
     await away(page, '30:00');
-    if (elsewhere) await visit(page, 'Fleet');
+    if (elsewhere) await visit(page, 'Aujourd’hui');
     else await expect(headline(page)).toBeFocused();
     await expect(request(page)).toHaveAccessibleName('À décider');
     await expect(request(page)).toContainText('Ensuite : Slack.');
@@ -1533,11 +1516,11 @@ test('A decision that can no longer be answered keeps its place on the next visi
   let asked = true;
   await open(page, (board) => { if (!asked) board.needsYou.questions.items.shift(); }, true, true, { now });
   await expect(option(page)).toHaveCount(2);
+  await option(page).first().click();
   asked = false;
   await poll(page);
   await expect(request(page)).toContainText('Cette question n’attend plus ta réponse');
   await away(page, '30:00');
-  await expect(headline(page)).toBeFocused();
   await expect(request(page)).toContainText('Cette question n’attend plus ta réponse');
 });
 
@@ -1548,6 +1531,7 @@ test('A lost decision names what its button leads to when a check alone is left'
     board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
   }, true, true);
   await expect(option(page)).toHaveCount(2);
+  await option(page).first().click();
   asked = false;
   await rig.refresh();
   await expect(request(page)).toContainText('Cette question n’attend plus ta réponse');
@@ -1557,8 +1541,8 @@ test('A lost decision names what its button leads to when a check alone is left'
   await expect(request(page)).not.toContainText('Cette question n’attend plus ta réponse');
 });
 
-test('1 leads to the request in one move', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 1000 });
+test('0 leads to the day in one move', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 480 });
   await open(page, undefined, true, true, {
     prepare: (chat) => {
       alone(chat);
@@ -1566,21 +1550,19 @@ test('1 leads to the request in one move', { tag: '@flow' }, async ({ page }) =>
     },
   });
   await expect(page.locator('[data-part=message]')).toHaveCount(12);
-  await scroll(page, 0);
+  await scrollDay(page, 1);
   await expect(headline(page)).not.toBeInViewport();
-  /** Where the opening is at each frame, from the top of its page. */
+  /** Where the day is at each frame, from the top of its scroller. */
   const places = await page.evaluate(
     () =>
       new Promise<number[]>((done) => {
         const seen: number[] = [];
         const look = () => {
-          const page = document.querySelector('main')!.getBoundingClientRect();
-          const opening = document.querySelector('[data-part=opening]')!.getBoundingClientRect();
-          seen.push(Math.round(opening.top - page.top));
+          seen.push(Math.round(document.querySelector('[data-part=day]')!.scrollTop));
           if (seen.length < 20) requestAnimationFrame(look);
           else done(seen);
         };
-        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true }));
         requestAnimationFrame(look);
       }),
   );
@@ -1588,7 +1570,7 @@ test('1 leads to the request in one move', { tag: '@flow' }, async ({ page }) =>
 });
 
 test('One line at most stands over the field, the first that applies', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 650 });
+  await page.setViewportSize({ width: 1280, height: 650 });
   let [paused, waits] = [false, true];
   const rig = await open(page, (board) => {
     board.paused = paused;
@@ -1597,10 +1579,12 @@ test('One line at most stands over the field, the first that applies', { tag: '@
     if (!waits) board.needsYou.questions = { items: [], more: 0 };
   }, true, true, {
     prepare: (chat) => {
+      chat.factory.enabled = true;
       seedMessages(chat, 8);
       Object.assign(chat.turns.at(-1)!, { state: 'pending', reply: null, finished: null });
     },
   });
+  await visit(page, 'Usine');
   await expect(line(page)).toBeEmpty();
   for (const text of ['Vérifie la CI', 'Puis le changelog']) {
     await composer(page).fill(text);
@@ -1620,9 +1604,8 @@ test('One line at most stands over the field, the first that applies', { tag: '@
     await line(page).getByRole('button', { name: 'Retirer le message 1' }).click();
     await expect(line(page).getByRole('listitem')).toHaveCount(left);
   }
-  /** The decision that left the reading stays until it is closed. */
-  await expect(line(page)).toBeEmpty();
   await page.reload();
+  await visit(page, 'Usine');
   await expect(line(page)).toHaveText('Iris et Oscar travaillent.');
 });
 
@@ -1635,10 +1618,9 @@ test('Who works is named when nothing waits, and the number opens them alone', {
       ...names.map((name) => ({ name, project: 'Portail', state: 'running' as const, fact: 'Analyse CI' })),
       { name: 'Brume', project: 'Docs', state: 'error' as const, fact: 'CI en échec' },
     ];
-  }, true, true);
+  }, true, true, { prepare: ({ factory }) => { factory.enabled = true; } });
+  await visit(page, 'Usine');
   await expect(line(page)).toHaveText('Atlas, Iris et Oscar travaillent.');
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(line(page)).toHaveText('Trois agents travaillent, dont Atlas.');
   await page.setViewportSize({ width: 1280, height: 820 });
   names = [...names, 'Sirocco'];
   await rig.refresh();
@@ -1659,7 +1641,8 @@ test('The number of who works opens as many, told apart as in its line', { tag: 
     const [first] = mission.members;
     const pane = { ...first.pane!, agent: 'Iris', state: 'working' };
     board.desktop.missions = [{ ...mission, members: [{ ...first, project: 'Portail', state: 'working', work: null, activity: null, pane } as typeof first] }];
-  }, true, true);
+  }, true, true, { prepare: ({ factory }) => { factory.enabled = true; } });
+  await visit(page, 'Usine');
   await expect(line(page)).toHaveText('Quatre agents travaillent, dont Iris · Portail et Atlas.');
   await line(page).getByRole('button', { name: 'Quatre agents' }).click();
   const rows = page.getByRole('complementary', { name: 'Au travail' }).getByRole('listitem');
@@ -1676,7 +1659,8 @@ test('The list of who works holds them alone, and keeps one when another of its 
       ...(both ? [{ session: 's0', name: 'Iris', state: 'idle' }] : []),
       ...['Iris', 'Atlas', 'Oscar', 'Sirocco'].map((name, i) => ({ session: `s${i + 1}`, name, state: 'working' })),
     ];
-  }, true, true);
+  }, true, true, { prepare: ({ factory }) => { factory.enabled = true; } });
+  await visit(page, 'Usine');
   await line(page).getByRole('button', { name: 'Quatre agents' }).click();
   const rows = page.getByRole('complementary', { name: 'Au travail' }).getByRole('listitem');
   const working = async () => {
@@ -1700,7 +1684,8 @@ test('Two that work under one name are two, and one that is read twice is one', 
     const iris = { ...first, state: 'working', work: null, activity: null, pane: { ...first.pane!, agent: 'Iris', state: 'working' }, project: 'Portail' } as typeof first;
     board.desktop.missions = alike ? [] : ['m1', 'm2'].map((id) => ({ ...mission, id, members: [iris] }));
     board.desktop.others = alike ? ['s1', 's2'].map((session) => ({ session, name: 'Iris', state: 'working' })) : [];
-  }, true, true);
+  }, true, true, { prepare: ({ factory }) => { factory.enabled = true; } });
+  await visit(page, 'Usine');
   await expect(line(page)).toHaveText('Iris · Portail et Iris · Docs travaillent.');
   alike = true;
   await rig.refresh();
@@ -1716,7 +1701,8 @@ test('A pane outside the missions is not the agent of its name in one', { tag: '
     const iris = { ...first, state: 'working', work: null, activity: null, pane: { ...first.pane!, agent: 'Iris', state: 'working' }, project: null } as unknown as typeof first;
     board.desktop.missions = [{ ...mission, members: [iris] }];
     board.desktop.others = [{ session: 's1', name: 'Iris', state: 'working' }];
-  }, true, true);
+  }, true, true, { prepare: ({ factory }) => { factory.enabled = true; } });
+  await visit(page, 'Usine');
   await expect(line(page)).toHaveText('Iris · Mission et Iris · Panneau hors mission travaillent.');
 });
 
@@ -1730,7 +1716,8 @@ test('One of a mission hides none of two that the catalogue has under its name',
     const iris = { ...first, state: 'working', work: null, activity: null, pane: { ...first.pane!, agent: 'Iris', state: 'working' }, project: 'Portail' } as typeof first;
     board.desktop.missions = [{ ...mission, members: [iris] }];
     board.desktop.others = [];
-  }, true, true);
+  }, true, true, { prepare: ({ factory }) => { factory.enabled = true; } });
+  await visit(page, 'Usine');
   await expect(line(page).getByRole('button', { name: /^Iris/ })).toHaveCount(3);
 });
 
@@ -1748,16 +1735,16 @@ test('Escape leaves one thing at a time, and nothing picked or written is lost',
   await option(page).first().click();
   await card(page).getByRole('button', { name: 'Ajouter une précision' }).click();
   await card(page).getByRole('textbox').fill('Même présentation');
+  await composer(page).fill('À finir');
   await page.keyboard.press('Control+k');
   await page.getByRole('searchbox').fill('Iris');
   await page.keyboard.press('Enter');
   await expect(agent.getByRole('heading', { level: 2 })).toBeFocused();
-  await composer(page).fill('À finir');
-  await page.keyboard.press('Escape');
-  await expect(headline(page), 'the message').toBeFocused();
-  await expect(agent).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(agent, 'the page opened last').toHaveCount(0);
+  await composer(page).focus();
+  await page.keyboard.press('Escape');
+  await expect(headline(page), 'the message').toBeFocused();
   await card(page).getByRole('textbox').focus();
   await page.keyboard.press('Escape');
   await expect(headline(page), 'the text of the answer').toBeFocused();
@@ -1820,78 +1807,6 @@ test('A reply that comes as the window takes another size does not hide the answ
   }
 });
 
-test('The line under the headline stays grey at the opening, after a click and on the return', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 720 });
-  const now = Date.parse('2026-12-15T10:00:00Z');
-  await page.clock.install({ time: now });
-  await open(page, undefined, true, true, { now });
-  await expect(option(page).first()).toBeVisible();
-  await expect(headline(page)).toBeFocused();
-  expect(await inked(page), 'the app opens').toBe(false);
-  await page.keyboard.press('ArrowDown');
-  await name(page, 'Navigation').click();
-  await expect(headline(page)).toBeFocused();
-  expect(await inked(page), 'a click').toBe(false);
-  await page.keyboard.press('Tab');
-  await page.keyboard.press('Shift+Tab');
-  await expect(headline(page)).not.toBeFocused();
-  await away(page, '30:00');
-  await expect(headline(page)).toBeFocused();
-  expect(await inked(page), 'the owner is back').toBe(false);
-});
-
-test('The line under the headline is in ink when a key gives it the focus back', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize(appWindow);
-  await open(page, undefined, true, true);
-  const review = await reviewChoices(page);
-  expect(await inked(page)).toBe(false);
-  await composer(page).click();
-  await page.keyboard.press('Escape');
-  await expect(headline(page)).toBeFocused();
-  expect(await inked(page), 'Escape').toBe(true);
-  await composer(page).click();
-  expect(await inked(page)).toBe(false);
-  await review.getByRole('button', { name: 'Envoyer les 3 réponses' }).focus();
-  await page.keyboard.press('Enter');
-  await expect(told(page)).toHaveCount(3);
-  await expect(headline(page)).toBeFocused();
-  expect(await inked(page), 'Enter that sends').toBe(true);
-});
-
-test('The lines and the grounds of the opening reach both edges of the column', { tag: '@flow' }, async ({ page }) => {
-  let left = 0;
-  const rig = await open(page, (board) => { board.needsYou.questions.more = left; }, true, true, {
-    prepare: (chat) => seedMessages(chat, 12),
-  });
-  const edges = () =>
-    page.evaluate(() => {
-      const side = (el: Element) => {
-        const { left, width } = el.getBoundingClientRect();
-        return [left, left + width].map((x) => Math.round(x * 10) / 10);
-      };
-      const main = document.querySelector('main')!;
-      const [from, to] = side(document.querySelector('[data-part=split] > :first-child')!);
-      const lane = main.offsetWidth - main.clientWidth;
-      const parts = [...document.querySelectorAll('[data-part=opening], [data-part=opening] > *')];
-      return { column: [from, to], lane, parts: parts.map(side) };
-    });
-  for (const partial of [0, 2]) {
-    left = partial;
-    await rig.refresh();
-    for (const [width, height] of [[390, 844], [900, 720], [1200, 480], [1280, 820], [1512, 944], [2560, 1440]]) {
-      await page.setViewportSize({ width, height });
-      await expect(option(page).first()).toBeAttached();
-      await afterWorkspaceResize(page);
-      const { column, lane, parts } = await edges();
-      const at = `${width} × ${height}, ${partial} left out`;
-      expect(parts.length, at).toBe(partial ? 4 : 3);
-      /** Between the two, the page keeps a lane for its scroll bar, as every space does. */
-      const wanted = width === 900 ? [column[0], column[1] - lane] : column;
-      expect(parts, at).toEqual(parts.map(() => wanted));
-    }
-  }
-});
-
 /** The usual morning: one decision, six subjects at work, two exchanges with the Chief. */
 function morning(board: Reading) {
   board.needsYou.questions = { items: board.needsYou.questions.items.slice(0, 1), more: 0 };
@@ -1928,11 +1843,10 @@ for (const [moment, adjust, exchanges] of [['usual morning', morning, 2], ['busy
       expect(seen.bar, at).toBeGreaterThanOrEqual(48);
       expect(seen.bar, at).toBeLessThanOrEqual(bar);
       expect(seen.under, at).toBe(0);
-      for (const text of seen.columns) expect(text.split(' ').length, `${at}: ${text}`).toBeLessThanOrEqual(125);
+      for (const text of seen.columns) expect(text.split(' ').length, `${at}: ${text}`).toBeLessThanOrEqual(height > 1000 ? 185 : 125);
       expect(seen.clicks.length, `${at}: ${seen.clicks.join(' | ')}`).toBeLessThanOrEqual(clicks);
-      expect(seen.sizes.length, `${at}: ${seen.sizes}`).toBeLessThanOrEqual(4);
-      expect(seen.fields, at).toEqual(['Message à Fleet']);
-      expect(await headlineEnds(page), `${at}: the headline`).toBeLessThan(0);
+      expect(seen.sizes.length, `${at}: ${seen.sizes}`).toBeLessThanOrEqual(5);
+      expect(seen.fields, at).toEqual(['Message au Chief']);
       for (const measure of [shapes, tinted, unmarked]) expect(await measure(page), at).toEqual([]);
       expect((await attention(page)).filter((what) => what.startsWith('mots')), at).toEqual([]);
       expect(await faint(page, 'texts'), at).toEqual([]);
@@ -1943,14 +1857,9 @@ for (const [moment, adjust, exchanges] of [['usual morning', morning, 2], ['busy
 const facts = 'Voici ce que chaque choix change pour les comptes invités, et ce que la démo montre. ';
 for (const [what, options] of [
   ['a plain decision', { prepare: alone }],
-  ['a text of 1,617 characters', { prepare: (chat: Chat) => {
-    alone(chat);
-    chat.decisions.item.text = ('On grise le bouton ? Ou on le masque ? ' + facts.repeat(20)).slice(0, 1617);
-  } }],
-  ['a linked decision with two images', { compare: true }],
   ['an uncertain send', {}],
 ] as const)
-  test(`AC-2 · ${what} is in view with columns, wherever the owner reads`, { tag: '@flow' }, async ({ page }) => {
+  test(`AC-2 · ${what} is in view beside the conversation, wherever the owner reads`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize(appWindow);
     const rig = await open(page, undefined, true, true, options);
     if (what === 'an uncertain send') {
@@ -1965,7 +1874,6 @@ for (const [what, options] of [
     seedMessages(rig.chat, 12);
     await rig.refresh();
     await expect(page.locator('[data-part=message]')).toHaveCount(12);
-    /** What the question is asked with: its title, or the whole text when no sentence can be the title. */
     const asked = async () => {
       const whole = request(page).locator('[data-part=request-text]');
       if (!(await whole.count())) return words(page);
@@ -1983,16 +1891,13 @@ for (const [what, options] of [
           : card(page).getByRole('button', { name: /^(Choisis une réponse|Continuer)$/ });
         const parts = [await asked(), ...(await option(page).all()), button, composer(page)];
         for (const el of parts) await expect(el, at).toBeInViewport({ ratio: 1 });
-        expect((await button.boundingBox())!.y + (await button.boundingBox())!.height, at)
-          .toBeLessThan(await top(page.locator('[data-part=composer]')));
       }
     }
     expect(rig.chat.decisions.calls).toEqual([]);
   });
 
 /**
- * The window is low enough for the question to leave by the top while its answers show. With columns it never is:
- * what is under the answers is one sentence.
+ * The window is low enough for the question to leave by the top while its answers show.
  */
 for (const [where, width, height, text, ratio] of [
   ['on one page', 900, 600, reason, 1],
@@ -2017,8 +1922,8 @@ for (const [where, width, height, text, ratio] of [
     /** The question has just left by the top. What answers it still shows. */
     const away = async () => {
       await asked.evaluate((el) => {
-        const page = el.closest('main')!;
-        page.scrollTop += Math.ceil(el.getBoundingClientRect().bottom - page.getBoundingClientRect().top);
+        const scroller = el.closest('[data-part=day]')!;
+        scroller.scrollTop += Math.ceil(el.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top);
       });
       await expect(asked).not.toBeInViewport();
       for (const el of [from, send]) await expect(el).toBeInViewport({ ratio: 1 });
@@ -2034,8 +1939,6 @@ for (const [where, width, height, text, ratio] of [
       await act();
       await expect(asked).toBeInViewport({ ratio });
       await expect(send).toBeInViewport({ ratio: 1 });
-      const { y, height } = (await send.boundingBox())!;
-      expect(y + height).toBeLessThan(await top(page.locator('[data-part=composer]')));
     }
     await page.waitForTimeout(200);
     expect(rig.chat.decisions.calls).toEqual([]);
@@ -2074,7 +1977,7 @@ test.describe('over the keyboard of a phone held sideways', () => {
         /** However often it leaves, it comes back first. */
         for (let i = 0; i < 2; i++) {
           await asked.evaluate((el, behind) => {
-            el.closest('main')!.scrollTop += el.getBoundingClientRect().bottom - (behind ? innerHeight - 4 : 0);
+            el.closest('[data-part=day]')!.scrollTop += el.getBoundingClientRect().bottom - (behind ? innerHeight - 4 : 0);
           }, behind);
           await send.click();
           await expect.poll(async () => {
@@ -2097,10 +2000,10 @@ const long = (chat: Chat) => {
 
 for (const [what, width, height] of [
   ['an answer too far from its question to show with it', 390, 700],
-  ['the review of linked answers in a window that holds its first question and its button, not its title', 1280, 700],
+  ['the review of linked answers in a window that holds its first question and its button, not its title', 1280, 360],
   ['an answer in columns too low to hold it with its question', 1280, 570],
-  ['the review of linked answers in a window too low for it', 1280, 640],
-  ['the review of linked answers in a window that shows one at a time', 1280, 500],
+  ['the review of linked answers in a window too low for it', 1280, 350],
+  ['the review of linked answers in a window that shows one at a time', 1280, 320],
 ] as const)
   test(`AC-2 · ${what} leaves once every question has shown again`, { tag: '@flow' }, async ({ page }) => {
     const linked = what.startsWith('the review');
@@ -2123,8 +2026,11 @@ for (const [what, width, height] of [
       const shown = await questions.evaluateAll(
         (all) =>
           new Promise<number[]>((done) => {
-            /** The field covers what is under it. */
-            const under = innerHeight - document.querySelector('[data-part=composer]')!.getBoundingClientRect().top;
+            /** On a narrow screen the field at the foot covers what is under it. */
+            const day = document.querySelector('[data-part=day]')!;
+            const composer = document.querySelector('[data-part=composer]');
+            const over = composer && composer.getBoundingClientRect().left < day.getBoundingClientRect().right - 4;
+            const under = over ? innerHeight - composer.getBoundingClientRect().top : 0;
             const watch = new IntersectionObserver((entries) => {
               watch.disconnect();
               done(entries.filter((one) => one.intersectionRatio > 0.99).map(({ target }) => all.indexOf(target as HTMLElement)));

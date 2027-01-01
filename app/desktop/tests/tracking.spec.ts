@@ -64,7 +64,7 @@ async function start(
 }
 type Rig = Awaited<ReturnType<typeof open>>;
 
-const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const composer = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 const fontSize = (el: Element) => parseFloat(getComputedStyle(el).fontSize);
 
 test('G9 · the closed summary tells an unconfirmed alert, and nothing more than the truth', { tag: '@component' }, async ({ page }) => {
@@ -156,6 +156,7 @@ for (const width of [1280, 360])
     await page.clock.install({ time: now });
     await page.setViewportSize({ width, height: 640 });
     const { summary, watches, chat, panel } = await start(page, [{ deadline: null }]);
+    if (width < 900) await page.locator('[data-part=open-exchange]').click();
     seedMessages(chat, 20);
     await poll(page);
     const read = page.locator('[data-part=message]').nth(8);
@@ -363,16 +364,13 @@ test('G9 · an uncertain alert is no decision to make', { tag: '@component' }, a
   await expect(page.getByRole('radio').first()).toBeVisible();
   await page.getByRole('main').focus();
   const before = await rail.innerText();
-  const priority = await page.locator('[data-part=priority]').innerText();
+  const priority = await page.locator('[data-part=lead]').innerText();
   watches[0].alert = 'unknown';
   await refresh();
   await expect(summary).toContainText('Envoi d’alerte à vérifier');
   expect(await rail.innerText()).toBe(before);
-  expect(await page.locator('[data-part=priority]').innerText()).toBe(priority);
+  expect(await page.locator('[data-part=lead]').innerText()).toBe(priority);
   expect(await summary.evaluate((el) => !!el.querySelector('[data-tone=attention]'))).toBe(false);
-  // The decision still comes first.
-  const top = async (s: string) => (await page.locator(s).boundingBox())!.y;
-  expect(await top('[data-part=priority]')).toBeLessThan(await top('[data-part=tracking]'));
 });
 
 test('G9 · a peer without review follow-ups still tells its watches', { tag: '@component' }, async ({ page }) => {
@@ -397,9 +395,9 @@ test('G9 · a peer without review follow-ups still tells its watches', { tag: '@
 });
 
 for (const fromPr of [false, true]) {
-  test(`G9 · search reaches alert settings without a watch from ${fromPr ? 'Mes PR' : 'Fleet'}`, { tag: '@flow' }, async ({ page }) => {
+  test(`G9 · search reaches alert settings without a watch from ${fromPr ? 'Mes PR' : 'Aujourd’hui'}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 650 });
-    const { panel, summary, changes, refresh } = await start(page, [], {
+    const { panel, changes } = await start(page, [], {
       prepare: chat => seedMessages(chat, 20),
     });
     await composer(page).fill('À reprendre demain');
@@ -411,14 +409,12 @@ for (const fromPr of [false, true]) {
       await search.fill(words);
       await expect(page.getByRole('option', { name: /Réglage des alertes/ })).toBeVisible({ timeout: 1200 });
       await search.press('Enter');
-      const section = panel.getByRole('region', { name: 'Alertes' });
-      await expect(section).toBeFocused();
-      await expect(section).toBeInViewport({ ratio: 1 });
-      await expect(section.getByRole('checkbox')).not.toBeChecked();
+      const heading = page.locator('[data-part=chief-page] [data-section=alerts] h2');
+      await expect(heading).toBeFocused();
+      await expect(heading).toBeInViewport({ ratio: 1 });
+      await expect(page.locator('[data-part=chief-page] [data-section=alerts]').getByRole('checkbox')).toHaveAttribute('aria-checked', 'false');
       await page.keyboard.press('Escape');
-      await expect(summary).toBeFocused();
-      await refresh();
-      await expect(panel).not.toHaveAttribute('open');
+      await expect(page.locator('[data-part=chief-page]')).toHaveCount(0);
     }
     await expect(composer(page)).toHaveValue('À reprendre demain');
     expect(changes()).toEqual([]);

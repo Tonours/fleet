@@ -4,7 +4,7 @@ import { day, now } from './beside';
 import { find, open, openCheck, request } from './rig';
 import { evidence, order } from './factory';
 import { enlarge, pocket, small, unfit } from './phone';
-import { act, agent, other, part, passed, pr, read, sheet, step, stepsAre, title, worker } from './sheet';
+import { act, agent, other, part, passed, pr, read, second, sheet, step, stepsAre, title, worker } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -514,4 +514,17 @@ test.describe('a phone held sideways', () => {
     await field.tap();
     await expect(field).toBeFocused();
   });
+});
+
+test('What holds a work leads to the review of the version that it speaks of', { tag: '@flow' }, async ({ page }) => {
+  const one = stalled({ phase: 'reviewing', evidence: lacks({ 'review.logic': 'round 1 waits for an answer' }), pr: { ...pr, checks: passed('build', 'types', 'tests') } });
+  const rig = await read(page, one, hears);
+  const from = sheet(page).getByRole('button', { name: /^Dit par la relecture/ });
+  await expect(from).toBeVisible();
+  const waiting = sheet(page).getByRole('button', { name: 'Version 2 est là' });
+  rig.chat.factory.orders = [second(one)];
+  await expect(waiting).toBeVisible();
+  await from.click();
+  await expect(waiting).toHaveCount(0);
+  await expect(part(page, 'Relecture')).toBeInViewport();
 });

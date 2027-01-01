@@ -298,7 +298,10 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
         told: (value) => value && wait({ id: lesson?.id, wait: value }),
         async receipt() {
           const found = await exchange(scope, 'line', { project });
-          if (!found.problem && !found.refused && sameLine(found.workflow, whole, found.recipe.wakes)) return found;
+          /** What left can only take the place of the line that it was written over: over another one, Fleet refuses it. */
+          if (found.revision === line.revision) return undefined;
+          /** One that cannot be read is told as the line without any step. */
+          return !found.problem && sameLine(found.workflow, whole, found.recipe.wakes) ? found : { ...found, refused: `order workflow refused: the line of ${project} changed since it was read` };
         },
       });
       setRead(reply);

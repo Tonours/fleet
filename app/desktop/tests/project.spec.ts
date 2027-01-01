@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { order, plain } from './factory';
 import { goBack, pocket, small } from './phone';
 import { here, open, toProject, visit } from './rig';
+import { sheet, worker, works } from './sheet';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 
@@ -213,4 +214,63 @@ test('A study can still be started when the last project has left', { tag: '@flo
   await visit(page, 'Usine');
   await page.getByRole('button', { name: 'Analyser maintenant' }).click();
   await expect(page.getByText('Analyse de 2 ordres en cours')).toBeVisible();
+});
+
+test('A new work that a held one asks for opens its form, from the page of its project too', { tag: '@flow' }, async ({ page }) => {
+  const held = '2 open PRs come from its folder: #241 (fleet/a), #252 (fleet/b). Only #241 carries the order. Close any other on GitHub without merging it, since its merge would end the order. Its work can open again from a branch that this folder was never on';
+  await works(page, [order('redirection', 'checking', now, { title: 'Corriger la redirection', project: 'portail', threadId: worker.id, who: 'owner', hold: held, action: held })]);
+  await visit(page, 'Usine');
+  const project = await toProject(page, 'portail');
+  await project.getByRole('button', { name: /Corriger la redirection/ }).click();
+  await sheet(page).getByRole('button', { name: 'Nouveau travail' }).click();
+  await expect(page.getByRole('form', { name: 'Nouveau travail' })).toBeVisible();
+  await expect(project).toHaveCount(0);
+});
+
+test('An agent that gives no sign says so on the page of its project', { tag: '@flow' }, async ({ page }) => {
+  const at = new Date(Date.now() - 14 * 60_000).toISOString();
+  await works(page, [order('redirection', 'building', now, { title: 'Corriger la redirection', project: 'portail', threadId: worker.id })], {
+    subjects: [{ ...worker, activity: { tool: 'Bash', at, stalled: true } }],
+  });
+  await visit(page, 'Usine');
+  const project = await toProject(page, 'portail');
+  await expect(project.getByRole('button', { name: /Corriger la redirection/ })).toContainText('Sans activité');
+});
+
+test('Steps whose reply is lost say that someone else changed them meanwhile', { tag: '@flow' }, async ({ page }) => {
+  const { project, chat } = await start(page);
+  const { handle } = chat;
+  chat.handle = (q) => {
+    if (!q.line?.workflow) return handle(q);
+    chat.factory.lines.web = { revision: 'r9', workflow: { ...plain, keep: ['db'] } };
+    return 'timeout';
+  };
+  await project.getByRole('button', { name: 'Changer · Arrêt' }).click();
+  await page.getByRole('menuitemradio').first().click();
+  await project.getByRole('button', { name: /^Revoir/ }).click();
+  await project.getByRole('button', { name: /^Enregistrer/ }).click();
+  await expect(project.getByRole('alert').first()).toContainText(/ont? changé/);
+  await expect(project.getByRole('button', { name: 'Repartir de la version actuelle' })).toBeVisible();
+  await project.getByRole('button', { name: /^Revoir/ }).click();
+  await expect(project.locator('del').filter({ hasText: 'db' }), 'its draft is compared with the steps as they are now').toBeVisible();
+});
+
+test('The keys take back what was done last, then what came before', { tag: '@flow' }, async ({ page }) => {
+  const { project } = await start(page);
+  await project.getByRole('button', { name: /Navigation au clavier/ }).click();
+  const shut = page.getByRole('button', { name: /^Fermer l’onglet Navigation au clavier/ });
+  await shut.click();
+  await expect(shut).toHaveCount(0);
+  await visit(page, 'Usine');
+  await project.getByRole('button', { name: 'Changer · Code' }).click();
+  await project.getByRole('button', { name: 'Ajouter une étape' }).click();
+  await project.getByLabel('Nom de l’étape 1').fill('journal');
+  await project.getByLabel('Retirer l’étape 1').click();
+  await expect(project.getByLabel('Nom de l’étape 1')).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  await expect(project.getByLabel('Nom de l’étape 1')).toHaveValue('journal');
+  await expect(shut).toHaveCount(0);
+  await project.getByRole('button', { name: 'Ajouter une étape' }).focus();
+  await page.keyboard.press('Control+z');
+  await expect(shut).toHaveCount(1);
 });

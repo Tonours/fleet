@@ -553,7 +553,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
           <Project key={line} {...inProject} project={line} back={fromProject} study={studied}
             open={open.filter((one) => one.project === line)} closed={past.rows.filter((one) => one.project === line)}
             more={past.next ? () => { flushSync(() => { setLine(undefined); show('closed'); }); toFirst(); } : undefined}
-            by={byOf}>
+            by={byOf} member={memberOf}>
             {failed}
           </Project>
         </Activity>
@@ -579,7 +579,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
               answer={answer(row.threadId)}
               blocked={failure && isHalted(row) ? toOutage : undefined}
               work={work(row.threadId)}
-              start={own ? () => show('new') : undefined}
+              start={own ? () => (setLine(undefined), show('new')) : undefined}
               up={back}
               onward={onward}
               aim={came}

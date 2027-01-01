@@ -514,41 +514,39 @@ fn handed<'a>(facts: &'a [OrderFact], pull: &Pull) -> Option<Ended<'a>> {
     })
 }
 
-/// Keeps only the reviewer's words for `held.reason`: drops any `Command failed:`
-/// command line first, then slices from the last `REVIEWER_<KIND>:` line start on.
+/// Keeps only the reviewer's words for `held.reason`, from its own `REVIEWER_<KIND>:` line on.
+/// The owner's request stands before them in the command line, and the report that it
+/// refused can follow: either can quote such a line.
 fn reviewer_words(raw: &str) -> String {
-    let tail = match raw.find('\n') {
-        Some(nl) if raw[..nl].contains("Command failed:") => &raw[nl + 1..],
-        None if raw.contains("Command failed:") => "",
-        _ => raw,
+    let marks = |line: &str| {
+        line.strip_prefix("REVIEWER_")
+            .and_then(|rest| rest.split_once(':'))
+            .is_some_and(|(kind, _)| {
+                !kind.is_empty() && kind.bytes().all(|byte| byte.is_ascii_uppercase())
+            })
     };
-    let mut last_marker = None;
-    let bytes = tail.as_bytes();
-    let mut pos = 0;
-    while pos <= tail.len() {
-        let rest = &tail[pos..];
-        if let Some(after) = rest.strip_prefix("REVIEWER_") {
-            let kind_len = after
-                .bytes()
-                .take_while(|byte| byte.is_ascii_uppercase())
-                .count();
-            if kind_len > 0 && after.as_bytes().get(kind_len) == Some(&b':') {
-                last_marker = Some(pos);
-            }
+    let starts = |line: &str| {
+        line.trim_end()
+            .strip_suffix(" s")
+            .and_then(|line| line.rsplit_once(" started, deadline in "))
+            .is_some_and(|(_, seconds)| seconds.bytes().all(|byte| byte.is_ascii_digit()))
+    };
+    let mut lines: Vec<&str> = raw.split('\n').collect();
+    if !marks(raw) {
+        if lines[0].contains("Command failed:") {
+            lines.remove(0);
         }
-        match bytes[pos..].iter().position(|&byte| byte == b'\n') {
-            Some(nl) => pos += nl + 1,
-            None => break,
-        }
+        let started = lines.iter().position(|line| starts(line));
+        let own = match started {
+            Some(at) => (at + 1..lines.len()).find(|&at| marks(lines[at])),
+            None => lines.iter().rposition(|line| marks(line)),
+        };
+        lines.drain(..own.unwrap_or(0));
     }
-    let words = match last_marker {
-        Some(at) => tail[at..].trim(),
-        None => tail.trim(),
-    };
-    if words.is_empty() {
-        "no reason given".into()
-    } else {
-        words.into()
+    let words = lines.join("\n");
+    match words.trim() {
+        "" => "no reason given".into(),
+        words => words.into(),
     }
 }
 
@@ -1806,6 +1804,23 @@ mod tests {
                     "codex m started, deadline in 1500 s\nREVIEWER_VOID: m was asked, other answered. This answer is no review:\n\nThe change moves the login form, its session expired check is sound.\n",
                 ),
                 "REVIEWER_VOID: m was asked, other answered. This answer is no review:\n\nThe change moves the login form, its session expired check is sound.",
+            ),
+            (
+                with_cmd(
+                    "codex",
+                    "codex m started, deadline in 1500 s\nREVIEWER_VOID: m was asked, other answered. This answer is no review:\n\nThe window is given this text:\n\nREVIEWER_UNAVAILABLE: codex ended with exit 1 and no answer: Not logged in\n",
+                ),
+                "REVIEWER_VOID: m was asked, other answered. This answer is no review:\n\nThe window is given this text:\n\nREVIEWER_UNAVAILABLE: codex ended with exit 1 and no answer: Not logged in",
+            ),
+            (
+                "run-reviewer failed: Command failed: run-reviewer --intent Fix this:\nREVIEWER_UNAVAILABLE: Not logged in\n--timeout 1800\ncodex m started, deadline in 1500 s\nREVIEWER_TIMEOUT: codex was stopped after 1500 s\n"
+                    .into(),
+                "REVIEWER_TIMEOUT: codex was stopped after 1500 s",
+            ),
+            (
+                "REVIEWER_UNAVAILABLE: --report-out cannot read the commits: Command failed: git rev-parse\nfatal: Needed a single revision"
+                    .into(),
+                "REVIEWER_UNAVAILABLE: --report-out cannot read the commits: Command failed: git rev-parse\nfatal: Needed a single revision",
             ),
             (
                 "the review is complete, but its findings are in a form the runner does not read"

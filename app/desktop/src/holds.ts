@@ -237,18 +237,20 @@ interface Tool {
 }
 /** The tools that review, by the names that Etabli's `run-reviewer` gives them. Pi signs in with a provider that nothing here names. */
 const tools: Record<string, Tool> = { codex: { name: 'Codex', signs: 'codex login' }, claude: { name: 'Claude', signs: 'claude auth login' }, pi: { name: 'Pi' } };
-/** Strips any `Command failed:` command line and keeps only from the last `REVIEWER_<KIND>:` line start on. */
+/**
+ * The words of the reviewer, from its own `REVIEWER_<KIND>:` line on. The owner's request stands before them in the
+ * command line, and the report that it refused can follow: either can quote such a line.
+ */
 function reviewerWords(raw: string): string {
-  const nl = raw.indexOf('\n');
-  const first = nl >= 0 ? raw.slice(0, nl) : raw;
-  const tail = first.includes('Command failed:') ? (nl >= 0 ? raw.slice(nl + 1) : '') : raw;
-  const marks = [...tail.matchAll(/(?:^|\n)(REVIEWER_[A-Z]+:)/g)];
-  if (marks.length) {
-    const last = marks.at(-1)!;
-    const at = last.index! + (last[0].startsWith('\n') ? 1 : 0);
-    return tail.slice(at).trim();
-  }
-  return tail.trim();
+  const marks = /^REVIEWER_[A-Z]+:/;
+  if (marks.test(raw)) return raw.trim();
+  const lines = raw.split('\n');
+  const tail = lines[0].includes('Command failed:') ? lines.slice(1) : lines;
+  const started = tail.findIndex((line) => / started, deadline in \d+ s\s*$/.test(line));
+  const said = tail.slice(started + 1);
+  const marked = said.map((line) => marks.test(line));
+  const at = started < 0 ? marked.lastIndexOf(true) : marked.indexOf(true);
+  return (at < 0 ? tail : said.slice(at)).join('\n').trim();
 }
 /** What stopped the last review that failed, reading `REVIEWER_<KIND>:` before looking for any word. */
 function trouble(rawReason: string, host: string, command?: string): { says: string; quote?: string; tool?: Tool; over?: 'signed out' | 'spent' | 'slow' } {

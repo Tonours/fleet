@@ -363,6 +363,21 @@ test('real reviewer failure reasons keep the true cause even when the request me
       assert.equal(h.ways[0].command, undefined, `${runner} ${label}`);
       assert.equal(h.quote, 'm was asked, other answered. This answer is no review:\n\nThe change moves the login form, its session expired check is sound.', `${runner} ${label}`);
     }
+    const quoting = `REVIEWER_VOID: m was asked, other answered. This answer is no review:\n\nThe window is given this text:\n\nREVIEWER_UNAVAILABLE: ${runner} ended with exit 1 and no answer: Not logged in`;
+    for (const [reason, useHeld] of [
+      [quoting, true],
+      [cmdLine(runner, `${runner} m started, deadline in 1500 s\n${quoting}\n`), true],
+      [cmdLine(runner, `${runner} m started, deadline in 1500 s\n${quoting}\n`), false],
+    ]) {
+      const h = run(reason, useHeld);
+      assert.match(h.why, useHeld ? new RegExp(`la réponse de ${toolName} n’a pas pu être retenue`) : /sa réponse n’a pas pu être retenue/);
+      assert.match(h.quote, /^m was asked/);
+      assert.equal(h.ways[0].command, undefined);
+    }
+    const asked = run(`run-reviewer failed: Command failed: run-reviewer --intent Fix this:\nREVIEWER_UNAVAILABLE: Not logged in\n--timeout 1800\n${runner} m started, deadline in 1500 s\nREVIEWER_TIMEOUT: ${runner} was stopped after 1500 s\n`, true);
+    assert.match(asked.why, /n’avait pas fini au bout de 25 minutes/);
+    const git = run('REVIEWER_UNAVAILABLE: --report-out cannot read the commits: Command failed: git rev-parse\nfatal: Needed a single revision', true);
+    assert.match(git.quote, /^--report-out cannot read the commits/);
     for (const [label, reason, useHeld] of [
       ['unreadable/held', cases.unreadable.clean, true],
       ['unreadable/legacy', cases.unreadable.raw, false],

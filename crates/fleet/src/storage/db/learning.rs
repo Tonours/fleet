@@ -103,11 +103,14 @@ impl Checkout {
             "thread" | "order" => "project",
             other => other,
         };
-        let stamp = |m: &std::fs::Metadata| (m.ino(), m.created().ok());
-        let directory = stamp(&meta);
+        let stamp = |m: &std::fs::Metadata| {
+            let created = m.created().ok();
+            serializable_creation(created).then_some((m.ino(), created))
+        };
+        let directory = stamp(&meta)?;
         let git_path = root.join(".git");
         let (git, pointer) = match git_path.metadata() {
-            Ok(m) if m.is_dir() => (Some(stamp(&m)), None),
+            Ok(m) if m.is_dir() => (Some(stamp(&m)?), None),
             Ok(m) if m.is_file() => {
                 // A worktree's .git file can point elsewhere without a
                 // new inode. Read only the small pointer, once.
@@ -127,7 +130,7 @@ impl Checkout {
                     return None;
                 }
                 (
-                    Some(stamp(&actual)),
+                    Some(stamp(&actual)?),
                     Some(crate::json::sha256_hex_of(&bytes)),
                 )
             }
@@ -152,6 +155,10 @@ impl Checkout {
             created: [directory.1, git.and_then(|stamp| stamp.1)],
         })
     }
+}
+
+fn serializable_creation(created: Option<SystemTime>) -> bool {
+    created.is_none_or(|at| at >= UNIX_EPOCH)
 }
 
 /// Reject a known replacement. Some filesystems provide only the canonical
@@ -534,6 +541,11 @@ mod tests {
 
     #[test]
     fn legacy_checkout_checks_every_available_creation_time() {
+        assert!(serializable_creation(None));
+        assert!(serializable_creation(Some(UNIX_EPOCH)));
+        assert!(!serializable_creation(Some(
+            UNIX_EPOCH - Duration::from_secs(1)
+        )));
         let at = Some(UNIX_EPOCH + Duration::from_millis(100));
         let later = Some(UNIX_EPOCH + Duration::from_millis(101));
         assert!(matches_admission(100, [None, None]));

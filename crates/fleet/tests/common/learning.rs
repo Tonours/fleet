@@ -1657,7 +1657,7 @@ fn questions_belong_to_the_live_thread_after_a_legacy_id_is_reused() {
             order.id
         );
         for (id, expected) in [
-            (order.id.as_str(), json!(3)),
+            (order.id.as_str(), Value::Null),
             (prior.id.as_str(), Value::Null),
         ] {
             let current = storage.order(id).unwrap().unwrap();
@@ -1668,6 +1668,46 @@ fn questions_belong_to_the_live_thread_after_a_legacy_id_is_reused() {
             );
             let facts = storage.order_facts(id).unwrap();
             assert_eq!(facts.last().unwrap().body["ownerQuestions"], expected);
+        }
+    });
+}
+
+#[test]
+fn clock_rollback_questions_stay_unknown_through_pruning() {
+    run(async {
+        for prune in [false, true] {
+            let line = Line::new(RECIPE).await;
+            let storage = &line.env.storage;
+            let order = storage.order(&line.id).unwrap().unwrap();
+            asks(&line, "earlier", |q| {
+                q.created_at = "2001-01-01T00:00:00.000Z".into();
+            });
+            upgrade_learning(&line.env);
+            if prune {
+                line.env
+                    .end_session("s1", fleet::storage::db::SessionOutcome::Gone);
+                db(&line.env).execute(
+                    "UPDATE threads SET state='resolved',resolution='owner',resolved_at=created_at WHERE id=?",
+                    [&order.thread],
+                ).unwrap();
+                storage.prune("2099-01-01T00:00:00.000Z").unwrap();
+                assert!(storage.thread(&order.thread).unwrap().is_none());
+            }
+            answered(&line, "earlier", 1, [None, Some("private answer")], "owner");
+            if prune {
+                storage.prune("2099-01-01T00:00:00.000Z").unwrap();
+                assert_eq!(count(&line.env, "questions"), 0);
+            }
+            assert!(
+                storage
+                    .move_order(&order, OrderPhase::Delivered, "daemon", "merged")
+                    .unwrap()
+            );
+            let facts = storage.order_facts(&order.id).unwrap();
+            assert_eq!(
+                facts.last().unwrap().body.get("ownerQuestions"),
+                Some(&Value::Null)
+            );
         }
     });
 }

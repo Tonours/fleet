@@ -3,11 +3,11 @@
 
 use super::learning::Metric;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 // Digest of the trusted Etabli suite, including its judges. Update together
 // with both shared fixtures and the process-boundary test.
-pub(super) const SUITE: &str = "71d1287be8b4ef80b19046030e9b567d2f8d768c553636694635eaae9fa70da7";
+pub(super) const SUITE: &str = "e39f2f08a4740492272ab01ac05cee9ffc2288c81b316aa359585d3d7c518159";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -41,6 +41,7 @@ struct Variant {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Pair {
+    trial: usize,
     task: Trial,
     control: Trial,
 }
@@ -121,14 +122,13 @@ impl Variant {
         self.pairs.iter().flat_map(|p| [&p.task, &p.control])
     }
 
-    fn score(&self, base: &Variant) -> Score {
+    fn score(&self, base: &BTreeMap<usize, Status>) -> Score {
         use Status::{Failed, Passed};
         let first = &self.pairs[0].task.effective;
         let paired = |before, after| {
-            base.pairs
+            self.pairs
                 .iter()
-                .zip(&self.pairs)
-                .filter(|(a, b)| a.task.status == before && b.task.status == after)
+                .filter(|p| base.get(&p.trial) == Some(&before) && p.task.status == after)
                 .count()
         };
         Score {
@@ -161,7 +161,7 @@ impl Report {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        if self.schema_version != 1
+        if self.schema_version != 2
             || self.suite != SUITE
             || !digest(&self.baseline, 40)
             || !digest(&self.binding, 64)
@@ -181,6 +181,7 @@ impl Report {
         let mut arms = BTreeSet::new();
         let timeout_ms = u64::from(self.timeout_seconds) * 1000;
         for v in &self.variants {
+            let trials: BTreeSet<_> = v.pairs.iter().map(|p| p.trial).collect();
             if !label(&v.id, false)
                 || !ids.insert(&v.id)
                 || !digest(&v.rules, 40)
@@ -192,6 +193,8 @@ impl Report {
                 )
                 || !arms.insert((&v.model, &v.effort, &v.prompt, &v.rules))
                 || v.pairs.len() != self.trials
+                || trials.len() != self.trials
+                || trials.iter().any(|id| *id >= self.trials)
                 || v.rows().any(|row| {
                     row.elapsed_ms > 1_800_000
                         || row.fresh.is_some_and(|n| n > 1_000_000_000)
@@ -209,11 +212,12 @@ impl Report {
                 return Err("a scored trial exceeded its timeout".into());
             }
         }
-        let scores: Vec<_> = self
-            .variants
+        let baseline = self.variants[0]
+            .pairs
             .iter()
-            .map(|v| v.score(&self.variants[0]))
+            .map(|pair| (pair.trial, pair.task.status))
             .collect();
+        let scores: Vec<_> = self.variants.iter().map(|v| v.score(&baseline)).collect();
         let (status, reason, suggestion) = self.screen(&scores);
         if self.summary.status != status
             || self.summary.reason.as_deref() != reason

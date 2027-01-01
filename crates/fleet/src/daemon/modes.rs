@@ -129,7 +129,8 @@ pub fn check_next(
     check_start_in(config_dir, registry, None, mode.as_deref())
 }
 
-/// The env that moves each configured harness home.
+/// The homes passed to the harness. A mode setting takes precedence over
+/// the value inherited by Fleet.
 pub fn homes_env(homes: &ConfiguredHomes) -> Vec<(String, String)> {
     [
         (TranscriptKind::Claude, &homes.claude),
@@ -137,7 +138,11 @@ pub fn homes_env(homes: &ConfiguredHomes) -> Vec<(String, String)> {
         (TranscriptKind::Pi, &homes.pi),
     ]
     .into_iter()
-    .filter_map(|(kind, home)| Some((kind.home_env().to_string(), home.clone()?)))
+    .filter_map(|(kind, home)| {
+        let key = kind.home_env();
+        let value = home.clone().or_else(|| std::env::var(key).ok())?;
+        Some((key.to_string(), value))
+    })
     .collect()
 }
 
@@ -236,10 +241,24 @@ fn launch_text(launch: &Launch) -> String {
             HarnessKind::Codex => TranscriptKind::Codex,
             HarnessKind::Pi => TranscriptKind::Pi,
         };
-        let homes = resolve_homes(&Default::default(), None);
-        value["traceHome"] = serde_json::json!(homes.of(kind));
+        value["traceHome"] =
+            serde_json::json!(default_trace_home(kind, std::env::var_os(kind.home_env())));
     }
     value.to_string()
+}
+
+fn default_trace_home(
+    kind: TranscriptKind,
+    inherited: Option<std::ffi::OsString>,
+) -> Option<String> {
+    match inherited {
+        Some(value) => value.into_string().ok(),
+        None => Some(
+            resolve_homes(&Default::default(), None)
+                .of(kind)
+                .to_string(),
+        ),
+    }
 }
 
 /// The thread's launch under `config` for a session on `profile`: that
@@ -427,10 +446,18 @@ mod tests {
             all_homes(&active, Some(&base)),
             [home("away"), home("perso"), home("work")]
         );
-        assert_eq!(
-            homes_env(&active.homes),
-            [("CLAUDE_CONFIG_DIR".to_string(), home("perso"))]
-        );
+        let passed = homes_env(&active.homes);
+        assert_eq!(passed[0], ("CLAUDE_CONFIG_DIR".to_string(), home("perso")));
+        for kind in [TranscriptKind::Codex, TranscriptKind::Pi] {
+            let key = kind.home_env();
+            assert_eq!(
+                passed
+                    .iter()
+                    .find(|(name, _)| name == key)
+                    .map(|(_, value)| value.clone()),
+                std::env::var(key).ok()
+            );
+        }
         assert!(configs.get(Some("ghost")).is_none());
     }
 
@@ -631,8 +658,16 @@ mod tests {
             None,
         );
         let record: serde_json::Value = serde_json::from_str(&launch_text(&launch)).unwrap();
-        let homes = resolve_homes(&Default::default(), None);
-        assert_eq!(record["traceHome"], homes.codex);
+        let kind = TranscriptKind::Codex;
+        let inherited = std::env::var_os(kind.home_env());
+        assert_eq!(
+            record["traceHome"],
+            serde_json::json!(default_trace_home(kind, inherited))
+        );
+        assert_eq!(
+            default_trace_home(kind, Some("/other/account".into())).as_deref(),
+            Some("/other/account")
+        );
         assert!(record["home"].is_null());
         assert!(launch_value(&launch).get("traceHome").is_none());
     }

@@ -37,6 +37,7 @@ fn factory_experiment_recomputes_paired_evidence_and_never_takes_an_unbound_repo
             ("/metric", json!("tool")),
             ("/baseline", json!("HEAD")),
             ("/schema_version", json!(0)),
+            ("/schema_version", json!(1)),
             ("/suite", json!("0".repeat(64))),
             ("/trials", json!(11)),
             ("/maxTrialCents", json!(0)),
@@ -49,6 +50,8 @@ fn factory_experiment_recomputes_paired_evidence_and_never_takes_an_unbound_repo
             ("/variants/1/pairs/0/task/effective", json!("claude-other")),
             ("/variants/1/pairs/0/task/elapsedMs", json!(1_000_000_000)),
             ("/variants/0/pairs", json!([])),
+            ("/variants/1/pairs/1/trial", json!(0)),
+            ("/variants/1/pairs/1/trial", json!(3)),
             ("/variants/0/rules", json!("0".repeat(40))),
             ("/variants/1/rules", json!("2".repeat(40))),
             ("/variants/1/id", json!("base")),
@@ -86,6 +89,36 @@ fn factory_experiment_recomputes_paired_evidence_and_never_takes_an_unbound_repo
         assert!(report["at"].is_i64());
         assert!(report["scores"][1].get("pairs").is_none());
         assert_eq!(count(&made.env, "threads"), 0);
+    });
+}
+
+#[test]
+fn factory_experiment_pairs_reordered_outcomes_by_trial_id() {
+    run(async {
+        let (made, case) = study(true, "tests").await;
+        let mut input = reported(&case);
+        let report = &mut input["change"]["report"];
+        report["variants"][1]["pairs"][2]["task"]["status"] = json!("failed");
+        report["variants"][1]["pairs"]
+            .as_array_mut()
+            .unwrap()
+            .rotate_left(1);
+        report["summary"]["scores"][1]["passed"] = json!(2);
+        report["summary"]["scores"][1]["wins"] = json!(1);
+        report["summary"]["status"] = json!("no_gain");
+        report["summary"]["reason"] = json!("insufficient_wins");
+        report["summary"]["suggestion"] = Value::Null;
+        assert!(made.call(input.clone()).await.is_err());
+        let summary = &mut input["change"]["report"]["summary"];
+        summary["scores"][1]["wins"] = json!(2);
+        summary["scores"][1]["losses"] = json!(1);
+        summary["status"] = json!("regressed");
+        summary["reason"] = json!("loss");
+        made.call(input).await.unwrap();
+        assert_eq!(
+            proposal(&made).await["learning"]["report"]["status"],
+            "regressed"
+        );
     });
 }
 

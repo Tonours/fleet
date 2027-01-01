@@ -213,12 +213,13 @@ async function turnBack() {
   });
   shell('input keyevent BACK');
   /** The field moves, and an emulator can take seconds to draw it once: a tap that falls beside it says nothing of the way back. */
-  const tapped = async () => {
+  const tapped = async (afterMiss) => {
     // At 20× animation duration, wait for the full viewport and the field in the same frame.
+    // A missed tap can land outside the editor. The next tap can focus it again.
     await until('back where it started', async () => {
       const now = await field();
-      if (now.height === full && now.held && !now.clips && !now.folded && sameTop(now.top, before.top)) return true;
-      throw new Error(JSON.stringify({ before, now }));
+      if (now.height === full && (now.held || afterMiss) && !now.clips && !now.folded && sameTop(now.top, before.top)) return true;
+      throw new Error(JSON.stringify({ before, now, afterMiss }));
     }, 40_000);
     await openKeyboard();
     const up = await top();
@@ -248,7 +249,7 @@ async function turnBack() {
       throw new Error(JSON.stringify({ up, before, ...now }));
     }, 40_000);
   };
-  for (let tries = 1; (await tapped()) === 'missed'; tries++)
+  for (let tries = 1; (await tapped(tries > 1)) === 'missed'; tries++)
     if (tries === 3) return console.log('not tested: three taps missed the field on its way down, this emulator draws too slowly');
 }
 

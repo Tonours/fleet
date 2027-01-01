@@ -727,7 +727,7 @@ fn a_thread_ended_during_a_shared_outage_keeps_its_previous_read() {
         let before = ci_reads(&t);
         t.gh.set(&json!({
             "graphql": { "stderr": OFFLINE, "delayMs": 400 },
-            "routes": [{ "argv": ["pr", "list"], "stderr": OFFLINE, "exit": 1 }],
+            "routes": [on_branch(2, "SUCCESS")],
         }));
         t.sweep_while(async { t.state("t2", ThreadState::Resolved) })
             .await;
@@ -744,31 +744,85 @@ fn a_thread_ended_during_a_shared_outage_keeps_its_previous_read() {
 }
 
 #[test]
-fn an_answer_older_than_the_ci_fence_cannot_change_the_pr() {
+fn an_old_shared_answer_is_read_again_without_overwriting_newer_ci() {
     run(async {
-        let t = setup_quiet(0);
         use fleet::storage::db::CiChecks;
-        for id in ["t2", "t3"] {
-            t.state(id, ThreadState::Resolved);
-        }
-        let mut answer = on_branch(1, "FAILURE");
-        answer["delayMs"] = json!(400);
-        t.gh.set(&json!({ "routes": [answer] }));
+
+        let t = setup().await;
+        t.gh.set(&json!({
+            "prs": [pull(1, "SUCCESS"), pull(2, "SUCCESS"), pull(3, "SUCCESS")],
+            "graphql": { "delayMs": 400 },
+        }));
         let newer = "9999-01-01T00:00:00.000Z";
         t.sweep_while(async {
             t.env
                 .storage
-                .observe_ci("t1", "acme/app#1", "new", CiChecks::Running, newer)
+                .observe_ci("t3", "acme/app#3", "new", CiChecks::Running, newer)
                 .expect("record the newer read");
         })
         .await;
-        assert_eq!(ci_reads(&t), [("t1".into(), newer.into(), false)]);
-        assert_eq!(t.waiting("t1"), None);
-        assert!(t.env.storage.ci_incidents("t1").expect("CI").is_empty());
+        assert_eq!(t.kinds(), ["api graphql", "pr view"]);
+        assert_eq!(
+            ci_reads(&t).pop().expect("t3"),
+            ("t3".into(), newer.into(), false)
+        );
+        let seen = t
+            .env
+            .storage
+            .last_ci_read("t3")
+            .expect("read CI")
+            .expect("CI");
+        assert_eq!(seen.head, "new");
+    });
+}
+
+#[test]
+fn an_individual_read_can_resolve_a_pr_after_the_clock_moves_back() {
+    run(async {
+        use fleet::storage::db::CiChecks;
+        use fleet::time::{iso_string, now_ms};
+
+        let t = setup_quiet(0);
+        for id in ["t2", "t3"] {
+            t.state(id, ThreadState::Resolved);
+        }
+        let future = iso_string(now_ms() + 3_600_000);
+        t.env
+            .storage
+            .observe_ci("t1", "acme/app#1", "new", CiChecks::Running, &future)
+            .expect("record a CI read before the clock moves back");
 
         t.gh.set(&json!({ "stderr": OFFLINE, "exit": 1 }));
         t.sweep().await;
-        assert_eq!(ci_reads(&t), [("t1".into(), newer.into(), false)]);
+        assert_eq!(ci_reads(&t), [("t1".into(), future.clone(), false)]);
+
+        let mut merged = pull(1, "SUCCESS");
+        merged["state"] = json!("MERGED");
+        t.github(&[merged]);
+        t.sweep().await;
+        assert_eq!(t.env.thread("t1").state, ThreadState::Resolved);
+        assert_eq!(
+            t.env.thread("t1").pr.expect("merged PR").state,
+            PrState::Merged
+        );
+        assert_eq!(ci_reads(&t), [("t1".into(), future, false)]);
+    });
+}
+
+#[test]
+fn an_individual_failed_read_fences_ci_when_the_thread_changes() {
+    run(async {
+        let t = setup_quiet(0);
+        for id in ["t2", "t3"] {
+            t.state(id, ThreadState::Resolved);
+        }
+        t.gh.set(&json!({
+            "routes": [{ "argv": ["pr", "list"], "stderr": OFFLINE, "exit": 1, "delayMs": 400 }],
+        }));
+        t.sweep_while(async { t.state("t1", ThreadState::Working) })
+            .await;
+        assert_eq!(t.kinds(), ["pr list"]);
+        assert_eq!(ci_reads(&t).len(), 1);
     });
 }
 

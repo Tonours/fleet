@@ -345,22 +345,21 @@ impl Threads {
         answer: &Result<Option<GhPr>, String>,
     ) -> CallResult<Option<bool>> {
         let read_at = reading.read_at.as_str();
+        let stored = self.storage.thread(&thread.id)?;
+        let found = match answer {
+            Ok(found) => found,
+            Err(_) if stored.is_some() => {
+                self.storage.mark_ci_unobserved(&thread.id, read_at)?;
+                return Ok(Some(false));
+            }
+            Err(_) => return Ok(None),
+        };
         let current = &reading.current;
-        if self.storage.thread(&thread.id)?.is_none_or(|stored| {
+        if stored.is_none_or(|stored| {
             stored.state == ThreadState::Resolved
                 || stored.state != current.state
                 || stored.session_id != current.session_id
         }) {
-            return Ok(None);
-        }
-        let found = match answer {
-            Ok(found) => found,
-            Err(_) => {
-                self.storage.mark_ci_unobserved(&thread.id, read_at)?;
-                return Ok(Some(false));
-            }
-        };
-        if self.storage.ci_read_after(&thread.id, read_at)? {
             return Ok(None);
         }
         let observed = found.as_ref().and_then(|pr| {
@@ -474,14 +473,15 @@ impl Threads {
         reading: PrReading,
         answer: Result<Option<GhPr>, String>,
     ) -> CallResult<bool> {
-        let Some(recorded) = self
+        let recorded = self
             .storage
-            .snapshot(true, || self.record_pr(thread, &reading, &answer))?
-        else {
-            return Ok(false);
-        };
-        self.report_pr_read(thread, &answer);
-        if !recorded {
+            .snapshot(true, || self.record_pr(thread, &reading, &answer))?;
+        if recorded.is_some() {
+            self.report_pr_read(thread, &answer);
+        } else if answer.is_ok() {
+            self.pr_errors.borrow_mut().remove(&thread.id);
+        }
+        if recorded != Some(true) {
             return Ok(false);
         }
         let Ok(Some(found)) = answer else {

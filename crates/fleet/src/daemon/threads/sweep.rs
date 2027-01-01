@@ -176,7 +176,7 @@ impl Threads {
     async fn settle_shared(&self, answers: Vec<(ThreadRecord, Shared)>) -> CallResult<Vec<String>> {
         let mut followed = Vec::new();
         for (thread, shared) in answers {
-            if self.still_followed(&shared.known).await && !shared.is_old() {
+            if self.still_followed(&shared.known).await {
                 followed.push((thread, shared));
             }
         }
@@ -186,6 +186,9 @@ impl Threads {
 
         let recorded = self.storage.snapshot(true, || {
             let mut recorded = Vec::new();
+            if followed[0].1.is_old() {
+                return Ok(recorded);
+            }
             for (thread, shared) in followed {
                 if self.accepts_shared(&thread, &shared)?
                     && let Some(observed) =
@@ -241,7 +244,8 @@ impl Threads {
             && !self.halted()
             && !self.storage.paused()?
             && !self.engaged(&thread.id)
-            && self.still_asks(thread, known, reading)?)
+            && self.still_asks(thread, known, reading)?
+            && (answer.is_err() || !self.storage.ci_read_after(&thread.id, &reading.read_at)?))
     }
 
     /// Whether the answer says what the last daemon stored of the thread's PR.

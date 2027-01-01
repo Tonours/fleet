@@ -158,7 +158,13 @@ interface Placed {
  * What comes fades in at its place, what closes fades where it stood, and its neighbours glide to their new places.
  * Only while the page stays the same: when the page changes, the bar is at its new places in the first frame.
  */
-function useTabMoves(box: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLElement | null>, lit: Lit, ready = true) {
+function useTabMoves(
+  box: RefObject<HTMLElement | null>,
+  ghosts: RefObject<HTMLElement | null>,
+  lit: Lit,
+  ready = true,
+  scrolled?: RefObject<number>,
+) {
   const before = useRef<{ lit: Lit; width: number; items: Map<string, Placed> }>(undefined);
   const own = useRef(new Map<HTMLElement, Animation>());
   useLayoutEffect(() => () => {
@@ -171,10 +177,15 @@ function useTabMoves(box: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLE
   }, []);
   useLayoutEffect(() => {
     const root = box.current;
-    if (!root || !ready || !root.clientWidth) return void (before.current = undefined);
+    if (!root || !ready || !root.clientWidth) {
+      before.current = undefined;
+      if (scrolled) scrolled.current = 0;
+      return;
+    }
     const was = before.current;
     const width = root.clientWidth;
     const list = root.querySelector<HTMLElement>('[data-part=tabs]');
+    const seen = scrolled ? scrolled.current : 0;
     const scroll = list?.scrollLeft ?? 0;
     const items: [string, HTMLElement, boolean][] = [
       ...[...root.querySelectorAll<HTMLElement>('.tab')].flatMap((el) => {
@@ -185,6 +196,11 @@ function useTabMoves(box: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLE
         (el) => [el.dataset.part!, el, false] as [string, HTMLElement, boolean],
       ),
     ];
+    const sameKeys = !!was && was.items.size === items.length && items.every(([key]) => was.items.has(key));
+    if (sameKeys && was.lit === lit && was.width === width && own.current.size > 0) {
+      if (scrolled) scrolled.current = scroll;
+      return;
+    }
     const live = new Map<HTMLElement, number>();
     for (const [, el] of items) {
       const prev = own.current.get(el);
@@ -205,14 +221,14 @@ function useTabMoves(box: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLE
       }),
     );
     before.current = { lit, width, items: now };
+    if (scrolled) scrolled.current = scroll;
     if (was && was.lit !== lit) ghosts.current?.replaceChildren();
-    const sameKeys = !!was && was.items.size === now.size && [...now.keys()].every((key) => was.items.has(key));
     const timed = was && was.lit === lit && was.width === width && !sameKeys ? moving() : undefined;
     if (!was || !timed) return;
-    for (const [key, { el, tab, left }] of now) {
+    for (const [key, { el, tab, inList, left }] of now) {
       const from = was.items.get(key);
       if (from) {
-        const dx = from.left + (live.get(el) ?? 0) - left;
+        const dx = (inList ? from.left - seen - (left - scroll) : from.left - left) + (live.get(el) ?? 0);
         if (Math.abs(dx) >= 1) {
           const glide = el.animate([{ translate: `${dx}px 0` }, { translate: '0 0' }], timed('settle', 'out'));
           own.current.set(el, glide);
@@ -233,7 +249,7 @@ function useTabMoves(box: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLE
     const clip = list ? list.getBoundingClientRect().right - origin.left : width;
     for (const [key, { el, tab, inList, left, top, width: w, height: h }] of was.items) {
       if (!tab || now.has(key) || !ghosts.current) continue;
-      const at = inList ? left - scroll : left;
+      const at = inList ? left - seen : left;
       if (at + w <= 0 || at >= clip) continue;
       const ghost = el.cloneNode(true) as HTMLElement;
       delete ghost.dataset.moving;
@@ -268,6 +284,7 @@ export function Tabs({ day, hands, apart, lit, letters, open, close, leave, crea
   const list = useRef<HTMLDivElement>(null);
   const handsBox = useRef<HTMLDivElement>(null);
   const ghosts = useRef<HTMLSpanElement>(null);
+  const scrolled = useRef(0);
   const places: Lit[] = ['day', ...hands.map(({ id }) => id), ...(apart ? ['apart'] : [])];
   const alone = (id: Lit) => id !== lit && places[places.indexOf(id) + 1] !== lit;
   /** Those that share the room of the bar, and the ones among them that are not open. */
@@ -276,7 +293,10 @@ export function Tabs({ day, hands, apart, lit, letters, open, close, leave, crea
   useLayoutEffect(() => {
     const el = list.current;
     if (!el) return;
-    const read = () => edges(el);
+    const read = () => {
+      scrolled.current = el.scrollLeft;
+      edges(el);
+    };
     const sizes = new ResizeObserver(read);
     sizes.observe(el);
     el.addEventListener('scroll', read, { passive: true });
@@ -292,7 +312,7 @@ export function Tabs({ day, hands, apart, lit, letters, open, close, leave, crea
     if (on) el.scrollLeft += on.getBoundingClientRect().left - el.getBoundingClientRect().left - (el.clientWidth - on.offsetWidth) / 2;
     edges(el);
   }, [lit, hands.length]);
-  useTabMoves(handsBox, ghosts, lit);
+  useTabMoves(handsBox, ghosts, lit, true, scrolled);
   return (
     <nav aria-label="Travaux ouverts" data-part="in-hand">
       <Place

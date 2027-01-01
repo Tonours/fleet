@@ -2892,4 +2892,75 @@ test.describe('move', () => {
       expect(await page.evaluate(() => (window as unknown as { __mountAnims?: string[] }).__mountAnims)).toEqual([]);
     });
   });
+
+  test('Closing a tab in a scrolled bar keeps its right neighbour in place and puts the ghost where the tab was', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.setViewportSize({ width: 900, height: 800 });
+    const many = Array.from({ length: 12 }, (_, i) => one('w' + i, 'building', 'Travail n' + i + '.'));
+    await kept(page, many.map(({ id, title }) => ({ id, name: title! })));
+    await start(page, many);
+    const list = page.locator('nav [data-part=tabs]');
+    await expect(list).toBeVisible();
+
+    const measure = (target: string) =>
+      page.evaluate((name) => {
+        const all = [...document.querySelectorAll<HTMLElement>('nav [data-part=tabs] .tab')];
+        const x = (el: Element) => Math.round(el.getBoundingClientRect().left);
+        const gone = all.find((el) => el.textContent!.includes(name))!;
+        const next = gone.nextElementSibling!;
+        const prev = gone.previousElementSibling!;
+        const before = { gone: x(gone), next: x(next), prev: x(prev) };
+        gone.querySelector<HTMLElement>('[data-part=close-tab]')!.click();
+        const ghost = document.querySelector('[data-part=tab-ghosts] > *');
+        const first = { ghost: ghost ? x(ghost) : null, next: x(next), prev: x(prev) };
+        return { before, first };
+      }, target);
+
+    // Scrolled to the end on the day: closing n9 clamps scrollLeft, so n10 stays put and the ghost stands where n9 was.
+    await list.evaluate((el) => (el.scrollLeft = 9999));
+    await expect.poll(() => list.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const atEnd = await measure('n9.');
+    expect(Math.abs(atEnd.first.ghost! - atEnd.before.gone)).toBeLessThanOrEqual(2);
+    expect(Math.abs(atEnd.first.next - atEnd.before.next)).toBeLessThanOrEqual(2);
+    expect(Math.abs(atEnd.first.prev - atEnd.before.prev)).toBeLessThanOrEqual(2);
+
+    // Scrolled to the middle with a work open: closing n3 re-centres n5, yet the ghost and neighbours start from where they stood.
+    await place(page, 'Travail n5.').click();
+    await expect(title(page)).toHaveText('Travail n5.');
+    await list.evaluate((el) => (el.scrollLeft = 200));
+    await expect.poll(() => list.evaluate((el) => Math.round(el.scrollLeft))).toBe(200);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const atMid = await measure('n3.');
+    expect(Math.abs(atMid.first.ghost! - atMid.before.gone)).toBeLessThanOrEqual(2);
+    expect(Math.abs(atMid.first.next - atMid.before.next)).toBeLessThanOrEqual(2);
+    expect(Math.abs(atMid.first.prev - atMid.before.prev)).toBeLessThanOrEqual(2);
+  });
+
+  test('A redraw during a tab glide lets the running glide finish', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await kept(page, several().map(({ id, title }) => ({ id, name: title! })));
+    await start(page, several());
+    await place(page, 'Thème sombre').click();
+    await expect(title(page)).toHaveText('Thème sombre');
+
+    const keptMoving = await page.evaluate(async () => {
+      const frame = () => new Promise(requestAnimationFrame);
+      const active = () =>
+        [...document.querySelectorAll<HTMLElement>('nav [data-part=tabs] .tab')].flatMap((el) =>
+          el.getAnimations().filter((a) => !(a instanceof CSSTransition)),
+        );
+      document.querySelector<HTMLElement>('[aria-label*="Fermer l’onglet Importer"]')!.click();
+      await frame();
+      const before = active().length;
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }));
+      await new Promise((r) => setTimeout(r, 0));
+      const after = active().length;
+      const dialogOpen = !!document.querySelector('[role=dialog], dialog[open]');
+      return { before, after, dialogOpen };
+    });
+    expect(keptMoving.dialogOpen).toBe(true);
+    expect(keptMoving.before).toBeGreaterThan(0);
+    expect(keptMoving.after).toBe(keptMoving.before);
+  });
 });

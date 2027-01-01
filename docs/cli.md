@@ -502,13 +502,17 @@ A study reads a session's transcripts from the harness home recorded at launch. 
 
 An improvement names its `study`, and each quote the `order` and `project` it comes from. `earlier` has the studies of the improvements that do not come from the `last` one. `tools` and `traces` are `null` for a study that runs, failed, or is older than these counts: unknown, not zero.
 
-On upgrade, Fleet can follow a previously started improvement when the work
-id, project, slug and admission time identify one order or thread. If the
-work was removed or cannot be identified, its status stays unknown. The
-recorded path may now point to a different directory, even one older than
-the work. The upgrade leaves the checkout unbound. Before activation,
-[confirm the original checkout](#launch-an-older-proposal) from the owner
-terminal. If you cannot verify it, leave the work unbound.
+On upgrade, Fleet can recover a previously started order from a completed
+study. Its saved work id must match a stored order with the proposal's
+project and slug and an absolute repository path. If the order cannot be
+identified or its id also identifies a thread, the status stays unknown.
+Older thread launches keep their recorded decision. Their work stays unknown
+and cannot be activated.
+
+A recovered order's checkout remains unbound. Its recorded path may now
+point to a different directory. Before activation, [confirm the original
+checkout](#launch-an-older-proposal) from the owner terminal. If you cannot
+verify it, leave the checkout unbound.
 
 Older open proposals recorded only a project. Fleet cannot infer the
 checkout from the orders quoted in the study, which may concern a different

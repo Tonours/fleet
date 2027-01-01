@@ -62,6 +62,13 @@ function Quoted({ children }: { children: ReactNode }) {
   );
 }
 
+/** The way to its files where Fleet does not read them. */
+export const ToFiles = ({ pull: { number, url } }: { pull: { number: number; url: string } }) => (
+  <p className="m-0">
+    <WebLink href={`${url}/files`} text="Lire ses fichiers sur GitHub" label={`Lire les fichiers de la PR ${number} sur GitHub`} />
+  </p>
+);
+
 /** Its key holds the commit, so another PR or another commit starts from nothing. */
 function KnownPull({
   scope,
@@ -69,6 +76,7 @@ function KnownPull({
   known,
   opens,
   active,
+  past,
   holder,
   held,
   came,
@@ -78,11 +86,12 @@ function KnownPull({
   known: NonNullable<SeenPull['known']>;
   opens: number;
   active: boolean;
+  past?: boolean;
   holder?: Holder;
   held: RefObject<HTMLElement | null>;
   came: RefObject<Came>;
 }) {
-  const { page, files, busy, stale, problem, valid, unread, load } = usePull(scope, { ...pull, head: known.head });
+  const { page, files, busy, stale, problem, valid, unread, load } = usePull(scope, { ...pull, head: known.head }, past);
 
   const asked = useRef<string>(undefined);
   const askedAt = useRef(0);
@@ -214,12 +223,12 @@ function KnownPull({
               )}
             </p>
           )
+        ) : reading ? (
+          <p role="status" className="m-0 text-base">
+            Lecture en cours…
+          </p>
         ) : (
-          reading && (
-            <p role="status" className="m-0 text-base">
-              Lecture en cours…
-            </p>
-          )
+          holder && <ToFiles pull={pull} />
         )}
       </div>
       {shown.length > 0 && (
@@ -278,13 +287,14 @@ function KnownPull({
  * The PR of an agent, under its words: its state, its checks in one sentence, its files with their
  * changes. `opens` is how many files are unfolded at first, `title` is the one of the page. One line
  * and its link remain when the snapshot does not give the last commit, or when the daemon does not read a PR.
- * In a `holder` only its files show, or what keeps them from being read.
+ * In a `holder` only its files show, or what keeps them from being read. Of a commit that is `past` nothing more is read.
  */
 export function PullSection({
   scope,
   pull,
   opens,
   active,
+  past,
   title,
   holder,
 }: {
@@ -292,6 +302,7 @@ export function PullSection({
   pull: SeenPull;
   opens: number;
   active: boolean;
+  past?: boolean;
   title: RefObject<HTMLElement | null>;
   holder?: Holder;
 }) {
@@ -366,6 +377,7 @@ export function PullSection({
           known={known}
           opens={opens}
           active={active}
+          past={past}
           holder={holder}
           held={held}
           came={came}

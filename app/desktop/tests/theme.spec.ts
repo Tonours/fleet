@@ -260,6 +260,12 @@ test(
     for (const shadow of ['0 1px 3px #0003', '0 1px 2px 20px #0003', '20px 0 0 #0003'])
       expect(await fault(`${composer} { box-shadow: ${shadow} !important }`, shapes)).toEqual([expect.stringContaining('ombre')]);
     expect(await fault('.bleed { box-shadow: 20px 0 0 #0003 !important }', shapes)).toContainEqual(expect.stringContaining('ombre'));
+    const narrow = page.viewportSize()!;
+    await page.setViewportSize({ width: 360, height: 640 });
+    expect(await fault('html { font-size: 24px !important } .bleed { box-shadow: 18px 0 0 #0003 !important }', shapes)).toContainEqual(
+      expect.stringContaining('ombre'),
+    );
+    await page.setViewportSize(narrow);
     const mark = '[data-part=opening] [data-part=dot]';
     await expect(page.locator(mark)).toHaveCount(1);
     for (const corner of ['0px', '5%'])

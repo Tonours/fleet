@@ -1,6 +1,6 @@
 import { Menu } from '@base-ui/react/menu';
 import { Check } from 'lucide-react';
-import { createContext, useContext, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { createContext, useContext, useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { cn } from '#lib/utils';
 import { Back } from '../back';
 import { fades, Lines } from '../fades';
@@ -58,6 +58,27 @@ export function ToolLine({ tool }: { tool: Tool }) {
       {tool.current && <Check aria-hidden className="ml-auto size-4 shrink-0 text-muted-foreground" />}
       {key && <Kbd aria-hidden>{key}</Kbd>}
     </Menu.Item>
+  );
+}
+
+/** One of some, chosen in a menu that closes on it. The one of now has its mark. */
+export function MenuChoice({ name, value, all, choose }: { name: string; value: string; all: readonly (readonly [value: string, label: string])[]; choose: (value: string) => void }) {
+  const close = useContext(Choose);
+  const id = useId();
+  return (
+    <Menu.RadioGroup value={value} aria-labelledby={id}>
+      <div id={id} className="px-2 pt-1.5 pb-0.5 text-sm/5 text-muted-foreground">
+        {name}
+      </div>
+      {all.map(([one, label]) => (
+        <Menu.RadioItem key={one} value={one} closeOnClick className={menuRow} onClick={() => close({ label, open: () => choose(one) })}>
+          <span>{label}</span>
+          <Menu.RadioItemIndicator className="shrink-0">
+            <Check aria-hidden className="size-4 text-muted-foreground" />
+          </Menu.RadioItemIndicator>
+        </Menu.RadioItem>
+      ))}
+    </Menu.RadioGroup>
   );
 }
 
@@ -130,7 +151,7 @@ export function ToolMenu({
             ref={popup}
             aria-label={hung?.name}
             finalFocus={() => !chosen.current && !elsewhere() && (hung?.on ?? true)}
-            className={cn('picker-list', hung ? 'w-65' : 'rises w-60')}
+            className={cn('picker-list', hung ? 'hung w-65' : 'rises w-60')}
           >
             <Back close={() => root.current?.close()} />
             {!hung && <Grip close={() => root.current?.close()} />}

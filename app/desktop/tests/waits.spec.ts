@@ -2,11 +2,11 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { repositories } from './access';
 import { beside, cause, day, morning, name, now as today, place } from './beside';
-import { sessions } from './blockages';
 import { order, plain } from './factory';
+import { confirm, find, invitation, journal, open, places, projectPage, request, result, seedMessages, sends, toProject, visit } from './rig';
+import { sessions } from './blockages';
 import { small } from './phone';
 import { entries } from './queue';
-import { confirm, find, invitation, journal, open, places, request, result, seedMessages, sends, visit } from './rig';
 import { act, agent, look, other, sheet, title, up } from './sheet';
 import type { FullOrder, Improvement, Study } from '../src/factory';
 
@@ -15,7 +15,7 @@ test.use({ timezoneId: 'Europe/Paris' });
 const now = Date.parse('2026-12-15T10:00:00Z');
 const why = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry export`';
 const stopped = () => order('export', 'reviewing', now, { title: 'Exporter', who: 'owner', hold: why, action: why, acts: ['suspend'] });
-const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
+const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true }).or(projectPage(page));
 const form = (page: Page) => view(page).getByRole('form', { name: 'Nouveau travail' });
 /** The page of the factory, or the order that stands in its place. */
 const here = (page: Page) => view(page).or(sheet(page));
@@ -870,7 +870,7 @@ const found = (id: string, title: string): Improvement => ({
 });
 test('In a study each act says beside itself what it waits for and why it did not leave', { tag: '@flow' }, async ({ page }) => {
   const { chat, holdRequest } = await factory(page, [], { every: 10, unread: 3, last: null, improvements: [found('i1-1', 'Dire comment lancer les tests'), found('i1-2', 'Raccourcir la consigne')] });
-  await view(page).getByRole('button', { name: /^Améliorer/ }).click();
+  await toProject(page);
   const [first, second] = ['Dire comment', 'Raccourcir'].map((title) => view(page).getByRole('listitem').filter({ hasText: title }));
   await expect(second).toBeVisible();
   await stop(page);
@@ -896,12 +896,13 @@ for (const [what, name, act, over] of [
 ] as const)
   test(`In a study what was asked keeps its place until it is over: ${what}`, { tag: '@flow' }, async ({ page }) => {
     const { chat, holdRequest } = await factory(page, [], { every: 10, unread: 3, last: null, improvements: [found('i1-1', 'Dire comment lancer les tests'), found('i1-2', 'Raccourcir la consigne')] });
-    await view(page).getByRole('button', { name: /^Améliorer/ }).click();
+    await toProject(page);
     const next = view(page).getByRole('listitem').filter({ hasText: 'Raccourcir' }).getByRole('button', { name: 'Lancer sur web' });
     await expect(next).toBeVisible();
     await stop(page);
     const held = holdRequest('order');
     const place = async (name: string) => (({ x, y }) => ({ x, y }))((await button(page, name).first().boundingBox())!);
+    await button(page, name).first().scrollIntoViewIfNeeded();
     const before = await place(name);
     await button(page, name).first().press('Enter');
     await expect.poll(held.calls).toBe(1);
@@ -909,7 +910,7 @@ for (const [what, name, act, over] of [
     const read = chat.factory.calls.length;
     await page.clock.runFor(21_000);
     await expect.poll(() => chat.factory.calls.length).toBeGreaterThan(read);
-    if (act.act === 'improve') await expect(view(page).getByRole('button', { name: /^Améliorer/ })).not.toContainText('2');
+    if (act.act === 'improve') await expect(page.locator('[data-projects]')).toContainText('1');
     chat.factory.failure = 'offline';
     await lose(page, held, () => chat.factory.calls.length);
     await expect(line(page).filter({ visible: true })).toHaveText(`Hors connexion. ${unsure}`);
@@ -938,7 +939,7 @@ for (const [name, act] of [
 ] as const)
   test(`In a study what is done takes no second press before the list is read again: ${name}`, { tag: '@flow' }, async ({ page }) => {
     const { chat, holdRequest } = await factory(page, [], { every: 10, unread: 3, last: null, improvements: [found('i1-1', 'Dire comment lancer les tests'), found('i1-2', 'Raccourcir la consigne')] });
-    await view(page).getByRole('button', { name: /^Améliorer/ }).click();
+    await toProject(page);
     await expect(button(page, name).first()).toBeVisible();
     await stop(page);
     const reads = holdRequest('orders');
@@ -958,14 +959,16 @@ for (const [name, act] of [
 test('In a study what waits is still there for who comes back, and is not asked twice', { tag: '@flow' }, async ({ page }) => {
   const act = { act: 'improve', id: 'i1-1' } as const;
   const { chat, holdRequest } = await factory(page, [], { every: 10, unread: 3, last: null, improvements: [found('i1-1', 'Dire comment lancer les tests'), found('i1-2', 'Raccourcir la consigne')] });
-  const go = (name: RegExp) => view(page).getByRole('navigation', { name: 'Vues de l’usine' }).getByRole('button', { name }).press('Enter');
   const back = async () => {
-    await go(/^Lignes/);
-    await expect(view(page).getByRole('article', { name: 'Ligne de web' })).toBeVisible();
-    await go(/^Améliorer/);
+    await projectPage(page).getByRole('button', { name: 'Usine' }).press('Enter');
+    await expect(projectPage(page)).toHaveCount(0);
+    await page.getByRole('button', { name: /^Projets/ }).press('Enter');
+    await page.clock.runFor(50);
+    await page.getByRole('menuitem').filter({ hasText: 'web' }).press('Enter');
+    await page.clock.runFor(50);
   };
   const next = view(page).getByRole('listitem').filter({ hasText: 'Raccourcir' }).getByRole('button', { name: 'Lancer sur web' });
-  await go(/^Améliorer/);
+  await toProject(page);
   await expect(next).toBeVisible();
   await stop(page);
   const held = holdRequest('order');
@@ -975,7 +978,6 @@ test('In a study what waits is still there for who comes back, and is not asked 
   const read = chat.factory.calls.length;
   await page.clock.runFor(21_000);
   await expect.poll(() => chat.factory.calls.length).toBeGreaterThan(read);
-  await expect(view(page).getByRole('button', { name: /^Améliorer/ })).not.toContainText('2');
   await back();
   await expect(line(page).filter({ visible: true })).toHaveText(`21 s${unsure}`);
   await expect(next).toBeDisabled();
@@ -1174,8 +1176,7 @@ async function edited(page: Page, lines: Rig['chat']['factory']['lines'] = {}) {
     prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, lines, lessons: [{ ...lesson, add }] }),
   });
   await visit(page, 'Usine');
-  await view(page).getByRole('navigation', { name: 'Vues de l’usine' }).getByRole('button', { name: /^Lignes/ }).click();
-  return { rig, within: view(page).getByRole('article', { name: 'Ligne de web' }) };
+  return { rig, within: await toProject(page) };
 }
 const refusedFields = 'Vérifie les champs et le format des captures.';
 const keyless = { not: 'canceled', failed: 'Empreinte annulée, rien n’est parti.' };
@@ -1305,22 +1306,24 @@ const acts: Record<string, Act> = {
     sends: (call) => call.line?.workflow,
     async reach(page) {
       const { rig, within } = await edited(page);
+      await within.getByRole('button', { name: 'Changer · Code' }).click();
       await within.getByLabel('Consignes pour l’agent').fill('Utilise npm.');
       await within.getByRole('button', { name: 'Revoir le changement' }).click();
       return {
-        ...{ rig, within, press: () => within.getByRole('button', { name: 'Enregistrer' }).press('Enter') },
+        ...{ rig, within, press: () => within.getByRole('button', { name: /^Enregistrer/ }).press('Enter') },
         typed: () => expect(within).toContainText('Utilise npm.'),
       };
     },
     failed: 'Pas enregistré : Fleet l’a refusé. Tes changements restent ici.',
     says: 'Fleet écrit ces étapes.',
-    done: 'Enregistré. Les prochains ordres suivront cette ligne.',
+    done: 'Enregistré. Les prochains travaux suivront ces étapes.',
   },
   'A lesson that is put aside': {
     by: 'line',
     sends: (call) => call.line?.workflow,
     async reach(page) {
       const { rig, within } = await edited(page);
+      await within.getByRole('button', { name: 'Changer · Code' }).click();
       const field = within.getByLabel('Consignes pour l’agent');
       await field.fill('Utilise npm.');
       return {
@@ -1453,17 +1456,17 @@ for (const [what, reason, theirs] of [
   test(`${what} that another window wrote first is no receipt, and is to be compared`, { tag: '@flow' }, async ({ page }) => {
     const { reach, by } = acts[what];
     await page.clock.install();
-    const { rig, press, within } = await reach(page);
+    const { rig, press, within, typed } = await reach(page);
     await page.clock.pauseAt(Date.now() + 60_000);
     const held = rig.holdRequest(by, true);
     await press();
     await expect.poll(held.waiting).toBe(true);
     rig.chat.factory.lines.web = { revision: 'r9', workflow: { ...plain, ...theirs } as typeof plain };
     held.release('timeout');
-    const changed = within.getByText('Cette ligne a changé depuis ton brouillon. Compare avant d’enregistrer, ou repars de la version actuelle.');
+    const changed = within.getByText('Ces étapes ont changé depuis ton brouillon.');
     await expect.poll(async () => (await page.clock.runFor(500), changed.isVisible())).toBe(true);
     await expect(toldIn(within)).toHaveCount(0);
-    await expect(within.getByLabel('Consignes pour l’agent')).toHaveValue('Utilise npm.');
+    await typed?.();
   });
 }
 
@@ -1484,7 +1487,7 @@ for (const [where, gone] of [
     rig.chat.factory.lines.web = { revision: 'r9', workflow: { ...plain, dismissed: ['tests,stall'] } };
     if (gone) rig.chat.factory.lessons = [];
     held.release('timeout');
-    const says = within.getByText('Cette ligne a changé entre-temps.');
+    const says = within.getByText('Ces étapes ont changé entre-temps.');
     await expect.poll(async () => (await page.clock.runFor(500), says.count())).toBe(1);
     await expect(aside).toHaveCount(gone ? 0 : 1);
     await expect(toldIn(within)).toHaveCount(gone ? 0 : 1);
@@ -1496,7 +1499,7 @@ test.describe('A project on a phone', () => {
   test('The hand that saves a line stays over the check of its receipt', { tag: '@flow' }, async ({ page }) => {
     await page.clock.install();
     const { rig, within } = await acts['The line of a project'].reach(page);
-    const save = within.getByRole('button', { name: /^(Enregistrer|Enregistrement…)$/ });
+    const save = within.getByRole('button', { name: /^(Enregistrer 1 changement|Enregistrement…)$/ });
     await save.scrollIntoViewIfNeeded();
     await page.clock.pauseAt(Date.now() + 60_000);
     const held = rig.holdRequest('line', true);
@@ -1517,9 +1520,9 @@ test('A repair refused because the line was already repaired still says why', { 
   const { rig, within } = await edited(page, { web: { revision: 'r1', workflow: plain, problem: 'its file is damaged' } });
   await within.getByRole('button', { name: 'Revoir le changement' }).click();
   rig.chat.factory.lines.web = { revision: 'r2', workflow: plain };
-  await within.getByRole('button', { name: 'Enregistrer' }).click();
-  await expect(within.getByText('Cette ligne a changé entre-temps.')).toBeVisible();
-  await expect(within.getByRole('button', { name: 'Enregistrer' })).toHaveCount(0);
+  await within.getByRole('button', { name: /^Enregistrer/ }).click();
+  await expect(within.getByText('Ces étapes ont changé entre-temps.')).toBeVisible();
+  await expect(within.getByRole('button', { name: /^Enregistrer/ })).toHaveCount(0);
 });
 
 test('A damaged line is no receipt of its own repair', { tag: '@flow' }, async ({ page }) => {
@@ -1528,7 +1531,7 @@ test('A damaged line is no receipt of its own repair', { tag: '@flow' }, async (
   await within.getByRole('button', { name: 'Revoir le changement' }).click();
   await page.clock.pauseAt(Date.now() + 60_000);
   const held = rig.holdRequest('line', true);
-  await within.getByRole('button', { name: 'Enregistrer' }).press('Enter');
+  await within.getByRole('button', { name: /^Enregistrer/ }).press('Enter');
   await expect.poll(held.waiting).toBe(true);
   await page.clock.runFor(15_000);
   const checks = within.getByRole('button', { name: check });
@@ -1536,7 +1539,7 @@ test('A damaged line is no receipt of its own repair', { tag: '@flow' }, async (
   await expect(toldIn(within)).toContainText('Fleet n’a encore rien reçu.');
   held.does();
   await checks.press('Enter');
-  await expect(within.getByText('Enregistré. Les prochains ordres suivront cette ligne.')).toBeVisible();
+  await expect(within.getByText('Enregistré. Les prochains travaux suivront ces étapes.')).toBeVisible();
   expect(rig.chat.factory.lines.web).toMatchObject({ revision: 'r2', workflow: plain });
 });
 
@@ -1546,14 +1549,14 @@ test('A line that is damaged in another way since is no receipt of its repair', 
   await within.getByRole('button', { name: 'Revoir le changement' }).click();
   await page.clock.pauseAt(Date.now() + 60_000);
   const held = rig.holdRequest('line', true);
-  await within.getByRole('button', { name: 'Enregistrer' }).press('Enter');
+  await within.getByRole('button', { name: /^Enregistrer/ }).press('Enter');
   await expect.poll(held.waiting).toBe(true);
   rig.chat.factory.lines.web = { revision: 'r9', workflow: plain, problem: 'it is not UTF-8' };
   held.release('timeout');
   await expect.poll(async () => (await page.clock.runFor(500), toldIn(within).count())).toBe(1);
-  await expect(toldIn(within)).toHaveText('Cette ligne a changé entre-temps.');
+  await expect(toldIn(within)).toHaveText('Ces étapes ont changé entre-temps.');
   await expect(within.getByText('it is not UTF-8')).toBeVisible();
-  await expect(within.getByText('Enregistré. Les prochains ordres suivront cette ligne.')).toHaveCount(0);
+  await expect(within.getByText('Enregistré. Les prochains travaux suivront ces étapes.')).toHaveCount(0);
 });
 
 test('A lesson that waits keeps its place when one writes it on the line meanwhile', { tag: '@flow' }, async ({ page }) => {
@@ -1563,16 +1566,17 @@ test('A lesson that waits keeps its place when one writes it on the line meanwhi
   const held = rig.holdRequest('line', true);
   await press();
   await expect.poll(held.waiting).toBe(true);
-  await within.getByRole('button', { name: 'Ajouter à la ligne' }).press('Enter');
-  await expect(within.getByLabel('Fleet t’appelle')).toHaveValue('2');
+  await within.getByRole('region', { name: 'Propositions du projet' }).getByRole('button', { name: 'Ajouter' }).press('Enter');
+  const steps = within.getByRole('list', { name: 'Étapes' });
+  await expect(steps).toContainText('après deux essais');
   const review = within.getByRole('button', { name: 'Revoir les 2 changements' });
   await expect(review, 'the line that says what waits is on this step').toBeDisabled();
   await page.clock.runFor(15_000);
   held.does();
   await within.getByRole('button', { name: check }).press('Enter');
   await expect(within.getByText('Proposition écartée. Elle ne reviendra pas.')).toBeVisible();
-  await expect(within.getByRole('region', { name: 'Propositions' })).toHaveCount(0);
-  await expect(within.getByLabel('Fleet t’appelle')).toHaveValue('2');
+  await expect(within.getByRole('region', { name: 'Propositions du projet' })).toHaveCount(0);
+  await expect(steps).toContainText('après deux essais');
   await expect(review).toBeEnabled();
 });
 

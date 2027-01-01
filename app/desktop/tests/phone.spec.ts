@@ -653,12 +653,11 @@ test.describe('a phone', () => {
       await expect(lines, 'they fade where they go on').toHaveAttribute('data-after');
       const number = lines.locator('[data-part=number]').last();
       const { x, y } = (await number.boundingBox())!;
-      const finger = await page.context().newCDPSession(page);
-      const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', left?: number) =>
-        finger.send('Input.dispatchTouchEvent', { type, touchPoints: left ? [{ x: left, y: y + 10 }] : [] });
-      await touch('touchStart', 300);
-      for (const left of [280, 240, 200, 160]) await touch('touchMove', left);
-      await touch('touchEnd');
+      /** On its own clock: on a busy machine, uneven times throw the lines back to their start once it lifts. */
+      const hand = await finger(page);
+      await hand.down({ x: 300, y: y + 10 });
+      await hand.by(0, 4, -140);
+      await hand.up();
       const slid = () => lines.evaluate((el) => el.scrollLeft);
       await expect.poll(slid).toBeGreaterThan(80);
       const now = (await number.boundingBox())!;

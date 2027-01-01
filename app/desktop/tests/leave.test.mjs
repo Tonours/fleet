@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { byProject, doneToday, eveningAct, eveningTitle, returnTitle, settledLine, willHalt } from '../src/leave.ts';
+import { byDay, byProject, doneToday, eveningAct, eveningTitle, finishedProjects, finishedTitle, returnTitle, settledLine, willHalt } from '../src/leave.ts';
 
 const work = (overrides = {}) => ({
   key: 'w1',
@@ -193,4 +193,41 @@ test('doneToday keeps only orders closed on the local calendar day and flags pos
   const empty = doneToday([yesterday], ref, false);
   assert.deepEqual(empty.rows, []);
   assert.equal(empty.more, false);
+});
+
+test('finishedProjects merges known projects and closed-order projects without duplicates', () => {
+  assert.deepEqual(
+    finishedProjects(
+      [{ project: 'factures' }, { project: 'docs' }, { project: 'portail' }],
+      ['portail', 'clients', 'factures'],
+    ),
+    ['portail', 'clients', 'factures', 'docs'],
+  );
+});
+
+test('finishedTitle reports exact totals when complete, au moins when paginated, and unavailable when unread', () => {
+  assert.equal(finishedTitle(0, false, null), 'Aucun travail fini');
+  assert.equal(finishedTitle(0, false, null, false), 'Travaux finis indisponibles');
+  assert.equal(finishedTitle(0, false, 'portail'), 'Aucun travail fini dans portail');
+  assert.equal(finishedTitle(0, true, 'portail'), 'Aucun travail fini chargé dans portail');
+  assert.equal(finishedTitle(1, false, null), 'Un travail fini');
+  assert.equal(finishedTitle(17, false, null), '17 travaux finis');
+  assert.equal(finishedTitle(4, false, 'portail'), 'Quatre travaux finis dans portail');
+  assert.equal(finishedTitle(25, true, null), 'Au moins 25 travaux finis');
+  assert.equal(finishedTitle(5, true, 'factures'), 'Au moins 5 travaux finis dans factures');
+});
+
+test('byDay groups closed orders by local calendar day newest first', () => {
+  const ref = new Date(2026, 0, 15, 10, 0, 0).toISOString();
+  const a = { id: 'a', closedAt: new Date(2026, 0, 15, 9, 10, 0).getTime() };
+  const b = { id: 'b', closedAt: new Date(2026, 0, 14, 21, 5, 0).getTime() };
+  const c = { id: 'c', closedAt: new Date(2026, 0, 14, 15, 0, 0).getTime() };
+  const groups = byDay([a, b, c], ref);
+  assert.deepEqual(
+    groups.map((g) => [g.label, g.rows.map((r) => r.id)]),
+    [
+      ['Aujourd’hui', ['a']],
+      ['Hier', ['b', 'c']],
+    ],
+  );
 });

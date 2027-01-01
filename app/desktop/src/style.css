@@ -1576,6 +1576,35 @@
       }
     }
   }
+  [data-part=finished] {
+    .only {
+      display: flex;
+      gap: 0.25rem;
+      margin: 0.625rem -0.25rem -0.25rem;
+      padding: 0.25rem;
+      overflow-x: auto;
+      scrollbar-width: none;
+      > button {
+        flex-shrink: 0;
+        min-height: 2rem;
+        padding: 0.25rem 0.625rem;
+        border: 0;
+        border-radius: var(--radius-inside);
+        background-color: transparent;
+        font-size: 0.875rem;
+        line-height: 1.25rem;
+        font-weight: var(--font-weight-medium);
+        color: var(--muted-foreground);
+        cursor: pointer;
+        @variant hover { background-color: var(--accent); color: var(--foreground) }
+        &[aria-pressed=true] { background-color: var(--chosen); color: var(--foreground) }
+      }
+    }
+    @media (pointer: coarse) {
+      .only > button { min-height: 2.75rem; padding-inline: 0.75rem }
+      [data-part=load-more] { min-height: 2.75rem }
+    }
+  }
   /* The gesture stands over its rows. */
   @container day (width < 34rem) {
     [data-part=lead] > div > button { width: 100% }

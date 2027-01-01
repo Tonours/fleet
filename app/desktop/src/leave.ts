@@ -2,6 +2,7 @@
  * Pure models for « À ton retour », « Ce soir », and « Travaux finis ».
  * Every number and label comes strictly from what the daemon gives in the board, orders, and return readings.
  */
+import { dayLabel } from './board.ts';
 import type { Decided } from './dialogue';
 import type { OrderRow } from './factory.ts';
 import { objections } from './flow.ts';
@@ -154,4 +155,54 @@ export function doneToday<T extends Pick<OrderRow, 'closedAt'>>(
   const last = closed.at(-1);
   const more = hasMore && (closed.length === 0 || (last?.closedAt != null && sameLocalDay(last.closedAt, ref)));
   return { rows, more };
+}
+
+/** Unique project names across the daemon's project list and loaded closed orders. */
+export function finishedProjects(closed: readonly Pick<OrderRow, 'project'>[], knownProjects: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const name of [...knownProjects, ...closed.map((row) => row.project)]) {
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+  }
+  return out;
+}
+
+/** Headline of « Travaux finis »: exact when all pages are loaded, « Au moins » when older pages remain. */
+export function finishedTitle(count: number, hasMore: boolean, project: string | null, loaded = true): string {
+  const where = project ? ` dans ${project}` : '';
+  if (count === 0) {
+    if (!loaded) return 'Travaux finis indisponibles';
+    return hasMore ? `Aucun travail fini chargé${where}` : `Aucun travail fini${where}`;
+  }
+  if (hasMore) return `Au moins ${count} ${count > 1 ? 'travaux finis' : 'travail fini'}${where}`;
+  const noun = count === 1 ? 'Un travail fini' : capital(`${inWords(count)} travaux finis`);
+  return `${noun}${where}`;
+}
+
+export interface DayGroup<T> {
+  key: string;
+  label: string;
+  rows: T[];
+}
+
+/** Closed orders grouped by local calendar day, preserving newest-first order. */
+export function byDay<T extends Pick<OrderRow, 'closedAt'>>(closed: readonly T[], now: string): DayGroup<T>[] {
+  const groups = new Map<string, DayGroup<T>>();
+  for (const row of closed) {
+    let key = 'unknown';
+    let label = 'Date inconnue';
+    if (row.closedAt !== null) {
+      const d = new Date(row.closedAt);
+      if (Number.isFinite(d.getTime())) {
+        key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        label = capital(dayLabel(d.toISOString(), now));
+      }
+    }
+    const existing = groups.get(key);
+    if (existing) existing.rows.push(row);
+    else groups.set(key, { key, label, rows: [row] });
+  }
+  return [...groups.values()];
 }

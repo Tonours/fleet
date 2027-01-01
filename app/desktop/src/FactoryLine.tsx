@@ -92,7 +92,7 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, { 
   const key = row || study ? cachePrefix(scope) + (row?.id ?? ':study') : own;
   const current = (row && lastRead(scope)) || listed;
   const last = useSyncExternalStore(watch, () => left(key, current, seen));
-  const busy = !!last.done || last.wait?.since !== undefined;
+  const busy = !!last.done || (last.act?.act === 'learn' ? !!last.wait : last.wait?.since !== undefined);
   const sent: Sent = { ...last, busy };
   const now = useRef(listed);
   useEffect(() => void (now.current = listed));
@@ -130,7 +130,8 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, { 
         told,
         certain: refusedBeforeSending,
         async receipt(since) {
-          const read = await exchange(scope, 'orders', row ? { order: row.id } : {});
+          const orderId = act.act === 'learn' && act.change.kind === 'outcome' ? act.id : row?.id;
+          const read = await exchange(scope, 'orders', orderId ? { order: orderId } : {});
           const order = receiptOf(act, read, row?.movedAt ?? Date.parse(read.at) - (Date.now() - since));
           return order ? { version: 1 as const, order, refused: null } : undefined;
         },
@@ -140,7 +141,9 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, { 
       if (order) done(order, act);
       return !!order;
     } catch (error) {
-      set({ act, label: name, problem: unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. ${before?.stays() ?? stays[act.act] ?? 'Rien n’a changé.'}` });
+      const uncertain = act.act === 'learn' && !refusedBeforeSending(error);
+      set({ act, label: name, problem: uncertain ? 'Enregistrement non confirmé. Relis le suivi avant de recommencer.'
+        : unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. ${before?.stays() ?? stays[act.act] ?? 'Rien n’a changé.'}` });
       return false;
     }
   }

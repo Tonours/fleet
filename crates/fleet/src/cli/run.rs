@@ -118,7 +118,7 @@ pub const USAGE: &str = "usage: fleet <command>
   order resume <order-id>
   order abandon <order-id> --reason <text>
   order workflow <project>
-  order study [--run | --start <improvement-id> | --dismiss <improvement-id>]
+  order study [--run | --start <improvement-id> | --dismiss <improvement-id> | --experiment <improvement-id> | --record-file <file>]
   automation list
   automation acknowledge <event>
   schedule list <after-routine-name>
@@ -403,6 +403,8 @@ fn command(name: &str) -> Option<Command> {
                 ("run", Kind::Flag),
                 ("start", Kind::Text),
                 ("dismiss", Kind::Text),
+                ("experiment", Kind::Text),
+                ("record-file", Kind::Text),
             ],
         ),
         "followup" => (
@@ -642,6 +644,15 @@ fn parse_args(args: &[String], options: &[(&str, Kind)]) -> Result<(Vec<String>,
         let Some(kind) = kind_of(name) else {
             return Err(unknown(&format!("--{name}")));
         };
+        if kind_of("record-file").is_some()
+            && matches!(
+                name,
+                "run" | "start" | "dismiss" | "experiment" | "record-file"
+            )
+            && values.has(name)
+        {
+            return Err(format!("order study takes --{name} once"));
+        }
         if kind == Kind::Flag {
             if inline.is_some() {
                 return Err(format!("Option '--{name}' does not take an argument"));
@@ -709,6 +720,26 @@ fn ask_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> {
     Ok(call.within(if wait { WAIT_TIMEOUT_MS } else { TIMEOUT_MS }))
 }
 
+fn study_record(path: &str) -> Result<Value, Refusal> {
+    use std::io::Read;
+    const MAX: u64 = 64 * 1024;
+    let problem = |why: std::io::Error| Refusal::Input(format!("--record-file {path}: {why}"));
+    let meta = fs::metadata(path).map_err(problem)?;
+    if !meta.is_file() || meta.len() > MAX {
+        return input_error("--record-file expects a regular JSON file up to 64 KiB");
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .map_err(problem)?
+        .take(MAX + 1)
+        .read_to_end(&mut bytes)
+        .map_err(problem)?;
+    if bytes.len() as u64 > MAX {
+        return input_error("--record-file exceeds 64 KiB");
+    }
+    crate::daemon::orders::file_record(&bytes).map_err(Refusal::Input)
+}
+
 fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> {
     let takes = |keys: &[&str]| values.0.keys().all(|key| keys.contains(&key.as_str()));
     match (positionals[0].as_str(), positionals.get(1)) {
@@ -768,16 +799,26 @@ fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
         ("status", None) if takes(&[]) => Ok(Call::new("order-status", None)),
         ("show", None) if takes(&[]) => Ok(Call::new("order-show", None)),
         ("show", Some(id)) if takes(&[]) => Ok(Call::new("order-show", Some(json!({ "id": id })))),
-        ("study", None) if takes(&["run", "start", "dismiss"]) => {
-            let run = values.flag("run").then(|| json!({ "act": "run" }));
-            let on = |act: &str| values.text(act).map(|id| json!({ "act": act, "id": id }));
-            let mut acts = [run, on("start"), on("dismiss")].into_iter().flatten();
-            let act = acts.next();
-            if acts.next().is_some() {
+        ("study", None) if takes(&["run", "start", "dismiss", "experiment", "record-file"]) => {
+            if values.0.len() > 1 {
                 return usage_error(
-                    "order study takes one of --run, --start <id> or --dismiss <id>",
+                    "order study takes one of --run, --start <id>, --dismiss <id>, --experiment <id> or --record-file <file>",
                 );
             }
+            let act = if values.flag("run") {
+                Some(json!({"act":"run"}))
+            } else if let Some((name, Val::Text(value))) = values.0.iter().next() {
+                if value.trim().is_empty() {
+                    return usage_error(format!("order study needs a value for --{name}"));
+                }
+                if name == "record-file" {
+                    Some(study_record(value)?)
+                } else {
+                    Some(json!({"act":name,"id":value}))
+                }
+            } else {
+                None
+            };
             Ok(Call::new("order-study", act).within(THREAD_TIMEOUT_MS))
         }
         ("workflow", Some(project)) if takes(&[]) => Ok(Call::new(
@@ -804,7 +845,7 @@ fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
             Some(json!({ "id": id, "reason": values.required("reason")? })),
         )),
         _ => usage_error(
-            "order expects start <project> with --slug and a task, plan, submit --checks <text> --spec <text>, archive <path>, status, show [<order-id>], retry <order-id> [--allow <path>]..., suspend <order-id> --reason <text>, resume <order-id>, abandon <order-id> --reason <text>, workflow <project> or study [--run | --start <id> | --dismiss <id>]",
+            "order expects start <project> with --slug and a task, plan, submit --checks <text> --spec <text>, archive <path>, status, show [<order-id>], retry <order-id> [--allow <path>]..., suspend <order-id> --reason <text>, resume <order-id>, abandon <order-id> --reason <text>, workflow <project> or study [--run | --start <id> | --dismiss <id> | --experiment <id> | --record-file <file>]",
         ),
     }
 }

@@ -17,7 +17,9 @@ function database(t) {
   const path = join(privateDir(join(home, 'Library/Application Support/fleet')), 'fleet.sqlite');
   const db = new DatabaseSync(path);
   db.exec(`CREATE TABLE proposals (id TEXT PRIMARY KEY, summary TEXT, status TEXT, decided_at TEXT, decided_via TEXT, external_ref TEXT);
-    CREATE TABLE questions (id TEXT PRIMARY KEY, text TEXT, status TEXT, answered_at TEXT, answered_by TEXT, answer_key TEXT, answer_text TEXT);
+    CREATE TABLE questions (id TEXT PRIMARY KEY, from_thread TEXT, project TEXT, text TEXT, status TEXT, answered_at TEXT, answered_by TEXT, answer_key TEXT, answer_text TEXT, session_id TEXT, created_at TEXT);
+    CREATE TABLE threads (id TEXT PRIMARY KEY, project TEXT NOT NULL, slug TEXT NOT NULL, repo TEXT, created_at TEXT NOT NULL, session_id TEXT, branch TEXT);
+    CREATE TABLE sessions (id TEXT PRIMARY KEY, thread TEXT, started_at TEXT);
     CREATE TABLE pr_autofix (repo TEXT, number INTEGER, passes INTEGER, head TEXT, state TEXT, delivered INTEGER, claimed_at INTEGER, updated_at TEXT, thread TEXT);`);
   t.after(() => db.close());
   return { config: { home, state }, db, path };
@@ -53,7 +55,7 @@ test('read-only Fleet records distinguish autonomous decisions from owner action
   proposal.run('p', 'Approve repair', 'done', '2026-11-03T12:00:00Z', 'interlocutor', null);
   for (const by of ['cli', 'board', 'slack', 'owner', null]) proposal.run(String(by), 'Human approval', 'done', '2026-11-03T12:00:00Z', by, null);
   proposal.run('reject', 'Rejected', 'rejected', '2026-11-03T12:00:00Z', 'interlocutor', null);
-  const question = db.prepare('INSERT INTO questions VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const question = db.prepare('INSERT INTO questions (id, text, status, answered_at, answered_by, answer_key, answer_text) VALUES (?, ?, ?, ?, ?, ?, ?)');
   question.run('q', 'Choose a repair', 'answered', '2026-11-04T12:00:00Z', 'thread:worker', 'yes', 'Use the verified repair');
   question.run('human', 'Owner answer', 'answered', '2026-11-04T12:00:00Z', 'owner', 'yes', null);
   question.run('old', 'Old answer', 'answered', '2026-10-01T12:00:00Z', 'interlocutor', 'yes', null);
@@ -136,10 +138,175 @@ test('a late first run captures the closed week its key names, never the current
 test('exceeding a source limit reports coded unavailable coverage instead of truncating the population', t => {
   const { config, db } = database(t);
   db.exec('BEGIN');
-  const insert = db.prepare('INSERT INTO questions VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const insert = db.prepare('INSERT INTO questions (id, text, status, answered_at, answered_by, answer_key, answer_text) VALUES (?, ?, ?, ?, ?, ?, ?)');
   for (let i = 0; i <= 10000; i++) insert.run(String(i), 'Question', 'answered', '2026-11-04T12:00:00Z', 'interlocutor', 'yes', null);
   db.exec('COMMIT');
   const audit = runWeekly(config, day);
   assert.equal(audit.status, 'unavailable'); assert.equal(audit.reason, 'audit-source-limit');
   assert.equal(audit.available, undefined);
+});
+
+function factoryTables(db, tables) {
+  for (const table of tables) {
+    const file = new URL(`../../crates/fleet/src/storage/db/${table}.sql`, import.meta.url);
+    db.exec(readFileSync(file, 'utf8'));
+  }
+}
+
+test('a factory order source over its limit leaves the week open for a retry', t => {
+  const { config, db } = database(t);
+  factoryTables(db, ['orders', 'order_studies']);
+  db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 10001)
+    INSERT INTO factory_orders SELECT i, 'request', 'project', 'fix', '/checkout', 'worker',
+      'normal', '{}', 'digest', 'delivered', 1, '2026-10-25', '${window.from}' FROM n`);
+
+  const audit = runWeekly(config, day);
+  assert.equal(audit.status, 'unavailable');
+  assert.equal(audit.reason, 'audit-source-limit');
+  assert.equal(existsSync(join(config.state, 'weeks', audit.week, 'audit.json')), false);
+
+  db.exec("DELETE FROM factory_orders WHERE id = '10001'");
+  const retry = runWeekly(config, day);
+  assert.equal(retry.status, 'completed');
+  assert.deepEqual(retry.factory.orders, { delivered: 10000, abandoned: 0 });
+});
+
+test('a learning source over its limit leaves the week open', t => {
+  const { config, db } = database(t);
+  factoryTables(db, ['orders', 'order_studies']);
+  db.exec(`INSERT INTO factory_orders VALUES ('revised', 'request', 'project', 'fix',
+    '/checkout', 'worker', 'normal', '{}', 'digest', 'delivered', 1, '2026-10-25', '${window.from}')`);
+  factoryTables(db, ['order_branch', 'learning']);
+  db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 10001)
+    INSERT INTO factory_learning(order_id, kind, body, recorded_at)
+      SELECT 'revised', 'outcome', '{"outcome":"clear","cause":"unknown"}', '${window.from}' FROM n`);
+
+  const audit = runWeekly(config, day);
+  assert.equal(audit.status, 'unavailable');
+  assert.equal(audit.reason, 'audit-source-limit');
+  assert.equal(existsSync(join(config.state, 'weeks', audit.week, 'audit.json')), false);
+});
+
+test('the frozen audit counts factory activity independently from its sample and excludes private text', t => {
+  const { config, db } = database(t);
+  factoryTables(db, ['orders', 'order_studies']);
+  const question = db.prepare("INSERT INTO questions (id, text, status, answered_at, answered_by, answer_key) VALUES (?, 'Example', 'answered', ?, 'interlocutor', 'yes')");
+  for (let i = 0; i < 9; i++) question.run(String(i), window.from);
+  const expected = sampleDecisions(readDecisions(config, window), window);
+  const order = db.prepare(`INSERT INTO factory_orders VALUES (?, 'private request', 'private project', 'fix',
+    '/private/checkout', 'worker', 'normal', '{}', 'digest', ?, 1, '2026-10-25', ?)`);
+  order.run('private id', 'delivered', window.from);
+  order.run('b', 'abandoned', '2026-11-08T23:59:59.999Z');
+  order.run('c', 'delivered', window.to);
+  order.run('d', 'building', null);
+  db.exec(`INSERT INTO factory_studies(orders, status, started_at, ended_at) VALUES
+    ('[]', 'complete', '2026-10-30', '${window.from}'),
+    ('[]', 'failed', '${window.from}', '2026-11-04'),
+    ('[]', 'complete', '2026-11-08', '${window.to}'),
+    ('[]', 'running', '2026-11-08', NULL);
+    INSERT INTO threads (id, project, slug, repo, created_at) VALUES ('worker', 'private project', 'fix', '/private/checkout', '${window.from}');
+    INSERT INTO factory_improvements VALUES
+    ('i1', 1, '{"target":"private project","slug":"fix"}', 'started', 'private id', '${window.from}'),
+    ('i2', 1, '{}', 'dismissed', NULL, '2026-11-05'),
+    ('i3', 1, '{}', 'started', 'later', '${window.to}'),
+    ('i4', 3, '{}', 'open', NULL, NULL),
+    ('i5', 1, '{"target":"private project","slug":"fix"}', 'started', 'worker', '${window.from}');`);
+  // Upgrading recovers the order launch. Both decisions count once and the
+  // weekly report keeps the original work ids and checkout private.
+  factoryTables(db, ['order_branch', 'learning']);
+  const launches = db.prepare("SELECT improvement FROM factory_learning WHERE kind='launch'").all();
+  assert.deepEqual(launches.map(row => row.improvement), ['i1']);
+  const fact = db.prepare('INSERT INTO factory_learning(order_id, improvement, kind, body, recorded_at) VALUES (?, ?, ?, ?, ?)');
+  const record = (kind, body, at = '2026-11-05') =>
+    fact.run(kind === 'outcome' ? 'private id' : null, kind === 'outcome' ? null : kind === 'dismiss' ? 'i2' : 'i1', kind, JSON.stringify(body), at);
+  record('outcome', { outcome: 'clear', cause: 'unknown' });
+  record('outcome', { outcome: 'escaped', cause: 'plan', restart: 'private id' });
+  record('outcome', { outcome: 'unknown', cause: 'unknown' }, window.to);
+  record('dismiss', { reason: 'costly' });
+  record('activate', {});
+  record('report', { data: { summary: { status: 'no_gain' }, prompt: 'private prompt' } });
+  record('verdict', { value: 'helped', finding: 'private text' });
+  record('verdict', { value: 'ineffective', finding: 'private note' });
+  const result = runWeekly(config, day);
+  assert.equal(result.available, 9);
+  assert.deepEqual(result.decisions.map(row => row.id), expected.decisions.map(row => row.id));
+  const { orders, studies, proposed, decisions, learning } = result.factory;
+  assert.deepEqual(orders, { delivered: 1, abandoned: 1 });
+  assert.deepEqual(studies, { complete: 1, failed: 1 });
+  assert.equal(proposed, 4);
+  assert.deepEqual(decisions, { started: 2, dismissed: 1 });
+  assert.deepEqual(learning.outcomes, { corrected: 0, reverted: 0, escaped: 1, clear: 0, unknown: 0 });
+  assert.equal(learning.restarts, 1);
+  assert.equal(learning.causes.plan, 1);
+  assert.equal(learning.dismissals.costly, 1);
+  assert.equal(learning.activated, 1);
+  assert.equal(learning.reports.no_gain, 1);
+  assert.deepEqual(learning.verdicts, { helped: 0, ineffective: 1, harmed: 0, inconclusive: 0 });
+  assert.doesNotMatch(JSON.stringify(result.factory), /private|worker/);
+  record('verdict', { value: 'harmed' });
+  assert.deepEqual(runWeekly(config, '2026-11-10'), result);
+});
+
+test('missing factory tables and unrecognized observations never zero-fill or lose the decision sample', t => {
+  const { config, db } = database(t);
+  factoryTables(db, ['order_studies']);
+  const audit = runWeekly(config, day);
+  assert.equal(audit.status, 'completed');
+  assert.deepEqual(audit.factory, { orders: null, studies: { complete: 0, failed: 0 }, proposed: 0,
+    decisions: { started: 0, dismissed: 0 }, learning: null });
+  factoryTables(db, ['orders', 'order_branch', 'learning']);
+  db.exec(`INSERT INTO factory_studies(orders, status, started_at, ended_at) VALUES ('[]', 'complete', '2026-11-09', '2026-11-10');
+    INSERT INTO factory_improvements VALUES ('i', 1, '{}', 'started', 'w', '2026-11-10');
+    INSERT INTO factory_learning(improvement, kind, body, recorded_at) VALUES ('i', 'verdict', '{"value":"private future value"}', '2026-11-10');`);
+  const next = runWeekly(config, '2026-11-15');
+  assert.equal(next.status, 'completed');
+  assert.equal(next.factory.learning, null);
+  assert.equal(next.factory.proposed, 1);
+  assert.doesNotMatch(JSON.stringify(next), /private future/);
+});
+
+test('before schema 109 only the known dismissals contribute to learning', t => {
+  const { config, db } = database(t);
+  factoryTables(db, ['orders', 'order_studies']);
+  db.exec(`INSERT INTO factory_studies(orders, status, started_at, ended_at) VALUES ('[]', 'complete', '2026-11-01', '2026-11-01');
+    INSERT INTO factory_improvements VALUES
+      ('before', 1, '{}', 'dismissed', NULL, '2026-11-01T23:59:59.999Z'),
+      ('private-id', 1, '{"request":"private task"}', 'dismissed', NULL, '2026-11-02T00:00:00.000Z'),
+      ('started', 1, '{}', 'started', 'work', '2026-11-03'),
+      ('after', 1, '{}', 'dismissed', NULL, '2026-11-09T00:00:00.000Z');`);
+  const { decisions, learning } = runWeekly(config, day).factory;
+  assert.deepEqual(decisions, { started: 1, dismissed: 1 });
+  assert.equal(learning.dismissals.unspecified, 1);
+  assert.equal(learning.verdicts, null);
+  assert.equal(learning.outcomes, null);
+  assert.doesNotMatch(JSON.stringify(learning), /private/);
+});
+
+test('upgrading counts a legacy dismissal once, in its decision week, without inventing a reason', t => {
+  const { config, db } = database(t);
+  factoryTables(db, ['orders', 'order_studies']);
+  db.exec(`INSERT INTO factory_studies(orders, status, started_at, ended_at) VALUES ('[]', 'complete', '2026-11-01', '2026-11-01');
+    INSERT INTO factory_improvements VALUES
+      ('before', 1, '{}', 'dismissed', NULL, '2026-11-01T23:59:59.999Z'),
+      ('legacy', 1, '{}', 'dismissed', NULL, '2026-11-02T00:00:00.000Z'),
+      ('after', 1, '{}', 'dismissed', NULL, '2026-11-09T00:00:00.000Z');`);
+  factoryTables(db, ['order_branch', 'learning']);
+  db.exec(`INSERT INTO factory_improvements VALUES ('new', 1, '{}', 'dismissed', NULL, '2026-11-05');
+    INSERT INTO factory_learning(improvement, kind, body, recorded_at) VALUES ('new', 'dismiss', '{"reason":"later"}', '2026-11-05');`);
+  const { decisions, learning } = runWeekly(config, day).factory;
+  assert.equal(decisions.dismissed, 2);
+  assert.equal(learning.dismissals.unspecified, 1);
+  assert.equal(learning.dismissals.later, 1);
+});
+
+test('setting an improvement aside via the original CLI keeps other evidence measurable', t => {
+  const { config, db } = database(t);
+  factoryTables(db, ['orders', 'order_studies', 'order_branch', 'learning']);
+  db.exec(`INSERT INTO factory_studies(orders, status, started_at, ended_at) VALUES ('[]', 'complete', '2026-11-02', '2026-11-02');
+    INSERT INTO factory_improvements VALUES ('i', 1, '{}', 'dismissed', NULL, '2026-11-03');
+    INSERT INTO factory_learning(improvement, kind, body, recorded_at) VALUES ('i', 'dismiss', '{"reason":null}', '2026-11-03');`);
+  const factory = runWeekly(config, day).factory;
+  assert.equal(factory.decisions.dismissed, 1);
+  assert.equal(factory.learning.dismissals.unspecified, 1);
+  assert.equal(factory.learning.activated, 0);
 });

@@ -4,6 +4,8 @@ const ci = !!process.env.CI;
 
 export default defineConfig({
   testDir: './tests',
+  // Node runs these files in isolation. Importing them again here shares their globals.
+  testIgnore: '**/*.test.mjs',
   // Each test opens its own page over its own simulated daemon.
   fullyParallel: true,
   // A test spends much of its time waiting, so CI runs more of them than it has cores.

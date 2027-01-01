@@ -575,9 +575,10 @@ test('a long wait on GitHub is not counted for its owner, nor put before what go
   const goes = { ...order('building'), id: 'goes on' };
   const long = { ...order('checking', { who: 'owner', action: said, hold: said, waitsSince: 1 }), id: 'long' };
   const merge = { ...order('ready', { who: 'owner', action: 'merge x on GitHub', waitsSince: 8 }), id: 'merge' };
-  const open = [goes, long, merge];
-  assert.deepEqual(ranked(open).map(({ id }) => id), ['merge', 'goes on', 'long']);
-  assert.equal(waitingIn({ open }, { desktop: { missions: [] } }), 1);
+  const asks = { ...order('building', { who: 'owner', action: 'answer its question: `fleet context --question q1`', waitsSince: 9 }), id: 'asks' };
+  const open = [goes, long, asks, merge];
+  assert.deepEqual(ranked(open).map(({ id }) => id), ['merge', 'asks', 'goes on', 'long']);
+  assert.equal(waitingIn({ open }, { desktop: { missions: [] } }), 2);
 });
 
 test('the checks that nothing requires are told beside the merge, and nowhere else', () => {

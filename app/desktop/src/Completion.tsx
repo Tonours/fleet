@@ -148,9 +148,6 @@ function List({ id, field, acts, names, at, take }: {
     { title: 'Skills', offers: names, from: acts.length },
   ].filter(({ offers }) => offers.length);
   const list = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
-  }, [at, names]);
   /** Over a large box it would be out of the window: it stands over the line that is written, or under it with more room. */
   const puts = () => {
     const el = list.current!;
@@ -169,6 +166,15 @@ function List({ id, field, acts, names, at, take }: {
     el.style.maxHeight = `min(var(--available-height), ${Math.max(over, under) - 16}px)`;
   };
   useLayoutEffect(puts);
+  useLayoutEffect(() => {
+    const box = list.current;
+    const item = box?.querySelector<HTMLElement>('[aria-selected=true]');
+    if (!box || !item) return;
+    const boxRect = box.getBoundingClientRect();
+    const itemRect = item.getBoundingClientRect();
+    if (itemRect.top < boxRect.top) box.scrollTop -= boxRect.top - itemRect.top;
+    else if (itemRect.bottom > boxRect.bottom) box.scrollTop += itemRect.bottom - boxRect.bottom;
+  }, [at, names]);
   useEffect(() => {
     const text = field.current!;
     const sizes = new ResizeObserver(puts);

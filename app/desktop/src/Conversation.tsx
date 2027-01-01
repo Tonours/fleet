@@ -79,10 +79,12 @@ import {
   type Subject,
   type Turn,
 } from './dialogue';
+import { assemble, joinPastes, pastedLimit, readAhead, splitAhead, type Paste, type RichDraft } from './pasted';
+import { PastedRow, usePasted } from './PastedText';
 import type { Given } from './useAnswers';
 import {
-  answers, attachmentOnly, goingOn, housed, inField, joins, keepWriting, letter, over, propose, putAway, received, remaining, restored, sending,
-  surplus, toSend, typed, type ChatReference, type Writing,
+  answers, attachmentOnly, budgetOf, fullField, housed, inField, joins, keepWriting, letter, over, pastesOf, propose, putAway, received,
+  remaining, restored, sending, surplus, toSend, typed, type ChatReference, type Writing,
 } from './writing';
 import {
   INLINE_DEFAULT_PROFILE_ID,
@@ -668,7 +670,7 @@ export function Conversation({
     setDraftDefaultAnchor(undefined);
   }, [profileStorageKey, epoch]);
   const profiles = page?.profiles ?? [];
-  const hasDraft = !!writing.own || writing.proposals.length > 0 || attachments.length > 0 || !!reference;
+  const hasDraft = !!writing.own || !!writing.pastes?.length || writing.proposals.length > 0 || attachments.length > 0 || !!reference;
   const resolvedCapability = page
     ? resolveConversationCapability({
         desktop: scope.board.desktop,
@@ -789,8 +791,8 @@ export function Conversation({
   const [uncertain, setUncertain] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [halting, setHalting] = useState(false);
-  /** The text of each message this window sent without a subject or a file. */
-  const wordsSent = useRef(new Map<string, string>());
+  /** The draft of each message this window sent without a subject or a file. */
+  const wordsSent = useRef(new Map<string, { words: string; pastes: readonly Paste[] }>());
   const [missingPending, setMissingPending] = useState<string>();
   const [conflictingPending, setConflictingPending] = useState<string>();
   const confirmingPending = useRef<string | undefined>(undefined);
@@ -809,13 +811,24 @@ export function Conversation({
   /** What the owner has just sent. It shows at once, and its words stay in the draft until its receipt. */
   const [leaving, leave] = useState<StoredPendingMessage & { files: string[]; sent: number }>();
   const [wait, tell] = useState<Wait>();
-  /** What the owner writes while a message leaves. It joins the field once the receipt says what stays there. */
+  /** What the owner writes while a message leaves. Plain strings stay in `:next:draft`; drafts with chips go whole in `:next:rich:draft`. */
   const next = draftAt<string>(prefix + (subject?.id ?? 'global') + ':next:draft');
-  const ahead = next.use() ?? '';
+  const nextRich = draftAt<RichDraft>(prefix + (subject?.id ?? 'global') + ':next:rich:draft');
+  const { words: ahead, pastes: aheadPastes } = readAhead(next.use(), nextRich.use());
+  const hasAhead = !!ahead || aheadPastes.length > 0;
+  const draftPastes = pastesOf(writing);
   const leaves = !!leaving && (busy || uncertain);
   /** What comes after it is kept apart. A subject brought since has its own text. */
   const apart = leaves && (!about || !!about.sent);
-  const written = apart ? ahead : busy || uncertain ? draft : goingOn(draft, ahead);
+  const { words: written, pastes: activePastes } = apart
+    ? { words: ahead, pastes: aheadPastes }
+    : busy || uncertain
+      ? { words: draft, pastes: draftPastes }
+      : joinPastes(draft, draftPastes, ahead, aheadPastes);
+  /** Collapses an expanded field once another window sends what was in it. */
+  const collapseLarger = useRef<() => void>(undefined);
+  /** Clears transient paste undo state once a message leaves or is cleared. */
+  const resetPasted = useRef<() => void>(undefined);
   /** The files of the field. Those of a message that leaves went with it. */
   const files = attachments.filter((item) => item.about === about?.canonical && !(leaves && leaving.files.includes(item.id)));
   /** What is typed ahead is no longer about what leaves. */
@@ -846,13 +859,15 @@ export function Conversation({
     if (!busy && !uncertain && page?.turns.some(({ operation }) => operation === leaving?.operation)) leave(undefined);
   }, [page, busy, uncertain, leaving]);
   useLayoutEffect(() => {
-    if (!page || !ahead || busy || uncertain) return;
+    if (!page || !hasAhead || busy || uncertain) return;
     const { writing: kept } = newest();
     wrote.current.add(kept.proposals.at(-1)?.canonical);
     /** Gone first: a device that is full has the room for them once. */
     next.set(null);
-    write(typed(kept, goingOn(inField(kept), ahead)));
-  }, [!page, ahead, busy, uncertain]);
+    nextRich.set(null);
+    const combined = joinPastes(inField(kept), pastesOf(kept), ahead, aheadPastes);
+    write(typed(kept, combined.words, combined.pastes));
+  }, [!page, ahead, aheadPastes.length, busy, uncertain]);
   useLayoutEffect(() => {
     const shown = page?.turns.filter((turn) => sent.current.delete(turn.operation));
     if (shown?.length) place.follow(true);
@@ -877,7 +892,7 @@ export function Conversation({
   function write(next: Writing) {
     latest.current = next;
     setWriting(next);
-    const kept = !!next.own || next.proposals.length > 0;
+    const kept = !!next.own || !!next.pastes?.length || next.proposals.length > 0;
     if (kept && profileSelection.kind === 'default' && page) {
       writeDraftAnchor(draftDefaultAnchor === undefined ? currentDefaultAnchor() : draftDefaultAnchor, true);
     }
@@ -898,10 +913,16 @@ export function Conversation({
     }
   }
   /** The owner changes what the field shows. */
-  function type(text: string) {
-    if (apart) return next.set(text);
+  function type(text: string, pastes?: readonly Paste[]) {
+    if (apart) {
+      const cur = readAhead(next.get(), nextRich.get());
+      const { plain, rich } = splitAhead(text, pastes ?? cur.pastes);
+      nextRich.set(rich);
+      next.set(plain);
+      return;
+    }
     wrote.current.add(about?.canonical);
-    write(typed(latest.current, text));
+    write(typed(latest.current, text, pastes));
   }
   /** From a button that leaves once it is pressed: the next letter is for the message. */
   const toMessage = () => (wake ? wake() : onToField(composerInput.current));
@@ -914,6 +935,7 @@ export function Conversation({
   /** What is in the field leaves with its files, even with those that are still being read. */
   function leaveField() {
     const { canonical } = latest.current.proposals.at(-1) ?? {};
+    resetPasted.current?.();
     write(putAway(latest.current));
     setAttachments((all) => all.filter((item) => item.about !== canonical));
     for (const read of reads.current) if (read.about === canonical) reads.current.delete(read);
@@ -922,8 +944,13 @@ export function Conversation({
   /** Another window may have written since: what the device keeps goes before what this one shows, if it could keep it. */
   function newest(message?: StoredPendingMessage) {
     try {
-      const [own, about] = [':draft', ':about:draft'].map((name) => localStorage.getItem(prefix + id.current + name));
-      const writing = refused.current || (own === null && about === null) ? latest.current : restored(own, about, message);
+      const [own, about, pasted] = [':draft', ':about:draft', ':pasted:draft'].map((name) =>
+        localStorage.getItem(prefix + id.current + name),
+      );
+      const writing =
+        refused.current || (own === null && about === null && pasted === null)
+          ? latest.current
+          : restored(own, about, message, pasted);
       return { writing, apart: about !== null };
     } catch {
       return { writing: latest.current, apart: false };
@@ -941,11 +968,16 @@ export function Conversation({
     const answered = answers(now, message);
     /** The text of the owner leaves with a send of this window, or with one that was cut before it opened. */
     const theirs = !mine && answered === undefined && cut.current !== message.operation;
+    const was = fullField(latest.current);
     const next = received(now, message, left, apart, theirs || (!mine && wrote.current.has(answered)));
     write(next);
+    if (was && !fullField(next)) {
+      collapseLarger.current?.();
+      if (!mine) resetPasted.current?.();
+    }
     setAttachments((all) => housed(all.filter((item) => !gone.has(item.id)), next));
     for (const about of wrote.current)
-      if (about === undefined ? !next.own : !next.proposals.some(({ canonical }) => canonical === about))
+      if (about === undefined ? !next.own && !next.pastes?.length : !next.proposals.some(({ canonical }) => canonical === about))
         wrote.current.delete(about);
     if (mine) pendingAttachmentIds.current = undefined;
   }
@@ -953,17 +985,17 @@ export function Conversation({
     if (!reference || !page) return;
     const base = over(newest().writing, latest.current, wrote.current);
     /** What is typed ahead goes to the field it was typed in: the reference waits until it is there. */
-    if ((busy || uncertain) && (ahead || joins(base, reference))) return;
+    if ((busy || uncertain) && (hasAhead || joins(base, reference))) return;
     const next = propose(base, reference, [...attachments, ...reads.current]);
     const top = next.proposals.at(-1)?.canonical;
     const prior = base.proposals.find((one) => !next.proposals.some((kept) => kept.canonical === one.canonical));
     if (write(next)) reference.taken?.();
-    if (top && (reference.wrote || (prior && wrote.current.has(prior.canonical)))) {
+    if (top && (reference.wrote || reference.pastes?.length || (prior && wrote.current.has(prior.canonical)))) {
       if (prior && prior.canonical !== top) wrote.current.delete(prior.canonical);
       wrote.current.add(top);
     }
     onReferenced?.();
-  }, [reference, page, busy, uncertain, ahead]);
+  }, [reference, page, busy, uncertain, hasAhead]);
 
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -1015,14 +1047,19 @@ export function Conversation({
       let pending: string | null;
       try {
         if (!page) {
-          latest.current = restored(localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft'));
+          latest.current = restored(
+            localStorage.getItem(key + ':draft'),
+            localStorage.getItem(key + ':about:draft'),
+            undefined,
+            localStorage.getItem(key + ':pasted:draft'),
+          );
           wrote.current.clear();
           cut.current = parsePendingMessage(localStorage.getItem(key + ':pending') ?? '')?.operation;
           setWriting(latest.current);
           const storedAnchor = parseDraftDefaultAnchor(localStorage.getItem(key + ':draft-profile'));
           if (storedAnchor !== undefined) {
             setDraftDefaultAnchor(storedAnchor);
-          } else if (latest.current.own || latest.current.proposals.length) {
+          } else if (latest.current.own || latest.current.pastes?.length || latest.current.proposals.length) {
             const loadedDefault = resolveConversationCapability({
               desktop: scope.board.desktop,
               page: data,
@@ -1043,11 +1080,24 @@ export function Conversation({
         if (uncertain && leaving && data.turns.some(({ operation }) => operation === leaving.operation)) arrived(leaving);
         /** Another window sent the text that both had, and its receipt is gone: this one would send it again. */
         else if (page && !storageIssue) {
-          const kept = restored(localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft'));
+          const kept = restored(
+            localStorage.getItem(key + ':draft'),
+            localStorage.getItem(key + ':about:draft'),
+            undefined,
+            localStorage.getItem(key + ':pasted:draft'),
+          );
           const files = [...held.current, ...reads.current];
+          const was = fullField(latest.current);
           const next = remaining(latest.current, kept, data.turns.map(({ message }) => message), (about) =>
             wrote.current.has(about) || (!!about && files.some((file) => file.about === about)));
-          if (next.own !== latest.current.own || next.proposals.length < latest.current.proposals.length) write(next);
+          if (
+            next.own !== latest.current.own ||
+            (next.pastes?.length ?? 0) !== (latest.current.pastes?.length ?? 0) ||
+            next.proposals.length < latest.current.proposals.length
+          ) {
+            write(next);
+            if (was && !fullField(next)) collapseLarger.current?.();
+          }
         }
         leave(undefined);
         setUncertain(false);
@@ -1299,10 +1349,12 @@ export function Conversation({
     try {
       const { turn } = await exchange(scope, 'stop', { epoch, operation });
       if (!alive.current) return;
-      const text = wordsSent.current.get(operation);
+      const sentDraft = wordsSent.current.get(operation);
       const draft = over(newest().writing, latest.current, wrote.current);
-      const next = !!draft.own || draft.proposals.length > 0 || held.current.length > 0 || reads.current.size > 0;
-      if (text && turn && stoppedByOwner(turn) && !turn.reply && !turn.steps?.length && !next) write(typed(draft, text));
+      const next = !!draft.own || !!draft.pastes?.length || draft.proposals.length > 0 || held.current.length > 0 || reads.current.size > 0;
+      if (sentDraft && turn && stoppedByOwner(turn) && !turn.reply && !turn.steps?.length && !next) {
+        write(typed(draft, sentDraft.words, sentDraft.pastes));
+      }
       reload((n) => n + 1);
     } catch (reason) {
       if (alive.current) setFeedback(unsent(reason) ?? 'Arrêt non confirmé. Réessaie.');
@@ -1495,19 +1547,36 @@ export function Conversation({
     };
   }, []);
 
-  function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
-    const pasted = Array.from(e.clipboardData?.files ?? []);
-    if (pasted.length > 0) {
-      e.preventDefault();
-      if (!canStageFiles) return;
-      void addFiles(pasted);
-    }
-  }
+  // Another window updated this draft: read what is stored now rather than the stale event value.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (busy || uncertain || refused.current || !id.current) return;
+      const base = prefix + id.current;
+      if (e.key !== null && !e.key.startsWith(base + ':')) return;
+      try {
+        const device = restored(
+          localStorage.getItem(base + ':draft'),
+          localStorage.getItem(base + ':about:draft'),
+          undefined,
+          localStorage.getItem(base + ':pasted:draft'),
+        );
+        if (JSON.stringify(device) === JSON.stringify(latest.current)) return;
+        const was = fullField(latest.current);
+        latest.current = device;
+        setWriting(device);
+        if (was && !fullField(device)) collapseLarger.current?.();
+      } catch {
+        // Ignore storage read errors.
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [prefix, busy, uncertain]);
 
   async function send() {
     /** What is typed ahead waits, a command too. */
     if (busy || uncertain) return;
-    if (clearKey && !about && draft.trim() === '/clear' && files.length === 0) {
+    if (clearKey && !about && draft.trim() === '/clear' && !draftPastes.length && files.length === 0) {
       larger.sent();
       clearView();
       leaveField();
@@ -1576,11 +1645,12 @@ export function Conversation({
       profile: identity.id,
       fingerprint: identity.fingerprint,
     };
-    if (!about && !pendingFiles.length) wordsSent.current.set(op, draft);
+    const fullDraft = assemble(draft, draftPastes);
+    if (!about && !pendingFiles.length) wordsSent.current.set(op, { words: draft, pastes: draftPastes });
     const pendingRecord: StoredPendingMessage = {
       ...message,
       profileIdentity: identity,
-      draft,
+      draft: fullDraft,
       ...(about ? { reference: about.canonical } : {}),
     };
     if (queueing && outbox) {
@@ -1594,6 +1664,7 @@ export function Conversation({
       sent.current.add(op);
       place.leaves();
       larger.sent();
+      resetPasted.current?.();
       arrived(pendingRecord);
       onSent?.();
       composerInput.current?.focus({ preventScroll: true });
@@ -1614,6 +1685,7 @@ export function Conversation({
     sent.current.add(op);
     place.leaves();
     larger.sent();
+    resetPasted.current?.();
     leave({ ...pendingRecord, files: ids, sent: Date.now() });
     sequence.current++;
     setBusy(true);
@@ -1722,7 +1794,7 @@ export function Conversation({
       </Button>
     </StatusLabel>
   );
-  const unkept = (storageIssue || next.refused()) && (
+  const unkept = (storageIssue || next.refused() || nextRich.refused()) && (
     <StatusLabel key="storage" as="p" tone="warning" role="alert" className="m-0">
       Stockage local indisponible. Le brouillon ne sera pas conservé.
     </StatusLabel>
@@ -1820,7 +1892,7 @@ export function Conversation({
     input.setSelectionRange(input.value.length, input.value.length);
     onRevealed?.();
   }, [revealComposer, active, before, paging, page, onRevealed]);
-  const ticket = take && !uncertain && !busy ? linearTicket(draft) : undefined;
+  const ticket = take && !uncertain && !busy ? linearTicket(fullField(writing)) : undefined;
   const [asking, ask] = useState(false);
   const [starting, start] = useFollowed();
   const startsLate = useLate(starting);
@@ -1836,7 +1908,7 @@ export function Conversation({
       type(text);
     },
     harness: activeProfile?.provider,
-    commands: about || files.length ? [] : [
+    commands: about || files.length || activePastes.length ? [] : [
       ...(clearKey ? [{ name: 'clear', says: 'Effacer l’affichage', run: clearView }] : []),
       ...(refresh && !locked ? [{ name: 'new', says: 'Nouvelle conversation, sans le contexte des messages précédents', run: () => ask(true) }] : []),
       ...(stoppable ? [{ name: 'stop', says: 'Arrêter la réponse', run: () => void halt() }] : []),
@@ -1847,10 +1919,27 @@ export function Conversation({
     const last = about ? undefined : told.flatMap((item) => ('turn' in item && item.turn.reply ? item.turn : [])).at(-1);
     return last && { who: 'Le Chief', when: dateLabel(last.finished ?? last.sent, poll.at), body: last.reply! };
   }, !!wake);
+  collapseLarger.current = larger.sent;
   const words = toSend(writing);
   /** A file gets its path once it is saved. Until then it counts for its name and 200 characters. */
   const room = files.map((file) => attachmentLine({ ...file, path: 'x'.repeat(200) + file.name })).join('\n');
-  const limit = surplus(topics.at(-1), written, room);
+  const fullWritten = assemble(written, activePastes);
+  const fullLimit = surplus(topics.at(-1), fullWritten, room);
+  const { limit, over: overPastes } = pastedLimit(written, activePastes, fullLimit, budgetOf(topics.at(-1), room));
+  const pasted = usePasted({
+    field: composerInput,
+    words: written,
+    pastes: activePastes,
+    change: ({ words: nextWords, pastes: nextPastes }) => type(nextWords, nextPastes),
+    readOnly: (busy || uncertain) && !leaves,
+    filesFirst: true,
+    scope: `${id.current ?? subject?.id ?? 'global'}:${topics.at(-1)?.canonical ?? ''}`,
+    onFiles: (dropped) => {
+      if (!canStageFiles) return;
+      void addFiles(dropped);
+    },
+  });
+  resetPasted.current = pasted.reset;
   const sendable = (!!words.trim() || files.length > 0) && !limit.past;
   const off = disabled || uncertain || (isPending && !queueing) || !messageAvailable || !sendable;
   const halted =
@@ -2067,6 +2156,7 @@ export function Conversation({
             </Button>
           </p>
         )}
+        {pasted.ui}
         {page && !before.length && !paging && (
           <form
             data-dragging={dragging ? 'true' : undefined}
@@ -2095,7 +2185,7 @@ export function Conversation({
               <button
                 ref={atRest}
                 type="button"
-                aria-label={'Message à Fleet' + (written && ' : ' + written)}
+                aria-label={'Message à Fleet' + (fullWritten && ' : ' + fullWritten)}
                 className="absolute inset-0 -z-1 cursor-text rounded-md"
                 onClick={wake}
               />
@@ -2110,9 +2200,16 @@ export function Conversation({
                 composerInput.current?.focus({ preventScroll: true });
               }}
             />
-            {files.length > 0 && (
-              <div inert={!!wake} className="flex flex-wrap items-center gap-2 px-2.75 pt-2.75">
-                {files.map((item) =>
+            {(files.length > 0 || activePastes.length > 0) && (
+              <PastedRow
+                inert={!!wake}
+                pastes={activePastes}
+                over={overPastes}
+                readOnly={(busy || uncertain) && !leaves}
+                onOpen={pasted.open}
+                onRemove={pasted.remove}
+                className="gap-2 px-2.75 pt-2.75 phone:px-3.5"
+                before={files.map((item) =>
                   item.previewUrl ? (
                     <div
                       key={item.id}
@@ -2141,7 +2238,7 @@ export function Conversation({
                     <div
                       key={item.id}
                       data-part="attachment-chip"
-                      className="inline-flex max-w-60 items-center gap-1.5 rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 text-xs text-foreground"
+                      className="inline-flex max-w-60 shrink-0 items-center gap-1.5 rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 text-xs text-foreground"
                     >
                       <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                       <span className="truncate font-medium">{item.name}</span>
@@ -2159,7 +2256,7 @@ export function Conversation({
                     </div>
                   ),
                 )}
-              </div>
+              />
             )}
             {completion.list}
             <Field
@@ -2183,10 +2280,19 @@ export function Conversation({
               rows={1}
               readOnly={(busy || uncertain) && !leaves}
               value={written}
-              onChange={(e) => type(e.target.value)}
-              onPaste={onPaste}
+              onChange={(e) => pasted.onEdit(e.target.value)}
+              onPaste={pasted.onPaste}
               {...completion.field}
+              onBlur={() => {
+                pasted.onBlur();
+                completion.field.onBlur();
+              }}
+              onInput={(e) => {
+                pasted.onInput(e);
+                completion.field.onInput(e);
+              }}
               onKeyDown={(e) => {
+                if (pasted.onKeyDown(e)) return;
                 if (completion.key(e)) return;
                 if (submitsMessage(e.nativeEvent)) {
                   e.preventDefault();
@@ -2281,7 +2387,7 @@ export function Conversation({
                 </Button>
               )}
               {larger.act}
-              <MessageKeys text={written} stays={completion.takes || (off && (!!written.trim() || files.length > 0))}>
+              <MessageKeys text={written} stays={completion.takes || (off && (!!fullWritten.trim() || files.length > 0))}>
                 {stoppable && (
                   <Button
                     variant="ghost"

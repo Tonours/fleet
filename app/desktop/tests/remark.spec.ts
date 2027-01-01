@@ -217,6 +217,8 @@ test('A letter redraws its box alone, and the page stays where it is', { tag: '@
     .toEqual([]);
   await page.keyboard.type(' autre phrase');
   await expect(field(page, 2)).toHaveValue('Une autre phrase');
+  /** What a letter would draw later counts too. */
+  await page.clock.runFor(500);
   expect(await seen()).toEqual([]);
 });
 

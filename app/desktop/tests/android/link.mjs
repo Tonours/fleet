@@ -108,10 +108,16 @@ const whole = () =>
   page.evaluate(`(() => {
     const [field, send] = ['textarea', '[type=submit]'].map((part) => document.querySelector('[data-part=composer] ' + part));
     const under = field.scrollHeight - field.scrollTop - field.clientHeight;
-    return under < parseFloat(getComputedStyle(field).lineHeight) && field.value === 'Bonjour' + '\\n'.repeat(6) && [field, send].every((el) => {
+    const line = parseFloat(getComputedStyle(field).lineHeight);
+    const inView = [field, send].map((el) => {
       const { left, width, top, bottom } = el.getBoundingClientRect();
-      return [top + 1, bottom - 1].every((y) => el.contains(document.elementFromPoint(left + width / 2, y)));
+      return [top + 1, bottom - 1].map((y) => el.contains(document.elementFromPoint(left + width / 2, y)));
     });
+    const typed = field.value === 'Bonjour' + '\\n'.repeat(6);
+    const keyboard = innerHeight < screen.height * 0.8;
+    if (typed && keyboard && under < line && inView.flat().every(Boolean)) return true;
+    throw new Error(JSON.stringify({ typed, characters: field.value.length, focused: document.activeElement === field,
+      keyboard, height: innerHeight, screen: screen.height, under, line, fieldVisible: inView[0], sendVisible: inView[1] }));
   })()`);
 /** Playwright controls the animation frames. On a device, test the real
  * keyboard at its settled sizes, in both orientations. */
@@ -176,9 +182,9 @@ async function turnBack() {
   })()`);
   let prior;
   let since = 0;
-  const before = await until('a page and field at rest', async () => {
+  const before = await until('the focused field at rest with the keyboard hidden', async () => {
     const now = await field();
-    if (now.clips || now.folded) prior = undefined;
+    if (!now.held || now.clips || now.folded) prior = undefined;
     else if (!prior || now.height !== prior.height || Math.abs(now.top - prior.top) >= 1) [prior, since] = [now, Date.now()];
     return prior && Date.now() - since > 1000 && now;
   });
@@ -204,7 +210,7 @@ async function turnBack() {
     // At 20× animation duration, wait for the full viewport and the field in the same frame.
     await until('back where it started', async () => {
       const now = await field();
-      if (now.height === full && !now.clips && !now.folded && Math.abs(now.top - before.top) < 2) return true;
+      if (now.height === full && now.held && !now.clips && !now.folded && Math.abs(now.top - before.top) < 2) return true;
       throw new Error(JSON.stringify({ before, now }));
     }, 40_000);
     await openKeyboard();
@@ -245,6 +251,10 @@ if (draws)
     for (const sideways of [true, false]) {
       shell(`settings put system user_rotation ${Number(sideways)}`);
       await until('a turned page', () => page.evaluate(`innerWidth > innerHeight === ${sideways}`));
+      // Back hides the keyboard but keeps focus, which changes the composer layout.
+      // Establish that same focused, closed state before measuring the slow reversal.
+      await openKeyboard();
+      await closeKeyboard();
       shell('settings put global animator_duration_scale 20');
       try {
         await turnBack();
@@ -258,7 +268,7 @@ if (draws)
         document.execCommand('delete');
       });
       shell(`input text Bonjour && input keyevent ${'ENTER '.repeat(6)}`);
-      await until('both over it', async () => (await typing()) && whole());
+      await until('both over it', whole);
       await closeKeyboard();
     }
   });

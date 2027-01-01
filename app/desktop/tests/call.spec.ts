@@ -390,7 +390,7 @@ const covered = (page: Page) =>
         const scroller = el.closest('main, [data-part=subject], .scroller');
         const foot = el.closest('.foot') ? undefined : scroller?.querySelector('.foot')?.getBoundingClientRect().top;
         const top = Math.max(own.top, scroller?.getBoundingClientRect().top ?? 0);
-        const bottom = Math.min(own.bottom, foot ?? innerHeight);
+        const bottom = Math.min(own.bottom, foot ?? innerHeight, scroller?.getBoundingClientRect().bottom ?? innerHeight);
         return bottom - top > 0.5 && Math.min(bottom, box.bottom) - Math.max(top, box.top) > 0.5 && Math.min(right, box.right) - Math.max(left, box.left) > 0.5;
       })
       .map((el) => el.getAttribute('aria-label') ?? el.textContent!.slice(0, 40));
@@ -444,8 +444,10 @@ test('As it comes it takes the free place that a card already there would keep',
     return (await call(page).getAttribute('data-free')) !== null;
   };
   let height = 900;
+  expect(await free(height)).toBe(true);
   while (await free(height)) height -= 20;
   expect(height).toBeGreaterThan(480);
+  expect(height).toBeLessThan(900);
   await free(height + 20);
   await go('csv');
   await expect(call(page)).toHaveCount(0);
@@ -1056,3 +1058,28 @@ for (const colorScheme of ['light', 'dark'] as const)
       expect(marks).toBeGreaterThanOrEqual(3);
     }
   });
+
+test('Two agents waiting on the pull request on screen neither call with a card', { tag: '@flow' }, async ({ page }) => {
+  const shared = { number: 42, url: 'https://github.com/atelier/portail/pull/42', state: 'OPEN' as const, title: 'Affiner les droits', repo: 'atelier/portail', head: '1eea25e8'.repeat(5) };
+  let blocked = false;
+  await day(page, {
+    today: true,
+    subjects: [
+      { ...search, id: 't1', agent: 'Nora', slug: 'filtres-1', pr: shared, pane: { agent: 'Nora', state: 'working', harness: 'Claude' } },
+      { ...search, id: 't2', agent: 'Iris', slug: 'filtres-2', pr: shared, pane: { agent: 'Iris', state: 'working', harness: 'Claude' } },
+    ],
+    adjust(board) {
+      board.desktop.personalDetail = true;
+      if (!blocked) return;
+      for (const m of board.desktop.missions[0].members) {
+        if (m.id === 't1' || m.id === 't2') m.pane = { ...m.pane!, state: 'blocked' };
+      }
+    },
+  });
+  await visit(page, 'Mes PR');
+  await expect(page.locator('[data-part=personal-desk] [data-pull="atelier/portail#42"]').first()).toBeVisible();
+  // Both agents begin to wait while their shared PR is on screen.
+  blocked = true;
+  await poll(page);
+  await expect(call(page), 'neither agent on the visible PR calls with a card').toHaveCount(0);
+});

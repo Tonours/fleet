@@ -194,10 +194,27 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
   const late = older ? (recalled ? read?.at : undefined) : offline || orders.failure ? page?.at : undefined;
   /** Until the one that has just started is read, the page around its sentence stays. */
   const whole = !!(row || gone || (awaited && !came?.starts));
+  /** Only a visit to the Chief while a started order is still being read keeps that page; a focus left by Back does not. */
+  const turned = useRef(false);
+  const begun = useRef<Aim>(undefined);
+  useEffect(() => {
+    turned.current = false;
+    if (!shown || whole || !came?.starts) return;
+    const visit = ({ target }: Event) => {
+      if (target instanceof Element && target.closest('#main-pane')) turned.current = true;
+    };
+    addEventListener('focusin', visit, { capture: true, passive: true });
+    addEventListener('pointerdown', visit, { capture: true, passive: true });
+    return () => {
+      removeEventListener('focusin', visit, { capture: true });
+      removeEventListener('pointerdown', visit, { capture: true });
+    };
+  }, [shown, whole, came]);
   useLayoutEffect(() => {
-    if (!shown || !whole || !came?.starts) return;
+    if (!shown || !whole || !came?.starts || begun.current === came) return;
+    begun.current = came;
     /** Who turned to the Chief while it was read keeps their page. */
-    if (document.activeElement?.closest('#main-pane')) chose();
+    if (turned.current) chose();
     else begins(came);
   }, [shown, whole, came, begins]);
   /** The sheets that are drawn: the one that shows, and those of the works in hand that their owner opened. */

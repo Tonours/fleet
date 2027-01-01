@@ -3,7 +3,7 @@ import type { Reading } from './desktop';
 import type { DecidedItem } from './dialogue';
 import { isWhole, patchLines, type ChangedFile, type Line, type Same } from './pull.ts';
 import { inOneLine, questionAlone } from './question.ts';
-import { inField, letter, limited, toSend, type ChatReference, type Writing } from './writing.ts';
+import { fullField, letter, limited, toSend, type ChatReference, type Writing } from './writing.ts';
 
 /** Why the Chief has a message about an agent that works no more. */
 export const agentFinished = 'Son agent a fini.';
@@ -410,7 +410,7 @@ export function told(items: readonly Correction[], words: Corrections['words'], 
 export function letterBack(state: Corrections, writing: Writing, pull: number, head: string) {
   const items = unsentOf(state);
   if (items.some(({ id }) => limited(state.words[id], { characters: mostCharacters }).past)) return null;
-  const word = toSend(writing).trim() ? inField(writing) : '';
+  const word = toSend(writing).trim() ? fullField(writing) : '';
   const about = word ? writing.proposals.at(-1) : undefined;
   for (const whole of [true, false]) {
     const says = told(items, state.words, pull, head, whole);

@@ -106,6 +106,13 @@ struct Excerpt {
     truncated: bool,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum StreamResult {
+    Excerpt(Excerpt),
+    UnknownFlag,
+    Unavailable,
+}
+
 /// Rolling line buffer for one failing step, keeping memory bounded regardless
 /// of log size while anchoring at the last `##[error]` line when present.
 #[derive(Default)]
@@ -626,7 +633,7 @@ async fn stream_bounded_log(
     timeout_ms: u64,
     max_download_bytes: usize,
     window: Option<StepWindow>,
-) -> Option<Excerpt> {
+) -> StreamResult {
     let span = health.as_ref().map(|h| h.command(binary));
     let mut command = Command::new(binary);
     command
@@ -643,14 +650,14 @@ async fn stream_bounded_log(
         if let Some(span) = span {
             span.finish(crate::health::Outcome::Failed);
         }
-        return None;
+        return StreamResult::Unavailable;
     };
     let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
         let _ = child.start_kill();
         if let Some(span) = span {
             span.finish(crate::health::Outcome::Failed);
         }
-        return None;
+        return StreamResult::Unavailable;
     };
     let mut collector = LogCollector::new(window);
     let mut out_buf = vec![0u8; 16 * 1024];
@@ -717,27 +724,34 @@ async fn stream_bounded_log(
         if let Some(span) = span {
             span.finish(crate::health::Outcome::Timeout);
         }
-        return None;
+        return StreamResult::Unavailable;
     }
     if download_capped || collector.stopped_at_step_end() {
         if let Some(span) = span {
             span.finish(crate::health::Outcome::Ok);
         }
-        return Some(collector.finalize(download_capped));
+        return StreamResult::Excerpt(collector.finalize(download_capped));
     }
     let ok = matches!(status, Some(Ok(exit)) if exit.success());
     if !ok {
         let err_text = String::from_utf8_lossy(&err_bytes).into_owned();
-        let _ = gh::checked(Err(err_text), |_| {});
+        let unknown_flag = err_text.to_ascii_lowercase().contains("unknown flag");
+        if !unknown_flag {
+            let _ = gh::checked(Err(err_text), |_| {});
+        }
         if let Some(span) = span {
             span.finish(crate::health::Outcome::Failed);
         }
-        return None;
+        return if unknown_flag {
+            StreamResult::UnknownFlag
+        } else {
+            StreamResult::Unavailable
+        };
     }
     if let Some(span) = span {
         span.finish(crate::health::Outcome::Ok);
     }
-    Some(collector.finalize(false))
+    StreamResult::Excerpt(collector.finalize(false))
 }
 
 impl Proofs {
@@ -886,19 +900,39 @@ impl Proofs {
                     format!("repos/{}/actions/jobs/{job_id}/logs", k.repo),
                     "--method".into(),
                     "GET".into(),
+                    "--allow-escape-sequences".into(),
                 ];
-                let Some(excerpt) = stream_bounded_log(
+                let first = stream_bounded_log(
                     gh_bin,
                     &log_args,
                     Some(env_with_gh()),
                     self.db.health_recorder(),
                     LOG_TIMEOUT_MS,
                     MAX_DOWNLOAD_BYTES,
-                    window,
+                    window.clone(),
                 )
-                .await
-                else {
-                    return Ok(state("unavailable"));
+                .await;
+                let excerpt = match first {
+                    StreamResult::Excerpt(excerpt) => excerpt,
+                    StreamResult::UnknownFlag => {
+                        match stream_bounded_log(
+                            gh_bin,
+                            &log_args[..log_args.len() - 1],
+                            Some(env_with_gh()),
+                            self.db.health_recorder(),
+                            LOG_TIMEOUT_MS,
+                            MAX_DOWNLOAD_BYTES,
+                            window,
+                        )
+                        .await
+                        {
+                            StreamResult::Excerpt(excerpt) => excerpt,
+                            StreamResult::UnknownFlag | StreamResult::Unavailable => {
+                                return Ok(state("unavailable"));
+                            }
+                        }
+                    }
+                    StreamResult::Unavailable => return Ok(state("unavailable")),
                 };
                 let still_order = self.is_order_pull(k)?;
                 let after = match self
@@ -1027,7 +1061,7 @@ mod tests {
             "-c".into(),
             "while true; do printf '2026-12-15T10:00:15.0000000Z spam line 0123456789abcdef\\n'; done".into(),
         ];
-        let excerpt = stream_bounded_log(
+        let StreamResult::Excerpt(excerpt) = stream_bounded_log(
             "/bin/sh",
             &args,
             None,
@@ -1042,7 +1076,9 @@ mod tests {
             }),
         )
         .await
-        .expect("bounded excerpt from infinite stream");
+        else {
+            panic!("bounded excerpt from infinite stream");
+        };
         assert!(excerpt.truncated);
         assert_eq!(excerpt.lines.len(), MAX_LOG_LINES);
         assert!(excerpt.lines.join("\n").len() <= MAX_LOG_BYTES);
@@ -1052,6 +1088,6 @@ mod tests {
     async fn stream_bounded_log_times_out_and_returns_none() {
         let args = vec!["-c".into(), "sleep 10".into()];
         let result = stream_bounded_log("/bin/sh", &args, None, None, 150, 64 * 1024, None).await;
-        assert!(result.is_none());
+        assert_eq!(result, StreamResult::Unavailable);
     }
 }

@@ -155,17 +155,32 @@ pub fn answer(root: &Path, call: &Call) -> Reply {
         _ => {
             if let Some(rest) = path.strip_prefix("actions/jobs/") {
                 method("GET");
-                return job_answer(root, rest, pull);
+                return job_answer(root, call, rest, pull);
             }
             kept(root, path)
         }
     }
 }
 
+fn has_escape_sequence(bytes: &[u8]) -> bool {
+    bytes.contains(&0x1b) || bytes.windows(2).any(|w| w == [0xc2, 0x9b])
+}
+
 /// Answers GitHub Actions job metadata and log endpoints for offline check-log tests.
-fn job_answer(root: &Path, rest: &str, mut pull: Value) -> Reply {
+fn job_answer(root: &Path, call: &Call, rest: &str, mut pull: Value) -> Reply {
     let has = |name: &str| root.join(name).exists();
     if let Some(id) = rest.strip_suffix("/logs") {
+        let allow_escape = call
+            .argv
+            .iter()
+            .any(|arg| arg == "--allow-escape-sequences");
+        if has("old_gh") && allow_escape {
+            return Reply {
+                stderr: "unknown flag: --allow-escape-sequences\n".into(),
+                status: 1,
+                ..Reply::default()
+            };
+        }
         if has("push_on_log") {
             pull["headRefOid"] = json!("e".repeat(40));
             save(root, "pull", &pull.to_string());
@@ -202,20 +217,34 @@ fn job_answer(root: &Path, rest: &str, mut pull: Value) -> Reply {
         }
         let raw_path = root.join(format!("log_raw_{id}"));
         if raw_path.exists() {
+            let bytes = fs::read(raw_path).expect("raw log bytes");
+            if !allow_escape && has_escape_sequence(&bytes) {
+                return Reply {
+                    stderr: "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway\n".into(),
+                    status: 1,
+                    ..Reply::default()
+                };
+            }
             return Reply {
-                raw_stdout: Some(fs::read(raw_path).expect("raw log bytes")),
+                raw_stdout: Some(bytes),
                 ..Reply::default()
             };
         }
         let text_path = root.join(format!("log_{id}"));
-        if text_path.exists() {
+        let text = if text_path.exists() {
+            fs::read_to_string(text_path).expect("log text")
+        } else {
+            "2026-12-15T10:00:15.0000000Z test failed\n2026-12-15T10:00:16.0000000Z ##[error]Process completed with exit code 1.\n".into()
+        };
+        if !allow_escape && has_escape_sequence(text.as_bytes()) {
             return Reply {
-                stdout: fs::read_to_string(text_path).expect("log text"),
+                stderr: "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway\n".into(),
+                status: 1,
                 ..Reply::default()
             };
         }
         return Reply {
-            stdout: "2026-12-15T10:00:15.0000000Z test failed\n2026-12-15T10:00:16.0000000Z ##[error]Process completed with exit code 1.\n".into(),
+            stdout: text,
             ..Reply::default()
         };
     }

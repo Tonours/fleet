@@ -2181,3 +2181,37 @@ fn check_log_allows_order_and_requested_colleague_private_prs() {
         assert_eq!(order_view["log"]["actions"], true);
     });
 }
+
+#[test]
+fn check_log_retries_without_escape_flag_on_older_gh() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        set_checks(
+            &mut pr,
+            json!([actions_check(401, "tests", "FAILURE")]),
+            false,
+        );
+        write(&f, &pr);
+
+        fs::write(f.bin.join("old_gh"), "").unwrap();
+        let v = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(v["state"], "ok", "{v}");
+        assert_eq!(
+            v["log"]["lines"],
+            json!([
+                "test failed",
+                "##[error]Process completed with exit code 1."
+            ])
+        );
+        assert_eq!(calls(&f, "actions/jobs/401/logs"), 2);
+
+        fs::remove_file(f.bin.join("old_gh")).unwrap();
+        fs::write(f.bin.join("expired_log"), "").unwrap();
+        let expired = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(expired["state"], "unavailable", "{expired}");
+        assert_eq!(calls(&f, "actions/jobs/401/logs"), 3);
+    });
+}

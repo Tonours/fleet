@@ -118,7 +118,7 @@ function pullName(slug: string, members: Member[], board: Snapshot) {
     (repo.replace(/.*\//, '').toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/^-+/, '')
       .slice(0, 30 - tail.length).replace(/-+$/, '') || 'pr') + tail;
   const ticket = !!ticketOf(slug, board);
-  // « Mes PR » has the last title, and forgets a PR once it is merged.
+  // The GitHub overview has the last title, and forgets a PR once it is merged.
   const own = members.flatMap((member) => {
     if (member.pr?.number !== Number(number)) return [];
     const pull = memberPull(member);

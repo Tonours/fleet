@@ -111,17 +111,16 @@ On Linux, the window reads the daemon of the machine or a Mac over SSH. The app 
 Fleet Desktop is an optional window on the same daemon. Its interface is in French.
 
 <p align="center">
-  <img src="assets/docs/desktop-tour.gif" alt="Animated tour of Fleet Desktop: the Fleet space lists what needs you first, and you answer a question there; Mes PR shows each of your pull requests with its checks and reviews; from there you ask for a review, reread the message and send it to Slack." width="100%">
+  <img src="assets/docs/desktop-tour.gif" alt="Animated tour of Fleet Desktop: answering a question, inspecting a pull request with its checks and reviews, and asking for a review." width="100%">
 </p>
 
 | Space | Key | What you do there |
 | --- | --- | --- |
-| **Aujourd’hui** | `0` | See what waits for you, sorted by what you do of it, and what goes on without you. |
-| **Fleet** | `1` | Answer what waits for you, see what changed, talk to the chief. |
-| **Mes PR** | `2` | See which of your PRs can move and what blocks the others. |
-| **Reviews** | `3` | Handle the PRs that colleagues sent you. |
+| **Aujourd’hui** | `0` | See what waits for you (questions, pull requests, and reviews), sorted by what you do of it, and what goes on without you. |
+| **Le Chief** | `F` | See what the chief handles for you and talk to it alongside the day. |
+| **Reviews** | `R` | Handle the PRs that colleagues sent you. |
 
-**Aujourd’hui** comes first along the top, then each work that you open. The other spaces are under **Autres vues**. With [orders](docs/factory.md), **Usine** takes `2`: **Mes PR** has `3` and **Reviews** `4`.
+**Aujourd’hui** comes first along the top, then each work (or pull request sheet) that you open. The other spaces are under **Autres vues** (including **Usine** on `U` when [orders](docs/factory.md) are enabled).
 
 [Install it](#install-fleet-desktop) from the latest release. [Fleet Desktop](docs/desktop.md) is its guide, with a demo on synthetic data that runs without fleet installed.
 

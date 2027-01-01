@@ -5,12 +5,21 @@ import { personal, personalPage } from './personal';
 import { readAt } from './scenario';
 
 const pullRow = (page: Page, name: RegExp | string = /Affiner les droits/) =>
-  page.locator('[data-part=personal-desk]').getByRole('button', { name });
+  page.locator('[data-part=day]').getByRole('button', { name });
 const tabButton = (page: Page, name: string) =>
   page.locator('[data-part=tabs] [data-tab]').filter({ hasText: name });
 const openFirst = async (page: Page, name: RegExp | string = /Affiner les droits/) => {
-  await page.keyboard.press('p');
-  await pullRow(page, name).click();
+  const row = pullRow(page, name);
+  if (await row.count()) {
+    await row.first().click();
+    return;
+  }
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('dialog', { name: 'Rechercher' });
+  await search.getByRole('searchbox').fill(typeof name === 'string' ? name : 'Affiner les droits');
+  const prOption = search.getByRole('group', { name: 'PR' }).getByRole('option', { name });
+  if (await prOption.count()) await prOption.first().click();
+  else await search.getByRole('option', { name }).first().click();
 };
 
 test(
@@ -161,8 +170,8 @@ test('The first PR stays selected when a poll reorders the list', { tag: '@flow'
   changed = true;
   await rig.refresh();
   await expect(detail.getByRole('heading', { name: /Affiner les droits/ })).toBeVisible({ timeout: 1500 });
-  await detail.locator('[data-part=up]').click();
-  await expect(page.locator('[data-part=personal-desk] [data-item]').filter({ hasText: 'Autre demande' })).toBeVisible();
+  await visit(page, 'Aujourd’hui');
+  await expect(page.locator('[data-part=day] [data-item]').filter({ hasText: 'Autre demande' })).toBeVisible();
 });
 
 test('Two file pages and a demo stay bound to the displayed revision', { tag: '@flow' }, async ({ page }) => {
@@ -710,7 +719,7 @@ test('G4 · a removed origin never silently opens its neighbour', { tag: '@flow'
   await tabButton(page, 'Affiner les droits').click();
   await expect(page.getByText(/atelier\/portail #42.*absente/)).toBeInViewport();
   await expect(page.getByRole('region', { name: 'Détail GitHub' })).toHaveCount(0);
-  await visit(page, 'Mes PR');
+  await visit(page, 'Aujourd’hui');
   await pullRow(page, /Navigation mobile/).click();
   await expect(page.getByRole('heading', { name: 'Navigation mobile' })).toBeVisible();
   await visit(page, 'Aujourd’hui');
@@ -961,28 +970,4 @@ test('A pull request names its mission without its ticket, and whole in the tool
   const linked = page.getByText('Mission liée').locator('..');
   await expect(linked).toHaveText(/^Mission liéeExport csv · /);
   await expect(linked.getByText('Export csv', { exact: true })).toHaveAttribute('title', 'Export csv · PRD-1234');
-});
-
-test('T1 continuity · an hour boundary never replaces the inspected PR', { tag: '@flow' }, async ({ page }) => {
-  const now = Date.parse('2026-12-15T10:00:00Z');
-  let elapsed = 0;
-  const rig = await open(page, board => {
-    personal(board);
-    board.at = new Date(now + elapsed).toISOString();
-    const pr = board.prs!.groups![0].items[0];
-    pr.updatedAt = new Date(now - 59 * 60000).toISOString();
-    board.prs!.groups![0].items.push({ ...pr, number: 456, title: 'Une voisine', updatedAt: new Date(now).toISOString() });
-  }, true, false, { now });
-  await page.keyboard.press('p');
-  await page.keyboard.press('h');
-  await pullRow(page).click();
-  const title = page.getByRole('region', { name: 'Détail GitHub' }).getByRole('heading', { name: /Affiner les droits/ });
-  await expect(title).toBeVisible();
-  elapsed = 65000;
-  await rig.refresh();
-  await expect(title).toBeVisible();
-  await expect(page.getByText('Hors du filtre « Dernière heure »')).toBeVisible();
-  await page.keyboard.press('h');
-  await expect(title).toBeVisible();
-  await expect(page.getByText('Hors du filtre « Dernière heure »')).toHaveCount(0);
 });

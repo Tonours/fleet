@@ -41,7 +41,7 @@ const words = new Map([
   ['Check outcome', 'Résultat à vérifier'],
   ['Approve proposal', 'Proposition à approuver'],
   ['Trust repository', 'Accès au dépôt à accorder'],
-  // Mes PR: `daemon/pr_overview.rs`.
+  // GitHub PR overview: `daemon/pr_overview.rs`.
   ['Draft', 'Brouillon'],
   ['Conflicts with base', 'Conflits avec la branche de base'],
   ['Behind base', 'En retard sur la branche de base'],
@@ -171,7 +171,7 @@ export function memberState(member: Member, board: Snapshot, terminal?: string):
   if (listed?.row.fact.startsWith('Conflicts with base'))
     return { kind: 'failed', text: 'PR en conflit' + lateHour(board) };
   if (member.activity?.stalled) return { kind: 'silent', text: silence(member.activity, board.at) };
-  // The daemon waits for a review even when the branch asks for none. « Mes PR » then has the PR to merge.
+  // The daemon waits for a review even when the branch asks for none. The GitHub overview then has the PR to merge.
   if (fact === 'Ready to merge' || (fact === 'Awaiting review' && listed?.group === 'merge'))
     return { kind: pane === 'working' ? 'going' : 'done', text: pullState('Ready to merge', board) };
   if (terminal && terminals.has(fact)) return { kind: 'going', text: terminal };

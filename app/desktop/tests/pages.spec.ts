@@ -722,13 +722,13 @@ test('↑ and ↓ change the subject from an empty field, and stay in the one th
   await expect(name(page)).toHaveText('Filtres de recherche');
 });
 
-test('F, P and R go to Ce qu’il fait pour toi, Mes PR and Reviews', { tag: '@flow' }, async ({ page }) => {
+test('F and R go to Ce qu’il fait pour toi and Reviews, while P does nothing', { tag: '@flow' }, async ({ page }) => {
   await day(page, { ...morning(), asks: [] });
   const here = (space: string) => expect(page.locator('nav [aria-current]')).toHaveAccessibleName(new RegExp('^' + space));
   await page.keyboard.press('r');
   await here('Reviews');
   await page.keyboard.press('p');
-  await here('Mes PR');
+  await here('Reviews');
   await page.keyboard.press('f');
   await expect(page.getByRole('heading', { level: 1, name: 'Ce qu’il fait pour toi' })).toBeVisible();
 });

@@ -78,7 +78,7 @@ function Board({ board, error, freshness, target }: {
 
       <dl className="mt-5 flex flex-wrap gap-x-6.5 gap-y-1.5 border-b border-border pb-6 text-sm">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <dt className="text-muted-foreground">Mes PR</dt>
+          <dt className="text-muted-foreground">Tes PR</dt>
           <dd className="font-semibold">{board.prs?.total ?? 'Indisponible'}</dd>
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

@@ -67,7 +67,7 @@ for (const [dialogue, decisions, messageAvailable] of [
         { eligible: messageAvailable },
       );
       await expect(today(page)).toBeVisible();
-      await offered(page, ['Mes PR', 'Reviews']);
+      await offered(page, ['Reviews']);
       if (dialogue) {
         await expect(composer(page)).toBeVisible();
         // Only what is wrong is said. A field with nothing above it sends.
@@ -217,13 +217,12 @@ test('AC-2 · non-actionable escalation renders read-only card and hands ADR 004
   expect(await filled(page)).toEqual(['Envoyer']);
 });
 
-test('AC-4 · Mes PR and Reviews say what the message is about, in a line that leaves, and tell it to the Chief', { tag: '@flow' }, async ({ page }) => {
+test('AC-4 · PR sheets and Reviews say what the message is about, in a line that leaves, and tell it to the Chief', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, personal, true, true);
   const calls = journal(rig.chat);
 
-  // From Mes PR → En parler à Fleet.
-  await page.keyboard.press('p');
-  await page.getByRole('button', { name: /Affiner les droits/ }).click();
+  // From Aujourd’hui → PR sheet → En parler à Fleet.
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await page.getByRole('button', { name: 'En parler à Fleet' }).click();
   await expect(here(page)).toHaveAccessibleName(/^Aujourd’hui/);
   await expect(about(page)).toHaveText('À propos de la PR #42 · atelier/portail');
@@ -257,8 +256,7 @@ for (const kept of [true, false])
     await composer(page).pressSequentially('Puis préviens-moi.');
     await expect.poll(() => !!answer).toBe(true);
 
-    await visit(page, 'Mes PR');
-    await page.getByRole('button', { name: /Affiner les droits/ }).click();
+    await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
     await page.getByRole('button', { name: 'En parler à Fleet' }).click();
     await expect(composer(page)).toHaveValue('Puis préviens-moi.');
     answer!();
@@ -927,7 +925,7 @@ test(
     await composer(page).fill('Ne pas basculer silencieusement vers Codex');
 
     // Implicit default changes underneath the draft even across tab switch (same ID "@default", different provider/model/fingerprint).
-    await visit(page, 'Mes PR');
+    await visit(page, 'Reviews');
     current = secondDefault;
     rig.chat.state.messageCapability = secondDefault.messageCapability!;
     rig.chat.state.profiles = [secondDefault];
@@ -1061,8 +1059,7 @@ test(
     };
     await page.reload();
 
-    await visit(page, 'Mes PR');
-    await page.getByRole('button', { name: /Affiner les droits/ }).click();
+    await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
     await page.getByRole('button', { name: 'En parler à Fleet' }).click();
     await expect(about(page)).toContainText('À propos de la PR #42');
 
@@ -1320,8 +1317,7 @@ test(
     await page.reload();
 
     // Attach a PR reference from Mes PR.
-    await visit(page, 'Mes PR');
-    await page.getByRole('button', { name: /Affiner les droits/ }).click();
+    await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
     await page.getByRole('button', { name: 'En parler à Fleet' }).click();
     await expect(about(page)).toContainText('À propos de la PR #42');
 
@@ -1488,8 +1484,8 @@ test(
     await expect(from).toHaveText('docs, à vérifier :');
     await expect(headline(page)).toBeFocused();
 
-    // From Mes PR and Reviews, the day still counts them, in ink.
-    for (const key of ['p', '3'] as const) {
+    // From Reviews and Ce qu'il fait pour toi, the day still counts them, in ink.
+    for (const key of ['r', 'f'] as const) {
       await page.getByRole('main').focus();
       await page.keyboard.press(key);
       await waiting();
@@ -1567,7 +1563,7 @@ for (const [name, setup, heading, words, waiting] of [
     if (heading) expect(await filled(page)).toEqual([]);
 
     await headline(page).focus();
-    await page.keyboard.press('p');
+    await page.keyboard.press('r');
     await expect(today(page)).toHaveAccessibleName(`Aujourd’hui ${waiting} pour toi`);
     await expect(today(page)).toHaveAccessibleDescription(heading ? 'Touche 0' : `Touche 0 ${words}`);
   });
@@ -1605,7 +1601,7 @@ test(
     await expect(page.locator('[data-part=ask-decision]')).toHaveCount(0);
     await expect(headline(page)).toHaveText('Rien ne t’attend');
     await headline(page).focus();
-    await page.keyboard.press('p');
+    await page.keyboard.press('r');
     const waiting = () => expect(today(page)).toHaveAccessibleName('Aujourd’hui rien pour toi');
     await waiting();
 
@@ -1621,7 +1617,7 @@ test(
       await refresh();
       await expect(headline(page)).toHaveText('Rien ne t’attend');
       await headline(page).focus();
-      await page.keyboard.press('p');
+      await page.keyboard.press('r');
     }
   },
 );
@@ -1660,7 +1656,7 @@ test(
 
     // The day counts both decisions and verifications.
     await page.getByRole('main').focus();
-    await page.keyboard.press('p');
+    await page.keyboard.press('r');
     await expect(today(page)).toHaveAccessibleName('Aujourd’hui 12 pour toi');
   },
 );
@@ -1765,7 +1761,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       const beforeScroll = await rows.evaluate((el) => el.scrollTop);
       expect(beforeScroll).toBeGreaterThan(50);
 
-      await page.keyboard.press('p');
+      await page.keyboard.press('r');
       await expect(today(page)).toHaveAccessibleName('Aujourd’hui 19 pour toi');
       await page.keyboard.press('0');
       await expect(rows).toBeVisible();

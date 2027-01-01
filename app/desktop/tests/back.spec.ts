@@ -72,12 +72,12 @@ test('the back button goes back from page to page, and leaves the app from its h
   await expect(subjects(page)).toBeHidden();
 
   // A finger goes through the day between two views, a key does not.
-  await page.keyboard.press('p');
-  await expect(here(page)).toHaveText(/Mes PR/);
+  await page.keyboard.press('f');
+  await expect(here(page)).toHaveText(/Le Chief/);
   await page.keyboard.press('r');
   await expect(here(page)).toHaveText(/Reviews/);
   await goBack(page);
-  await expect(here(page)).toHaveText(/Mes PR/);
+  await expect(here(page)).toHaveText(/Le Chief/);
   await goBack(page);
   await leaves(page, 'Aujourd’hui');
 });
@@ -115,7 +115,7 @@ test('the back button goes back in a result before it closes it', { tag: '@flow'
   await goBack(page);
   await goBack(page);
   await expect(dialog).toHaveCount(0);
-  await expect(here(page)).toHaveText(/Mes PR/);
+  await expect(here(page)).toHaveText(/Affiner les droits/);
 });
 
 test('the back button waits for a lost publication before it closes the result', { tag: '@flow' }, async ({ page }) => {
@@ -715,7 +715,7 @@ test.describe('predictive back gesture', () => {
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
   });
 
-  test('peeking at Aujourd’hui behind Mes PR keeps the live decision card and its draft intact on cancel', { tag: '@flow' }, async ({ page }) => {
+  test('peeking at Aujourd’hui behind Reviews keeps the live decision card and its draft intact on cancel', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
     await open(page, undefined, true, true, { now });
     const decision = page.locator('[data-part=day] [data-part=ask-decision]');
@@ -728,7 +728,7 @@ test.describe('predictive back gesture', () => {
     } else {
       await decision.getByRole('radio').first().check();
     }
-    await visit(page, 'Mes PR');
+    await visit(page, 'Reviews');
 
     await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
     await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 280 });
@@ -738,7 +738,7 @@ test.describe('predictive back gesture', () => {
 
     await backEvent(page, { phase: 'cancel' });
     await expect(page.locator('[data-back-shade]')).toHaveCount(0);
-    await expect(here(page)).toHaveText(/^Mes PR/);
+    await expect(here(page)).toHaveText(/^Reviews/);
 
     await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
     await backEvent(page, { phase: 'progress', progress: 0.6, edge: 1, y: 280 });
@@ -874,7 +874,7 @@ test.describe('predictive back gesture', () => {
     const radio = page.locator('[data-part=day] [data-part=ask-decision]').getByRole('radio').first();
     await radio.check();
     await expect(radio).toBeChecked();
-    await visit(page, 'Mes PR');
+    await visit(page, 'Reviews');
     await expect.poll(() => page.evaluate(() => history.state?.entries ?? 0)).toBe(1);
 
     await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
@@ -1390,7 +1390,7 @@ test.describe('predictive back gesture', () => {
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
   });
 
-  test('lone PR sheet opened from « Mes PR » slides back cleanly to Mes PR and then to Aujourd’hui', { tag: '@flow' }, async ({ page }) => {
+  test('lone PR sheet opened from Aujourd’hui slides back cleanly to Aujourd’hui', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
     const rig = await open(
       page,
@@ -1421,10 +1421,9 @@ test.describe('predictive back gesture', () => {
     rig.chat.handle = (req: Record<string, unknown>) =>
       'personal' in req ? personalPage(req.personal as { head: string; files?: number }, now) : original(req);
 
-    await visit(page, 'Mes PR');
-    const desk = page.locator('#main-pane [data-part=personal-desk]');
-    await expect(desk).toBeVisible();
-    await desk.getByRole('button', { name: /Affiner les droits/ }).tap();
+    const row = page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ });
+    await expect(row).toBeVisible();
+    await row.tap();
     const pullSheet = page.getByRole('region', { name: 'Détail GitHub' });
     await expect(pullSheet).toBeVisible();
     await expect(pullSheet.getByRole('heading', { level: 1, name: 'Affiner les droits' })).toBeVisible();
@@ -1433,23 +1432,16 @@ test.describe('predictive back gesture', () => {
     await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
     await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 280 });
     expect(await page.locator('[data-layer=front]').evaluate((el) => el.id)).toBe('main-pane');
+    expect(await page.locator('[data-layer=under]').evaluate((el) => el.id)).toBe('day-pane');
     await backEvent(page, { phase: 'cancel' });
     await expect(pullSheet).toBeVisible();
 
-    // Commit gesture returns from the lone PR sheet to Mes PR without leaving exit artifacts.
+    // Commit gesture returns from the lone PR sheet straight to Aujourd’hui without leaving exit artifacts.
     await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
     await backEvent(page, { phase: 'progress', progress: 0.55, edge: 1, y: 280 });
     await commitBack(page);
-    await expect(desk).toBeVisible();
-    await expect(page.locator('[data-back-leave]')).toHaveCount(0);
-
-    // Swipe back from Mes PR -> warm Aujourd'hui shows behind it -> commit returns to Aujourd'hui.
-    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
-    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 280 });
-    expect(await page.locator('[data-layer=front]').evaluate((el) => el.id)).toBe('main-pane');
-    expect(await page.locator('[data-layer=under]').evaluate((el) => el.id)).toBe('day-pane');
-    await commitBack(page);
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
+    await expect(page.locator('[data-back-leave]')).toHaveCount(0);
   });
 
   test('P1: a second swipe starting before the first popstate never reveals the left page and both back steps land in order', { tag: '@flow' }, async ({ page }) => {

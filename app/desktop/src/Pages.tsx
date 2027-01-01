@@ -521,10 +521,11 @@ export function usePages(
       back?.();
       flushSync(() => {
         leave(kind);
-        then?.(leaves.from);
+        if (leaves.from?.exchange) then?.(leaves.from);
       });
       const { activeElement: active } = document;
       if (active instanceof HTMLElement && active !== document.body && !active.getClientRects().length) active.blur();
+      if (!leaves.from?.exchange) then?.(leaves.from);
       return leaves.from;
     },
   };

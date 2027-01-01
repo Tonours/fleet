@@ -1,5 +1,4 @@
 import { Select } from '@base-ui/react/select';
-import { clearCorrections } from './corrections';
 import { localStore } from './localKeys';
 import { behindModal } from './modal';
 import { useCompletion } from './Completion';
@@ -63,7 +62,6 @@ import { presses } from './presses';
 import {
   answersOf,
   cachePrefix,
-  clearDrafts,
   composing,
   exchange,
   mostAnswers,
@@ -119,7 +117,6 @@ type Props = {
   outbox?: ChiefQueue;
   inspect?: import('./proofs').ReviewResult;
   consult?: import('./proofs').ReviewResult;
-  clearDecisions: () => void;
   scope: Scope;
   subject?: Subject;
   /** Behind another space it keeps its place and its drafts, and reads nothing. */
@@ -589,7 +586,6 @@ export function Conversation({
   subject,
   active,
   open,
-  clearDecisions,
   deferred,
   settle,
   place,
@@ -1885,39 +1881,6 @@ export function Conversation({
                       Suivantes
                     </Button>
                   )}
-                  <AlertDialog
-                    trigger={
-                      <Button variant="outline" className="mt-2" disabled={busy}>
-                        Effacer les brouillons de ce poste pour cette instance
-                      </Button>
-                    }
-                    title="Effacer les brouillons ?"
-                    action="Effacer les brouillons"
-                    confirm={() => {
-                      clearDecisions();
-                      clearDrafts(scope);
-                      clearCorrections(scope);
-                      write({ own: '', proposals: [] });
-                      next.set(null);
-                    }}
-                  >
-                    <p>
-                      Pour la source « {scope.target === 'local' ? 'Ce poste' : scope.target} » et son instance
-                      actuelle, tu perds définitivement :
-                    </p>
-                    <ul className="my-2 list-disc pl-5">
-                      <li>messages à Fleet</li>
-                      {scope.board.desktop.agentDialogue && <li>messages privés aux agents</li>}
-                      <li>réponses aux décisions</li>
-                      <li>idée de mission Linear</li>
-                      <li>vérifications et corrections de PR</li>
-                      <li>messages de demande de review</li>
-                    </ul>
-                    <p>
-                      Les saisies en cours du panneau Missions seront aussi perdues. Les envois à vérifier restent
-                      consultables.
-                    </p>
-                  </AlertDialog>
                 </Disclosure>
               )}
             </div>

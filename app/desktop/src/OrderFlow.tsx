@@ -4,7 +4,9 @@ import { StatusLabel, StatusMark, type Tone } from '#components/status-label';
 import { Running } from '#components/turning';
 import { Button, usePast, type Variant } from '#components/ui/button';
 import { cn } from '#lib/utils';
-import type { Member } from './desktop';
+import type { Member, Scope } from './desktop';
+import { canReadCheckName, orderCheckTarget } from './checkLogs';
+import { FailedCheckRow, type CheckLogNewer } from './CheckLog';
 import { age, axes, contestedIn, expectationNames, factText, fails, isContested, isGiven, isStarting, pieceName, say, severity, sinceOf, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
 import { objections, owedOf, sameVersion, waived, type Flow, type Heard, type Mark, type Place, type Step, type StepPhase } from './flow';
 import { Exactly } from './ProposalDetail';
@@ -326,7 +328,13 @@ export function Change({ step, order, head, slot, children }: Shown & { head?: s
 }
 
 /** What GitHub checked of the version, then what nothing asks for. */
-export function Checks({ step, order, caution }: Shown & { caution?: string }) {
+export function Checks({
+  step,
+  order,
+  caution,
+  scope,
+  newer,
+}: Shown & { caution?: string; scope?: Scope; newer?: CheckLogNewer }) {
   const all = order.pr?.checks ?? [];
   /** Two apps can give a check the same name. */
   const checks = all.map((check, i) => ({ ...check, key: `${check.name} ${all.slice(0, i).filter(({ name }) => name === check.name).length}` }));
@@ -337,6 +345,7 @@ export function Checks({ step, order, caution }: Shown & { caution?: string }) {
   const plain = step.mark === 'done' && checks.length > 0;
   /** Before a version, GitHub has nothing to say of it. */
   const early = step.mark === 'next' && !checks.length && !pieces.some(fails);
+  const logTarget = scope?.board.desktop.checkLog ? orderCheckTarget(order) : null;
   return (
     <Part step="checking" name={step.name} says={again ? 'Fleet relit la PR, et ses contrôles avec elle.' : plain ? undefined : step.mark === 'done' && order.caution ? 'Les contrôles qui ont tourné sur cette version passent.' : said(step)}>
       {checks.length > 0 && (
@@ -344,6 +353,9 @@ export function Checks({ step, order, caution }: Shown & { caution?: string }) {
           {ordered(checks, ({ state }) => checkTone(state, order)).map(({ key, name, state }) => {
             /** What passed on an earlier reading is read once more. */
             const unread = state === 'unread' || (state === 'passed' && order.stale);
+            if (logTarget && scope && state === 'failed' && canReadCheckName(name)) {
+              return <FailedCheckRow key={key} scope={scope} target={logTarget} name={name} status={checkSays.failed} newer={newer} />;
+            }
             return <Fact key={key} tone={unread ? 'muted' : checkTone(state, order)} name={name} says={checkSays[unread ? 'unread' : state]} />;
           })}
         </ul>
@@ -358,7 +370,13 @@ export function Checks({ step, order, caution }: Shown & { caution?: string }) {
         <>
           <h3>Facultatifs</h3>
           <ul aria-label="Contrôles facultatifs" className="order-facts">
-            {optional.failed.map((name, i) => <Fact key={i} tone="destructive" name={name} says="en échec" />)}
+            {optional.failed.map((name, i) =>
+              logTarget && scope && canReadCheckName(name) ? (
+                <FailedCheckRow key={`${name}:${i}`} scope={scope} target={logTarget} name={name} status="en échec" newer={newer} />
+              ) : (
+                <Fact key={i} tone="destructive" name={name} says="en échec" />
+              ),
+            )}
             {optional.more > 0 && <Fact tone="destructive" name={`${optional.more} de plus`} says="en échec" />}
             {optional.running && <Fact tone="running" name="D’autres" says="en cours" />}
             {!optional.whole && <Fact tone="warning" name="Les autres" says="pas encore lus" />}

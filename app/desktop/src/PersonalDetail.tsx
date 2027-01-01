@@ -15,6 +15,8 @@ import { hears, isFinished, memberPull, pullKey, type Discuss, type Member, type
 import { cachePrefix, composing, launches } from './dialogue';
 import { draftAt, Unkept } from './draft';
 import { foremost, pullState } from './facts';
+import { canReadCheckName, isFailedCheckStatus, pullCheckTarget, type CheckLogTarget } from './checkLogs';
+import { FailedCheckRow, type CheckLogNewer } from './CheckLog';
 import { checkLabel, checkLook, groupOfPull, pullFoot, pullSteps, reviewFoot, reviewSteps } from './lonePull';
 import { adrift, addressOf, LoneAct, Margin } from './Margin';
 import { Markdown, Reply } from './Markdown';
@@ -115,12 +117,37 @@ function CheckRow({ check, muted }: { check: Checks['items'][number]; muted?: bo
   );
 }
 
-function CheckList({ items, label, muted }: { items: Checks['items']; label: string; muted?: boolean }) {
+function CheckList({
+  items,
+  label,
+  muted,
+  scope,
+  target,
+  newer,
+}: {
+  items: Checks['items'];
+  label: string;
+  muted?: boolean;
+  scope?: Scope;
+  target?: CheckLogTarget | null;
+  newer?: CheckLogNewer;
+}) {
   return (
     <ul aria-label={label} className="order-facts">
-      {items.map((check, i) => (
-        <CheckRow key={check.name + ':' + i} check={check} muted={muted} />
-      ))}
+      {items.map((check, i) =>
+        !muted && scope && target && isFailedCheckStatus(check.status) && canReadCheckName(check.name) ? (
+          <FailedCheckRow
+            key={check.name + ':' + i}
+            scope={scope}
+            target={target}
+            name={check.name}
+            status={checkLabel(check.status)}
+            newer={newer}
+          />
+        ) : (
+          <CheckRow key={check.name + ':' + i} check={check} muted={muted} />
+        ),
+      )}
     </ul>
   );
 }
@@ -872,7 +899,19 @@ export const PersonalDetail = memo(
               ) : (
                 <p className="m-0 text-sm text-muted-foreground">{sample} · {detail.checks.summary ? checkLabel(detail.checks.summary) : 'Bilan inconnu'}</p>
               )}
-              {activeChecks.length > 0 && <CheckList items={activeChecks} label="Contrôles GitHub" />}
+              {activeChecks.length > 0 && (
+                <CheckList
+                  items={activeChecks}
+                  label="Contrôles GitHub"
+                  scope={scope}
+                  target={scope.board.desktop.checkLog ? pullCheckTarget(pr, page?.base) : null}
+                  newer={
+                    headChanged
+                      ? { label: 'Lire le nouveau commit', act: acknowledgeHead }
+                      : { label: 'Actualiser le détail', act: refreshDetail, disabled: busy || stale }
+                  }
+                />
+              )}
               {skippedChecks.length > 0 && (
                 <Disclosure className="border-t border-b-0 pt-1" summary={`${skippedChecks.length} contrôle${skippedChecks.length > 1 ? 's' : ''} ignoré${skippedChecks.length > 1 ? 's' : ''}`}>
                   <CheckList items={skippedChecks} label="Contrôles ignorés" muted />

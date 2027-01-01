@@ -1,0 +1,777 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { Reading } from '../src/desktop';
+import type { CheckLog, PersonalRead } from '../src/usePull';
+import { personal, personalPage } from './personal';
+import { finger, pocket, unfit } from './phone';
+import { open, poll, visit } from './rig';
+import { checking, links, part, passed, read, ready, second, sheet, step } from './sheet';
+
+const headA = 'a'.repeat(40);
+const headB = 'b'.repeat(40);
+const baseSha = 'c'.repeat(40);
+
+type PersonalQuery = PersonalRead[0];
+
+const sampleLog = (over: Partial<CheckLog> = {}): CheckLog => ({
+  name: 'tests',
+  status: 'FAILURE',
+  url: 'https://github.com/atelier/portail/actions/runs/77/job/88',
+  actions: true,
+  step: 'Run unit tests',
+  failedSteps: ['Run unit tests'],
+  lines: [
+    'FAIL src/auth.test.ts',
+    'Expected 200 but received 500',
+    '##[error]Process completed with exit code 1.',
+  ],
+  truncated: false,
+  ...over,
+});
+
+function withPersonalChecks(
+  page: Page,
+  {
+    checkLog = true,
+    head = () => headA,
+    items = [
+      { name: 'tests', status: 'FAILURE', url: 'https://github.com/atelier/portail/actions/runs/77/job/88' },
+      { name: 'build', status: 'SUCCESS', url: 'https://github.com/atelier/portail/actions/runs/77/job/87' },
+      { name: 'lint', status: 'SKIPPED', url: null },
+    ],
+    onCheck,
+  }: {
+    checkLog?: boolean;
+    head?: () => string;
+    items?: { name: string; status: string; url: string | null }[];
+    onCheck?: (query: PersonalQuery) => unknown;
+  } = {},
+) {
+  const calls: PersonalQuery[] = [];
+  const checkCalls = () => calls.filter((q) => q.check !== undefined);
+  const start = open(
+    page,
+    (board: Reading) => {
+      personal(board);
+      board.desktop.checkLog = checkLog;
+      board.prs!.groups![0].items[0].head = head();
+    },
+    true,
+    false,
+    {
+      prepare(chat) {
+        const prev = chat.handle;
+        chat.handle = (q) => {
+          if (q.personal) {
+            calls.push(q.personal);
+            if (q.personal.check !== undefined) {
+              if (onCheck) return onCheck(q.personal) as ReturnType<typeof prev>;
+              return {
+                version: 1,
+                state: 'ok',
+                at: new Date().toISOString(),
+                head: q.personal.head,
+                base: baseSha,
+                log: sampleLog({ name: q.personal.check }),
+              } as ReturnType<typeof prev>;
+            }
+            const reply = personalPage(q.personal, Date.now());
+            if ('detail' in reply && reply.detail) {
+              return {
+                ...reply,
+                detail: { ...reply.detail, checks: { partial: false, summary: 'FAILURE', items } },
+              } as ReturnType<typeof prev>;
+            }
+            return reply as ReturnType<typeof prev>;
+          }
+          return prev(q);
+        };
+      },
+    },
+  );
+  return { start, calls, checkCalls };
+}
+
+async function openPersonalSheet(page: Page) {
+  await visit(page, 'Mes PR');
+  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  const detail = page.getByRole('region', { name: 'Détail GitHub' });
+  await expect(detail.locator('[data-step=checking]')).toBeVisible();
+  return detail;
+}
+
+test('Personal PR sheet reads failed check log on demand once per head, copies and opens daemon link', { tag: '@flow' }, async ({ page }) => {
+  let currentHead = headA;
+  const setup = withPersonalChecks(page, {
+    head: () => currentHead,
+    onCheck: (q) => ({
+      version: 1,
+      state: 'ok',
+      at: new Date().toISOString(),
+      head: q.head,
+      base: baseSha,
+      log: sampleLog({
+        name: q.check,
+        truncated: true,
+        failedSteps: ['Run unit tests', 'Post summary'],
+      }),
+    }),
+  });
+  const rig = await setup.start;
+  const browser = await links(page);
+  await page.evaluate(() => {
+    const w = window as unknown as { __copied?: string[] };
+    w.__copied = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: (text: string) => Promise.resolve(w.__copied!.push(text)) },
+    });
+  });
+
+  const detail = await openPersonalSheet(page);
+  const checks = detail.locator('[data-step=checking]');
+  await expect(checks.getByRole('button', { name: /tests/ })).toHaveAttribute('aria-expanded', 'false');
+  await expect(checks.getByRole('link', { name: /Ouvrir le contrôle build/ })).toBeVisible();
+  expect(setup.checkCalls()).toHaveLength(0);
+
+  const trigger = checks.getByRole('button', { name: /tests/ });
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  const panel = checks.locator('[data-part=check-log-panel]');
+  await expect(panel).toContainText('Étape en échec : Run unit tests (+1 autre)');
+  await expect(panel).toContainText('FAIL src/auth.test.ts');
+  await expect(panel).toContainText('Extrait coupé');
+  const font = await panel.locator('[data-part=check-log-code]').evaluate((el) => getComputedStyle(el).fontFamily);
+  expect(font).toMatch(/Geist Mono|monospace/);
+
+  expect(setup.checkCalls()).toHaveLength(1);
+  expect(setup.checkCalls()[0]).toMatchObject({
+    repo: 'atelier/portail',
+    number: 42,
+    head: headA,
+    base: baseSha,
+    check: 'tests',
+  });
+
+  await panel.getByRole('button', { name: 'Copier' }).click();
+  await expect(panel).toContainText('Copié');
+  expect(await page.evaluate(() => (window as unknown as { __copied: string[] }).__copied)).toEqual([
+    'FAIL src/auth.test.ts\nExpected 200 but received 500\n##[error]Process completed with exit code 1.',
+  ]);
+
+  await panel.getByRole('link', { name: 'Ouvrir sur GitHub' }).click();
+  expect(browser.opened).toEqual(['https://github.com/atelier/portail/actions/runs/77/job/88']);
+
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(panel).toHaveCount(0);
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(panel).toContainText('FAIL src/auth.test.ts');
+  expect(setup.checkCalls()).toHaveLength(1);
+
+  currentHead = headB;
+  await rig.refresh();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(setup.checkCalls()).toHaveLength(1);
+  await trigger.click();
+  await expect(panel).toContainText('FAIL src/auth.test.ts');
+  expect(setup.checkCalls()).toHaveLength(2);
+  expect(setup.checkCalls()[1].head).toBe(headB);
+});
+
+test('Only renders Ouvrir sur GitHub when the daemon provides a safe URL', { tag: '@flow' }, async ({ page }) => {
+  const setup = withPersonalChecks(page, {
+    items: [
+      { name: 'no-url', status: 'FAILURE', url: 'https://github.com/atelier/portail/actions/runs/1/job/1' },
+      { name: 'bad-url', status: 'FAILURE', url: 'https://github.com/atelier/portail/actions/runs/1/job/2' },
+    ],
+    onCheck: (q) => ({
+      version: 1,
+      state: 'ok',
+      at: new Date().toISOString(),
+      head: q.head,
+      base: baseSha,
+      log: sampleLog({
+        name: q.check,
+        url: q.check === 'no-url' ? null : 'javascript:alert(1)',
+      }),
+    }),
+  });
+  await setup.start;
+  const detail = await openPersonalSheet(page);
+  const checks = detail.locator('[data-step=checking]');
+
+  await checks.getByRole('button', { name: /no-url/ }).click();
+  const firstPanel = checks.locator('[data-part=check-log-panel]').first();
+  await expect(firstPanel).toContainText('FAIL src/auth.test.ts');
+  await expect(firstPanel.getByRole('link')).toHaveCount(0);
+
+  await checks.getByRole('button', { name: /bad-url/ }).click();
+  const secondPanel = checks.locator('[data-part=check-log-panel]').nth(1);
+  await expect(secondPanel).toContainText('FAIL src/auth.test.ts');
+  await expect(secondPanel.getByRole('link')).toHaveCount(0);
+});
+
+test('Order sheet reads required and optional failed checks on demand and skips orders without full head', { tag: '@flow' }, async ({ page }) => {
+  const checkCalls: PersonalQuery[] = [];
+  const orderWithFails = ready({
+    pr: {
+      number: 241,
+      url: 'https://github.com/atelier/portail/pull/241',
+      weakened: [],
+      head: headA,
+      checks: [...passed('build'), { name: 'tests', state: 'failed' }],
+      optional: { failed: ['visual'], more: 1, running: false, whole: true },
+    },
+  });
+  const orderNoHead = ready({
+    id: 'o9k2m9x4qa',
+    slug: 'sans-head',
+    title: 'Ordre sans head',
+    pr: {
+      number: 242,
+      url: 'https://github.com/atelier/portail/pull/242',
+      weakened: [],
+      checks: [{ name: 'tests', state: 'failed' }],
+      optional: { failed: ['visual'], more: 0, running: false, whole: true },
+    },
+  });
+  await read(page, orderWithFails, {
+    adjust(board) {
+      board.desktop.checkLog = true;
+    },
+    prepare(chat) {
+      chat.factory.orders = [orderWithFails, orderNoHead];
+      const prev = chat.handle;
+      chat.handle = (q) => {
+        if (q.personal?.check !== undefined) {
+          checkCalls.push(q.personal);
+          return {
+            version: 1,
+            state: 'ok',
+            at: new Date().toISOString(),
+            head: q.personal.head,
+            base: baseSha,
+            log: sampleLog({
+              name: q.personal.check,
+              step: q.personal.check === 'visual' ? 'Visual diff' : 'Run tests',
+              lines: [`failure in ${q.personal.check}`],
+            }),
+          } as ReturnType<typeof prev>;
+        }
+        return prev(q);
+      };
+    },
+  });
+
+  const checks = part(page, 'Contrôles');
+  await expect(checks).toBeVisible();
+  expect(checkCalls).toHaveLength(0);
+
+  const reqBtn = checks.getByRole('list', { name: 'Contrôles exigés' }).getByRole('button', { name: /tests/ });
+  await reqBtn.click();
+  await expect(checks).toContainText('Étape en échec : Run tests');
+  await expect(checks).toContainText('failure in tests');
+  expect(checkCalls).toHaveLength(1);
+  await reqBtn.click();
+  await reqBtn.click();
+  expect(checkCalls).toHaveLength(1);
+
+  const optBtn = checks.getByRole('list', { name: 'Contrôles facultatifs' }).getByRole('button', { name: /visual/ });
+  await optBtn.click();
+  await expect(checks).toContainText('Étape en échec : Visual diff');
+  await expect(checks).toContainText('failure in visual');
+  expect(checkCalls).toHaveLength(2);
+  await expect(checks.getByRole('list', { name: 'Contrôles facultatifs' }).getByRole('button', { name: /1 de plus/ })).toHaveCount(0);
+
+  await sheet(page).getByRole('button', { name: 'Usine' }).click();
+  await page.getByRole('list', { name: 'Ordres' }).locator('[data-order=o9k2m9x4qa] [data-item]').click();
+  await expect(part(page, 'Contrôles')).toContainText('tests');
+  await expect(part(page, 'Contrôles').locator('[data-part=check-log-trigger]')).toHaveCount(0);
+});
+
+test('All check log states: delayed loader without height jump, actions:false, empty, unavailable with retry, changed, refused', { tag: '@flow' }, async ({ page }) => {
+  const fixedNow = Date.UTC(2027, 0, 1, 10, 0, 0);
+  await page.clock.install({ time: fixedNow });
+  let mode: 'hold' | 'no-actions' | 'no-actions-null' | 'empty' | 'unavailable' | 'ready' | 'changed' | 'refused' = 'hold';
+  let release: (() => void) | undefined;
+  const setup = withPersonalChecks(page, {
+    items: [
+      { name: 'slow', status: 'FAILURE', url: null },
+      { name: 'external', status: 'FAILURE', url: null },
+      { name: 'external-nolink', status: 'FAILURE', url: null },
+      { name: 'empty', status: 'FAILURE', url: null },
+      { name: 'flaky', status: 'FAILURE', url: null },
+      { name: 'moved', status: 'FAILURE', url: null },
+      { name: 'denied', status: 'FAILURE', url: null },
+    ],
+    onCheck: async (q) => {
+      if (q.check === 'slow') {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return { version: 1, state: 'ok', at: new Date().toISOString(), head: q.head, base: baseSha, log: sampleLog({ name: 'slow' }) };
+      }
+      if (q.check === 'external') {
+        return {
+          version: 1,
+          state: 'ok',
+          at: new Date().toISOString(),
+          head: q.head,
+          base: baseSha,
+          log: { name: 'external', status: 'FAILURE', url: 'https://ci.example.test/runs/9', actions: false, step: null, failedSteps: [], lines: [], truncated: false },
+        };
+      }
+      if (q.check === 'external-nolink') {
+        return {
+          version: 1,
+          state: 'ok',
+          at: new Date().toISOString(),
+          head: q.head,
+          base: baseSha,
+          log: { name: 'external-nolink', status: 'FAILURE', url: null, actions: false, step: null, failedSteps: [], lines: [], truncated: false },
+        };
+      }
+      if (q.check === 'empty') {
+        return {
+          version: 1,
+          state: 'ok',
+          at: new Date().toISOString(),
+          head: q.head,
+          base: baseSha,
+          log: sampleLog({ name: 'empty', lines: [], step: 'Upload artifacts' }),
+        };
+      }
+      if (q.check === 'flaky') {
+        if (mode === 'unavailable') {
+          mode = 'ready';
+          return { version: 1, state: 'unavailable' };
+        }
+        return { version: 1, state: 'ok', at: new Date().toISOString(), head: q.head, base: baseSha, log: sampleLog({ name: 'flaky', lines: ['recovered line'] }) };
+      }
+      if (q.check === 'moved') return { version: 1, state: 'changed' };
+      return { version: 1, state: 'refused' };
+    },
+  });
+  await setup.start;
+  const browser = await links(page);
+  const detail = await openPersonalSheet(page);
+  const checks = detail.locator('[data-step=checking]');
+
+  await page.clock.pauseAt(fixedNow + 60_000);
+  const slowBtn = checks.getByRole('button', { name: /^slow\s+Échec$/ });
+  await slowBtn.click();
+  const slowPanel = checks.getByRole('region', { name: 'Journal du contrôle slow', exact: true });
+  await expect(slowPanel).toBeVisible();
+  await expect(slowPanel.getByText('Lecture du journal…')).toBeHidden();
+  const heightBefore = (await slowPanel.boundingBox())!.height;
+  await page.clock.runFor(299);
+  await expect(slowPanel.getByText('Lecture du journal…')).toBeHidden();
+  await page.clock.runFor(2);
+  await expect(slowPanel.getByText('Lecture du journal…')).toBeVisible();
+  await expect(slowPanel.locator('[data-part=turning]')).toBeVisible();
+  const heightAfter = (await slowPanel.boundingBox())!.height;
+  expect(Math.abs(heightAfter - heightBefore)).toBeLessThanOrEqual(0.5);
+  await page.clock.resume();
+  release!();
+  await expect(slowPanel).toContainText('FAIL src/auth.test.ts');
+
+  await checks.getByRole('button', { name: /^external\s+Échec$/ }).click();
+  const extPanel = checks.getByRole('region', { name: 'Journal du contrôle external', exact: true });
+  await expect(extPanel).toContainText('Ce contrôle ne vient pas de GitHub Actions');
+  await expect(extPanel.getByRole('button', { name: 'Copier' })).toHaveCount(0);
+  await extPanel.getByRole('link', { name: 'Ouvrir sur ci.example.test' }).click();
+  expect(browser.opened).toEqual(['https://ci.example.test/runs/9']);
+
+  await checks.getByRole('button', { name: /^external-nolink\s+Échec$/ }).click();
+  const extNoLink = checks.getByRole('region', { name: 'Journal du contrôle external-nolink', exact: true });
+  await expect(extNoLink).toContainText('Ce contrôle ne vient pas de GitHub Actions');
+  await expect(extNoLink.getByRole('link')).toHaveCount(0);
+
+  await checks.getByRole('button', { name: /^empty\s+Échec$/ }).click();
+  const emptyPanel = checks.getByRole('region', { name: 'Journal du contrôle empty', exact: true });
+  await expect(emptyPanel).toContainText('Étape en échec : Upload artifacts');
+  await expect(emptyPanel).toContainText('Aucune ligne de journal n’a été conservée');
+  await expect(emptyPanel.getByRole('button', { name: 'Copier' })).toHaveCount(0);
+  await expect(emptyPanel.getByRole('link', { name: 'Ouvrir sur GitHub' })).toBeVisible();
+
+  mode = 'unavailable';
+  const flakyBtn = checks.getByRole('button', { name: /^flaky\s+Échec$/ });
+  await flakyBtn.click();
+  const flakyPanel = checks.getByRole('region', { name: 'Journal du contrôle flaky', exact: true });
+  await expect(flakyPanel).toContainText('Journal indisponible');
+  await flakyPanel.getByRole('button', { name: 'Réessayer' }).click();
+  await expect(flakyBtn).toBeFocused();
+  await expect(flakyPanel).toContainText('recovered line');
+
+  const detailsBefore = setup.calls.filter((q) => q.check === undefined && q.files === undefined).length;
+  await checks.getByRole('button', { name: /^moved\s+Échec$/ }).click();
+  const movedPanel = checks.getByRole('region', { name: 'Journal du contrôle moved', exact: true });
+  await expect(movedPanel).toContainText('La version a changé sur GitHub');
+  await movedPanel.getByRole('button', { name: 'Actualiser le détail' }).click();
+  await expect.poll(() => setup.calls.filter((q) => q.check === undefined && q.files === undefined).length).toBeGreaterThan(detailsBefore);
+
+  await checks.getByRole('button', { name: /^denied\s+Échec$/ }).click();
+  const deniedPanel = checks.getByRole('region', { name: 'Journal du contrôle denied', exact: true });
+  await expect(deniedPanel).toContainText('Journal refusé');
+  await expect(deniedPanel.getByRole('button')).toHaveCount(0);
+});
+
+test('Version changed on an order sheet offers the newer version that already arrived', { tag: '@flow' }, async ({ page }) => {
+  const v1 = checking({
+    pr: {
+      number: 241,
+      url: 'https://github.com/atelier/portail/pull/241',
+      weakened: [],
+      head: headA,
+      checks: [...passed('build'), { name: 'tests', state: 'failed' }],
+    },
+  });
+  const rig = await read(page, v1, {
+    adjust(board) {
+      board.desktop.checkLog = true;
+    },
+    prepare(chat) {
+      const prev = chat.handle;
+      chat.handle = (q) => {
+        if (q.personal?.check !== undefined) return { version: 1, state: 'changed' } as ReturnType<typeof prev>;
+        return prev(q);
+      };
+    },
+  });
+  rig.chat.factory.orders = [second(v1)];
+  await poll(page);
+  await expect(sheet(page).getByRole('button', { name: 'Version 2 est là' })).toBeVisible();
+
+  const checks = part(page, 'Contrôles');
+  await checks.getByRole('button', { name: /tests/ }).click();
+  const panel = checks.locator('[data-part=check-log-panel]');
+  await expect(panel).toContainText('La version a changé sur GitHub');
+  await panel.getByRole('button', { name: 'Lire la version 2' }).click();
+  await expect(sheet(page)).toContainText('Version 2');
+  await expect(checks.locator('[data-part=check-log-panel]')).toHaveCount(0);
+});
+
+test('Older daemon without desktop.checkLog keeps exact current rows on a PR sheet', { tag: '@flow' }, async ({ page }) => {
+  const setup = withPersonalChecks(page, { checkLog: false });
+  await setup.start;
+  const detail = await openPersonalSheet(page);
+  const checks = detail.locator('[data-step=checking]');
+  await expect(checks.locator('[data-part=check-log-trigger]')).toHaveCount(0);
+  await expect(checks.getByRole('link', { name: /Ouvrir le contrôle tests/ })).toBeVisible();
+  expect(setup.checkCalls()).toHaveLength(0);
+});
+
+test('Older daemon without desktop.checkLog keeps exact current rows on an order sheet', { tag: '@flow' }, async ({ page }) => {
+  const orderFail = ready({
+    pr: {
+      number: 241,
+      url: 'https://github.com/atelier/portail/pull/241',
+      weakened: [],
+      head: headA,
+      checks: [{ name: 'tests', state: 'failed' }],
+      optional: { failed: ['visual'], more: 0, running: false, whole: true },
+    },
+  });
+  await read(page, orderFail, {
+    adjust(board) {
+      board.desktop.checkLog = false;
+    },
+  });
+  const orderChecks = part(page, 'Contrôles');
+  await expect(orderChecks).toContainText('tests');
+  await expect(orderChecks).toContainText('visual');
+  await expect(orderChecks.locator('[data-part=check-log-trigger]')).toHaveCount(0);
+});
+
+test('Untrusted log text stays plain text nodes only and long lines scroll inside their box without widening the page at 1440 px', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const longLine = 'ERROR_TOKEN ' + 'x'.repeat(320) + ' END_TOKEN';
+  const setup = withPersonalChecks(page, {
+    onCheck: (q) => ({
+      version: 1,
+      state: 'ok',
+      at: new Date().toISOString(),
+      head: q.head,
+      base: baseSha,
+      log: sampleLog({
+        name: q.check,
+        lines: [
+          '<img src=x onerror="window.__xss=1"><script>window.__xss=2</script>',
+          'See https://evil.example.test/phish and [click](https://evil.example.test)',
+          'bidi \u202E reversed',
+          longLine,
+        ],
+      }),
+    }),
+  });
+  await setup.start;
+  const detail = await openPersonalSheet(page);
+  const checks = detail.locator('[data-step=checking]');
+  await checks.getByRole('button', { name: /tests/ }).click();
+
+  const pre = checks.locator('[data-part=check-log-code]');
+  await expect(pre).toBeVisible();
+  const inspection = await pre.evaluate((el) => {
+    const code = el.querySelector('code')!;
+    return {
+      childCount: code.childNodes.length,
+      firstNodeType: code.firstChild?.nodeType,
+      text: code.textContent,
+      elementsInside: code.querySelectorAll('*').length,
+      xss: (window as unknown as { __xss?: number }).__xss ?? null,
+      preOverflowX: el.scrollWidth > el.clientWidth,
+      docOverflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    };
+  });
+  expect(inspection.childCount).toBe(1);
+  expect(inspection.firstNodeType).toBe(3);
+  expect(inspection.elementsInside).toBe(0);
+  expect(inspection.xss).toBeNull();
+  expect(inspection.text).toContain('<img src=x');
+  expect(inspection.text).toContain('https://evil.example.test/phish');
+  expect(inspection.text).toContain('[U+202E]');
+  expect(inspection.preOverflowX).toBe(true);
+  expect(inspection.docOverflowX).toBe(false);
+  expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
+test('Keyboard navigation keeps focus on the row button, lets arrows scroll the log, selects text, and respects reduced motion', { tag: '@flow' }, async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const longLine = 'START ' + 'segment-'.repeat(45) + 'FINISH';
+  const setup = withPersonalChecks(page, {
+    onCheck: (q) => ({
+      version: 1,
+      state: 'ok',
+      at: new Date().toISOString(),
+      head: q.head,
+      base: baseSha,
+      log: sampleLog({ name: q.check, lines: [longLine, 'second line'] }),
+    }),
+  });
+  await setup.start;
+  const detail = await openPersonalSheet(page);
+  const checks = detail.locator('[data-step=checking]');
+  const trigger = checks.getByRole('button', { name: /tests/ });
+
+  await trigger.focus();
+  await expect(trigger).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  const pre = checks.locator('[data-part=check-log-code]');
+  await expect(pre).toBeVisible();
+  await expect(trigger).toBeFocused();
+  const reducedTransition = await trigger.locator('.check-log-chevron').evaluate((el) => getComputedStyle(el).transitionDuration);
+  expect(reducedTransition).toBe('0s');
+
+  await page.keyboard.press('Tab');
+  await expect(pre).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => pre.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  await expect(detail).toBeVisible();
+
+  const selected = await pre.evaluate((el) => {
+    const code = el.querySelector('code')!;
+    const range = document.createRange();
+    range.selectNodeContents(code);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    return sel.toString();
+  });
+  expect(selected).toContain('FINISH');
+  expect(selected).toContain('second line');
+
+  await page.keyboard.press('Escape');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(trigger).toBeFocused();
+  await expect(detail).toBeVisible();
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const normalTransition = await trigger.locator('.check-log-chevron').evaluate((el) => getComputedStyle(el).transitionDuration);
+  expect(normalTransition).toBe('0.18s');
+});
+
+test.describe('Phone at 390 px', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('Long log scrolls under a finger without widening the phone page and bar swipe still turns pages', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const longLine = 'ERR ' + 'long-stack-frame-'.repeat(28) + 'END';
+    const orderFail = ready({
+      pr: {
+        number: 241,
+        url: 'https://github.com/atelier/portail/pull/241',
+        weakened: [],
+        head: headA,
+        checks: [...passed('build'), { name: 'tests', state: 'failed' }],
+        optional: { failed: ['visual'], more: 0, running: false, whole: true },
+      },
+    });
+    await read(page, orderFail, {
+      adjust(board) {
+        board.desktop.checkLog = true;
+      },
+      prepare(chat) {
+        const prev = chat.handle;
+        chat.handle = (q) => {
+          if (q.personal?.check !== undefined) {
+            return {
+              version: 1,
+              state: 'ok',
+              at: new Date().toISOString(),
+              head: q.personal.head,
+              base: baseSha,
+              log: sampleLog({ name: q.personal.check, lines: [longLine, 'at test.ts:42'], truncated: true }),
+            } as ReturnType<typeof prev>;
+          }
+          return prev(q);
+        };
+      },
+    });
+
+    const checks = part(page, 'Contrôles');
+    const trigger = checks.getByRole('button', { name: /tests/ });
+    await trigger.scrollIntoViewIfNeeded();
+    await trigger.tap();
+    const pre = checks.locator('[data-part=check-log-code]');
+    await expect(pre).toBeVisible();
+    await expect(checks).toContainText('Extrait coupé');
+
+    expect(await unfit(page)).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    expect(await pre.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+
+    const box = (await pre.boundingBox())!;
+    const hand = await finger(page);
+    await hand.down({ x: box.x + box.width - 24, y: box.y + box.height / 2 });
+    await hand.by(0, 8, -160);
+    await hand.up();
+    await expect.poll(() => pre.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+
+    const bar = page.locator('[data-part=thumb]');
+    const barBox = (await bar.boundingBox())!;
+    await hand.down({ x: barBox.x + 60, y: barBox.y + barBox.height / 2 });
+    await hand.by(0, 8, 220);
+    await hand.up();
+    await expect(page.locator('[data-part=thumb] [aria-current=page]')).toContainText('Aujourd’hui');
+  });
+});
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`Both themes hold layout and readability across 1440, 1024, 390 and 844x390 (${scheme})`, { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    const dir = process.env.CHECK_LOG_PICTURES;
+    const orderFail = ready({
+      pr: {
+        number: 241,
+        url: 'https://github.com/atelier/portail/pull/241',
+        weakened: [],
+        head: headA,
+        checks: [...passed('build', 'types'), { name: 'tests', state: 'failed' }],
+        optional: { failed: ['visual'], more: 0, running: false, whole: true },
+      },
+    });
+    await read(page, orderFail, {
+      adjust(board) {
+        board.desktop.checkLog = true;
+      },
+      prepare(chat) {
+        const prev = chat.handle;
+        chat.handle = (q) => {
+          if (q.personal?.check === 'tests') {
+            return {
+              version: 1,
+              state: 'ok',
+              at: new Date().toISOString(),
+              head: q.personal.head,
+              base: baseSha,
+              log: sampleLog({
+                name: 'tests',
+                step: 'Run unit tests',
+                truncated: true,
+                lines: [
+                  'FAIL src/auth/afterLogin.test.ts > preserves fragment after login',
+                  'AssertionError: expected "/app" to equal "/app#section-42" (redirected without keeping hash fragment from original request URL)',
+                  '  at src/auth/afterLogin.test.ts:42:17',
+                  '##[error]Process completed with exit code 1.',
+                ],
+              }),
+            } as ReturnType<typeof prev>;
+          }
+          if (q.personal?.check === 'visual') {
+            return {
+              version: 1,
+              state: 'ok',
+              at: new Date().toISOString(),
+              head: q.personal.head,
+              base: baseSha,
+              log: {
+                name: 'visual',
+                status: 'FAILURE',
+                url: 'https://ci.example.test/runs/9',
+                actions: false,
+                step: null,
+                failedSteps: [],
+                lines: [],
+                truncated: false,
+              },
+            } as ReturnType<typeof prev>;
+          }
+          return prev(q);
+        };
+      },
+    });
+
+    const checks = part(page, 'Contrôles');
+    await checks.getByRole('button', { name: /tests/ }).click();
+    await checks.getByRole('button', { name: /visual/ }).click();
+    await expect(checks).toContainText('Étape en échec : Run unit tests');
+    await expect(checks).toContainText('Ce contrôle ne vient pas de GitHub Actions');
+
+    for (const [label, width, height] of [
+      ['1440', 1440, 900],
+      ['1024', 1024, 768],
+      ['390', 390, 844],
+      ['844x390', 844, 390],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await step(page, 'Contrôles').click();
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+      await expect.poll(() => sheet(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      if (dir) await page.screenshot({ path: `${dir}/order-${scheme}-${label}.png` });
+    }
+  });
+
+  test(`Personal PR sheet holds layout in ${scheme} theme at 1440 and 390 px`, { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    const dir = process.env.CHECK_LOG_PICTURES;
+    const setup = withPersonalChecks(page, {
+      onCheck: (q) => ({
+        version: 1,
+        state: 'ok',
+        at: new Date().toISOString(),
+        head: q.head,
+        base: baseSha,
+        log: sampleLog({ name: q.check, truncated: true }),
+      }),
+    });
+    await setup.start;
+    const detail = await openPersonalSheet(page);
+    const checks = detail.locator('[data-step=checking]');
+    await checks.getByRole('button', { name: /tests/ }).click();
+    await expect(checks).toContainText('Étape en échec : Run unit tests');
+
+    for (const [label, width, height] of [
+      ['1440', 1440, 900],
+      ['390', 390, 844],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await detail.getByRole('navigation', { name: 'Dans ce travail' }).getByRole('button', { name: /Contrôles/ }).click();
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+      await expect.poll(() => detail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      if (dir) await page.screenshot({ path: `${dir}/personal-${scheme}-${label}.png` });
+    }
+  });
+}

@@ -1,6 +1,6 @@
 import { ArrowUpRight } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { Dot } from '#components/dot';
 import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
@@ -16,10 +16,13 @@ import { capital, pullHeading } from './names';
 import { away } from './phone';
 import { usePoll } from './pollClock';
 import { presses } from './presses';
-import { checksLine, madeByTool, rowsOf, stripBidi, versionOf } from './pull';
+import { checksLine, figure, madeByTool, rowsOf, stripBidi, versionOf } from './pull';
 import { Adrift, AdriftPoints, FileChanges, NextFiles, type Came, type Holder } from './PullFiles';
+import { recordReadHead, useReadHead } from './readHeads';
 import { identity } from './requests';
+import { SinceEmpty, SinceGone, SinceLoading, SinceNotices, SinceProblem, SinceSwitch, type ChangeView } from './SinceRead';
 import { usePull } from './usePull';
+import { useSinceRead } from './useSinceRead';
 import { useWebLink, WebLink } from './WebLink';
 
 export type SeenPull = AgentPull & {
@@ -186,6 +189,31 @@ function KnownPull({
   }
 
   const id = identity(pull);
+  const currentHead = known.head.toLowerCase();
+  const storedHead = useReadHead(id);
+  const [baseline, setBaseline] = useState<string | undefined>(() =>
+    storedHead && storedHead !== currentHead ? storedHead : undefined,
+  );
+  if (!baseline && storedHead && storedHead !== currentHead) setBaseline(storedHead);
+  const canSince = !!scope.board.desktop.sinceRead && !!baseline && baseline !== currentHead;
+  const [view, setView] = useState<ChangeView>('all');
+  const activeView: ChangeView = canSince ? view : 'all';
+  const since = useSinceRead(scope, { ...pull, head: known.head }, canSince ? baseline : undefined, page?.base, behind);
+
+  const recordedEnd = useRef(false);
+  const markHeadRead = useCallback(() => recordReadHead(id, known.head), [id, known.head]);
+  const readToEnd = useCallback(() => {
+    if (recordedEnd.current) return;
+    recordedEnd.current = true;
+    recordReadHead(id, known.head);
+  }, [id, known.head]);
+
+  useEffect(() => {
+    if (active && activeView === 'since' && since.status === 'idle' && !since.busy && !since.stale) {
+      void since.load(1);
+    }
+  }, [active, activeView, since.status, since.busy, since.stale, since.load]);
+
   const compared = `${known.head} ${counted?.baseBranch}`;
   const [, redraw] = useState(0);
   function fold(rows: [string, boolean | undefined][]) {
@@ -197,11 +225,55 @@ function KnownPull({
     folds.set(id, chosen);
     redraw((n) => n + 1);
   }
+  const [sinceFolds, setSinceFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  function foldSince(rows: [string, boolean | undefined][]) {
+    setSinceFolds((was) => {
+      const next = new Map(was);
+      for (const [row, open] of rows) {
+        if (open === undefined) next.delete(row);
+        else next.set(row, open);
+      }
+      return next;
+    });
+  }
   const [first, widen] = useState(opens);
   if (opens > first) widen(opens);
 
   const change = useRef<HTMLElement>(null);
   const next = useRef<HTMLButtonElement>(null);
+  const sinceNext = useRef<HTMLButtonElement>(null);
+  const switcherRef = useRef<HTMLDivElement>(null);
+  const allButtonRef = useRef<HTMLButtonElement>(null);
+  const sinceButtonRef = useRef<HTMLButtonElement>(null);
+  const places = useRef<{ all?: number; since?: number }>({});
+
+  function switchView(target: ChangeView, focusSwitch = false) {
+    if (target === activeView) return;
+    const scroller = switcherRef.current?.closest<HTMLElement>('.scroller');
+    const beforeTop = switcherRef.current?.getBoundingClientRect().top;
+    if (scroller && !(activeView === 'since' && since.busy && !since.files.length)) {
+      places.current[activeView] = scroller.scrollTop;
+    }
+    flushSync(() => setView(target));
+    if (focusSwitch) (target === 'all' ? allButtonRef : sinceButtonRef).current?.focus({ preventScroll: true });
+    if (scroller) {
+      const keptTop = places.current[target];
+      if (keptTop !== undefined) {
+        scroller.scrollTop = keptTop;
+      } else if (switcherRef.current && beforeTop !== undefined) {
+        scroller.scrollTop += switcherRef.current.getBoundingClientRect().top - beforeTop;
+      }
+      scroller.dispatchEvent(new Event('scroll'));
+    }
+  }
+
+  const retrySince = async () => {
+    const wasInProblem = !!document.activeElement?.closest('[data-part=since-problem]');
+    await since.retry();
+    if (wasInProblem && document.activeElement === document.body) {
+      sinceButtonRef.current?.focus({ preventScroll: true });
+    }
+  };
   /** The commit that waited shows with the page at the correction that they have just left, unless they went elsewhere. */
   const left = useRef<string>(undefined);
   const went = useRef(false);
@@ -261,6 +333,23 @@ function KnownPull({
     }
   }, [short]);
 
+  const sincePressed = useRef<HTMLElement>(null);
+  const sincePrevCount = useRef(0);
+  useLayoutEffect(() => {
+    if (since.busy || !sincePressed.current || since.files.length <= sincePrevCount.current) return;
+    const stayed = held.current === sincePressed.current;
+    sincePressed.current = null;
+    if (!stayed) return;
+    const arrived = since.files
+      .slice(sincePrevCount.current)
+      .map((file) => ({ path: file.path, last: madeByTool(file.path) ? 2 : +filesRead().has(versionOf(file, id, compared)) }))
+      .sort((one, other) => one.last - other.last);
+    for (const row of arrived.flatMap(({ path }) => rowsOf(path))) {
+      const shows = change.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(row)}"] summary`);
+      if (shows) return shows.focus({ preventScroll: true });
+    }
+  }, [since.busy, since.files.length]);
+
   const reading = busy || unread || due;
   const blocked = reading || stale || !!problem;
   /** The press on the next files: the ones that are read again by themselves are nobody's press. */
@@ -268,14 +357,32 @@ function KnownPull({
   useLayoutEffect(() => {
     if (!short || !reading) more.end();
   });
+  const showingSince = activeView === 'since';
+  const sinceGone = showingSince && since.status === 'gone';
+  const sinceHasResult = since.status === 'ok' || since.files.length > 0;
+  const sinceLoadingFirst = showingSince && since.busy && !since.files.length && !sinceGone;
+  const sinceProblem =
+    showingSince &&
+    !since.busy &&
+    !since.files.length &&
+    (since.status === 'changed' ||
+      since.status === 'refused' ||
+      since.status === 'unavailable' ||
+      since.status === 'failed' ||
+      (since.status === 'idle' && since.stale));
+  const showWholeFiles = !showingSince || sinceGone;
+  const activeFiles = showWholeFiles ? shown : sinceHasResult ? since.files : noFiles;
+
   /** Each correction goes where its line is now. The ones whose line does not show are over the files. */
   const own = desk.useAll(known.head);
-  const found = useMemo(() => placed(own, shown), [own, shown]);
+  const found = useMemo(() => placed(own, activeFiles), [own, activeFiles]);
+  const wholeFound = useMemo(() => (activeFiles === shown ? found : placed(own, shown)), [own, shown, activeFiles, found]);
   useLayoutEffect(() => {
-    if (active) desk.follow(found, known.head);
-  }, [active, desk, found, known.head]);
+    if (active) desk.follow(shown.length ? wholeFound : found, known.head);
+  }, [active, desk, wholeFound, found, shown.length, known.head]);
   const total = Math.max(shown.length, counted?.changed ?? 0);
   const all = !!counted && shown.length === total;
+  const showSwitch = canSince && (!!detail || shown.length > 0 || showingSince) && !(problem === 'refused' && !detail);
   const past = desk.useHandled(known.head);
   const handled = shown.length > 0 && past.length > 0 && <Handled items={past} desk={desk} pull={pull} head={known.head} files={shown} all={all} />;
   const adriftPoints = !holder ? own.filter(isPoint) : [];
@@ -356,63 +463,170 @@ function KnownPull({
           moved={(one) => (one.head !== known.head ? `Posée sur ${one.head.slice(0, 7)}, l’image a changé` : undefined)}
         />
       )}
-      {(shown.length > 0 || !reading) && <Adrift items={own.filter((one): one is LineCorrection => !isPoint(one) && !found.has(one.id))} files={shown} all={all} desk={desk} />}
-      {staleFilesAt && (
-        <p role="status" data-part="stale-files" className="m-0 px-(--inset) pb-2 text-xs text-muted-foreground">
-          Fichiers de la base précédente, lus {dated('à', staleFilesAt, now)}.
-        </p>
-      )}
-      {shown.length > 0 && (
-        <FileChanges
-          ref={change}
-          id={id}
-          compared={compared}
-          url={pull.url}
-          files={shown}
-          total={total}
-          first={first}
-          chosen={folds.get(id)}
-          fold={fold}
-          active={active}
-          came={came}
-          next={next}
-          holder={holder}
-          head={known.head}
-          desk={desk}
-          corrects={corrects}
-          margin={holder?.margin}
+      {showSwitch && (
+        <SinceSwitch
+          ref={switcherRef}
+          view={activeView}
+          allCount={counted ? total : undefined}
+          sinceCount={sinceHasResult ? since.total : undefined}
+          onSwitch={switchView}
+          allRef={allButtonRef}
+          sinceRef={sinceButtonRef}
         />
       )}
-      {counted && shown.length < counted.changed && !(holder && !shown.length && !reading && stale) && (
-        <div className={cn('flex items-center gap-3 px-(--inset)', (shown.length > 0 || !holder) && 'pt-4', !shown.length && !holder && 'border-t')}>
-          {!shown.length && reading && !more.some ? (
-            <p role="status" className="m-0">
-              Lecture des fichiers…
-            </p>
-          ) : (
+      {sinceGone && <SinceGone />}
+      {showingSince && !sinceGone && (
+        <>
+          {sinceLoadingFirst ? (
+            <SinceLoading busy={since.busy} />
+          ) : sinceProblem ? (
+            <SinceProblem
+              status={since.status}
+              stale={since.stale}
+              busy={since.busy}
+              onRetry={retrySince}
+              toFiles={<ToFiles pull={pull} />}
+            />
+          ) : sinceHasResult ? (
             <>
-              <NextFiles
-                ref={next}
-                read={shown.length}
-                className="phone:min-h-11"
-                aria-disabled={blocked}
-                during="Lecture…"
-                onClick={({ currentTarget }) => {
-                  if (blocked) return;
-                  pressed.current = currentTarget;
-                  want(shown.length + 20);
-                  setTries(0);
-                  return more.wait();
-                }}
-              />
-              {shown.length > 0 && (
-                <span className="text-sm text-muted-foreground">
-                  {shown.length} fichiers sur {counted.changed}
-                </span>
+              <SinceNotices rewritten={since.rewritten} truncated={since.truncated} />
+              {since.files.length === 0 ? (
+                <SinceEmpty
+                  truncated={since.truncated}
+                  allCount={counted ? total : undefined}
+                  onShowAll={() => switchView('all', true)}
+                />
+              ) : (
+                <>
+                  {(since.files.length > 0 || !since.busy) && (
+                    <Adrift
+                      items={own.filter((one): one is LineCorrection => !isPoint(one) && !found.has(one.id))}
+                      files={since.files}
+                      all={false}
+                      desk={desk}
+                    />
+                  )}
+                  <FileChanges
+                    ref={change}
+                    id={id}
+                    compared={compared}
+                    url={pull.url}
+                    files={since.files}
+                    total={since.total}
+                    incomplete={since.truncated}
+                    first={first}
+                    chosen={sinceFolds}
+                    fold={foldSince}
+                    active={active}
+                    came={came}
+                    next={sinceNext}
+                    holder={holder}
+                    onMarkRead={markHeadRead}
+                    onReadEnd={readToEnd}
+                    head={known.head}
+                    desk={desk}
+                    corrects={corrects}
+                    margin={holder?.margin}
+                  />
+                  {since.more && (
+                    <div className="flex flex-wrap items-center gap-3 px-(--inset) pt-4">
+                      <NextFiles
+                        ref={sinceNext}
+                        read={since.files.length}
+                        className="phone:min-h-11"
+                        aria-disabled={since.busy || since.stale}
+                        during="Lecture…"
+                        onClick={({ currentTarget }) => {
+                          if (since.busy || since.stale) return;
+                          sincePressed.current = currentTarget;
+                          sincePrevCount.current = since.files.length;
+                          return since.load();
+                        }}
+                      />
+                      <span className="text-sm text-muted-foreground">
+                        {figure(since.files.length)} fichiers sur {since.truncated ? 'au moins ' : ''}
+                        {figure(since.total)}
+                      </span>
+                      {(since.status === 'unavailable' || since.status === 'failed') && (
+                        <SinceProblem
+                          inline
+                          status={since.status}
+                          stale={since.stale}
+                          busy={since.busy}
+                          onRetry={retrySince}
+                        />
+                      )}
+                    </div>
+                  )}
+                </>
               )}
             </>
+          ) : null}
+        </>
+      )}
+      {showWholeFiles && (
+        <>
+          {(shown.length > 0 || !reading) && <Adrift items={own.filter((one): one is LineCorrection => !isPoint(one) && !found.has(one.id))} files={shown} all={all} desk={desk} />}
+          {staleFilesAt && (
+            <p role="status" data-part="stale-files" className="m-0 px-(--inset) pb-2 text-xs text-muted-foreground">
+              Fichiers de la base précédente, lus {dated('à', staleFilesAt, now)}.
+            </p>
           )}
-        </div>
+          {shown.length > 0 && (
+            <FileChanges
+              ref={change}
+              id={id}
+              compared={compared}
+              url={pull.url}
+              files={shown}
+              total={total}
+              first={first}
+              chosen={folds.get(id)}
+              fold={fold}
+              active={active}
+              came={came}
+              next={next}
+              holder={holder}
+              onMarkRead={markHeadRead}
+              onReadEnd={readToEnd}
+              head={known.head}
+              desk={desk}
+              corrects={corrects}
+              margin={holder?.margin}
+            />
+          )}
+          {counted && shown.length < counted.changed && !(holder && !shown.length && !reading && stale) && (
+            <div className={cn('flex items-center gap-3 px-(--inset)', (shown.length > 0 || !holder) && 'pt-4', !shown.length && !holder && 'border-t')}>
+              {!shown.length && reading && !more.some ? (
+                <p role="status" className="m-0">
+                  Lecture des fichiers…
+                </p>
+              ) : (
+                <>
+                  <NextFiles
+                    ref={next}
+                    read={shown.length}
+                    className="phone:min-h-11"
+                    aria-disabled={blocked}
+                    during="Lecture…"
+                    onClick={({ currentTarget }) => {
+                      if (blocked) return;
+                      pressed.current = currentTarget;
+                      want(shown.length + 20);
+                      setTries(0);
+                      return more.wait();
+                    }}
+                  />
+                  {shown.length > 0 && (
+                    <span className="text-sm text-muted-foreground">
+                      {shown.length} fichiers sur {counted.changed}
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </>
       )}
     </>
   );

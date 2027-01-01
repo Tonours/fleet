@@ -350,7 +350,10 @@ function Size({ files, all = true, className }: { files: ChangedFile[]; all?: bo
 }
 
 /** What a file has in place of its size. */
-const partly = (file: ChangedFile) => (file.patch ? 'extrait' : { image: 'image', renamed: 'renommé', none: 'sans aperçu' }[lineless(file) ?? 'none']);
+const partly = (file: ChangedFile) =>
+  file.patch
+    ? 'extrait'
+    : { absent: 'plus dans le changement', image: 'image', renamed: 'renommé', none: 'sans aperçu' }[lineless(file) ?? 'none'];
 
 /** What is left to read has a dot and is in ink. */
 function State({ left, children }: { left: boolean; children: ReactNode }) {
@@ -423,14 +426,19 @@ function Rest({ file, url }: { file: ChangedFile; url?: string }) {
   const [there, setThere] = useState(url && url + '/files');
   useEffect(() => {
     let left = false;
-    if (url) void placeOf(url, file.path).then((place) => left || setThere(place));
+    if (!url || file.status === 'absent') {
+      setThere(url && url + '/files');
+      return;
+    }
+    void placeOf(url, file.path).then((place) => left || setThere(place));
     return () => {
       left = true;
     };
-  }, [url, file.path]);
+  }, [url, file.path, file.status]);
   const [said, link] = file.patch
     ? ['Fleet n’a lu que le début de ce fichier.', 'Lire la suite sur GitHub']
     : {
+        absent: ['Ce fichier ne figure plus dans le changement de cette PR.', 'Voir la PR sur GitHub'],
         image: ['Une image, sans ligne à montrer.', 'La comparer sur GitHub'],
         renamed: ['Un fichier renommé, sans ligne à montrer.', 'Le voir sur GitHub'],
         none: ['Fleet n’a pas reçu les lignes de ce fichier.', 'Le lire sur GitHub'],
@@ -465,6 +473,7 @@ export function FileChanges({
   url,
   files,
   total,
+  incomplete = false,
   first,
   chosen,
   fold,
@@ -472,6 +481,8 @@ export function FileChanges({
   came,
   next,
   holder,
+  onMarkRead,
+  onReadEnd,
   ref,
   head,
   desk,
@@ -486,6 +497,8 @@ export function FileChanges({
   files: ChangedFile[];
   /** How many files it has, received or not. */
   total: number;
+  /** Whether the list itself is incomplete (for example, a truncated since-read comparison). */
+  incomplete?: boolean;
   /** How many files are unfolded at first. */
   first: number;
   /** What the owner folded and unfolded, by row. */
@@ -498,6 +511,10 @@ export function FileChanges({
   /** The way to the files that are not received yet. */
   next?: RefObject<HTMLElement | null>;
   holder?: Holder;
+  /** Called when the owner marks one or more files as read. */
+  onMarkRead?: () => void;
+  /** Called when the owner scrolls a complete change list to its end. */
+  onReadEnd?: () => void;
   ref?: Ref<HTMLElement>;
 } & Corrects) {
   const heading = useId();
@@ -509,7 +526,7 @@ export function FileChanges({
   const isRead = (file: ChangedFile) => read.has(versions.get(file)!);
   const open = unfolded(groups, first, isRead, chosen);
   const left = own.filter((file) => !isRead(file)).length;
-  const all = files.length === total;
+  const all = files.length === total && !incomplete;
   const [before, unread, after] = filesSay({ total, received: files.length, made: files.length - own.length, left });
 
   const list = useRef<HTMLUListElement>(null);
@@ -547,6 +564,7 @@ export function FileChanges({
     const last = marked.at(-1)!;
     const group = groupOf(last);
     markRead(marked.map((file) => versions.get(file)!), true);
+    onMarkRead?.();
     const rows = marked.map(({ path }): [string, undefined] => [path, undefined]);
     if (!toRead(group.files).length) rows.push([folderRow(group), undefined]);
     const rest = toRead();
@@ -555,6 +573,22 @@ export function FileChanges({
     flushSync(() => fold(rows));
     (next?.current ?? (at(last.path) ?? at(folderRow(group)))!.querySelector('summary')!).focus();
   }
+
+  const reachedEnd = useEffectEvent(() => onReadEnd?.());
+  useEffect(() => {
+    if (!active || !all || !files.length || !onReadEnd) return;
+    const ul = list.current;
+    const scroller = ul?.closest<HTMLElement>('.scroller');
+    if (!ul || !scroller) return;
+    const onScroll = (event: Event) => {
+      if (!event.isTrusted || scroller.scrollTop <= 0) return;
+      const box = ul.getBoundingClientRect();
+      const view = scroller.getBoundingClientRect();
+      if (box.height > 0 && box.bottom >= view.top && box.bottom <= view.bottom + 4) reachedEnd();
+    };
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    return () => scroller.removeEventListener('scroll', onScroll);
+  }, [active, all, files.length, Boolean(onReadEnd)]);
 
   /**
    * A press counts for the version that was there when the hand or the keyboard came. What took its place since shows

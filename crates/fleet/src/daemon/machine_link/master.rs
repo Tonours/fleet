@@ -17,7 +17,7 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::{AcquireError, Semaphore, oneshot, watch};
 use tokio::task::JoinSet;
-use tokio::time::{Instant, interval, sleep, timeout, timeout_at};
+use tokio::time::{Instant, interval, sleep, timeout};
 
 const LOGIN: Duration = Duration::from_secs(5);
 /// Leaves room below OpenSSH's default of ten channels per connection.
@@ -27,23 +27,24 @@ const STOP: Duration = Duration::from_secs(1);
 
 /// The foreground SSH group has its own lifeline to the daemon. EOF also stops
 /// the group after SIGKILL. Only this master's private directory is removed.
+/// The shell can report the child's death after the daemon closed stderr.
 const KEEP_MASTER: &str = r#"
 folder=$1
 shift
 exec 3<&0
 "$@" </dev/null 3<&- &
 master=$!
-trap '' TERM
+trap '' TERM PIPE
 (
     IFS= read -r line <&3
-    kill -s TERM "-$$"
+    kill -s TERM -- "-$$"
 ) &
 watcher=$!
 exec 3<&-
 trap '' HUP
 wait "$master"
 result=$?
-kill -s HUP "-$$"
+kill -s HUP -- "-$$"
 wait "$watcher" 2>/dev/null
 /bin/rm -rf -- "$folder"
 exit "$result"
@@ -63,7 +64,7 @@ struct Host {
     hours: Vec<Option<(u16, u16)>>,
     warmed: bool,
     sessions: Rc<Sessions>,
-    slot: Option<Slot>,
+    master: Option<Rc<Master>>,
 }
 
 struct Sessions {
@@ -80,25 +81,7 @@ impl Host {
 
     fn suspend(&mut self) {
         self.warmed = false;
-        if let Some(Slot::Active(master)) = &self.slot {
-            self.slot = Some(Slot::Retiring(master.state.clone()));
-        }
-    }
-}
-
-#[derive(Clone)]
-enum Slot {
-    Active(Rc<Master>),
-    Retiring(watch::Receiver<State>),
-}
-
-impl Slot {
-    fn closed(&self) -> bool {
-        let state = match self {
-            Self::Active(master) => &master.state,
-            Self::Retiring(state) => state,
-        };
-        matches!(*state.borrow(), State::Closed(_)) || state.has_changed().is_err()
+        self.master = None;
     }
 }
 
@@ -110,9 +93,10 @@ struct Master {
 
 #[derive(Clone)]
 enum State {
+    Starting,
     Opening,
     Ready,
-    Closed(String),
+    Closed(LinkError),
 }
 
 impl Links {
@@ -140,7 +124,7 @@ impl Links {
                         all: Semaphore::new(SESSIONS),
                         starts: Semaphore::new(START_SESSIONS),
                     }),
-                    slot: None,
+                    master: None,
                 })
                 .hours
                 .push(hours);
@@ -169,7 +153,7 @@ impl Links {
             })
             .collect();
         for alias in open {
-            self.slot(&alias);
+            let _ = self.master(&alias);
         }
     }
 
@@ -209,7 +193,7 @@ impl Links {
         };
         let left = || limit.saturating_sub(began.elapsed());
         let login = || left().min(LOGIN);
-        let Some(master) = self.master(host, login()).await? else {
+        let Some(master) = self.master(host)? else {
             return call_using(&self.ssh, host, method, &params, left(), None).await;
         };
         let warm = matches!(*master.state.borrow(), State::Ready);
@@ -236,7 +220,7 @@ impl Links {
         if !warm || left().is_zero() {
             return reply;
         }
-        let Some(master) = self.master(host, login()).await? else {
+        let Some(master) = self.master(host)? else {
             return reply;
         };
         master.opened(login()).await?;
@@ -255,43 +239,25 @@ impl Links {
         retry
     }
 
-    async fn master(&self, alias: &str, limit: Duration) -> Result<Option<Rc<Master>>, LinkError> {
-        let deadline = Instant::now() + limit;
-        loop {
-            match self.slot(alias) {
-                None => return Ok(None),
-                Some(Slot::Active(master)) => return Ok(Some(master)),
-                Some(Slot::Retiring(mut state)) => {
-                    let _ = timeout_at(
-                        deadline,
-                        state.wait_for(|state| matches!(state, State::Closed(_))),
-                    )
-                    .await
-                    .map_err(|_| {
-                        LinkError::NotSent("the previous SSH master is still closing".into())
-                    })?;
-                }
-            }
-        }
-    }
-
-    fn slot(&self, alias: &str) -> Option<Slot> {
+    fn master(&self, alias: &str) -> Result<Option<Rc<Master>>, LinkError> {
         let mut hosts = self.hosts.borrow_mut();
-        let host = hosts.get_mut(alias)?;
+        let Some(host) = hosts.get_mut(alias) else {
+            return Ok(None);
+        };
         if !host.eligible((self.minute)()) {
             host.suspend();
-            return None;
+            return Ok(None);
         }
         let mut tasks = self.tasks.borrow_mut();
         while tasks.try_join_next().is_some() {}
-        if host.slot.as_ref().is_none_or(Slot::closed) {
+        if host.master.as_deref().is_none_or(Master::closed) {
             let dir = tempfile::Builder::new()
                 .prefix("fleet-ssh-")
                 .permissions(Permissions::from_mode(0o700))
                 .tempdir_in("/tmp")
-                .ok()?;
+                .map_err(|why| LinkError::Local(why.to_string()))?;
             let socket = dir.path().join("m");
-            let (changed, state) = watch::channel(State::Opening);
+            let (changed, state) = watch::channel(State::Starting);
             let (cancel, stopped) = oneshot::channel();
             tasks.spawn_local(keep(
                 self.ssh.clone(),
@@ -301,22 +267,25 @@ impl Links {
                 changed,
                 stopped,
             ));
-            host.slot = Some(Slot::Active(Rc::new(Master {
+            host.master = Some(Rc::new(Master {
                 socket,
                 state,
                 _cancel: cancel,
-            })));
+            }));
             host.warmed = true;
         }
-        host.slot.clone()
+        Ok(host.master.clone())
     }
 
-    /// Existing sessions keep their master until their calls end.
+    /// Existing calls keep their master while new calls open its replacement.
     fn retire(&self, alias: &str, master: Rc<Master>) {
         if let Some(host) = self.hosts.borrow_mut().get_mut(alias)
-            && matches!(&host.slot, Some(Slot::Active(active)) if Rc::ptr_eq(active, &master))
+            && host
+                .master
+                .as_ref()
+                .is_some_and(|active| Rc::ptr_eq(active, &master))
         {
-            host.slot = Some(Slot::Retiring(master.state.clone()));
+            host.master = None;
         }
     }
 
@@ -329,17 +298,29 @@ impl Links {
 }
 
 impl Master {
+    fn closed(&self) -> bool {
+        matches!(*self.state.borrow(), State::Closed(_)) || self.state.has_changed().is_err()
+    }
+
     async fn opened(&self, limit: Duration) -> Result<(), LinkError> {
         let mut state = self.state.clone();
-        let ready = timeout(
-            limit,
-            state.wait_for(|state| !matches!(state, State::Opening)),
-        )
-        .await
-        .map_err(|_| LinkError::NotSent("SSH login still in progress".into()))?
-        .map_err(|_| LinkError::NotSent("SSH login stopped".into()))?;
-        match &*ready {
-            State::Closed(reason) => Err(LinkError::NotSent(reason.clone())),
+        let ready = timeout(limit, async {
+            state
+                .wait_for(|state| matches!(state, State::Ready | State::Closed(_)))
+                .await
+                .map(|state| state.clone())
+        })
+        .await;
+        let ready = match ready {
+            Ok(Ok(ready)) => ready,
+            Ok(Err(_)) => return Err(LinkError::Local("SSH login stopped".into())),
+            Err(_) if matches!(*state.borrow(), State::Starting) => {
+                return Err(LinkError::Local("SSH master has not started yet".into()));
+            }
+            Err(_) => return Err(LinkError::NotSent("SSH login still in progress".into())),
+        };
+        match ready {
+            State::Closed(error) => Err(error),
             _ => Ok(()),
         }
     }
@@ -355,9 +336,11 @@ async fn keep(
 ) {
     let result = supervise(&ssh, &alias, dir.path(), &socket, &state, stop).await;
     drop(dir);
-    state.send_replace(State::Closed(
-        result.unwrap_or_else(|error| error.to_string()),
-    ));
+    let error = match result {
+        Ok(reason) => LinkError::NotSent(reason),
+        Err(error) => LinkError::Local(error.to_string()),
+    };
+    state.send_replace(State::Closed(error));
 }
 
 async fn supervise(
@@ -390,6 +373,7 @@ async fn supervise(
     let Some(mut stderr) = child.stderr.take() else {
         return Err(io::Error::other("SSH master has no stderr"));
     };
+    state.send_replace(State::Opening);
     let mut chunk = [0; 1024];
     let mut said = Vec::new();
     let mut listening = true;
@@ -402,10 +386,15 @@ async fn supervise(
             _ = &mut stop => break "SSH master stopped",
             _ = &mut login, if !ready => break "SSH login timed out",
             exit = child.wait() => {
-                exit?;
+                let exit = exit?;
                 let mut tail = stderr.take(MAX_REASON.saturating_sub(said.len()) as u64);
                 let _ = timeout(Duration::from_millis(20), tail.read_to_end(&mut said)).await;
-                return Ok(explain(&said, "SSH master exited"));
+                let reason = explain(&said, "SSH master exited");
+                return if matches!(exit.code(), Some(126 | 127)) {
+                    Err(io::Error::other(reason))
+                } else {
+                    Ok(reason)
+                };
             }
             _ = tick.tick(), if !ready => {
                 if std::fs::symlink_metadata(socket).is_ok_and(|file| file.file_type().is_socket()) {
@@ -465,11 +454,11 @@ mod tests {
             let mut hosts = links.hosts.borrow_mut();
             let host = hosts.get_mut("mini").unwrap();
             host.warmed = true;
-            host.slot = Some(Slot::Active(Rc::new(Master {
+            host.master = Some(Rc::new(Master {
                 socket: "/unused".into(),
                 state,
                 _cancel: cancel,
-            })));
+            }));
         }
 
         links.refresh();
@@ -480,6 +469,6 @@ mod tests {
             stopped.try_recv(),
             Err(oneshot::error::TryRecvError::Closed)
         );
-        assert!(links.slot("mini").is_none());
+        assert!(links.master("mini").unwrap().is_none());
     }
 }

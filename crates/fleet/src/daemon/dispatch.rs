@@ -99,7 +99,7 @@ struct Retry {
 enum ProbeResult {
     Answered,
     Missed,
-    Busy,
+    Deferred,
 }
 
 impl MissedReadings {
@@ -396,7 +396,7 @@ impl Dispatcher {
             .await
         {
             Ok(answer) if answer.as_object().is_some_and(|one| one.len() == 1) => answer,
-            Err(error @ (LinkError::NotSent(_) | LinkError::Busy)) => {
+            Err(error @ (LinkError::NotSent(_) | LinkError::Busy | LinkError::Local(_))) => {
                 return self.start_here(sent, wanted, &error.to_string()).await;
             }
             unclear => {
@@ -612,7 +612,7 @@ impl Dispatcher {
                 ));
                 ProbeResult::Answered
             }
-            Err(LinkError::Busy) => ProbeResult::Busy,
+            Err(LinkError::Busy | LinkError::Local(_)) => ProbeResult::Deferred,
             _ => ProbeResult::Missed,
         }
     }
@@ -791,6 +791,12 @@ mod tests {
         let first = Pace::default().poll;
         state.record_error("project", first, &LinkError::Busy);
         assert!(!state.contains("project"));
+        state.record_error(
+            "project",
+            first,
+            &LinkError::Local("could not start ssh".into()),
+        );
+        assert!(!state.contains("project"));
         state.record_error("project", first, &LinkError::NotSent("disconnected".into()));
         assert!(state.contains("project"));
 
@@ -798,7 +804,7 @@ mod tests {
         let (sent, mut seen) = mpsc::unbounded_channel();
         let watch = state.watch(async |_: &str| {
             sent.send(started.elapsed()).unwrap();
-            ProbeResult::Busy
+            ProbeResult::Deferred
         });
         let check = async {
             assert_eq!(seen.recv().await, Some(first));

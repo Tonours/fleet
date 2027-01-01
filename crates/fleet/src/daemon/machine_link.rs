@@ -89,6 +89,8 @@ const READY: &str = "ready\n";
 pub enum LinkError {
     /// The caller ran out of time waiting for a local session permit.
     Busy,
+    /// Local setup failed before an SSH session could send the request.
+    Local(String),
     /// The request never left: it did not run there.
     NotSent(String),
     /// The Fleet there answered with this error.
@@ -101,9 +103,29 @@ impl fmt::Display for LinkError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let why = match self {
             Self::Busy => "the machine's SSH sessions are busy",
-            Self::NotSent(why) | Self::Answered { message: why, .. } | Self::Unknown(why) => why,
+            Self::Local(why)
+            | Self::NotSent(why)
+            | Self::Answered { message: why, .. }
+            | Self::Unknown(why) => why,
         };
         f.write_str(why)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Exchange {
+    Preparing,
+    Waiting,
+    Sent,
+}
+
+impl Exchange {
+    fn error(self, reason: String) -> LinkError {
+        match self {
+            Self::Preparing => LinkError::Local(reason),
+            Self::Waiting => LinkError::NotSent(reason),
+            Self::Sent => LinkError::Unknown(reason),
+        }
     }
 }
 
@@ -128,7 +150,7 @@ async fn call_using(
     control: Option<(&Path, Duration)>,
 ) -> Result<Value, LinkError> {
     let request = format!("{}\n", json!({ "method": method, "params": params }));
-    let sent = Cell::new(false);
+    let phase = Cell::new(Exchange::Preparing);
     let said = RefCell::default();
     let exchange = async {
         let mut command = ssh.foreground().await.map_err(|error| error.to_string())?;
@@ -142,7 +164,7 @@ async fn call_using(
         }
         command.args([host, REMOTE]);
         let ready_limit = control.map(|(_, limit)| limit);
-        ask(command, &request, &sent, &said, ready_limit).await
+        ask(command, &request, &phase, &said, ready_limit).await
     };
     let reply = timeout(limit, exchange)
         .await
@@ -154,17 +176,10 @@ async fn call_using(
             })
         })
         .and_then(|line| serde_json::from_slice(&line).map_err(|error| error.to_string()));
-    outcome(reply, sent.get())
+    outcome(reply.map_err(|why| phase.get().error(why))?)
 }
 
-fn outcome(reply: Result<Value, String>, sent: bool) -> Result<Value, LinkError> {
-    let reply = reply.map_err(|why| {
-        if sent {
-            LinkError::Unknown(why)
-        } else {
-            LinkError::NotSent(why)
-        }
-    })?;
+fn outcome(reply: Value) -> Result<Value, LinkError> {
     let error = reply["error"].as_str();
     match (reply["ok"].as_bool(), reply.get("result"), error) {
         (Some(true), Some(result), _) => Ok(result.clone()),
@@ -176,12 +191,11 @@ fn outcome(reply: Result<Value, String>, sent: bool) -> Result<Value, LinkError>
     }
 }
 
-/// The reply line. `sent` turns true before the first byte of the request, and
-/// `said` takes what ssh says of a failure.
+/// The reply line. The exchange is marked sent before the first request byte.
 async fn ask(
     mut command: Command,
     request: &str,
-    sent: &Cell<bool>,
+    phase: &Cell<Exchange>,
     said: &RefCell<Vec<u8>>,
     ready_limit: Option<Duration>,
 ) -> Result<Vec<u8>, String> {
@@ -198,6 +212,7 @@ async fn ask(
     else {
         return Err("ssh has no pipes".to_string());
     };
+    phase.set(Exchange::Waiting);
     let mut replies = BufReader::new(replies.take(READY.len() as u64 + MAX_REPLY));
     let talk = async move {
         let mut line = Vec::new();
@@ -210,7 +225,7 @@ async fn ask(
         };
         if line == READY.as_bytes() {
             line.clear();
-            sent.set(true);
+            phase.set(Exchange::Sent);
             requests.write_all(request.as_bytes()).await?;
             requests.flush().await?;
             replies.read_until(b'\n', &mut line).await?;

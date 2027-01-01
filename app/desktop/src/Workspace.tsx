@@ -664,10 +664,12 @@ export const Workspace = memo(function Workspace(props: Props) {
   if (stood !== there) stand(there);
   /** The day and the outage page tell it in their content. A list that could not be read again says nothing of now. */
   const outage = !factory.failure && space !== 'outage' && stands ? works.outage : undefined;
-  /** The works that the command held when it was last seen to fail. */
-  const heldByOutage = useRef<readonly string[]>([]);
+  /** The works that the command has held since it last began to fail. */
+  const heldByOutage = useRef<{ lasts: boolean; ids: readonly string[] }>({ lasts: false, ids: [] });
   useLayoutEffect(() => {
-    if (works.outage) heldByOutage.current = works.outage.held.map(({ id }) => id);
+    const { lasts, ids } = heldByOutage.current;
+    const held = works.outage?.held.map(({ id }) => id);
+    heldByOutage.current = { lasts: !!held, ids: held ? [...new Set([...(lasts ? ids : []), ...held])] : ids };
   }, [works.outage]);
   const asks = first?.question;
   /** One that keeps the place stays an answer to give or to verify, even if its thread has ended meanwhile. */
@@ -2499,8 +2501,10 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** Whether a project takes orders is known with them: until then Nouveau travail says that it reads. */
   const order = d.lines && (reading || factory.page?.projects.length) ? () => toNewWork() : undefined;
   const create = order ?? (d.dialogue ? toField : undefined);
-  /** One that it held goes on again. Put aside or over, they say nothing of the command. */
-  const recovered = !works.outage && !!factory.page?.open.some(({ id, suspended }) => heldByOutage.current.includes(id) && typeof suspended !== 'string');
+  /** One that it held goes on again. Put aside, over or stopped by something else, they say nothing of the command. */
+  const recovered =
+    !works.outage &&
+    !!factory.page?.open.some(({ id, who, suspended }) => heldByOutage.current.ids.includes(id) && who !== 'owner' && typeof suspended !== 'string');
   const n = works.waits.length + (works.outage ? 1 : 0);
   /** What goes on from a work that is over: the first one that waits for its owner, but for itself. */
   const upNext = works.waits.find((work) => inHand.on && !same([inHand.on], work));

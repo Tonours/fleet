@@ -1037,14 +1037,13 @@ test('A line saved while its page was left shows there and stays open to write',
   chat.handle = (q) => (q.line?.workflow ? new Promise<never>((done) => (save = () => done(handle(q) as never))) as never : handle(q));
   await edit(page);
   const guidance = editor(page).getByLabel('Consignes pour l’agent');
-  const review = editor(page).getByRole('button', { name: 'Revoir le changement' });
   await guidance.fill('Utilise pnpm.');
-  await review.click();
+  await editor(page).getByRole('button', { name: 'Revoir le changement' }).click();
   await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
   await expect.poll(() => !!save).toBe(true);
   await editor(page).getByRole('button', { name: 'Aujourd’hui' }).click();
   await toProject(page);
-  await expect(review).toBeDisabled();
+  await expect(editor(page).locator('[data-part=sends]').getByRole('button').first()).toBeDisabled();
   save!();
   await expect(editor(page).getByText(/^Enregistré\./)).toBeVisible();
   await fields(page);

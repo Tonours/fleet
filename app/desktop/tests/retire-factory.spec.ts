@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Member, Reading } from '../src/desktop';
-import type { Improvement } from '../src/factory';
-import { halts, order } from './factory';
+import type { FullOrder, Improvement } from '../src/factory';
+import { halts, order, plain } from './factory';
 import { learningStudy } from './factory-learning';
 import { goBack, pocket, small } from './phone';
 import { here, open, otherViews, places, projectPage, today, toProject, visit } from './rig';
@@ -156,24 +156,50 @@ test('A Fleet command outage opens its own sheet beside the Chief and recovers c
   await expect(page.locator('[data-part=day]')).toBeVisible();
 });
 
-test('The page of an outage never says that the command is back when its last work was put aside', { tag: '@flow' }, async ({ page }) => {
-  const stopped = { title: 'Exporter en CSV', ...halts('/opt/fleet/bin/fleet is gone') };
+const gone = halts('/opt/fleet/bin/fleet is gone');
+const putAside: Partial<FullOrder> = { who: 'nobody', hold: null, held: undefined, suspended: 'Plus tard.', acts: ['resume'] };
+/** The page of an outage that holds two works. */
+async function outageOfTwo(page: Page) {
+  const [csv, json] = [{ title: 'Exporter en CSV' }, { title: 'Importer du JSON' }];
   const { chat, refresh } = await open(page, (b) => {
     b.needsYou.questions = { items: [], more: 0 };
   }, true, true, {
     now,
     prepare: ({ factory }) => {
-      Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['web'], orders: [order('csv', 'building', now, stopped)] });
+      Object.assign(factory, {
+        enabled: true, acts: true, follows: true, projects: ['web'],
+        orders: [order('csv', 'building', now, { ...csv, ...gone }), order('json', 'building', now, { ...json, ...gone })],
+      });
     },
   });
   await page.locator('[data-part=lead]').getByRole('button', { name: 'Voir ce qui bloque' }).click();
   const outage = page.locator('[data-part=outage]');
-  await expect(outage.getByRole('heading', { level: 1 })).toHaveText('La commande de Fleet ne se lance plus');
-  chat.factory.orders = [order('csv', 'building', now, { ...stopped, who: 'nobody', hold: null, held: undefined, suspended: 'Plus tard.', acts: ['resume'] })];
-  await refresh();
-  await expect(outage.getByRole('heading', { level: 1 })).toHaveText('La commande de Fleet');
+  const heading = outage.getByRole('heading', { level: 1 });
+  await expect(heading).toHaveText('La commande de Fleet ne se lance plus');
+  return {
+    outage,
+    heading,
+    async become(first: Partial<FullOrder>, second: Partial<FullOrder>) {
+      chat.factory.orders = [order('csv', 'building', now, { ...csv, ...first }), order('json', 'building', now, { ...json, ...second })];
+      await refresh();
+    },
+  };
+}
+
+test('The page of an outage never says that the command is back when nothing that it held goes on', { tag: '@flow' }, async ({ page }) => {
+  const { outage, heading, become } = await outageOfTwo(page);
+  await become(putAside, { who: 'owner', hold: 'PR fermée', held: { kind: 'closed' } });
+  await expect(heading).toHaveText('La commande de Fleet');
   await expect(outage).toContainText('Plus aucun travail ne l’attend.');
   await expect(here(page)).not.toContainText('Revenue');
+});
+
+test('The page of an outage says that the command is back once a first work goes on, even if the last was put aside', { tag: '@flow' }, async ({ page }) => {
+  const { heading, become } = await outageOfTwo(page);
+  await become({}, gone);
+  await expect(heading).toHaveText('La commande de Fleet ne se lance plus');
+  await become({}, putAside);
+  await expect(heading).toHaveText('La commande de Fleet répond de nouveau');
 });
 
 test('Escape leads back to the project from its finished works and from Nouveau travail', { tag: '@flow' }, async ({ page }) => {
@@ -552,6 +578,8 @@ for (const saved of [true, false])
     await visit(page, 'Aujourd’hui');
     await toProject(page, 'web');
     await expect(project.locator('[data-part=sends]').getByRole('button').first()).toBeDisabled();
+    await expect(project.getByRole('form', { name: 'Changements' })).toBeVisible();
+    await expect(project.getByLabel('Changer · Arrêt')).toHaveCount(0);
 
     await visit(page, 'Aujourd’hui');
     if (saved) held.pass();
@@ -560,6 +588,69 @@ for (const saved of [true, false])
     await expect(project.getByText(saved ? /^Enregistré\./ : /^Pas enregistré/)).toBeVisible();
     await expect(project.getByText(/^T’appelle après un essai/)).toBeVisible();
   });
+
+/** The page of a project, whose stop rule was changed and is compared. */
+async function changedSteps(page: Page) {
+  const rig = await open(page, (b) => {
+    b.needsYou.questions = { items: [], more: 0 };
+  }, true, true, {
+    now,
+    prepare: ({ factory }) => {
+      Object.assign(factory, { enabled: true, acts: true, projects: ['web'], orders: [] });
+    },
+  });
+  const project = await toProject(page, 'web');
+  await project.getByLabel('Changer · Arrêt').click();
+  await page.getByRole('menuitemradio').first().click();
+  await project.getByRole('button', { name: 'Revoir le changement' }).click();
+  return { ...rig, project, save: project.getByRole('button', { name: 'Enregistrer 1 changement' }) };
+}
+
+test('Steps read before a save and told after it never take its place', { tag: '@flow' }, async ({ page }) => {
+  const { chat, project, save } = await changedSteps(page);
+  const old = chat.factory.line({ project: 'web' });
+  const { handle } = chat;
+  const waits: ((reply: unknown) => void)[] = [];
+  const asked: Parameters<typeof handle>[0][] = [];
+  chat.handle = (q) => (q.line ? (new Promise((done) => (asked.push(q), waits.push(done))) as never) : handle(q));
+  await save.click();
+  await expect.poll(() => waits.length).toBe(1);
+  await visit(page, 'Aujourd’hui');
+  await toProject(page, 'web');
+  await expect.poll(() => waits.length).toBe(2);
+  waits[0](handle(asked[0]));
+  await expect(project.getByText(/^Enregistré\./)).toBeVisible();
+  const told = page.evaluate(() => new Promise<void>((done) => setTimeout(done, 300)));
+  waits[1](old);
+  await told;
+  await expect(project.getByText(/^T’appelle après un essai/)).toBeVisible();
+});
+
+test('A save that failed says so no more once its steps are there', { tag: '@flow' }, async ({ page }) => {
+  const { chat, holdRequest, project, save } = await changedSteps(page);
+  const held = holdRequest('line', true);
+  await save.click();
+  await expect.poll(held.waiting).toBe(true);
+  held.release('timeout');
+  await expect(project.getByText(/^Pas enregistré/)).toBeVisible();
+  chat.factory.lines.web = { revision: 'r2', workflow: { ...plain, wakes: 1 } };
+  await visit(page, 'Aujourd’hui');
+  await toProject(page, 'web');
+  await expect(project.getByText(/^T’appelle après un essai/)).toBeVisible();
+  await expect(project.locator('[data-part=sends] button')).toHaveCount(0);
+  await expect(project.getByText(/^Pas enregistré/)).toHaveCount(0);
+});
+
+test('Steps that changed with a daemon that starts again are read, and no longer said to be saved', { tag: '@flow' }, async ({ page }) => {
+  const { chat, refresh, project, save } = await changedSteps(page);
+  await save.click();
+  await expect(project.getByText(/^Enregistré\./)).toBeVisible();
+  chat.queue.daemon = { pid: chat.queue.daemon!.pid, startedAt: '2026-12-15T09:59:00.000Z' };
+  chat.factory.lines.web = { revision: 'r9', workflow: { ...plain, keep: ['secrets'] } };
+  await refresh();
+  await expect(project.getByText('secrets')).toBeVisible();
+  await expect(project.getByText(/^Enregistré\./)).toHaveCount(0);
+});
 
 test('A close order opened from Nouveau travail leads back to the request via button and Escape', { tag: '@flow' }, async ({ page }) => {
   await open(page, (b) => {

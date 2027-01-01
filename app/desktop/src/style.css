@@ -2551,6 +2551,119 @@
         [data-part=says] { grid-column: 2; line-height: 1.125rem; text-align: left }
       }
     }
+    > li[data-part=check-log-row] {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.375rem 0;
+      > :first-child { margin-top: 0 }
+    }
+  }
+  .check-log-trigger {
+    display: grid;
+    grid-template-columns: 1rem minmax(0, 1fr) fit-content(60%);
+    gap: 0 0.625rem;
+    align-items: start;
+    width: calc(100% + 1rem);
+    margin: -0.25rem -0.5rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--radius-inside);
+    text-align: left;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    > :first-child { margin-top: 0.125rem }
+    > [data-part=says] { display: inline-flex; align-items: center; justify-content: flex-end; gap: 0.25rem }
+    @variant hover { background-color: var(--accent) }
+    &[aria-expanded=true] .check-log-chevron { transform: rotate(90deg) }
+    @media (pointer: coarse) {
+      min-height: 2.75rem;
+      margin-block: -0.375rem;
+      padding-block: 0.75rem;
+    }
+  }
+  .check-log-chevron {
+    color: var(--muted-foreground);
+    @media (prefers-reduced-motion: no-preference) {
+      transition: transform var(--settle) var(--out);
+    }
+  }
+  .check-log-panel {
+    display: grid;
+    gap: 0.5rem;
+    min-width: 0;
+    margin-top: 0.125rem;
+    padding: 0.625rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    background: var(--surface-subtle);
+    > * { min-width: 0 }
+  }
+  .check-log-step,
+  .check-log-cut {
+    margin: 0;
+    font-size: 0.78125rem;
+    line-height: 1.125rem;
+    color: var(--muted-foreground);
+  }
+  .check-log-step > strong { font-weight: var(--font-weight-medium); color: var(--foreground) }
+  .check-log-note {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    color: var(--muted-foreground);
+    text-wrap: pretty;
+  }
+  .check-log-scroll {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-inside);
+    background: var(--background);
+    &:has(> pre:focus-visible) {
+      outline: 2px solid var(--ring);
+      outline-offset: 2px;
+    }
+    &:has(> pre[data-before])::before,
+    &:has(> pre[data-after])::after {
+      content: "";
+      position: absolute;
+      z-index: 1;
+      width: 2rem;
+      pointer-events: none;
+    }
+    &:has(> pre[data-before])::before {
+      inset: 0 auto 0 0;
+      background: linear-gradient(to right, var(--background), transparent);
+    }
+    &:has(> pre[data-after])::after {
+      inset: 0 0 0 auto;
+      background: linear-gradient(to left, var(--background), transparent);
+    }
+  }
+  .check-log-code {
+    display: block;
+    max-width: 100%;
+    max-height: 18rem;
+    margin: 0;
+    padding: 0.5rem 0.625rem;
+    overflow: auto;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x pan-y;
+    font: 0.78125rem/1.25rem var(--font-mono);
+    color: var(--foreground);
+    white-space: pre;
+    user-select: text;
+    &:focus-visible { outline: none }
+    > code { display: block; width: max-content; min-width: 100% }
+    @variant phone { max-height: min(16rem, 45dvh) }
+  }
+  .check-log-acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    @media (pointer: coarse) {
+      [data-variant=ghost] { min-width: 2.75rem; min-height: 2.75rem }
+    }
   }
   /* What holds the order, then the ways out, over all the rest of its page and as wide. */
   .order-held {

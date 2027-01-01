@@ -90,6 +90,7 @@ const cleanDetail = (detail: PullDetail): PullDetail => ({
     ...detail.checks,
     items: detail.checks.items.map((check) => ({
       ...check,
+      rawName: check.name,
       name: stripBidi(check.name),
       status: stripBidi(check.status),
     })),

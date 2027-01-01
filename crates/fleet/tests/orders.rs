@@ -8933,132 +8933,139 @@ fn what_rest_denies_or_shows_closed_is_refused_at_once() {
 
 #[test]
 fn what_changes_during_the_last_reads_never_counts_as_it_was() {
+    changes_during_the_last_reads(false);
+}
+
+#[test]
+fn what_changes_during_the_last_reads_of_kept_words_never_counts_as_it_was() {
+    changes_during_the_last_reads(true);
+}
+
+fn changes_during_the_last_reads(again: bool) {
     run(async {
-        for again in [false, true] {
-            for what in [
-                "nothing",
-                "folder",
-                "closed",
-                "gone",
-                "base",
-                "checks",
-                "tip",
-                "last tip",
-                "final tip",
-            ] {
-                let line = Line::new(HANDED).await;
-                line.hand_plan();
-                let orders = line.orders();
-                if again {
-                    line.no_api(now_ms() + MINUTE);
-                    line.hand(&orders, "all pass").await.expect("kept");
-                    skew_clock(2 * MINUTE);
-                }
-                let mut rest = line.rest();
-                for path in ["/branches/", "/rules/branches/"] {
-                    let main = format!("repos/acme/web{path}main");
-                    let found = rest.iter().find(|(known, _)| known.starts_with(&main));
-                    let (known, mut told) = found.expect("the base").clone();
-                    if told["name"].is_string() {
-                        told["name"] = json!("next");
-                    }
-                    rest.push((known.replace("main", "next"), told));
-                }
-                let mut after = rest.clone();
-                let pull = &mut rest_of(&mut after, "/pulls?")[0];
-                match what {
-                    "closed" => pull["state"] = json!("closed"),
-                    "base" => pull["base"]["ref"] = json!("next"),
-                    // The required check runs again on the same commit.
-                    "checks" => {
-                        let run = &mut rest_of(&mut after, "check-runs")["check_runs"][0];
-                        (run["status"], run["conclusion"]) = (json!("queued"), json!(null));
-                    }
-                    _ => {}
-                }
-                if what.ends_with("tip") {
-                    let tip = line.made.commit("other");
-                    rest_of(&mut after, "/branches/main")["commit"]["sha"] = json!(tip);
-                }
-                let mut now = rest_then(&rest, &after);
-                let last = now.len() - 1;
-                match what {
-                    "folder" => {
-                        // The same files, at another commit.
-                        let id = git(
-                            &line.dir,
-                            &["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "x"],
-                        );
-                        let place = format!("refs/heads/{}", line.branch);
-                        let args = ["rev-parse", "--path-format=absolute", "--git-path", &place];
-                        let file = git(&line.dir, &args);
-                        now[last]["writes"] = json!([{"path": file, "text": format!("{id}\n")}]);
-                    }
-                    "gone" => {
-                        now[last]["stderr"] = json!("gh: Not Found (HTTP 404)");
-                        now[last]["exit"] = json!(1);
-                    }
-                    // Each read asks for the tip before the PR, and again after it.
-                    tip if tip.ends_with("tip") => {
-                        let later = now[last]["becomes"].take();
-                        let main = now.iter().position(|route| {
-                            let path = route["argv"][1].as_str().expect("a path");
-                            path.ends_with("/branches/main")
-                        });
-                        let main = main.expect("the base");
-                        let mut first = now[main].clone();
-                        first["once"] = json!(true);
-                        now[main]["becomes"] = later;
-                        let before = ["tip", "last tip", "final tip"];
-                        let before = before.iter().position(|one| *one == tip).expect("a tip");
-                        now.splice(main..main, vec![first; before]);
-                    }
-                    _ => {}
-                }
-                line.gh.set(&json!({ "routes": now }));
-                let error = if again {
-                    orders.sweep_soon().await.expect("sweep");
-                    line.dropped().pop()
-                } else {
-                    let told = line.hand(&orders, "all pass").await;
-                    told.err().map(|error| error.message().to_string())
-                };
-                let why = match what {
-                    "folder" => Some("it changed since"),
-                    "closed" => Some("open the draft PR"),
-                    "gone" => Some("HTTP 404"),
-                    _ => None,
-                };
-                let what = format!("{what}, again {again}");
-                assert_eq!(error.is_some(), why.is_some(), "{what}: {error:?}");
-                if let Some(why) = why {
-                    assert!(error.expect("why").contains(why), "{what}");
-                    assert!(line.facts("submit").is_empty(), "{what}");
-                    assert_eq!(line.facts("pending").len(), usize::from(again), "{what}");
-                    continue;
-                }
-                assert_eq!(line.facts("submit").len(), 1, "{what}");
-                let read = &show(&orders, &line.id)["pull"];
-                assert_eq!(read["behind"], what.contains("tip"), "{what}");
-                let state = if what.contains("checks") {
-                    "running"
-                } else {
-                    "passed"
-                };
-                assert_eq!(read["checks"][0]["state"], state, "{what}");
-                // From its first record on, before any other look.
-                for told in line.facts("pull") {
-                    assert_eq!(told["pull"]["checks"][0]["state"], state, "{what}");
-                }
-                let phase = &orders.status(&line.thread()).expect("status")["phase"];
-                assert_eq!(phase == "checking", state == "running", "{what}: {phase}");
-                let base = if what.contains("base") {
-                    "next"
-                } else {
-                    "main"
-                };
-                assert_eq!(read["base"], base, "{what}");
+        for what in [
+            "nothing",
+            "folder",
+            "closed",
+            "gone",
+            "base",
+            "checks",
+            "tip",
+            "last tip",
+            "final tip",
+        ] {
+            let line = Line::new(HANDED).await;
+            line.hand_plan();
+            let orders = line.orders();
+            if again {
+                line.no_api(now_ms() + MINUTE);
+                line.hand(&orders, "all pass").await.expect("kept");
+                skew_clock(2 * MINUTE);
             }
+            let mut rest = line.rest();
+            for path in ["/branches/", "/rules/branches/"] {
+                let main = format!("repos/acme/web{path}main");
+                let found = rest.iter().find(|(known, _)| known.starts_with(&main));
+                let (known, mut told) = found.expect("the base").clone();
+                if told["name"].is_string() {
+                    told["name"] = json!("next");
+                }
+                rest.push((known.replace("main", "next"), told));
+            }
+            let mut after = rest.clone();
+            let pull = &mut rest_of(&mut after, "/pulls?")[0];
+            match what {
+                "closed" => pull["state"] = json!("closed"),
+                "base" => pull["base"]["ref"] = json!("next"),
+                // The required check runs again on the same commit.
+                "checks" => {
+                    let run = &mut rest_of(&mut after, "check-runs")["check_runs"][0];
+                    (run["status"], run["conclusion"]) = (json!("queued"), json!(null));
+                }
+                _ => {}
+            }
+            if what.ends_with("tip") {
+                let tip = line.made.commit("other");
+                rest_of(&mut after, "/branches/main")["commit"]["sha"] = json!(tip);
+            }
+            let mut now = rest_then(&rest, &after);
+            let last = now.len() - 1;
+            match what {
+                "folder" => {
+                    // The same files, at another commit.
+                    let id = git(
+                        &line.dir,
+                        &["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "x"],
+                    );
+                    let place = format!("refs/heads/{}", line.branch);
+                    let args = ["rev-parse", "--path-format=absolute", "--git-path", &place];
+                    let file = git(&line.dir, &args);
+                    now[last]["writes"] = json!([{"path": file, "text": format!("{id}\n")}]);
+                }
+                "gone" => {
+                    now[last]["stderr"] = json!("gh: Not Found (HTTP 404)");
+                    now[last]["exit"] = json!(1);
+                }
+                // Each read asks for the tip before the PR, and again after it.
+                tip if tip.ends_with("tip") => {
+                    let later = now[last]["becomes"].take();
+                    let main = now.iter().position(|route| {
+                        let path = route["argv"][1].as_str().expect("a path");
+                        path.ends_with("/branches/main")
+                    });
+                    let main = main.expect("the base");
+                    let mut first = now[main].clone();
+                    first["once"] = json!(true);
+                    now[main]["becomes"] = later;
+                    let before = ["tip", "last tip", "final tip"];
+                    let before = before.iter().position(|one| *one == tip).expect("a tip");
+                    now.splice(main..main, vec![first; before]);
+                }
+                _ => {}
+            }
+            line.gh.set(&json!({ "routes": now }));
+            let error = if again {
+                orders.sweep_soon().await.expect("sweep");
+                line.dropped().pop()
+            } else {
+                let told = line.hand(&orders, "all pass").await;
+                told.err().map(|error| error.message().to_string())
+            };
+            let why = match what {
+                "folder" => Some("it changed since"),
+                "closed" => Some("open the draft PR"),
+                "gone" => Some("HTTP 404"),
+                _ => None,
+            };
+            let what = format!("{what}, again {again}");
+            assert_eq!(error.is_some(), why.is_some(), "{what}: {error:?}");
+            if let Some(why) = why {
+                assert!(error.expect("why").contains(why), "{what}");
+                assert!(line.facts("submit").is_empty(), "{what}");
+                assert_eq!(line.facts("pending").len(), usize::from(again), "{what}");
+                continue;
+            }
+            assert_eq!(line.facts("submit").len(), 1, "{what}");
+            let read = &show(&orders, &line.id)["pull"];
+            assert_eq!(read["behind"], what.contains("tip"), "{what}");
+            let state = if what.contains("checks") {
+                "running"
+            } else {
+                "passed"
+            };
+            assert_eq!(read["checks"][0]["state"], state, "{what}");
+            // From its first record on, before any other look.
+            for told in line.facts("pull") {
+                assert_eq!(told["pull"]["checks"][0]["state"], state, "{what}");
+            }
+            let phase = &orders.status(&line.thread()).expect("status")["phase"];
+            assert_eq!(phase == "checking", state == "running", "{what}: {phase}");
+            let base = if what.contains("base") {
+                "next"
+            } else {
+                "main"
+            };
+            assert_eq!(read["base"], base, "{what}");
         }
     });
 }

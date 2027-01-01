@@ -872,19 +872,44 @@ fn an_individual_read_can_resolve_a_pr_after_the_clock_moves_back() {
 }
 
 #[test]
-fn an_individual_failed_read_fences_ci_when_the_thread_changes() {
+fn an_individual_failed_read_leaves_a_resolved_thread_alone() {
     run(async {
-        let t = setup_quiet(0);
+        let t = setup().await;
         for id in ["t2", "t3"] {
             t.state(id, ThreadState::Resolved);
         }
+        let before = ci_reads(&t);
+        let log = t.env.log();
+        t.gh.set(&json!({
+            "routes": [{ "argv": ["pr", "list"], "stderr": OFFLINE, "exit": 1, "delayMs": 400 }],
+        }));
+        t.sweep_while(async { t.state("t1", ThreadState::Resolved) })
+            .await;
+        assert_eq!(t.kinds(), ["pr list"]);
+        assert_eq!(ci_reads(&t), before);
+        assert_eq!(t.env.log(), log);
+    });
+}
+
+#[test]
+fn an_individual_failed_read_fences_ci_when_the_thread_changes() {
+    run(async {
+        let t = setup().await;
+        for id in ["t2", "t3"] {
+            t.state(id, ThreadState::Resolved);
+        }
+        let before = ci_reads(&t);
         t.gh.set(&json!({
             "routes": [{ "argv": ["pr", "list"], "stderr": OFFLINE, "exit": 1, "delayMs": 400 }],
         }));
         t.sweep_while(async { t.state("t1", ThreadState::Working) })
             .await;
         assert_eq!(t.kinds(), ["pr list"]);
-        assert_eq!(ci_reads(&t).len(), 1);
+        let after = ci_reads(&t);
+        assert_eq!(after[0].0, "t1");
+        assert!(after[0].1 > before[0].1);
+        assert!(after[0].2);
+        assert_eq!(after[1..], before[1..]);
     });
 }
 

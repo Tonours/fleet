@@ -345,21 +345,22 @@ impl Threads {
         answer: &Result<Option<GhPr>, String>,
     ) -> CallResult<Option<bool>> {
         let read_at = reading.read_at.as_str();
-        let stored = self.storage.thread(&thread.id)?;
+        let Some(stored) = self
+            .storage
+            .thread(&thread.id)?
+            .filter(|stored| stored.state != ThreadState::Resolved)
+        else {
+            return Ok(None);
+        };
         let found = match answer {
             Ok(found) => found,
-            Err(_) if stored.is_some() => {
+            Err(_) => {
                 self.storage.mark_ci_unobserved(&thread.id, read_at)?;
                 return Ok(Some(false));
             }
-            Err(_) => return Ok(None),
         };
         let current = &reading.current;
-        if stored.is_none_or(|stored| {
-            stored.state == ThreadState::Resolved
-                || stored.state != current.state
-                || stored.session_id != current.session_id
-        }) {
+        if stored.state != current.state || stored.session_id != current.session_id {
             return Ok(None);
         }
         let observed = found.as_ref().and_then(|pr| {

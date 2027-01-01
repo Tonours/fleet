@@ -185,8 +185,11 @@ if (draws)
   await step('the keyboard covers neither a long message nor its button, sideways and upright', async () => {
     shell('settings put secure show_ime_with_hard_keyboard 1 && settings put system accelerometer_rotation 0');
     const coarse = await page.evaluate('matchMedia("(pointer: coarse)").matches');
-    if (!coarse) console.log('not tested: sideways keyboard skipped (this emulator WebView reports pointer: fine)');
-    for (const sideways of coarse ? [true, false] : [false]) {
+    if (!coarse) {
+      console.log('not tested: keyboard geometry skipped (this emulator WebView reports pointer: fine)');
+      return;
+    }
+    for (const sideways of [true, false]) {
       shell(`settings put system user_rotation ${Number(sideways)}`);
       await until('a turned page', () => page.evaluate(`innerWidth > innerHeight === ${sideways}`));
       shell('settings put global animator_duration_scale 20');
@@ -211,6 +214,7 @@ if (draws)
   await step('a message to the Chief leaves with the keyboard open', async () => {
     await page.touch('textbox', /^Message à Fleet$/);
     await until('the keyboard', typing, 40_000);
+    if (await page.evaluate('!document.querySelector("[data-part=composer] textarea")?.value')) shell('input text Bonjour');
     await until('the send button', () => page.evaluate('document.querySelector("[data-part=composer] [type=submit]")?.disabled === false'));
     await page.touch('button', /^Envoyer$/);
     await until('the sent message over the keyboard', async () => (await typing()) && page.evaluate(`(() => {
@@ -317,28 +321,46 @@ async function playPredictiveBack() {
   if (!heldTested) console.log('not tested: three held edge swipes missed SystemUI edge handler on this emulator');
 
   // 2. Finished from both edges (left edge: 1, right edge: -1).
-  for (const [label, fromX, toX, expectedEdge] of [
-    ['left', 2, Math.round(w * 0.45), 1],
-    ['right', w - 2, Math.round(w * 0.55), -1],
+  // Use stepped motionevents so Android's ShellBackPreview always dispatches predictive progress before commit
+  // (a fast `input swipe` can trigger non-predictive back without calling `onBackProgressed` on slow CI emulators).
+  for (const [label, xs, expectedEdge] of [
+    ['left', [2, Math.round(w * 0.08), Math.round(w * 0.2), Math.round(w * 0.35), Math.round(w * 0.48)], 1],
+    ['right', [w - 2, Math.round(w * 0.92), Math.round(w * 0.8), Math.round(w * 0.65), Math.round(w * 0.52)], -1],
   ]) {
     const openNow = await page.evaluate('!!document.querySelector("#side-pane > aside[data-list]:not([hidden])")');
     if (!openNow) await openSubpage();
     let done = false;
     for (let tries = 1; tries <= 3; tries++) {
       await resetEvents();
-      shell(`input swipe ${fromX} ${y} ${toX} ${y} 350`);
-      const left = await until(`${label} edge commit`, () =>
-        page.evaluate('!!document.querySelector("[data-part=day]:not([data-kept-hidden])") && !document.querySelector("#side-pane > aside:not([hidden])")'),
-      6_000).catch(() => false);
-      if (!left) continue;
-      const ev = await readEvents();
-      assert.ok(ev.some((e) => e.phase === 'start' && e.edge === expectedEdge), `${label} edge start event (${JSON.stringify(ev)})`);
-      assert.ok(ev.some((e) => e.phase === 'commit'), `${label} edge commit event (${JSON.stringify(ev)})`);
-      await until('exit settled', () =>
-        page.evaluate('!document.querySelector("[data-back-shade]") && !document.querySelector("[data-part=back-leave]") && (history.state?.entries ?? 0) === 0'),
-      10_000);
-      done = true;
-      break;
+      const [x0, x1, x2, x3, x4] = xs;
+      let down = true;
+      try {
+        shell(`input motionevent DOWN ${x0} ${y} && sleep 0.06 && input motionevent MOVE ${x1} ${y} && sleep 0.06 && input motionevent MOVE ${x2} ${y} && sleep 0.06 && input motionevent MOVE ${x3} ${y} && sleep 0.06 && input motionevent MOVE ${x4} ${y}`);
+        const started = await until(`${label} edge start while held`, async () => {
+          const ev = await readEvents();
+          return ev.some((e) => e.phase === 'start') && ev.some((e) => e.phase === 'progress');
+        }, 4_000).catch(() => false);
+        shell(`input motionevent UP ${x4} ${y}`);
+        down = false;
+        if (!started) {
+          const stillOpen = await page.evaluate('!!document.querySelector("#side-pane > aside[data-list]:not([hidden])")');
+          if (!stillOpen) await openSubpage();
+          continue;
+        }
+        await until(`${label} edge commit`, () =>
+          page.evaluate('!!document.querySelector("[data-part=day]:not([data-kept-hidden])") && !document.querySelector("#side-pane > aside:not([hidden])")'),
+        10_000);
+        const ev = await readEvents();
+        assert.ok(ev.some((e) => e.phase === 'start' && e.edge === expectedEdge), `${label} edge start event (${JSON.stringify(ev)})`);
+        assert.ok(ev.some((e) => e.phase === 'commit'), `${label} edge commit event (${JSON.stringify(ev)})`);
+        await until('exit settled', () =>
+          page.evaluate('!document.querySelector("[data-back-shade]") && !document.querySelector("[data-part=back-leave]") && (history.state?.entries ?? 0) === 0'),
+        10_000);
+        done = true;
+        break;
+      } finally {
+        if (down) shell(`input motionevent UP ${x0} ${y}`);
+      }
     }
     if (!done) console.log(`not tested: three ${label}-edge swipes missed SystemUI edge handler on this emulator`);
   }

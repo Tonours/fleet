@@ -5084,14 +5084,15 @@ fn factory_learning_recovers_only_unambiguous_admissions_from_schema_104() {
     )
     .unwrap();
     let at = "2026-10-10T00:02:00.000Z";
-    for (id, project, slug, created) in [
-        ("valid", "p1", "fix", at),
-        ("removed", "p1", "fix", at),
-        ("reused", "p1", "fix", "2026-10-11T00:00:00.000Z"),
-        ("previous", "p1", "fix", "2026-10-09T00:00:00.000Z"),
-        ("foreign", "p2", "fix", at),
-        ("unrelated", "p1", "other", at),
-        ("ambiguous", "p1", "fix", at),
+    let earlier = "2026-10-09T00:00:00.000Z";
+    for (id, project, slug, created, order, thread) in [
+        ("valid", "p1", "fix", earlier, true, false),
+        ("removed", "p1", "fix", at, false, false),
+        ("reused", "p1", "fix", at, false, true),
+        ("previous", "p1", "fix", earlier, false, true),
+        ("foreign", "p2", "fix", at, true, false),
+        ("unrelated", "p1", "other", at, true, false),
+        ("ambiguous", "p1", "fix", at, true, true),
     ] {
         old.execute(
             "INSERT INTO factory_improvements(id,study,body,state,work,decided_at)
@@ -5099,19 +5100,21 @@ fn factory_learning_recovers_only_unambiguous_admissions_from_schema_104() {
             [id, at],
         )
         .unwrap();
-        if id != "removed" {
+        if thread {
             old.execute(
                 "INSERT INTO threads(id,project,slug,repo,dir,task,state,created_by,created_at,updated_at)
                  VALUES (?1,?2,?3,'/checkout','/'||?1,'work','resolved','owner',?4,?4)",
                 [id, project, slug, created],
             ).unwrap();
         }
+        if order {
+            old.execute(
+                "INSERT INTO factory_orders(id,request,project,slug,repo,thread,tier,recipe,recipe_digest,phase,seq,created_at)
+                 VALUES (?1,?1,?2,?3,'/checkout','worker-'||?1,'standard','{}','digest','planning',1,?4)",
+                [id, project, slug, created],
+            ).unwrap();
+        }
     }
-    old.execute(
-        "INSERT INTO factory_orders(id,request,project,slug,repo,thread,tier,recipe,recipe_digest,phase,seq,created_at)
-         VALUES ('ambiguous','r','p1','fix','/checkout','another','standard','{}','digest','planning',1,?1)",
-        [at],
-    ).unwrap();
     drop(old);
     for _ in 0..2 {
         Storage::open(&path).unwrap().close().unwrap();
@@ -5132,7 +5135,7 @@ fn factory_learning_recovers_only_unambiguous_admissions_from_schema_104() {
             .unwrap();
         assert_eq!(
             (who.as_str(), kind.as_str(), created.as_str()),
-            ("i-valid", "thread", at)
+            ("i-valid", "order", earlier)
         );
     }
 }

@@ -87,6 +87,7 @@ END;
 -- Recover orders by their persistent primary key, even when the clock moves
 -- back. A reusable thread id proves no admission, even inside the original
 -- study-to-decision window, so keep those decisions without a launch binding.
+-- Historical ids that appear in both tables are also ambiguous.
 -- The original path is only a hint for an explicit owner confirmation.
 -- Even an older checkout could have replaced the original before upgrade.
 WITH recovered AS (
@@ -101,6 +102,7 @@ WITH recovered AS (
         AND w.project = json_extract(i.body, '$.target')
         AND w.slug = json_extract(i.body, '$.slug')
         AND w.repo LIKE '/%'
+        AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = w.id)
 )
 INSERT INTO factory_learning(improvement, kind, body, recorded_at)
 SELECT id, 'launch', event, decided_at FROM recovered

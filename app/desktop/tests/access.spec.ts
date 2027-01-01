@@ -656,10 +656,18 @@ for (const personal of [false, true]) {
         state.prs = !gone;
         await poll();
         await expect(gone ? row : section.getByText('#42')).toHaveCount(0);
-        await expect(section.getByText('#7')).toHaveCount(1);
+        if (!(personal && gone)) await expect(section.getByText('#7')).toHaveCount(1);
         await page.keyboard.press('Escape');
         await expect(dialog).toHaveCount(0);
-        await expect(gone ? asked : row).toBeFocused();
+        if (personal && gone) {
+          const back = page.getByRole('region', { name: 'Détail GitHub' }).locator('[data-part=up]');
+          await expect(back).toBeFocused();
+          await back.click();
+          await expect(section.getByText('#7')).toHaveCount(1);
+          await expect(asked).toBeVisible();
+        } else {
+          await expect(gone ? asked : row).toBeFocused();
+        }
       },
     );
 
@@ -686,7 +694,14 @@ for (const personal of [false, true]) {
       await expect(row).toHaveCount(0);
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
-      await expect(asked).toBeFocused();
+      if (personal) {
+        const back = page.getByRole('region', { name: 'Détail GitHub' }).locator('[data-part=up]');
+        await expect(back).toBeFocused();
+        await back.click();
+        await expect(asked).toBeVisible();
+      } else {
+        await expect(asked).toBeFocused();
+      }
     },
   );
 }

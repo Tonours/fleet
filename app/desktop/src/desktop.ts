@@ -199,15 +199,22 @@ export const spaces = {
   reviews: 'Reviews',
   machine: 'Machine',
   settled: 'Le Chief',
+  back: 'À ton retour',
+  evening: 'Ce soir',
+  finished: 'Travaux finis',
 };
 export type Space = keyof typeof spaces;
-/** The page of a machine and what the Chief does open from their own entries: neither has a place in the bar or a key. */
-export type InBar = Exclude<Space, 'machine' | 'settled'>;
+/** Pages drawn in the day sheet beside the Chief, opened from their own entries rather than the views menu. */
+export type SheetSpace = 'day' | 'machine' | 'settled' | 'back' | 'evening' | 'finished';
+const sheetSpaces: ReadonlySet<Space> = new Set<SheetSpace>(['day', 'machine', 'settled', 'back', 'evening', 'finished']);
+/** The page of a machine and the sheet pages open from their own entries: none has a place in the views menu. */
+export type InBar = Exclude<Space, Exclude<SheetSpace, 'day'>>;
 /** The spaces of the bar, in its order. Without a daemon that has orders there is no factory. */
 export const spacesOf = ({ orders }: Pick<Desktop, 'orders'>) =>
-  (Object.keys(spaces) as Space[]).filter((space): space is InBar => space !== 'machine' && space !== 'settled' && (space !== 'factory' || !!orders));
+  (Object.keys(spaces) as Space[]).filter((space): space is InBar => (space === 'day' || !sheetSpaces.has(space)) && (space !== 'factory' || !!orders));
 /** The conversation stands beside its page, or its field alone under it. */
-export const isSheet = (space: Space) => space === 'day' || space === 'machine' || space === 'settled';
+export const isSheet = (space: Space): space is SheetSpace => sheetSpaces.has(space);
+export const isSheetLabel = (label?: string) => !!label && [...sheetSpaces].some((space) => spaces[space] === label);
 const letters: Record<string, Space> = { a: 'day', f: 'chief', u: 'factory', p: 'personal', r: 'reviews' };
 /** The space that a key opens: its letter, or its place in the bar, from 0. */
 export function spaceAt(key: string, all: Space[]): Space | undefined {

@@ -283,12 +283,14 @@ test.describe('Phone', () => {
 
       // Last pressable work row scrolls cleanly into view without being covered by the Chief foot.
       const lastRow = today(page).locator('.work').last();
-      if (await lastRow.count()) {
-        await lastRow.scrollIntoViewIfNeeded();
-        const rowBox = (await lastRow.boundingBox())!;
-        if (!isBeside) {
-          expect(rowBox.y + rowBox.height, `${label} last row above foot`).toBeLessThanOrEqual(footBox!.y + 1);
-        }
+      if (!isBeside && (await lastRow.count())) {
+        /** The room of the day can still follow the new size of the window. */
+        await expect(async () => {
+          await lastRow.scrollIntoViewIfNeeded();
+          const rowBox = (await lastRow.boundingBox())!;
+          const foot = (await page.locator('#main-pane').boundingBox())!;
+          expect(rowBox.y + rowBox.height, `${label} last row above foot`).toBeLessThanOrEqual(foot.y + 1);
+        }).toPass({ timeout: 5000 });
       }
 
       // Composer itself does not overflow horizontally.

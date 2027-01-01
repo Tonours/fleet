@@ -62,6 +62,7 @@ export async function plus(page: Page) {
 
 /** How many times each page read the board. */
 const readings = new WeakMap<Page, number>();
+export const readingsOf = (page: Page) => readings.get(page) ?? 0;
 
 /**
  * A reading that nobody asked for, as when the window comes back. The focus stays where it is.
@@ -526,7 +527,7 @@ export async function open(
       }).observe(document, { childList: true, subtree: true }),
     );
   await page.goto('https://fleet.test');
-  if (drawn) await expect(page.getByRole('navigation')).toBeVisible();
+  if (drawn) await expect(page.getByRole('navigation').first()).toBeVisible();
   /** What a test adds from here on is news: the conversation was read once. */
   if (drawn && read) await expect(page.getByText(/^(Lecture de la conversation…|Dialogue indisponible pour le moment\.)$/)).toHaveCount(0);
   /** Over once the menu has gone too: as it leaves, the focus goes back to its button. */

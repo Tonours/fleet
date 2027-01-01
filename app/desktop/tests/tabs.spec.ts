@@ -755,6 +755,37 @@ test.describe('bar', () => {
     await expect(lit(page)).toContainText('Thème sombre');
   });
 
+  test('A link to an order keeps the way back from an agent and from another order, while the bar leads to the day', { tag: '@flow' }, async ({ page }) => {
+    const dark = one('dark', 'building', 'Thème sombre', { threadId: 't-dark' });
+    const exporter = one('export', 'building', 'Exporter', { threadId: 't-export' });
+    await start(page, [dark, exporter], {
+      subjects: [
+        { ...search, said: 'Regarde `dark` avant de fusionner.' },
+        { ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'Dépend de `dark`.' },
+      ],
+    });
+    await row(page, 'Filtres de recherche').click();
+    await expect(name(page)).toHaveText('Nora');
+    await beside(page).getByRole('link', { name: 'Ouvrir l’ordre Thème sombre' }).click();
+    await expect(title(page)).toHaveText('Thème sombre');
+    await page.keyboard.press('Escape');
+    await expect(name(page)).toHaveText('Nora');
+    await page.keyboard.press('Escape');
+    await expect(lit(page)).toContainText('Aujourd’hui');
+
+    await row(page, 'Exporter').click();
+    await expect(title(page)).toHaveText('Exporter');
+    await agent(page).getByRole('button', { name: 'Échange', exact: true }).click();
+    await agent(page).getByRole('link', { name: 'Ouvrir l’ordre Thème sombre' }).click();
+    await expect(title(page)).toHaveText('Thème sombre');
+    await page.keyboard.press('Escape');
+    await expect(title(page)).toHaveText('Exporter');
+    await place(page, 'Thème sombre').click();
+    await expect(title(page)).toHaveText('Thème sombre');
+    await page.keyboard.press('Escape');
+    await expect(lit(page)).toContainText('Aujourd’hui');
+  });
+
   test('A name of Fleet, a list and the search take their work in hand, and the keys that go over names do not', { tag: '@flow' }, async ({ page }) => {
     await start(page, several(), { subjects: [{ ...search }, { ...portal, state: 'working' }] });
     await visit(page, 'Fleet');
@@ -2725,3 +2756,283 @@ for (const [held, use, size] of [
       await expect(pane(page)).toBeVisible();
     });
   });
+
+test.describe('move', () => {
+  const running = (page: Page, selector: string) =>
+    page.evaluate((selector) => {
+      const root = document.querySelector(selector);
+      return root
+        ? root
+            .getAnimations({ subtree: true })
+            .filter((a) => !(a instanceof CSSTransition))
+            .map((a) => {
+              const effect = a.effect as KeyframeEffect;
+              const timing = effect.getTiming();
+              return {
+                duration: Number(timing.duration),
+                delay: Number(timing.delay),
+                keys: effect.getKeyframes().map((frame) => Object.keys(frame).filter((k) => !['offset', 'computedOffset', 'easing', 'composite'].includes(k))),
+              };
+            })
+        : [];
+    }, selector);
+
+  test('Closing and taking back a tab animates only while the page stays the same, and nothing moves when the page changes', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await start(page, several());
+    await hold(page, 'Thème sombre', 'Garder la session', 'Importer les contacts');
+    await place(page, 'Thème sombre').click();
+    await expect(title(page)).toHaveText('Thème sombre');
+
+    // Closing another tab while staying on Thème sombre: ghost fades out (120 ms), neighbour glides (180 ms).
+    await place(page, 'Garder la session').hover();
+    const onClose = await cross(page, 'Garder la session').evaluate((button: HTMLElement) => {
+      button.click();
+      return document
+        .querySelector('nav[aria-label="Travaux ouverts"]')!
+        .getAnimations({ subtree: true })
+        .filter((a) => !(a instanceof CSSTransition))
+        .map((a) => {
+          const effect = a.effect as KeyframeEffect;
+          const timing = effect.getTiming();
+          return {
+            duration: Number(timing.duration),
+            delay: Number(timing.delay),
+            keys: effect.getKeyframes().map((frame) => Object.keys(frame).filter((k) => !['offset', 'computedOffset', 'easing', 'composite'].includes(k))),
+          };
+        });
+    });
+    expect(onClose).toContainEqual(expect.objectContaining({ duration: 120, keys: expect.arrayContaining([expect.arrayContaining(['opacity'])]) }));
+    expect(onClose).toContainEqual(expect.objectContaining({ duration: 180, keys: expect.arrayContaining([expect.arrayContaining(['translate'])]) }));
+
+    // Taking it back while staying on Thème sombre: restored tab fades in (180 ms), neighbour glides (180 ms).
+    const undoBtn = page.getByRole('button', { name: 'Annuler' });
+    await expect(undoBtn).toBeVisible();
+    const onRestore = await undoBtn.evaluate((button: HTMLElement) => {
+      button.click();
+      return document
+        .querySelector('nav[aria-label="Travaux ouverts"]')!
+        .getAnimations({ subtree: true })
+        .filter((a) => !(a instanceof CSSTransition))
+        .map((a) => {
+          const effect = a.effect as KeyframeEffect;
+          const timing = effect.getTiming();
+          return {
+            duration: Number(timing.duration),
+            delay: Number(timing.delay),
+            keys: effect.getKeyframes().map((frame) => Object.keys(frame).filter((k) => !['offset', 'computedOffset', 'easing', 'composite'].includes(k))),
+          };
+        });
+    });
+    expect(onRestore).toContainEqual(expect.objectContaining({ duration: 180, keys: expect.arrayContaining([expect.arrayContaining(['opacity'])]) }));
+    expect(onRestore).toContainEqual(expect.objectContaining({ duration: 180, keys: expect.arrayContaining([expect.arrayContaining(['translate'])]) }));
+
+    // Switching tabs changes the page: the bar is at its new places in the first frame.
+    await place(page, 'Importer les contacts').click();
+    expect(await running(page, 'nav[aria-label="Travaux ouverts"]')).toEqual([]);
+
+    // Closing the open tab changes the page to the day: nothing in the bar moves.
+    await cross(page, 'Importer les contacts').click();
+    expect(await running(page, 'nav[aria-label="Travaux ouverts"]')).toEqual([]);
+  });
+
+  test('The bead walks along its ring when a step passes, then closes on a check at the merge', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const [dark, ...others] = several();
+    const { chat } = await start(page, [one('dark', 'building', 'Thème sombre'), ...others]);
+    await row(page, 'Thème sombre').click();
+    await expect(title(page)).toHaveText('Thème sombre');
+
+    // Step advances from building (1) to checking (2): bead and arcs animate over pass (240 ms).
+    chat.factory.orders = [one('dark', 'checking', 'Thème sombre', { who: 'github', movedAt: now + 1 }), ...others];
+    await expect(place(page, 'Thème sombre')).toContainText('Contrôles');
+    const onStep = await running(page, 'nav [data-lit] svg[data-part=ring]');
+    expect(onStep.length).toBeGreaterThanOrEqual(2);
+    expect(onStep).toContainEqual(expect.objectContaining({ duration: 240, keys: expect.arrayContaining([expect.arrayContaining(['transform'])]) }));
+    expect(onStep).toContainEqual(expect.objectContaining({ duration: 240, keys: expect.arrayContaining([expect.arrayContaining(['strokeDasharray'])]) }));
+
+    // Merge: ring closes (240 ms) and check draws (180 ms, delayed 192 ms).
+    chat.factory.orders = [one('dark', 'delivered', 'Thème sombre', { movedAt: now + 2 }), ...others];
+    await expect(place(page, 'Thème sombre')).toContainText('Fusionné');
+    const onMerge = await running(page, 'nav [data-lit] svg[data-part=ring]');
+    expect(onMerge).toContainEqual(expect.objectContaining({ duration: 240 }));
+    expect(onMerge).toContainEqual(expect.objectContaining({ duration: 180, delay: 192 }));
+  });
+
+  test('With reduced motion neither the tabs nor the ring travel', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const [, ...others] = several();
+    const { chat } = await start(page, [one('dark', 'building', 'Thème sombre'), ...others]);
+    await hold(page, 'Thème sombre', 'Garder la session', 'Importer les contacts');
+    await place(page, 'Thème sombre').click();
+    await place(page, 'Garder la session').hover();
+    await cross(page, 'Garder la session').click();
+    expect(await running(page, 'nav[aria-label="Travaux ouverts"]')).toEqual([]);
+    await page.getByRole('button', { name: 'Annuler' }).click();
+    expect(await running(page, 'nav[aria-label="Travaux ouverts"]')).toEqual([]);
+    chat.factory.orders = [one('dark', 'checking', 'Thème sombre', { who: 'github', movedAt: now + 1 }), ...others];
+    await expect(place(page, 'Thème sombre')).toContainText('Contrôles');
+    expect(await running(page, 'nav [data-lit] svg[data-part=ring]')).toEqual([]);
+  });
+
+  test('A board reading after scrolling the bar does not glide unchanged tabs', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.setViewportSize({ width: 900, height: 800 });
+    const many = Array.from({ length: 12 }, (_, i) => one('w' + i, 'building', 'Travail ' + i));
+    await kept(page, many.map(({ id, title }) => ({ id, name: title! })));
+    const { chat } = await start(page, many);
+    const list = page.locator('nav [data-part=tabs]');
+    await expect(list).toBeVisible();
+    await list.evaluate((el) => {
+      el.scrollLeft = 300;
+    });
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      (window as unknown as { __tabAnims?: string[] }).__tabAnims = seen;
+      const was = Element.prototype.animate;
+      Element.prototype.animate = function (k, o) {
+        if (this.matches('.tab')) seen.push(this.textContent + JSON.stringify(k));
+        return was.call(this, k, o);
+      };
+    });
+    chat.factory.orders = [one('w3', 'checking', 'Travail 3', { who: 'github', movedAt: now + 1 }), ...many.filter(({ id }) => id !== 'w3')];
+    await poll(page);
+    await expect(place(page, 'Travail 3')).toContainText('Contrôles');
+    expect(await page.evaluate(() => (window as unknown as { __tabAnims?: string[] }).__tabAnims)).toEqual([]);
+  });
+
+  test('Ghosts are inert, back-to-back closes keep data-moving, and foreign animations stay running', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await kept(page, several().map(({ id, title }) => ({ id, name: title! })));
+    await start(page, several());
+    await place(page, 'Thème sombre').click();
+    await expect(title(page)).toHaveText('Thème sombre');
+
+    const result = await page.evaluate(async () => {
+      const frame = () => new Promise(requestAnimationFrame);
+      const foreignTarget = [...document.querySelectorAll<HTMLElement>('nav [data-part=tabs] .tab')].find((el) =>
+        el.textContent?.includes('Exporter'),
+      )!;
+      const foreign = foreignTarget.animate([{ opacity: 1 }, { opacity: 0.99 }], { duration: 1500 });
+      const close = (n: string) => document.querySelector<HTMLElement>(`[aria-label*="Fermer l’onglet ${n}"]`)!.click();
+      close('Importer');
+      await frame();
+      const ghostButtons = [...document.querySelectorAll<HTMLElement>('[data-part=tab-ghosts] button')];
+      const ghostFocused = ghostButtons.some((b) => {
+        b.focus();
+        return document.activeElement === b;
+      });
+      const ghostInert = document.querySelector('[data-part=tab-ghosts]')?.hasAttribute('inert') ?? false;
+      close('Garder');
+      await frame();
+      await frame();
+      const glidingHasMoving = [...document.querySelectorAll<HTMLElement>('nav [data-part=tabs] .tab')]
+        .filter((el) => el.getAnimations().some((a) => !(a instanceof CSSTransition) && a !== foreign))
+        .every((el) => 'moving' in el.dataset);
+      const foreignState = foreign.playState;
+      foreign.cancel();
+      return { ghostCount: ghostButtons.length, ghostFocused, ghostInert, glidingHasMoving, foreignState };
+    });
+    expect(result).toEqual({
+      ghostCount: expect.any(Number),
+      ghostFocused: false,
+      ghostInert: true,
+      glidingHasMoving: true,
+      foreignState: 'running',
+    });
+    expect(result.ghostCount).toBeGreaterThan(0);
+  });
+
+  test.describe('wide phone mount', () => {
+    test.use({ viewport: { width: 740, height: 360 }, isMobile: true, hasTouch: true });
+    test('On a wide phone the bar does not animate on initial mount', { tag: '@flow' }, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await pocket(page);
+      await page.addInitScript(() => {
+        const seen: string[] = [];
+        (window as unknown as { __mountAnims?: string[] }).__mountAnims = seen;
+        const was = Element.prototype.animate;
+        Element.prototype.animate = function (k, o) {
+          if (this.matches('.tab')) seen.push((this.textContent ?? '') + JSON.stringify(k));
+          return was.call(this, k, o);
+        };
+      });
+      await kept(page, several().map(({ id, title }) => ({ id, name: title! })), 'atelier/local');
+      await start(page, several());
+      await expect(bar(page).locator('[data-tab]').first()).toBeVisible();
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect(await page.evaluate(() => (window as unknown as { __mountAnims?: string[] }).__mountAnims)).toEqual([]);
+    });
+  });
+
+  test('Closing a tab in a scrolled bar keeps its right neighbour in place and puts the ghost where the tab was', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.setViewportSize({ width: 900, height: 800 });
+    const many = Array.from({ length: 12 }, (_, i) => one('w' + i, 'building', 'Travail n' + i + '.'));
+    await kept(page, many.map(({ id, title }) => ({ id, name: title! })));
+    await start(page, many);
+    const list = page.locator('nav [data-part=tabs]');
+    await expect(list).toBeVisible();
+
+    const measure = (target: string) =>
+      page.evaluate((name) => {
+        const all = [...document.querySelectorAll<HTMLElement>('nav [data-part=tabs] .tab')];
+        const x = (el: Element) => Math.round(el.getBoundingClientRect().left);
+        const gone = all.find((el) => el.textContent!.includes(name))!;
+        const next = gone.nextElementSibling!;
+        const prev = gone.previousElementSibling!;
+        const before = { gone: x(gone), next: x(next), prev: x(prev) };
+        gone.querySelector<HTMLElement>('[data-part=close-tab]')!.click();
+        const ghost = document.querySelector('[data-part=tab-ghosts] > *');
+        const first = { ghost: ghost ? x(ghost) : null, next: x(next), prev: x(prev) };
+        return { before, first };
+      }, target);
+
+    // Scrolled to the end on the day: closing n9 clamps scrollLeft, so n10 stays put and the ghost stands where n9 was.
+    await list.evaluate((el) => (el.scrollLeft = 9999));
+    await expect.poll(() => list.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const atEnd = await measure('n9.');
+    expect(Math.abs(atEnd.first.ghost! - atEnd.before.gone)).toBeLessThanOrEqual(2);
+    expect(Math.abs(atEnd.first.next - atEnd.before.next)).toBeLessThanOrEqual(2);
+    expect(Math.abs(atEnd.first.prev - atEnd.before.prev)).toBeLessThanOrEqual(2);
+
+    // Scrolled to the middle with a work open: closing n3 re-centres n5, yet the ghost and neighbours start from where they stood.
+    await place(page, 'Travail n5.').click();
+    await expect(title(page)).toHaveText('Travail n5.');
+    await list.evaluate((el) => (el.scrollLeft = 200));
+    await expect.poll(() => list.evaluate((el) => Math.round(el.scrollLeft))).toBe(200);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const atMid = await measure('n3.');
+    expect(Math.abs(atMid.first.ghost! - atMid.before.gone)).toBeLessThanOrEqual(2);
+    expect(Math.abs(atMid.first.next - atMid.before.next)).toBeLessThanOrEqual(2);
+    expect(Math.abs(atMid.first.prev - atMid.before.prev)).toBeLessThanOrEqual(2);
+  });
+
+  test('A redraw during a tab glide lets the running glide finish', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await kept(page, several().map(({ id, title }) => ({ id, name: title! })));
+    await start(page, several());
+    await place(page, 'Thème sombre').click();
+    await expect(title(page)).toHaveText('Thème sombre');
+
+    const keptMoving = await page.evaluate(async () => {
+      const frame = () => new Promise(requestAnimationFrame);
+      const active = () =>
+        [...document.querySelectorAll<HTMLElement>('nav [data-part=tabs] .tab')].flatMap((el) =>
+          el.getAnimations().filter((a) => !(a instanceof CSSTransition)),
+        );
+      document.querySelector<HTMLElement>('[aria-label*="Fermer l’onglet Importer"]')!.click();
+      await frame();
+      const before = active().length;
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }));
+      await new Promise((r) => setTimeout(r, 0));
+      const after = active().length;
+      const dialogOpen = !!document.querySelector('[role=dialog], dialog[open]');
+      return { before, after, dialogOpen };
+    });
+    expect(keptMoving.dialogOpen).toBe(true);
+    expect(keptMoving.before).toBeGreaterThan(0);
+    expect(keptMoving.after).toBe(keptMoving.before);
+  });
+});

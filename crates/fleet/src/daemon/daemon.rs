@@ -235,6 +235,8 @@ pub struct DaemonOptions {
     pub thread_size_ms: Option<u64>,
     /// What reaches the machines of `[balancer]`; the system's `ssh` when `None`.
     pub ssh: Option<PathBuf>,
+    /// Also keep connections when an alternate SSH executable is injected.
+    pub keep_injected_ssh: bool,
     /// Where the balancer reads this machine's memory; `/proc` when `None`.
     pub proc: Option<PathBuf>,
     pub brief_away_ms: Option<i64>,
@@ -282,6 +284,7 @@ impl DaemonOptions {
             thread_sleep_after_ms: None,
             thread_size_ms: None,
             ssh: None,
+            keep_injected_ssh: false,
             proc: None,
             brief_away_ms: None,
             restart: None,
@@ -1137,6 +1140,7 @@ pub struct Daemon {
     interruptions: Rc<super::interruptions::Interruptions>,
     ladder: Rc<super::ladder::Ladder>,
     balancer_timer: RefCell<Option<JoinHandle<()>>>,
+    dispatcher: Rc<Dispatcher>,
     routine_watch: Option<Rc<super::routines::RoutineWatch>>,
     tokens: Rc<super::tokens::Tokens>,
     /// The chief's exchange first, then each specialist's.
@@ -2527,7 +2531,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             Rc::new(move |session: &str| interruptions.blocked_since(session))
         },
     });
-    let dispatcher = Dispatcher::new(DispatcherDeps {
+    let dispatch = DispatcherDeps {
         settings: config.balancer.clone(),
         threads: Rc::clone(&threads),
         storage: Rc::clone(&storage),
@@ -2541,7 +2545,9 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
             let timezone = config.timezone.clone();
             Rc::new(move || super::slack::quiet::local_minute(now_ms(), &timezone))
         },
-    });
+    };
+    let dispatcher =
+        Dispatcher::with_links(dispatch, options.ssh.is_none() || options.keep_injected_ssh);
     let mut methods = super::methods::socket_methods(super::methods::MethodDeps {
         linear_slot: Rc::clone(&linear_slot),
         orders_slot: Rc::clone(&orders_slot),
@@ -3895,6 +3901,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         interruptions,
         ladder,
         balancer_timer,
+        dispatcher,
         routine_watch,
         tokens,
         exchanges,
@@ -4116,6 +4123,9 @@ impl Daemon {
         let socket = self.socket.clone();
         let socket_stopped = trace.spawn("socket", async move { socket.stop().await });
         trace.step("socket", socket_stopped.wait()).await;
+        trace
+            .step("machine links", self.dispatcher.links.stop())
+            .await;
         trace
             .step("running runs", async {
                 for entry in &entries {

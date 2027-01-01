@@ -5,6 +5,7 @@ import { Button } from '#components/ui/button';
 import { ToolLine, ToolMenu } from '#components/tool-menu';
 import { cn } from '#lib/utils';
 import { useBack } from './back';
+import { threadOf } from './beside';
 import { dateLabel, dated } from './board';
 import { CallRow, Hearing } from './Call';
 import { useLeftToSend } from './corrections';
@@ -18,6 +19,8 @@ import { ProjectLearnt } from './ProjectLearnt';
 import { asks, briefly, detailed, flowOf, leftOf, markSays, optionalOf, stateOf, type Step, type StepPhase } from './flow';
 import type { Onward } from './Margin';
 import { NewWork, useLaunch } from './NewWork';
+import { asideOf } from './Objection';
+import { withAside } from './settle';
 import { Marks, PullButton, Since } from './OrderFlow';
 import { OrderOutcome } from './OrderOutcome';
 import { Sheet } from './Sheet';
@@ -199,7 +202,8 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
     loses(gone);
     if (gone && lacks.current) arrived(lacks.current);
   }, [gone]);
-  const listing = its ?? (older ? read?.order : undefined);
+  const asideMap = asideOf(scope).use();
+  const listing = its ?? (older && read ? withAside(read.order, asideMap) : undefined);
   const row = listing && detailed(listing, read?.order);
   /** The hour of its line, once the reading that gives it is not the last one. */
   const late = older ? (recalled ? read?.at : undefined) : offline || orders.failure ? page?.at : undefined;
@@ -218,7 +222,12 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
   if (sheets.length !== drawn.length || sheets.some((id, i) => id !== drawn[i])) draw(sheets);
   const lines = had.filter((one) => !outage?.held.includes(one));
   const list = useSlide([view, ...lines.map(({ id }) => id), 'outage', ...(outage?.held ?? []).map(({ id }) => id)].join(), shown && !whole);
-  const memberOf = ({ threadId }: OrderRow): Member | undefined => (threadId ? members.find(({ id }) => id === threadId) : undefined);
+  const threadOfOrder = ({ threadId, project, slug }: OrderRow) =>
+    threadId ?? threadOf(`${project}/${slug}`, scope.board.desktop.missions) ?? undefined;
+  const memberOf = (order: OrderRow): Member | undefined => {
+    const id = threadOfOrder(order);
+    return id ? members.find((member) => member.id === id) : undefined;
+  };
   const byOf = (order: OrderRow) => {
     const harness = memberOf(order)?.pane?.harness;
     return harness ? providerLabel(harness) : 'Son agent';
@@ -399,7 +408,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
             const flow = flowOf(one);
             const { word, mark, act } = stateOf(one, byOf(one), memberOf(one));
             const mine = one.who === 'owner';
-            const reach = mine && asks(one) ? answer(one.threadId) : undefined;
+            const reach = mine && asks(one) ? answer(threadOfOrder(one)) : undefined;
             const left = leftOf(one);
             const note = one.closedAt === null ? left.length > 0 && { tone: left[0].tone, words: briefly(left) } : optionalOf(one);
             return (
@@ -602,11 +611,12 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
               skew={skew}
               offline={offline}
               late={late}
+              lost={!!lost}
               shown={shown}
               recalled={recalled}
-              answer={answer(row.threadId)}
+              answer={answer(threadOfOrder(row))}
               blocked={failure && isHalted(row) ? toOutage : undefined}
-              work={work(row.threadId)}
+              work={work(threadOfOrder(row))}
               start={own ? () => (setLine(undefined), show('new')) : undefined}
               up={back}
               onward={onward}

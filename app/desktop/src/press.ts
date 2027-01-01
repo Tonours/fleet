@@ -2,7 +2,7 @@ import { hand } from './loop';
 
 /** What changes under the pointer. The name of an order gives its press to its line. */
 const shown = 'button:not(.order-pick), a, summary, select, .tab, .choice-row, .order-row, [role=option], [role^=menuitem], [role=separator]';
-const pressable = 'button, a, summary, .choice-row:not(:has(textarea)), [role=option], [role^=menuitem]';
+const pressable = 'button, a, summary, select, .choice-row:not(:has(textarea)), [role=option], [role^=menuitem]';
 const off = ':disabled, [aria-disabled=true], :has(> [aria-disabled=true])';
 /** A scroll starts on one of these too: a finger holds it this long before it is a press. */
 const lines = 'summary, .bleed, .desk-row, .order-pick, [data-item], [role=option], [role^=menuitem]';
@@ -58,7 +58,7 @@ export function answerTheHand() {
     const el = near(from, pressable);
     if (!el || el.matches(off)) return;
     keyed = by === 'key';
-    const box = (held = el.matches('.order-pick') ? el.closest<HTMLElement>('.order-row')! : el);
+    const box = (held = el.matches('.order-pick') ? el.closest<HTMLElement>('.order-row')! : el.matches('.word > select') ? el.closest<HTMLElement>('.word')! : el);
     const show = () => {
       box.removeAttribute('data-back');
       box.dataset.press = '';
@@ -96,9 +96,10 @@ export function answerTheHand() {
     },
     how,
   );
-  for (const act of ['pointerup', 'pointercancel', 'dragstart', 'contextmenu']) addEventListener(act, letGo, how);
+  for (const act of ['pointerup', 'pointercancel', 'dragstart', 'contextmenu', 'change', 'click']) addEventListener(act, letGo, how);
   addEventListener('keyup', ({ key }) => key === ' ' && letGo(), how);
   addEventListener('blur', letGo);
+  addEventListener('blur', ({ target }) => target instanceof HTMLSelectElement && held?.contains(target) && letGo(), how);
   addEventListener('focus', hand);
   addEventListener(
     'pointermove',

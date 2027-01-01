@@ -203,7 +203,7 @@ for (const [held, viewport] of [
         await fits(page, 'its time');
         await page.getByRole('dialog').getByRole('button', { name: 'Fermer' }).tap();
         chat.factory.orders = [contested({ movedAt: Date.now() })];
-        await expect(act(page).getByRole('button', { name: 'Faire vérifier' })).toBeInViewport({ ratio: 1 });
+        await expect(act(page).getByRole('button', { name: 'Aller à l’objection' })).toBeInViewport({ ratio: 1 });
         await fits(page, 'an objection');
       });
 

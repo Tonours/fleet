@@ -9,7 +9,7 @@ import { inSentence, unsent } from './board';
 import type { Scope } from './desktop';
 import { cachePrefix, exchange } from './dialogue';
 import { draftAt, Unkept } from './draft';
-import { type OrderRow, type Study } from './factory';
+import { isRetryableHold, type OrderRow, type Study } from './factory';
 import { objections } from './flow';
 import { receiptOf, refusal, type Act, type ProjectLine } from './line';
 import { lastRead } from './useOrders';
@@ -223,7 +223,7 @@ export function useActs({ scope, order, listed, offline, recalled, shown = true,
   if (asked && !wait && !may[asked.act]) put(undefined);
   const contested = objections(row) > 0;
   /** What held it says so still while Fleet reads it again, or once it is put aside: it is not its owner's to lift then. */
-  const stuck = goes && row.who === 'owner' && !!row.hold?.includes('`fleet order retry ');
+  const stuck = goes && row.who === 'owner' && isRetryableHold(row);
   const stop = stops.find(({ act }) => waits && of(act).act);
   const during = (act: string, word: string) => ({ disabled: off, waiting: waits && of(act).busy && word, wait: waits ? of(act).wait : undefined });
   const ends = ({ act, ...words }: (typeof stops)[number]) => ({

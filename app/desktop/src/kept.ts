@@ -33,6 +33,14 @@ export function shared<T>(value: T) {
   };
 }
 
+const stores = new Map<string, Set<(text: string | null) => void>>();
+if (typeof window !== 'undefined')
+  window.addEventListener('storage', ({ key, newValue, storageArea }) => {
+    if (storageArea && storageArea !== localStorage) return;
+    if (key === null) for (const set of stores.values()) set.forEach((hear) => hear(null));
+    else stores.get(key)?.forEach((hear) => hear(newValue));
+  });
+
 /** A choice of this machine. Writing `null` takes it back. */
 export function saved<T>(name: string, read: (text: string | null) => T, write: (value: T) => string | null) {
   /** With the text that this device had of it then. */
@@ -48,6 +56,19 @@ export function saved<T>(name: string, read: (text: string | null) => T, write: 
   }
   const get = () => (held ??= stored()).value;
   const { watch, tell, use, useOf } = watched(get);
+  const hear = (text: string | null) => {
+    if (held && held.text === text) return;
+    try {
+      held = { value: read(text), text };
+    } catch {
+      held = { value: read(null) };
+    }
+    refused = false;
+    tell();
+  };
+  let set = stores.get(name);
+  if (!set) stores.set(name, (set = new Set()));
+  set.add(hear);
   const store = {
     watch,
     get,

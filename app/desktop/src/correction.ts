@@ -107,6 +107,8 @@ export interface Leaving {
   /** The agent that it goes to. */
   to: string;
   ids: readonly string[];
+  /** The words that left for each id, when recorded. */
+  words?: Readonly<Record<string, string>>;
   /** What it says of them, over the word of the owner. */
   told: string;
   /** The commit that was read when it left. */
@@ -203,7 +205,17 @@ export function became(one: Correction, file: ChangedFile | undefined, whole: bo
   const found = foundAt(lines, one);
   if (found !== undefined) return is('same', found);
   /** A line that the change left alone shows no more once nothing changes around it. */
-  const alone = one.line.sign === ' ' && !lines.some((line) => isLine(line) && line.sign === '-' && alike(line.text, one.line.text));
+  const deleted =
+    one.line.sign === ' ' &&
+    lines.some((line, index) => {
+      if (!isLine(line) || line.sign !== '-' || !alike(line.text, one.line.text)) return false;
+      const now = nearOf(lines, index);
+      const matched = one.near.some(
+        (code, i) => code !== null && alike(code, now[i]) && (says(code) || one.near.every((c, j) => c !== null && alike(c, now[j]))),
+      );
+      return matched || (one.line.was !== undefined && line.was === one.line.was);
+    });
+  const alone = one.line.sign === ' ' && !deleted;
   const read = file ? isWhole(file) : whole;
   if (!read || alone || likely(lines, one).length) return { state: 'unknown' };
   const now = instead(lines, one);
@@ -225,12 +237,28 @@ export const nextNumber = (items: readonly Correction[], head: string) =>
  * another one has it since.
  */
 export function written(state: Corrections, one: Correction, words: string): Corrections {
-  const { items } = state;
+  const { items, leaving } = state;
+  const existing = items.find(({ id }) => id === one.id);
   const others = items.filter((other) => shows(other, one.head));
   const back = others.some(({ n }) => n === one.n) ? { ...one, n: nextNumber(items, one.head) } : one;
+  const changed = words.trim() !== (state.words[one.id] ?? '').trim();
+  const nextItems = !existing
+    ? [...items, back].sort((a, b) => a.n - b.n)
+    : existing.sent && changed
+      ? items.map((item) => {
+          if (item.id !== one.id) return item;
+          const { sent: _, ...unsent } = item;
+          return unsent;
+        })
+      : items;
+  const nextLeaving =
+    leaving?.ids.includes(one.id) && leaving.words?.[one.id] === undefined
+      ? { ...leaving, words: { ...leaving.words, [one.id]: state.words[one.id] ?? '' } }
+      : leaving;
   return {
     ...state,
-    items: items.some(({ id }) => id === one.id) ? items : [...items, back].sort((a, b) => a.n - b.n),
+    ...(nextLeaving && { leaving: nextLeaving }),
+    items: nextItems,
     words: { ...state.words, [one.id]: words },
   };
 }
@@ -254,8 +282,9 @@ export const leftToSend = (state: Corrections) => waiting(state).length;
 export function handed(state: Corrections): Corrections {
   const { items, words, leaving } = state;
   if (!leaving) return state;
-  const { ids, head } = leaving;
-  const stay = items.map((one) => (ids.includes(one.id) ? { ...one, sent: head } : one)).filter(({ sent }) => !sent || sent === head);
+  const { ids, head, words: left } = leaving;
+  const sent = (id: string) => ids.includes(id) && (left?.[id] === undefined || left[id].trim() === (words[id] ?? '').trim());
+  const stay = items.map((one) => (sent(one.id) ? { ...one, sent: head } : one)).filter(({ sent }) => !sent || sent === head);
   return { items: stay, words: wordsOf(stay, words) };
 }
 
@@ -280,10 +309,17 @@ export function readCorrections(text: string | null): Corrections {
     const said = words?.[id];
     return typeof said === 'string' && said.trim();
   });
+  const leftWords =
+    leaving?.words && typeof leaving.words === 'object'
+      ? Object.fromEntries(Object.entries(leaving.words).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+      : undefined;
   return {
     items,
     words: wordsOf(items, words as Corrections['words']),
-    ...(holds(leaving, { operation: 'string', to: 'string', told: 'string', head: 'string' }) && Array.isArray(leaving?.ids) && { leaving }),
+    ...(holds(leaving, { operation: 'string', to: 'string', told: 'string', head: 'string' }) &&
+      Array.isArray(leaving?.ids) && {
+        leaving: leftWords ? { ...leaving, words: leftWords } : { operation: leaving.operation, to: leaving.to, ids: leaving.ids, told: leaving.told, head: leaving.head },
+      }),
   };
 }
 

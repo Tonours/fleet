@@ -752,11 +752,12 @@ test('The page stays where one has gone while the other commit was read', { tag:
   await section(page).getByRole('heading', { level: 3 }).evaluate((title) => title.scrollIntoView());
   await section(page).getByRole('heading', { level: 3 }).click();
   await expect(section(page)).toContainText('Lecture en cours…');
-  await page.mouse.wheel(0, -200);
+  const before = await section(page).evaluate((el) => el.closest('.scroller')!.scrollTop);
   await expect(section(page).getByRole('heading', { level: 3 })).toBeInViewport();
   go();
   await expect(line(page, 69)).toBeAttached();
   await expect(section(page).getByRole('heading', { level: 3 })).toBeInViewport();
+  expect(await section(page).evaluate((el) => el.closest('.scroller')!.scrollTop)).toBe(before);
 });
 
 test('What leaves while another commit waits leaves with it, and stays under its line until the end of the sentence', { tag: '@flow' }, async ({ page }) => {
@@ -847,6 +848,15 @@ test('A correction whose line is gone is read over the files with its code, goes
   await expect(field(page, 1)).toHaveValue('Compte le jour.');
   await page.keyboard.press('Escape');
   await expect(old).toBeFocused();
+  const { x, y, height } = await place(old);
+  await page.mouse.move(x + 120, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + 220, y + height / 2, { steps: 4 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => String(getSelection()))).not.toBe('');
+  await expect(field(page, 1)).not.toBeFocused();
+  await old.click();
+  await expect(field(page, 1)).not.toBeFocused();
   await old.click();
   await expect(field(page, 1)).toBeFocused();
   await page.keyboard.press('Control+Enter');

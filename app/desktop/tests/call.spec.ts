@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { FullOrder, OrderPhase } from '../src/factory';
 import { day, now, place as filters, search } from './beside';
 import { order } from './factory';
-import { call, caretAt, here as lit, machine, places as bar, poll, request, scrolls, seedMessages, shapes, visit } from './rig';
+import { afterWorkspaceResize, call, caretAt, here as lit, machine, places as bar, poll, request, scrolls, seedMessages, shapes, visit } from './rig';
 import { agent as margin, sheet, step, title } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1440, height: 900 } });
@@ -359,6 +359,8 @@ test('As it comes it takes the free place that a card already there would keep',
   await wait('csv');
   const free = async (height: number) => {
     await page.setViewportSize({ width: 1440, height });
+    /** The card looks for its place when the sizes change, one frame later. */
+    await afterWorkspaceResize(page);
     await expect.poll(() => covered(page)).toEqual([]);
     return (await call(page).getAttribute('data-free')) !== null;
   };

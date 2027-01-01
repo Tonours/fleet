@@ -549,7 +549,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
             order={order}
             state={state}
             acts={acts}
-            files={{ left: unread, apart: !!known && !!pr?.head && known.head !== pr.head }}
+            files={{ left: unread, apart: !!known && !!order.pr?.head && known.head !== order.pr.head }}
             missing={missing}
             late={late}
             at={now}

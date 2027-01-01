@@ -344,7 +344,7 @@ for (const [width, height] of [[1440, 700], [390, 844]])
     await expect.poll(own).toBeGreaterThan(reads);
     await poll(page);
     await expect(agent(page), 'who works on it goes on').toContainText('Attend les contrôles');
-    await expect(sheet(page).locator('[role=status].sr-only')).toContainText('Version 2 est là.');
+    await expect(sheet(page).locator('[role=status].sr-only')).toContainText('Version 2 est là');
     await expect.poll(shows).toEqual(before);
 
     await next(page).click();
@@ -393,12 +393,14 @@ for (const [how, one, then, reads, says] of [
 test('A later version leaves the warning where it was read', { tag: '@flow' }, async ({ page }) => {
   const caution = 'main requires no check on GitHub, so every one that reports on the PR counts instead. This proves less.';
   const { chat } = await read(page, ready({ caution }));
-  await expect(act(page)).toContainText('Preuve plus faible');
+  await expect(act(page)).toContainText('main n’exige aucun contrôle');
   const checks = part(page, 'Contrôles');
-  await expect(checks).not.toContainText('Preuve plus faible');
+  const warning = checks.getByText('Preuve plus faible');
+  await expect(warning).toBeVisible();
+  const words = (await checks.textContent())!;
   chat.factory.orders = [second(ready({ caution }))];
   await expect(next(page)).toBeVisible();
-  await expect(checks).not.toContainText('Preuve plus faible');
+  await expect(checks).toHaveText(words);
 });
 
 test('A late reply cannot erase the files of the version still being read', { tag: '@flow' }, async ({ page }) => {
@@ -514,7 +516,7 @@ test('Once each file is read, the foot says so, and nothing of the files of anot
   await expect(files).toHaveText('Plus aucun fichier à lire');
   chat.factory.orders = [ready({ remarks: 0, movedAt: Date.now(), pr: { ...pr, checks: passed('build', 'types', 'tests'), head: '2'.repeat(40) } })];
   await expect(files).toHaveText('Relecture : rien de bloquant');
-  await expect(act(page).getByRole('button')).toHaveText(['Les fichiers affichés sont ceux d’une autre version']);
+  await expect(act(page).getByRole('button')).toHaveText(['Les fichiers affichés sont ceux d’une autre version', 'Lire le nouveau commit']);
 });
 
 test('What is known of a merge says the hour that it is of, once nothing newer is read', { tag: '@flow' }, async ({ page }) => {

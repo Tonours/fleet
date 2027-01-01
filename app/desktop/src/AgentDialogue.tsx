@@ -652,6 +652,7 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
   }
   entries.sort((a, b) => a.time - b.time);
 
+  const gapAt = [more && messages[0]?.sent, extended && earlier && stream[0]?.at].filter((at): at is number => typeof at === 'number');
   return {
     entries,
     /** A first reading came back. */
@@ -665,7 +666,7 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
     /** There is more before what is read. */
     earlier: more || (extended && earlier),
     /** Before the first of these hours words are missing that can be read, and before the other one words that are lost. */
-    gap: more || (extended && earlier) ? Math.max((more && messages[0]?.sent) || -Infinity, (extended && earlier && stream[0]?.at) || -Infinity) : undefined,
+    gap: more || (extended && earlier) ? (gapAt.length ? Math.min(...gapAt) : -Infinity) : undefined,
     lost: extended && partial && !earlier ? (stream.find(({ source }) => source !== 'task')?.at ?? Infinity) : undefined,
     /** The work itself goes further back. */
     more: extended && earlier,

@@ -567,3 +567,25 @@ test('A message from another agent counts among new messages under what is read'
   await expect(row(page, 'Le correctif est vérifié.')).toBeVisible();
   await expect(newer(page)).toHaveText('Un nouveau message');
 });
+
+test('When both direct history and stream have older pages, Messages précédents precedes both', { tag: '@flow' }, async ({ page }) => {
+  const order = checking({ facts: [{ kind: 'plan', by: 'agent', at: now - 200 * minute }] });
+  const rig = await works(page, [order]);
+  for (let n = 1; n <= 25; n++) {
+    const at = now - (175 - n * 5) * minute;
+    wrote(rig, `d${n}`, `Direct ${n}.`, { sent: at, received: at });
+  }
+  for (let n = 1; n <= 75; n++) says(rig, worker.id, `Mot ${n}.`, now - (100 - n) * minute);
+  await visit(page, 'Usine');
+  await lineOf(page, order.id).click();
+  await open(page);
+  const before = talk(page).getByRole('button', { name: 'Messages précédents' });
+  await expect(before).toBeAttached();
+  const all = () => talk(page).locator('[data-target], button').evaluateAll((lines) => lines.map((line) => line.textContent!.replace(/^.*\d\d:\d\d/, '').trim()));
+  await expect.poll(async () => (await all()).slice(0, 3), 'precedes the earliest loaded direct message').toEqual(['', 'Messages précédents', 'Direct 6.Remis à l’agent']);
+  await before.scrollIntoViewIfNeeded();
+  await before.click();
+  await expect(row(page, 'Direct 1.')).toHaveCount(1);
+  await expect(row(page, 'Mot 1.')).toHaveCount(1);
+  await expect(before).toHaveCount(0);
+});

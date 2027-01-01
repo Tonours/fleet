@@ -3,7 +3,7 @@
 
 use super::drive::{self, lost, stalled, suspended};
 use super::look::{Check, CheckState, Pull};
-use super::review::{Axis, Turn, attack_tests, turn};
+use super::review::{Axis, Turn, attack_tests, turn, unended};
 use super::workflow::step_of;
 use super::{Evidence, WAY_OUT, last, plan_digest};
 use crate::storage::db::{OrderFact, OrderPhase};
@@ -75,7 +75,8 @@ pub struct Judgement {
     /// Why its owner put it aside. Nothing holds it then: it waits for nobody.
     pub suspended: Option<String>,
     pub evidence: Vec<Piece>,
-    /// The names of what its agent can give now, whatever else runs.
+    /// The names of what its agent can give now, whatever checks run. None while a review
+    /// runs, even one of an earlier version: nothing wakes the agent before it ends.
     pub owes: Vec<String>,
     /// Whether the change is worth a reviewer: an open PR the owner need not
     /// look at, whose required checks passed, of an order nobody put aside.
@@ -535,6 +536,7 @@ pub fn judge(
     let long = long.and_then(long_wait);
     let waits_long = long.is_some();
     let hold = hold.or(long);
+    let reviewed = Axis::ALL.iter().any(|axis| unended(facts, *axis).is_some());
     let phase = match pull.map(|pull| pull.state.as_str()) {
         None if plan_digest(facts).is_some() => OrderPhase::Building,
         None => OrderPhase::Planning,
@@ -553,7 +555,7 @@ pub fn judge(
         stuck,
         suspended,
         evidence,
-        owes,
+        owes: if reviewed { Vec::new() } else { owes },
         reviewable,
     }
 }

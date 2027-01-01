@@ -7770,6 +7770,41 @@ fn what_its_agent_can_give_wakes_it_while_other_checks_still_run() {
 }
 
 #[test]
+fn while_checks_and_an_earlier_review_run_github_is_next_and_not_the_agent() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        let order = env.storage.order(&made.line.id);
+        let order = order.expect("read").expect("order");
+        let started = json!({"axis": "logic", "round": 1, "run": 1});
+        let step = env
+            .storage
+            .step_order(&order, order.phase, "review", "daemon", &started);
+        assert!(step.expect("step"));
+        let place = format!("{}/orders/{}/logic-1.json", env.dir, made.line.id);
+        let mut alive = std::process::Command::new("sh")
+            .args(["-c", "read -r _", "run-reviewer", &place])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("a reviewer");
+        // A version that was not handed over.
+        made.line.commit("more.txt");
+        made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
+        let shown = made.asleep(|_| true).await;
+        assert_eq!(state_of(&shown, "review.spec"), "missing");
+        assert_eq!(shown["next"]["who"], "github", "{shown}");
+        assert!(action(&shown).starts_with("checks.required: "), "{shown}");
+        assert!(wakes(env).is_empty(), "a review runs");
+
+        alive.kill().expect("killed");
+        alive.wait().expect("ended");
+        let shown = made.asleep(|_| wakes(env).len() == 1).await;
+        assert_eq!(shown["next"]["who"], "agent", "{shown}");
+        assert!(wakes(env)[0].contains("review.spec"), "{:?}", wakes(env));
+    });
+}
+
+#[test]
 fn a_wait_for_github_that_lasts_is_told_to_the_owner_as_one() {
     run(async {
         let made = handed_to_macos().await;

@@ -190,14 +190,14 @@ export const offered = (page: Page, views: View[]) =>
   inViews(page, () => expect(page.getByRole('menuitem')).toHaveText(views.map((view) => new RegExp(`^${view}`))));
 
 // Playwright's clock advances the polls, but not Chromium's layout cycle.
-// Wait for one real delivery after the app's existing resize observers.
+// Wait for one real delivery after the app's existing resize observers, even when a sheet hides the workspace.
 export async function afterWorkspaceResize(page: Page) {
-  await page.locator('[data-part=workspace]').evaluate(el => new Promise<void>(resolve => {
+  await page.evaluate(() => new Promise<void>(resolve => {
     const observer = new ResizeObserver(() => {
       observer.disconnect();
       resolve();
     });
-    observer.observe(el);
+    observer.observe(document.documentElement);
   }));
 }
 

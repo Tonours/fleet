@@ -22,7 +22,7 @@ import { recordReadHead, useReadHead } from './readHeads';
 import { identity } from './requests';
 import { SinceEmpty, SinceGone, SinceLoading, SinceNotices, SinceProblem, SinceSwitch, type ChangeView } from './SinceRead';
 import { usePull } from './usePull';
-import { useSinceRead } from './useSinceRead';
+import { useSinceRead, useWholeLookup } from './useSinceRead';
 import { useWebLink, WebLink } from './WebLink';
 
 export type SeenPull = AgentPull & {
@@ -207,16 +207,12 @@ function KnownPull({
   const staleFilesAt = shown.length > 0 && before && page && before.base !== page.base && !reading ? (shownAt || before.at) : undefined;
 
   const read = useFilesRead();
-  const wholeVersions = useMemo(
+  const shownVersions = useMemo(
     () => new Map(shown.map((file) => [file.path, versionOf(file, id, compared)])),
     [shown, id, compared],
   );
-  const wholeVersionOf = useCallback(
-    (file: ChangedFile) => (file.status === 'absent' ? undefined : wholeVersions.get(file.path)),
-    [wholeVersions],
-  );
   const wholeOwn = useMemo(() => shown.filter((file) => !madeByTool(file.path)), [shown]);
-  const wholeLeft = wholeOwn.filter((file) => !read.has(wholeVersions.get(file.path)!)).length;
+  const wholeLeft = wholeOwn.filter((file) => !read.has(shownVersions.get(file.path)!)).length;
   /** Steps, merge foot and the read-head record follow the whole change, matching « Plus aucun fichier à lire ». */
   const wholeCount = wholeLeft || (all && wholeOwn.length) ? wholeLeft : undefined;
   const tellLeft = useEffectEvent((count?: number) => holder?.left(count));
@@ -225,10 +221,18 @@ function KnownPull({
     return () => tellLeft();
   }, [wholeCount]);
   useEffect(() => {
-    if (active && wholeCount === 0 && !staleFilesAt && !behind && !writes && before?.head === known.head) {
+    if (
+      active &&
+      wholeCount === 0 &&
+      !staleFilesAt &&
+      !behind &&
+      !writes &&
+      before?.head === known.head &&
+      page?.base === before?.base
+    ) {
       recordReadHead(id, known.head);
     }
-  }, [active, wholeCount, staleFilesAt, behind, writes, before?.head, id, known.head]);
+  }, [active, wholeCount, staleFilesAt, behind, writes, before?.head, before?.base, page?.base, id, known.head]);
 
   const since = useSinceRead(scope, { ...pull, head: known.head }, canSince ? baseline : undefined, told?.base, behind);
   const [shownSince, setShownSince] = useState(since);
@@ -243,9 +247,9 @@ function KnownPull({
       !sinceStays &&
       !since.busy &&
       !since.stale &&
-      (since.status === 'idle' || since.baseStale)
+      (since.status === 'idle' || (since.baseStale && since.status === 'ok'))
     ) {
-      void since.load(1);
+      void since.load();
     }
   }, [active, activeView, sinceStays, since.status, since.baseStale, since.busy, since.stale, since.load]);
 
@@ -352,28 +356,54 @@ function KnownPull({
 
   const retrySince = () => {
     if (document.activeElement?.closest('[data-part=since-problem]')) {
-      sinceButtonRef.current?.focus({ preventScroll: true });
+      if (displayedSince.files.length > 0 && sinceNext.current) {
+        sincePressed.current = sinceNext.current;
+        sincePrevCount.current = displayedSince.files.length;
+        sinceNext.current.focus({ preventScroll: true });
+      } else {
+        sinceButtonRef.current?.focus({ preventScroll: true });
+      }
     }
     setChangedTries(0);
     return since.retry();
   };
 
-  /** Load further pages of the whole change until every non-absent file in the since view has its whole-change version key. */
-  const needsWholePage =
-    active &&
-    showingSince &&
-    !sinceGone &&
-    !writes &&
-    !busy &&
-    !problem &&
-    !stale &&
-    !!page?.detail &&
-    shown.length < total &&
-    files.length >= wanted &&
-    displayedSince.files.some((file) => file.status !== 'absent' && !madeByTool(file.path) && !wholeVersions.has(file.path));
-  useEffect(() => {
-    if (needsWholePage) want(files.length + 20);
-  }, [needsWholePage, files.length]);
+  /** Quietly look up up to four extra whole-change pages for since-view mark keys without touching `usePull.problem`. */
+  const lookupActive = active && showingSince && !sinceGone && !writes && !stale && !!told?.base && shown.length > 0;
+  const neededWholePaths = useMemo(
+    () =>
+      displayedSince.files
+        .filter((file) => file.status !== 'absent' && !madeByTool(file.path) && !shownVersions.has(file.path))
+        .map((file) => file.path),
+    [displayedSince.files, shownVersions],
+  );
+  const wholeLookup = useWholeLookup(
+    scope,
+    { ...pull, head: known.head },
+    told?.base,
+    total,
+    shown.length,
+    neededWholePaths,
+    lookupActive,
+    behind,
+  );
+  const wholeVersions = useMemo(() => {
+    if (!wholeLookup.files.length) return shownVersions;
+    const map = new Map(shownVersions);
+    for (const file of wholeLookup.files) {
+      if (!map.has(file.path)) map.set(file.path, versionOf(file, id, compared));
+    }
+    return map;
+  }, [shownVersions, wholeLookup.files, id, compared]);
+  const wholeVersionOf = useCallback(
+    (file: ChangedFile) => (file.status === 'absent' ? undefined : wholeVersions.get(file.path)),
+    [wholeVersions],
+  );
+  const wholeComplete = all || wholeLookup.scannedAll;
+  const leftSinceChange = useCallback(
+    (file: ChangedFile) => wholeComplete && file.status !== 'absent' && !madeByTool(file.path) && !wholeVersions.has(file.path),
+    [wholeComplete, wholeVersions],
+  );
   /** The commit that waited shows with the page at the correction that they have just left, unless they went elsewhere. */
   const left = useRef<string>(undefined);
   const went = useRef(false);
@@ -630,7 +660,7 @@ function KnownPull({
                     total={displayedSince.total}
                     incomplete={displayedSince.truncated}
                     versionKey={wholeVersionOf}
-                    reportCount={false}
+                    leftChange={leftSinceChange}
                     first={first}
                     chosen={sinceFolds}
                     fold={foldSince}
@@ -686,7 +716,7 @@ function KnownPull({
       )}
       {showWholeFiles && (
         <>
-          {(shown.length > 0 || !reading) && <Adrift items={own.filter((one): one is LineCorrection => !isPoint(one) && !found.has(one.id))} files={shown} all={all} desk={desk} />}
+          {(shown.length > 0 || !reading) && <Adrift items={own.filter((one): one is LineCorrection => !isPoint(one) && !found.has(one.id))} files={shown} all={all} head={known.head} desk={desk} />}
           {staleFilesAt && (
             <p role="status" data-part="stale-files" className="m-0 px-(--inset) pb-2 text-xs text-muted-foreground">
               Fichiers de la base précédente, lus {dated('à', staleFilesAt, now)}.
@@ -700,7 +730,6 @@ function KnownPull({
               url={pull.url}
               files={shown}
               total={total}
-              reportCount={false}
               first={first}
               chosen={folds.get(id)}
               fold={fold}

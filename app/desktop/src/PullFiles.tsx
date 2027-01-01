@@ -480,7 +480,7 @@ export function FileChanges({
   total,
   incomplete = false,
   versionKey,
-  reportCount = true,
+  leftChange,
   first,
   chosen,
   fold,
@@ -507,8 +507,8 @@ export function FileChanges({
   incomplete?: boolean;
   /** Optional version key resolver (used by the since-read view to share whole-change mark keys). */
   versionKey?: (file: ChangedFile) => string | undefined;
-  /** Whether this list reports its unread count to `holder.left` (the steps and merge foot). */
-  reportCount?: boolean;
+  /** Optional predicate identifying files known to have left the whole PR change (neutral label, no mark). */
+  leftChange?: (file: ChangedFile) => boolean;
   /** How many files are unfolded at first. */
   first: number;
   /** What the owner folded and unfolded, by row. */
@@ -622,6 +622,12 @@ export function FileChanges({
     e.preventDefault();
     if (e.repeat) return;
     const row = e.target.closest<HTMLElement>('[data-row]')?.dataset.row;
+    if (
+      row &&
+      (nonTool.some((file) => file.path === row && versions.get(file) === undefined) ||
+        groups.some((group) => !group.made && folderRow(group) === row && group.files.every((file) => versions.get(file) === undefined)))
+    )
+      return;
     /** The one that has the keyboard, by any part of it or by its folder, or that had it when the page was drawn again. */
     const held =
       own.find(({ path }) => path === row) ??
@@ -740,6 +746,8 @@ export function FileChanges({
             !inside && <State left={false}>écrit par un outil</State>
           ) : key !== undefined ? (
             <State left={!done}>{done ? 'lu' : 'à lire'}</State>
+          ) : file.status !== 'absent' && leftChange?.(file) ? (
+            <State left={false}>plus dans le changement</State>
           ) : null
         }
       >
@@ -753,15 +761,6 @@ export function FileChanges({
       </Fold>
     );
   };
-
-  /** Nothing is said of those that no one reads, nor that all are read while others are still to come. */
-  const count = left || (all && own.length) ? left : undefined;
-  const tell = useEffectEvent((files?: number) => holder?.left(files));
-  useLayoutEffect(() => {
-    if (!reportCount) return;
-    tell(count);
-    return () => tell();
-  }, [reportCount, count]);
 
   const said = (
     <>
@@ -874,13 +873,15 @@ const lost = { same: 'pas affichée ici', unknown: 'pas affichée ici', changed:
  * The corrections whose line does not show, over the files. Each one has the code that it is about, and is written and sent
  * as under its line.
  */
-export function Adrift({ items, files, all, delta = false, desk }: {
+export function Adrift({ items, files, all, delta = false, head, desk }: {
   items: readonly LineCorrection[];
   files: readonly ChangedFile[];
   /** Every file is there. */
   all: boolean;
   /** In the since-read view, off-delta lines stay « pas affichée ici » and never claim « disparue depuis ». */
   delta?: boolean;
+  /** Current commit head: a correction written on this same commit is never said « disparue depuis ». */
+  head?: string;
   desk: Desk;
 }) {
   const heading = useId();
@@ -907,7 +908,7 @@ export function Adrift({ items, files, all, delta = false, desk }: {
         {items.map((one) => {
           const { id, file, line } = one;
           const base = file.lastIndexOf('/') + 1;
-          const { state } = delta ? { state: 'unknown' as const } : became(one, files.find(({ path }) => path === file), all);
+          const { state } = delta || (head !== undefined && one.head === head) ? { state: 'unknown' as const } : became(one, files.find(({ path }) => path === file), all);
           return (
             <li key={id} className="border-t">
               <p className="m-0 flex flex-wrap items-baseline gap-x-2.5 bg-(--band) px-(--inset) py-1.5 text-sm wrap-anywhere text-muted-foreground">

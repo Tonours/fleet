@@ -432,6 +432,7 @@ test('H2 · since view loads missing whole-change page before offering a mark fo
   await expect(markBtn).toBeVisible();
   await markBtn.click();
   await allBtn(page).click();
+  await sheet(page).getByRole('button', { name: 'Fichiers suivants' }).click();
   await expect(fileList(page).locator('[data-row="src/f-21.ts"] summary')).toContainText('lu');
 });
 
@@ -990,6 +991,440 @@ test('touch targets are at least 44 px under a coarse pointer in both themes', {
   const showAllRect = await showAll.boundingBox();
   expect(showAllRect!.height).toBeGreaterThanOrEqual(44);
   await context.close();
+});
+
+for (const answer of ['unavailable', 'broken'] as const) {
+  test(`B1 · a base that moves, then a since reading that fails (${answer}), asks once and offers « Réessayer »`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    await seedReadHeads(page, [['atelier/portail#42', head1]]);
+    const b2 = 'd'.repeat(40);
+    let base = baseSha;
+    let minutes = 0;
+    let well = false;
+    const calls: PersonalRequest[] = [];
+    const rig = await open(
+      page,
+      (b) => {
+        setupBoard(b, { head: head2, sinceRead: true });
+        b.at = new Date(now + minutes * 60_000).toISOString();
+      },
+      true,
+      true,
+      { now, today: true },
+    );
+    const inner = makePullHandler({
+      filesByHead: { [head2]: [wholeC] },
+      calls,
+      getBase: () => base,
+      onSince: (req) =>
+        base === b2 && !well
+          ? { version: 1, state: answer === 'broken' ? 'ok' : answer }
+          : {
+              version: 1,
+              state: 'ok',
+              at: new Date(now + minutes * 60_000).toISOString(),
+              head: req.head,
+              base,
+              since: req.since,
+              rewritten: false,
+              total: 1,
+              more: false,
+              truncated: false,
+              files: [deltaC],
+            },
+    });
+    attachPersonal(rig, async (req) => {
+      await new Promise((go) => setTimeout(go, 80));
+      const res = (await inner(req)) as { state: string };
+      return res.state === 'ok' ? { ...res, at: new Date(now + minutes * 60_000).toISOString() } : res;
+    });
+
+    await openPull(page);
+    await sinceBtn(page).click();
+    await expect(sinceBtn(page)).toHaveText('Depuis ta lecture (1)');
+
+    base = b2;
+    minutes = 7;
+    const before = calls.length;
+    await poll(page);
+    await expect.poll(() => calls.slice(before).filter((c) => c.since).length).toBeGreaterThan(0);
+    await expect(sheet(page).locator('[data-part=since-problem]')).toBeVisible();
+    await page.waitForTimeout(1500);
+    expect(calls.slice(before).filter((c) => c.since).length).toBeLessThanOrEqual(2);
+
+    well = true;
+    await sheet(page).locator('[data-part=since-problem]').getByRole('button', { name: 'Réessayer' }).click({ timeout: 3000 });
+    await expect(fileRows(page)).toHaveCount(1);
+    await expect(sheet(page).locator('[data-part=since-problem]')).toHaveCount(0);
+  });
+}
+
+test('B1 & L5 · changed, gone on base move, and outage return never loop endlessly', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install({ time: now });
+  await seedReadHeads(page, [['atelier/portail#42', head1]]);
+  const b2 = 'd'.repeat(40);
+  let base = baseSha;
+  let minutes = 0;
+  let staleGithub = false;
+  let sinceMode: 'changed' | 'gone' | 'unavailable' = 'changed';
+  const calls: PersonalRequest[] = [];
+  const files = Array.from({ length: 10 }, (_, i) => longFile(`src/f-${i}.ts`, 35));
+  const rig = await open(
+    page,
+    (b) => {
+      setupBoard(b, { head: head2, sinceRead: true });
+      b.at = new Date(now + minutes * 60_000).toISOString();
+      b.sources = [{ name: 'github', stale: staleGithub, readAt: githubAt }];
+    },
+    true,
+    true,
+    { now, today: true },
+  );
+  const inner = makePullHandler({
+    filesByHead: { [head2]: files },
+    calls,
+    getBase: () => base,
+    onSince: (req) => {
+      if (sinceMode === 'changed') return { version: 1, state: 'changed' };
+      if (sinceMode === 'unavailable') return { version: 1, state: 'unavailable' };
+      return base === b2
+        ? {
+            version: 1,
+            state: 'ok',
+            at: new Date(now + minutes * 60_000).toISOString(),
+            head: req.head,
+            base,
+            since: req.since,
+            rewritten: false,
+            total: 1,
+            more: false,
+            truncated: false,
+            files: [deltaC],
+          }
+        : { version: 1, state: 'gone', head: req.head, base, since: req.since };
+    },
+  });
+  attachPersonal(rig, (req) => {
+    const res = inner(req) as { state: string };
+    return res.state === 'ok' ? { ...res, at: new Date(now + minutes * 60_000).toISOString() } : res;
+  });
+
+  await openPull(page);
+  await expect(fileRows(page)).toHaveCount(10);
+  await sinceBtn(page).click();
+  await expect(sheet(page).locator('[data-part=since-problem]')).toBeVisible();
+  const afterChanged = calls.length;
+  await page.waitForTimeout(800);
+  expect(calls.slice(afterChanged).filter((c) => c.since).length).toBe(0);
+
+  sinceMode = 'unavailable';
+  await sheet(page).locator('[data-part=since-problem]').getByRole('button', { name: 'Réessayer' }).click();
+  await expect(sheet(page).locator('[data-part=since-problem]')).toBeVisible();
+  staleGithub = true;
+  await poll(page);
+  staleGithub = false;
+  const beforeReturn = calls.length;
+  await poll(page);
+  await page.waitForTimeout(600);
+  expect(calls.slice(beforeReturn).filter((c) => c.since).length).toBe(0);
+
+  sinceMode = 'gone';
+  await sheet(page).locator('[data-part=since-problem]').getByRole('button', { name: 'Réessayer' }).click();
+  await expect(sheet(page).locator('[data-part=since-gone]')).toBeVisible();
+  await expect(fileRows(page)).toHaveCount(10);
+  await scrolls(sheet(page), 900);
+  const scrolledTop = await sheet(page).evaluate((el) => el.scrollTop);
+  base = b2;
+  minutes = 7;
+  const beforeGoneBase = calls.length;
+  await poll(page);
+  await page.waitForTimeout(600);
+  expect(calls.slice(beforeGoneBase).filter((c) => c.since).length).toBe(0);
+  await expect(sheet(page).locator('[data-part=since-gone]')).toBeVisible();
+  await expect(fileRows(page)).toHaveCount(10);
+  expect(await sheet(page).evaluate((el) => el.scrollTop)).toBeGreaterThanOrEqual(scrolledTop - 40);
+});
+
+test('M1 & H4 · past 20 files, a base move keeps all loaded since pages, scroll place, and correction line', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install({ time: now });
+  await seedReadHeads(page, [['atelier/portail#42', head1]]);
+  const b2 = 'd'.repeat(40);
+  let base = baseSha;
+  let minutes = 0;
+  const files50 = Array.from({ length: 50 }, (_, i) => changed(`src/f-${String(i).padStart(2, '0')}.ts`));
+  const calls: PersonalRequest[] = [];
+  const rig = await open(
+    page,
+    (b) => {
+      setupBoard(b, { head: head2, sinceRead: true, withAgent: true });
+      b.at = new Date(now + minutes * 60_000).toISOString();
+    },
+    true,
+    true,
+    { now, today: true },
+  );
+  const inner = makePullHandler({
+    filesByHead: { [head2]: files50 },
+    calls,
+    getBase: () => base,
+    onSince: (req) => {
+      if (req.base && req.base !== base) return { version: 1, state: 'changed' };
+      const p = req.files ?? 1;
+      return {
+        version: 1,
+        state: 'ok',
+        at: new Date(now + minutes * 60_000).toISOString(),
+        head: req.head,
+        base,
+        since: req.since,
+        rewritten: false,
+        total: 50,
+        more: p * 20 < 50,
+        truncated: false,
+        files: files50.slice((p - 1) * 20, p * 20),
+      };
+    },
+  });
+  attachPersonal(rig, (req) => {
+    const res = inner(req) as { state: string };
+    return res.state === 'ok' ? { ...res, at: new Date(now + minutes * 60_000).toISOString() } : res;
+  });
+
+  await openPull(page, 'Affiner les droits', true);
+  await sinceBtn(page).click();
+  await expect(sinceBtn(page)).toHaveText('Depuis ta lecture (50)');
+  for (const count of [40, 50]) {
+    await sheet(page).getByRole('button', { name: 'Fichiers suivants' }).click();
+    await expect(fileRows(page)).toHaveCount(count);
+  }
+  const row45 = fileList(page).locator('[data-row="src/f-45.ts"]');
+  await row45.locator('summary').click();
+  await row45.locator('[data-sign="+"]').first().click();
+  const box = sheet(page).getByRole('textbox', { name: /^Correction/ });
+  await box.pressSequentially('abc');
+  const topBefore = await sheet(page).evaluate((el) => el.scrollTop);
+  expect(topBefore).toBeGreaterThan(500);
+
+  base = b2;
+  minutes = 7;
+  const before = calls.length;
+  await poll(page);
+  await expect.poll(() => calls.slice(before).some((c) => !c.since && !c.files)).toBe(true);
+  await expect(box).toBeVisible();
+  await expect(fileRows(page)).toHaveCount(50);
+
+  await box.press('Escape');
+  await expect.poll(() => calls.slice(before).filter((c) => c.since && c.base === b2).length).toBeGreaterThanOrEqual(3);
+  await expect(fileRows(page)).toHaveCount(50);
+  await expect(row45).toBeVisible();
+  await expect(sheet(page).getByText(/sans sa ligne/)).toHaveCount(0);
+  const topAfter = await sheet(page).evaluate((el) => el.scrollTop);
+  expect(Math.abs(topAfter - topBefore)).toBeLessThan(80);
+});
+
+test('M2 & L3 · L on a file without a mark marks nothing else, and a reverted file correction says pas affichée ici in Tout', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install({ time: now });
+  await seedReadHeads(page, [['atelier/portail#42', head1]]);
+  const reverted = changed('src/b-reverted.ts', { patch: '@@ -5,2 +5,2 @@\n const keep = 1;\n-const other = compute(9);\n+const restored = compute(3);' });
+  const rig = await open(page, (b) => setupBoard(b, { head: head2, sinceRead: true, withAgent: true }), true, true, { now, today: true });
+  attachPersonal(
+    rig,
+    makePullHandler({
+      filesByHead: { [head2]: [wholeC, changed('src/z.ts')] },
+      calls: [],
+      onSince: (req) => ({
+        version: 1,
+        state: 'ok',
+        at: new Date(now).toISOString(),
+        head: req.head,
+        base: baseSha,
+        since: req.since,
+        rewritten: false,
+        total: 2,
+        more: false,
+        truncated: false,
+        files: [reverted, deltaC],
+      }),
+    }),
+  );
+
+  await openPull(page, 'Affiner les droits', true);
+  await sinceBtn(page).click();
+  await expect(fileRows(page)).toHaveCount(2);
+  await expect(fileList(page).locator('[data-row="src/b-reverted.ts"] summary')).toContainText('plus dans le changement');
+  await expect(sheet(page).getByRole('button', { name: 'Marquer lu, src/b-reverted.ts' })).toHaveCount(0);
+
+  await sheet(page).getByRole('group', { name: 'Changements de src/b-reverted.ts' }).focus();
+  await page.keyboard.press('l');
+  await expect(fileList(page).locator('[data-row="src/c.ts"] summary')).toContainText('à lire');
+  await expect(fileList(page).locator('[data-row="src/c.ts"] summary')).not.toContainText(/\blu\b/);
+
+  await sheet(page).getByRole('group', { name: 'Changements de src/b-reverted.ts' }).locator('[data-sign="+"]').first().click();
+  const box = sheet(page).getByRole('textbox', { name: /^Correction/ });
+  await box.fill('Pas comme avant');
+  await box.press('Escape');
+  await allBtn(page).click();
+  const adrift = sheet(page).getByRole('region', { name: 'Une correction sans sa ligne' });
+  await expect(adrift).toContainText('pas affichée ici');
+  await expect(adrift).not.toContainText('disparue depuis');
+});
+
+test('M3 · a file that left the change does not load every page of Tout, and a failed lookup page keeps Fusionner', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install({ time: now });
+  await seedReadHeads(page, [['atelier/portail#42', head1]]);
+  const files600 = Array.from({ length: 600 }, (_, i) => changed(`src/f-${String(i).padStart(3, '0')}.ts`));
+  const calls: PersonalRequest[] = [];
+  let failPage3 = false;
+  const rig = await open(page, (b) => setupBoard(b, { head: head2, sinceRead: true }), true, true, { now, today: true });
+  const inner = makePullHandler({
+    filesByHead: { [head2]: files600 },
+    calls,
+    onSince: (req) => ({
+      version: 1,
+      state: 'ok',
+      at: new Date(now).toISOString(),
+      head: req.head,
+      base: baseSha,
+      since: req.since,
+      rewritten: false,
+      total: 1,
+      more: false,
+      truncated: false,
+      files: [changed('src/reverted.ts')],
+    }),
+  });
+  attachPersonal(rig, (req) => {
+    if (failPage3 && !req.since && req.files === 3) {
+      calls.push(req);
+      return { version: 1, state: 'unavailable' };
+    }
+    return inner(req);
+  });
+
+  await openPull(page);
+  await expect(allBtn(page)).toHaveText('Tout (600)');
+  await expect(sheet(page).getByRole('link', { name: /Fusionner #42/ })).toBeVisible();
+
+  await sinceBtn(page).click();
+  await expect(fileList(page).locator('[data-row="src/reverted.ts"]')).toBeVisible();
+  await page.waitForTimeout(800);
+  const wholePages = calls.filter((c) => !c.since && c.files).map((c) => c.files!);
+  expect(wholePages.length).toBeLessThanOrEqual(6);
+  expect(Math.max(...wholePages)).toBeLessThanOrEqual(6);
+  await expect(sheet(page).getByRole('link', { name: /Fusionner #42/ })).toBeVisible();
+
+  failPage3 = true;
+  await page.reload();
+  await openPull(page);
+  await expect(sheet(page).getByRole('link', { name: /Fusionner #42/ })).toBeVisible();
+  await sinceBtn(page).click();
+  await expect.poll(() => calls.some((c) => !c.since && c.files === 3)).toBe(true);
+  await page.waitForTimeout(500);
+  await expect(sheet(page).getByRole('link', { name: /Fusionner #42/ })).toBeVisible();
+  await expect(sheet(page)).not.toContainText('Lecture GitHub incomplète');
+});
+
+test('L1 & L4 · marking old files while a new base loads never records head, and page-2 retry keeps focus near Fichiers suivants', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install({ time: now });
+  await seedReadHeads(page, [['atelier/portail#42', head1]]);
+  const b2 = 'd'.repeat(40);
+  let base = baseSha;
+  let minutes = 0;
+  let releaseNewBase!: () => void;
+  let newBaseWaiting = false;
+  const newBaseGate = new Promise<void>((done) => {
+    releaseNewBase = done;
+  });
+  const rig = await open(
+    page,
+    (b) => {
+      setupBoard(b, { head: head2, sinceRead: true });
+      b.at = new Date(now + minutes * 60_000).toISOString();
+    },
+    true,
+    true,
+    { now, today: true },
+  );
+  const inner = makePullHandler({
+    filesByHead: { [head2]: [changed('src/a.ts')] },
+    calls: [],
+    getBase: () => base,
+  });
+  attachPersonal(rig, async (req) => {
+    if (base === b2 && !req.since && req.files) {
+      newBaseWaiting = true;
+      await newBaseGate;
+      return {
+        version: 1,
+        state: 'ok',
+        at: new Date(now + minutes * 60_000).toISOString(),
+        head: req.head,
+        base,
+        files: [changed('src/a.ts', { patch: '@@ -1 +1 @@\n-was\n+never seen' })],
+      };
+    }
+    const res = inner(req) as { state: string };
+    return res.state === 'ok' ? { ...res, at: new Date(now + minutes * 60_000).toISOString() } : res;
+  });
+
+  await openPull(page);
+  await expect(fileRows(page)).toHaveCount(1);
+  base = b2;
+  minutes = 7;
+  await poll(page);
+  await expect.poll(() => newBaseWaiting).toBe(true);
+  await sheet(page).getByRole('button', { name: 'Marquer lu, src/a.ts' }).click();
+  await page.waitForTimeout(250);
+  expect(await readStoredHeads(page)).toEqual([['atelier/portail#42', head1]]);
+  releaseNewBase();
+  await expect(fileList(page).locator('[data-row="src/a.ts"] summary')).toContainText('à lire');
+  expect(await readStoredHeads(page)).toEqual([['atelier/portail#42', head1]]);
+
+  const files30 = Array.from({ length: 30 }, (_, i) => changed(`src/s-${String(i).padStart(2, '0')}.ts`));
+  let failP2 = true;
+  attachPersonal(
+    rig,
+    makePullHandler({
+      filesByHead: { [head2]: files30 },
+      calls: [],
+      onSince: (req) => {
+        if (req.files === 2 && failP2) return { version: 1, state: 'unavailable' };
+        const p = req.files ?? 1;
+        return {
+          version: 1,
+          state: 'ok',
+          at: new Date(now).toISOString(),
+          head: req.head,
+          base: baseSha,
+          since: req.since,
+          rewritten: false,
+          total: 30,
+          more: p * 20 < 30,
+          truncated: false,
+          files: files30.slice((p - 1) * 20, p * 20),
+        };
+      },
+    }),
+  );
+  await page.reload();
+  await openPull(page);
+  await sinceBtn(page).click();
+  await expect(fileRows(page)).toHaveCount(20);
+  await sheet(page).getByRole('button', { name: 'Fichiers suivants' }).click();
+  const retryP2 = sheet(page).locator('[data-part=since-problem]').getByRole('button', { name: 'Réessayer' });
+  await expect(retryP2).toBeVisible();
+  failP2 = false;
+  await retryP2.focus();
+  await page.keyboard.press('Enter');
+  await expect(fileRows(page)).toHaveCount(30);
+  await expect(sinceBtn(page)).not.toBeFocused();
+  const focusedRow = await page.evaluate(() => document.activeElement?.closest('[data-row]')?.getAttribute('data-row') ?? '');
+  expect(focusedRow).toMatch(/^src\/s-20\.ts|^src\/$/);
 });
 
 test.describe('visual captures for manual inspection', () => {

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { about, faint, focusMark, headline, open, readingLine, recall, request, seedMessages, stopped, visit } from './rig';
+import { about, faint, focusMark, headline, open, readingLine, request, seedMessages, stopped, visit } from './rig';
 import { personal, personalPage } from './personal';
 
 test('Wide windows keep a readable column after switching desks', { tag: '@flow' }, async ({ page }) => {
@@ -537,23 +537,15 @@ for (const [width, height, compare, ends] of [[900, 720, false, [0]], [1280, 820
   });
 }
 
-test('On one page a decision with two images starts on its first line, and one line brings it back from its button', { tag: '@flow' }, async ({ page }) => {
+test('On one page a decision with two images starts on its first line', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 720 });
   await open(page, personal, true, true, { compare: true });
   const card = page.locator('[data-part=ask-decision]');
   const composer = page.locator('[data-part=composer]');
   const words = card.getByRole('heading', { level: 2 });
-  const last = card.locator('[data-part=request-next]');
   await expect(card.locator('img')).toHaveCount(2);
   for (const shown of [words, card.locator('img').first(), card.locator('[data-part=option]').first(), composer])
     await expect(shown).toBeInViewport({ ratio: 1 });
-  await expect(recall(page)).toHaveCount(0);
-  await last.evaluate((el) => el.scrollIntoView({ block: 'end' }));
-  for (const shown of [last, composer]) await expect(shown).toBeInViewport({ ratio: 1 });
-  await expect(words).not.toBeInViewport();
-  await recall(page).click();
-  await expect(words).toBeInViewport({ ratio: 1 });
-  await expect(recall(page)).toHaveCount(0);
 });
 
 for (const way of ['a click', 'a digit'])
@@ -659,7 +651,6 @@ for (const tall of [420, 900]) test(`A line removed leaves a reader near the end
   await expect(page.locator('[data-part=return]')).toBeAttached();
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });
   await input.click();
-  if (tall === 420) await expect(recall(page)).toBeVisible();
   await page.keyboard.type('Vérifie les droits');
   await page.keyboard.press('Shift+Enter');
   const main = page.getByRole('main');
@@ -715,9 +706,6 @@ async function noticeLeaves(page: Page, gap: number, early = false) {
     el.toggleAttribute('data-high', true);
     el.toggleAttribute('data-notice', !early);
   }, early);
-  await read();
-  // On the way, a line says what waits.
-  await expect(recall(page)).toBeVisible();
   await read();
   const { y } = (await message.boundingBox())!;
   await main.evaluate(async (el) => {
@@ -778,13 +766,10 @@ for (const [way, height] of [
       else await expect(input).toBeInViewport({ ratio: 1 });
     }
     if (way === 'but for its edge') {
-      // The top of the field shows at the bottom of the view, on 10 px. On the way, the line above it says what waits.
-      const show = () => main.evaluate((el) => {
+      // The top of the field shows at the bottom of the view, on 10 px.
+      await main.evaluate((el) => {
         el.scrollTop += el.querySelector('[data-part=composer] textarea')!.getBoundingClientRect().top - el.getBoundingClientRect().bottom + 10;
       });
-      await show();
-      await expect(page.locator('[data-part=line]')).not.toBeEmpty();
-      await show();
       await expect(input).toBeInViewport();
       await expect(input).not.toBeInViewport({ ratio: 0.5 });
     }

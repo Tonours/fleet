@@ -4,7 +4,7 @@ import { beside, day, every, guests, list as third, name, night, now, portal, se
 import { blocks, evidence, order } from './factory';
 import { bars, enlarge, goBack, pocket, small, unfit } from './phone';
 import { choose, find, here as lit, otherViews, places as bar, poll, shapes, source, visit } from './rig';
-import { act, agent, look, other, part, sheet, step, steps, title } from './sheet';
+import { act, agent, look, other, part, pr, sheet, step, steps, title, worker, works } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -774,7 +774,7 @@ test.describe('place', () => {
   }
   /** Orders whose sheet is longer than the window. */
   const long = () => several().map((order): FullOrder => ({
-    ...order, facts: Array.from({ length: 40 }, (_, i) => ({ kind: 'phase', by: 'daemon', at: now - (60 - i) * 60_000, phase: 'building' })),
+    ...order, expectations: [{ name: 'expected', text: 'Le résultat attendu. '.repeat(120), state: 'unchecked', place: null }],
   }));
   /** Where the first line of a page stands in the window. */
   const stands = (el: Locator) => el.evaluate((el) => Math.round(el.getBoundingClientRect().top));
@@ -1054,16 +1054,16 @@ test.describe('place', () => {
     const { chat } = await start(page, long());
     await hold(page, 'Thème sombre', 'Garder la session', 'Importer les contacts');
     const box = sheet(page);
-    const older = (name: string) => article(page, name).locator('summary', { hasText: 'Plus ancien' });
+    const toggle = (name: string) => article(page, name).locator('.order-who button');
     await place(page, 'Thème sombre').click();
-    await older('Thème sombre').click();
+    await toggle('Thème sombre').click();
     await reads(box, 420);
     const dark = await stands(article(page, 'Thème sombre'));
 
     await place(page, 'Garder la session').click();
     await shows(page, 'Garder la session');
-    await expect(older('Garder la session')).toBeVisible();
-    await expect(article(page, 'Garder la session').locator('details[open]')).toHaveCount(0);
+    await expect(toggle('Garder la session')).toBeVisible();
+    await expect(article(page, 'Garder la session').locator('.order-notes[data-whole]')).toHaveCount(0);
     const checks = step(page, 'Contrôles');
     await checks.focus();
     await reads(box, 260);
@@ -1071,9 +1071,9 @@ test.describe('place', () => {
     expect(session).not.toBe(dark);
 
     await place(page, 'Thème sombre').click();
-    await expect(older('Thème sombre')).toBeFocused();
-    await expect(article(page, 'Thème sombre').locator('details[open]')).toHaveCount(1);
-    expect(await stands(article(page, 'Thème sombre'))).toBe(dark);
+    await expect(toggle('Thème sombre')).toBeFocused();
+    await expect(article(page, 'Thème sombre').locator('.order-notes[data-whole]')).toHaveCount(1);
+    await expect.poll(() => stands(article(page, 'Thème sombre'))).toBe(dark);
 
     // The list that they come from is longer by now: their own lines stay where they were.
     chat.factory.orders = [one('new', 'planning', 'Lire les traces'), one('other', 'planning', 'Relire le guide'), ...long()];
@@ -1081,7 +1081,7 @@ test.describe('place', () => {
     await place(page, 'Aujourd’hui').click();
     await place(page, 'Garder la session').click();
     await expect(checks).toBeFocused();
-    expect(await stands(article(page, 'Garder la session'))).toBe(session);
+    await expect.poll(() => stands(article(page, 'Garder la session'))).toBe(session);
   });
 
   test('An order comes back whole however many others one read meanwhile', { tag: '@flow' }, async ({ page }) => {
@@ -1090,8 +1090,8 @@ test.describe('place', () => {
     await kept(page, [...long(), ...others].map(({ id, title }) => ({ id, name: title! })));
     const { chat } = await start(page, [...long(), ...others]);
     await place(page, 'Thème sombre').click();
-    const older = article(page, 'Thème sombre').locator('summary', { hasText: 'Plus ancien' });
-    await older.click();
+    const toggle = article(page, 'Thème sombre').locator('.order-who button');
+    await toggle.click();
     await reads(sheet(page), 420);
     const at = await stands(article(page, 'Thème sombre'));
     for (const { id, title } of others) {
@@ -1100,9 +1100,9 @@ test.describe('place', () => {
       await expect.poll(() => chat.factory.calls.some((q) => 'order' in q && q.order === id)).toBe(true);
     }
     await place(page, 'Thème sombre').click();
-    await expect(older).toBeFocused();
-    await expect(article(page, 'Thème sombre').locator('details[open]')).toHaveCount(1);
-    expect(await stands(article(page, 'Thème sombre'))).toBe(at);
+    await expect(toggle).toBeFocused();
+    await expect(article(page, 'Thème sombre').locator('.order-notes[data-whole]')).toHaveCount(1);
+    await expect.poll(() => stands(article(page, 'Thème sombre'))).toBe(at);
   });
 
   test('An order comes back on its lines after another row of its view', { tag: '@flow' }, async ({ page }) => {
@@ -1155,12 +1155,15 @@ test.describe('place', () => {
 
   test('An order that one takes back is at its place, on its lines, with what one unfolded', { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 560 });
-    await start(page, long());
+    await works(page, long().map((order) => (order.id === 'dark' ? { ...order, pr, threadId: worker.id } : order)), { today: true });
     await hold(page, 'Garder la session', 'Thème sombre', 'Importer les contacts');
     await place(page, 'Thème sombre').click();
     await shows(page, 'Thème sombre');
-    const older = article(page, 'Thème sombre').locator('summary', { hasText: 'Plus ancien' });
-    await older.click();
+    const file = article(page, 'Thème sombre').locator('[data-row="src/routes.ts"]');
+    const unfolded = () => file.locator('details').evaluate((el: HTMLDetailsElement) => el.open);
+    const before = await unfolded();
+    await file.locator('summary').click();
+    await expect.poll(unfolded).toBe(!before);
     await reads(sheet(page), 420);
     const at = await stands(article(page, 'Thème sombre'));
     for (const how of ['keys', 'pointer']) {
@@ -1173,8 +1176,8 @@ test.describe('place', () => {
       else await takeBack(page).click();
       await expect(lit(page), how).toContainText('Thème sombre');
       await expect.poll(() => names(page), how).toEqual(['Garder la session', 'Thème sombre', 'Importer les contacts']);
-      await expect(older, how).toBeFocused();
-      await expect(article(page, 'Thème sombre').locator('details[open]'), how).toHaveCount(1);
+      await expect(file.locator('summary'), how).toBeFocused();
+      await expect.poll(unfolded, how).toBe(!before);
       await expect.poll(() => stands(article(page, 'Thème sombre')), how).toBe(at);
       await expect(told(page), how).toHaveText('Remis comme avant');
     }

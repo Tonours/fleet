@@ -1136,7 +1136,7 @@ async function agreement(page: Page, body = 'Une ligne') {
   await find(page, 'Toutes les demandes');
   const all = page.getByRole('dialog', { name: 'Toutes les demandes' });
   await all.locator('[data-reference]').click();
-  return { rig, within: ask(page), opener: (name: string) => all.getByRole('button', { name }) };
+  return { rig, within: ask(page), all, opener: (name: string) => all.getByRole('button', { name }), choose: (name: string) => all.getByRole('radio', { name }).check() };
 }
 async function checked(page: Page) {
   const { dialog, ...rig } = await result(page);
@@ -1164,7 +1164,8 @@ const acts: Record<string, Act> = {
     by: 'proposal',
     sends: (call) => call.proposal && call.proposal.act !== 'read',
     async reach(page) {
-      const { opener, ...ready } = await agreement(page);
+      const { opener, choose, ...ready } = await agreement(page);
+      await choose('Approuver');
       return { ...ready, press: through(page, opener('Approuver…'), 'Approuver') };
     },
     failed: 'Fleet refuse de l’appliquer en l’état, et la proposition attend toujours. Si ce qu’elle modifie a changé depuis, l’agent doit la proposer à nouveau.',
@@ -1175,11 +1176,15 @@ const acts: Record<string, Act> = {
     by: 'proposal',
     sends: (call) => call.proposal && call.proposal.act !== 'read',
     async reach(page) {
-      const { opener, ...ready } = await agreement(page);
-      const [reason, note] = [ask(page).getByRole('combobox', { name: 'Raison' }), ask(page).getByRole('textbox')];
+      const { opener, choose, all, ...ready } = await agreement(page);
+      await choose('Refuser');
+      /** They stand on the page, behind the question. */
+      const [reason, note] = [all.getByRole('combobox', { name: 'Raison', includeHidden: true }), all.getByRole('textbox', { includeHidden: true })];
+      await reason.selectOption('unneeded');
+      await note.fill('Déjà fait');
       return {
         ...ready,
-        press: through(page, opener('Refuser…'), 'Refuser', async () => (await reason.selectOption('unneeded'), note.fill('Déjà fait'))),
+        press: through(page, opener('Refuser…'), 'Refuser'),
         typed: async () => (await expect(reason).toHaveValue('unneeded'), expect(note).toHaveValue('Déjà fait')),
       };
     },
@@ -1818,7 +1823,8 @@ test('What another act waits for stands still behind a question, then says its s
 
 test('Back on its list, a verdict still says what it waits for, and its receipt can be read', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install();
-  const { rig, opener } = await agreement(page);
+  const { rig, opener, choose } = await agreement(page);
+  await choose('Approuver');
   const calls = journal(rig.chat);
   await page.clock.pauseAt(Date.now() + 60_000);
   const held = rig.holdRequest('proposal', true);
@@ -1845,7 +1851,8 @@ test('Back on its list, a verdict still says what it waits for, and its receipt 
 
 test('A verdict that was given up says nothing over the next one', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install();
-  const { rig, opener, within } = await agreement(page);
+  const { rig, opener, choose, within } = await agreement(page);
+  await choose('Approuver');
   await page.clock.pauseAt(Date.now() + 60_000);
   const press = through(page, opener('Approuver…'), 'Approuver');
   const first = rig.holdRequest('proposal', true);
@@ -1864,6 +1871,7 @@ test('A verdict that was given up says nothing over the next one', { tag: '@flow
   await expect(all.getByRole('button', { name: check })).toHaveCount(0);
   reads.pass();
   await all.locator('[data-reference]').press('Enter');
+  await choose('Approuver');
   await expect(opener('Approuver…')).toBeEnabled();
   const second = rig.holdRequest('proposal', true);
   await press();
@@ -2103,7 +2111,8 @@ test.describe('a phone', () => {
       'an agreement',
       async (page) => {
         await page.clock.install();
-        const { rig, opener } = await agreement(page, 'Une ligne\n'.repeat(80));
+        const { rig, opener, choose } = await agreement(page, 'Une ligne\n'.repeat(80));
+        await choose('Approuver');
         await page.clock.pauseAt(Date.now() + 60_000);
         const stands = page.getByRole('dialog', { name: 'Toutes les demandes', includeHidden: true });
         const press = async () => (await opener('Approuver…').tap(), await page.clock.runFor(300), inside(page, 'Approuver').tap());

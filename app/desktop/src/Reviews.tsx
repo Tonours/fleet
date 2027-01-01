@@ -362,6 +362,7 @@ export function Reviews({
   jump,
   readAnother,
   chose,
+  onReading,
   talkAbout,
 }: Scope & {
   retry: () => void;
@@ -376,6 +377,7 @@ export function Reviews({
   readAnother: () => void;
   /** The owner chooses another review. */
   chose: () => void;
+  onReading: (pull?: string) => void;
   talkAbout?: DiscussionAction;
 }) {
   const desktop = useDesktop();
@@ -501,6 +503,10 @@ export function Reviews({
   }, [active, desktop, d.dialogue, group, selectedPull]);
   // Only the reader changes the review shown here. Another one is read from its title.
   const shown = active && desktop && d.dialogue && group ? pullKey('reviews', group) : undefined;
+  const showing = shown && group ? pullKey('personal', group) : undefined;
+  useLayoutEffect(() => {
+    if (active) onReading(showing);
+  }, [active, onReading, showing]);
   const lastShown = useRef(shown);
   useLayoutEffect(() => {
     if (!shown || shown === lastShown.current) return;

@@ -52,8 +52,8 @@ async function proposal(page: Page) {
   await find(page, 'Toutes les demandes');
   const list = page.getByRole('dialog', { name: 'Toutes les demandes' });
   await list.locator('[data-reference]').first().tap();
-  await expect(list.getByRole('button', { name: 'Approuver…' })).toBeVisible();
-  return { rig, list, question: page.getByRole('alertdialog') };
+  await expect(list.getByRole('radio', { name: /Approuver/ })).toBeVisible();
+  return { rig, list };
 }
 
 const orders = (page: Page, hold?: string) =>
@@ -95,6 +95,7 @@ const readings: Record<string, [string, (page: Page) => Promise<Rig>]> = {
 const senders: Record<string, (page: Page) => Promise<Sending>> = {
   async 'an approval'(page) {
     const { rig, list } = await proposal(page);
+    await list.getByRole('radio', { name: /Approuver/ }).check();
     const approve = list.getByRole('button', { name: 'Approuver…' });
     return {
       ...{ rig, request: 'proposal' },
@@ -111,11 +112,12 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
     };
   },
   async 'a refusal and its reason'(page) {
-    const { rig, list, question } = await proposal(page);
+    const { rig, list } = await proposal(page);
+    await list.getByRole('radio', { name: /Refuser/ }).check();
+    await list.getByRole('combobox', { name: 'Raison' }).selectOption('unneeded');
+    await list.getByRole('textbox').fill('Déjà fait');
     const refuse = () => list.getByRole('button', { name: 'Refuser…' }).tap();
     await refuse();
-    await question.getByRole('combobox', { name: 'Raison' }).selectOption('unneeded');
-    await question.getByRole('textbox').fill('Déjà fait');
     await confirm(page, 'Annuler');
     return {
       ...{ rig, request: 'proposal' },
@@ -124,9 +126,9 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
         await confirm(page, 'Refuser');
       },
       async kept() {
-        await expect(question.getByRole('combobox', { name: 'Raison' })).toHaveValue('unneeded');
-        await expect(question.getByRole('textbox')).toHaveValue('Déjà fait');
         await confirm(page, 'Annuler');
+        await expect(list.getByRole('combobox', { name: 'Raison' })).toHaveValue('unneeded');
+        await expect(list.getByRole('textbox')).toHaveValue('Déjà fait');
       },
       done: () => expect(list.getByText('Proposition refusée.')).toBeVisible(),
     };

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { calling, fitting, fresh, open, pageIn, readTabs, restore, same, spaceOf, targetIn, told, writeTabs } from '../src/inHand.ts';
+import { calling, fitting, fresh, hushed, open, pageIn, readTabs, restore, same, spaceOf, targetIn, told, writeTabs } from '../src/inHand.ts';
 
 const work = (own) => ({ key: own.thread ?? own.order ?? own.pr, name: 'Exporter en CSV', mark: 'running', says: 'Son agent écrit le code.', word: 'Écrit le code', leads: {}, ...own });
 const tab = (own) => ({ name: 'Exporter en CSV', page: { to: 'agent' }, ...own });
@@ -252,25 +252,52 @@ test('a work that waited already does not call again once an order or an agent f
   const read = (was, waits) => calling(was, waits, () => false);
   const alone = { ...work({ pr: 'p' }), key: 'pull:p' };
   const followed = { ...work({ order: 'o', thread: 't', pr: 'p' }), key: 't' };
-  assert.deepEqual([...read(read(undefined, [alone]), [followed]).calls], []);
+  assert.deepEqual([...read(read(undefined, [alone]), [followed]).calls.keys()], []);
   const called = read(read(undefined, []), [alone]);
-  assert.deepEqual([...called.calls], ['pull:p']);
-  assert.deepEqual([...read(called, [followed]).calls], ['t']);
+  assert.deepEqual([...called.calls.keys()], ['pull:p']);
+  assert.deepEqual([...read(called, [followed]).calls.keys()], ['t']);
   const another = { ...work({ thread: 'u', pr: 'p' }), key: 'u' };
-  assert.deepEqual([...read(read(undefined, [followed]), [followed, another]).calls], ['u']);
+  assert.deepEqual([...read(read(undefined, [followed]), [followed, another]).calls.keys()], ['u']);
 });
 
 test('a work calls from the reading where it begins to wait, until one opens it or it waits no more', () => {
   const read = (was, waits, seen = []) => calling(was, waits.map((key) => ({ key })), (key) => seen.includes(key));
   const first = read(undefined, ['a', 'b']);
-  assert.deepEqual([...first.calls], []);
+  assert.deepEqual([...first.calls.keys()], []);
   const then = read(first, ['a', 'b', 'c', 'd']);
-  assert.deepEqual([...then.calls], ['c', 'd']);
+  assert.deepEqual([...then.calls.keys()], ['c', 'd']);
   assert.equal(read(then, ['a', 'b', 'c', 'd']), then);
-  assert.deepEqual([...read(then, ['a', 'c', 'd'], ['d']).calls], ['c']);
-  assert.deepEqual([...read(then, ['a', 'd']).calls], ['d']);
-  assert.deepEqual([...read(first, ['a', 'b', 'c'], ['c']).calls], []);
-  assert.deepEqual([...read(read(first, ['a']), ['a', 'b']).calls], ['b']);
+  assert.deepEqual([...read(then, ['a', 'c', 'd'], ['d']).calls.keys()], ['c']);
+  assert.deepEqual([...read(then, ['a', 'd']).calls.keys()], ['d']);
+  assert.deepEqual([...read(first, ['a', 'b', 'c'], ['c']).calls.keys()], []);
+  assert.deepEqual([...read(read(first, ['a']), ['a', 'b']).calls.keys()], ['b']);
+});
+
+test('the works that call stay in the order in which they began to wait, whatever their place among what waits', () => {
+  const read = (was, waits, seen = []) => calling(was, waits.map((one) => (typeof one === 'string' ? { key: one } : one)), (key) => seen.includes(key));
+  const one = read(read(undefined, ['a']), ['a', 'c']);
+  const two = read(one, ['b', 'a', 'c']);
+  assert.deepEqual([...two.calls.keys()], ['c', 'b']);
+  assert.deepEqual([...read(two, ['d', 'b', 'a', 'c']).calls.keys()], ['c', 'b', 'd']);
+  // One that begins anew has a new turn, and the turn of the one that one opened goes to nobody.
+  const opened = read(two, ['b', 'a', 'c'], ['b']);
+  const anew = read(read(opened, ['a', 'c']), ['b', 'a', 'c']);
+  assert.ok(anew.calls.get('b') > two.calls.get('b'));
+  // An order that starts to follow a pull request gives its work another key, and takes no other turn.
+  const pull = read(read(undefined, []), [{ key: 'pull:p', pr: 'p' }]);
+  const more = read(pull, [{ key: 'x' }, { key: 'pull:p', pr: 'p' }]);
+  const followed = read(more, [{ key: 'x' }, { key: 't', order: 'o', thread: 't', pr: 'p' }]);
+  assert.deepEqual([...followed.calls], [['t', pull.calls.get('pull:p')], ['x', more.calls.get('x')]]);
+});
+
+test('a work that its owner puts off calls again only once it has stopped waiting', () => {
+  const read = (was, waits) => calling(was, waits.map((key) => ({ key })), () => false);
+  const two = read(read(undefined, []), ['a', 'b']);
+  const off = hushed(two, 'a');
+  assert.deepEqual([...off.calls.keys()], ['b']);
+  assert.equal(hushed(off, 'a'), off);
+  assert.deepEqual([...read(off, ['a', 'b', 'c']).calls.keys()], ['b', 'c']);
+  assert.deepEqual([...read(read(off, ['b']), ['a', 'b']).calls.keys()], ['b', 'a']);
 });
 
 const holds = (width, count, at, own) => {

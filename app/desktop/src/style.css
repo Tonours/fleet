@@ -103,6 +103,7 @@
   --rail: #ededf0; /* on a grey ground, the row in use and what is under the pointer */
   --scrim: rgb(12 14 20 / 0.28); /* over the page behind a dialog */
   --overlay: 0 0 0 1px rgb(20 20 30 / 0.09), 0 16px 40px -10px rgb(20 20 30 / 0.22), 0 2px 8px rgb(20 20 30 / 0.06); /* under what floats, nowhere else */
+  --card-line: 0 0 0 1px #dcdce1, 0 1px 2px rgb(20 20 30 / 0.05); /* around a card */
   /* The edge of a control is a hairline over what is behind it. Its depth is a pixel, never the shadow of a box. */
   --control-edge: #dedee3;
   --off-edge: #e4e4e8; /* an act that cannot be done yet */
@@ -202,6 +203,7 @@
     --rail: #1c1c20;
     --scrim: rgb(0 0 0 / 0.55);
     --overlay: 0 0 0 1px rgb(255 255 255 / 0.1), 0 24px 60px -12px rgb(0 0 0 / 0.8);
+    --card-line: 0 0 0 1px rgb(255 255 255 / 0.1), inset 0 1px rgb(255 255 255 / 0.04), 0 1px 2px rgb(0 0 0 / 0.4);
     --control-edge: rgb(255 255 255 / 0.1);
     --off-edge: #2a2a2f;
     --control-depth: inset 0 1px rgb(255 255 255 / 0.04);
@@ -623,13 +625,26 @@
   /* What the keyboard of a phone pushes up goes under what stands over its page (`softKeyboard.ts`). */
   [data-clips] { overflow: clip }
   [data-clips] > #main-pane { z-index: 1 }
-  /* In a low window the foot scrolls with the page. What waits has its room over the field before it is said there:
-     coming as one goes down, it would push the field. */
-  @media (height < 30rem) {
-    main:has([data-part=priority]) .foot:not(:focus-within, [data-writes]) > .foot-line {
-      min-height: 1.75rem;
-      @media (pointer: coarse) { min-height: 3.25rem }
+  /* A work that calls: a card on the ground of what floats, under the wash of its tab. */
+  [data-part=call] {
+    background: color-mix(in srgb, var(--attention) 5%, var(--popover));
+    box-shadow: var(--card-line);
+    @media (prefers-color-scheme: dark) { --accent: var(--control-hover) }
+    > [data-part=call-open] {
+      padding-block: 0.5rem;
+      @variant hover { background-color: color-mix(in srgb, var(--attention) 5%, var(--accent)) }
+      @variant phone { min-height: 3.25rem; padding-block: 0.25rem }
+      /* A low window keeps its height for the page. */
+      @media (height < 30rem) { min-height: 2.75rem; padding-block: 0 }
     }
+  }
+  .call-row {
+    padding: 0.5rem var(--column);
+    border-top: 1px solid var(--border);
+    background: var(--background);
+    > [data-part=call] { margin: 0; @media (min-width: 40rem) { max-width: 26rem; margin-left: auto } }
+    @variant phone { padding-inline: max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right)) }
+    @media (height < 30rem) { padding-block: 0.375rem }
   }
   /* The conversation: its messages 24 px apart, and what waits for the owner. On one page that is a message among
      the others. The room beside it lets it show from its first line, and never higher. */
@@ -1519,8 +1534,9 @@
   [data-part=sheet] {
     container: sheet / size;
     --inset: 2rem;
-    /* What stays over the page, and under it: what `Tab` reaches comes short of both. */
-    --top: calc(max(var(--steps, 0px), var(--who, 0px)) + 0.25rem);
+    /* What stays over the page covers its rows (`still.ts`), and what stays under it too: what `Tab` reaches comes short of both. */
+    --covers: calc(max(var(--steps, 0px), var(--who, 0px)) + 0.25rem);
+    --top: var(--covers);
     --end: calc(var(--foot, 0px) + 1.5rem);
     scroll-padding-block: var(--top) var(--end);
     overscroll-behavior: contain;
@@ -1528,8 +1544,8 @@
     /* Under the room of its scroll bar is the ground of what stands at the right. */
     @variant beside { background: linear-gradient(90deg, var(--background) calc(100% - 4rem), var(--surface-subtle) 0) }
     @media (width < 77.5rem) { --inset: 1.625rem }
-    @variant under { --top: calc(var(--steps, 0px) + 0.25rem); &[data-talk] { --top: calc(var(--who, 0px) + 0.25rem) } }
-    @media (max-height: 35rem) { --inset: max(1.125rem, env(safe-area-inset-left), env(safe-area-inset-right)); @variant beside { --top: calc(var(--steps, 0px) + 0.25rem) } }
+    @variant under { --covers: calc(var(--steps, 0px) + 0.25rem); &[data-talk] { --covers: calc(var(--who, 0px) + 0.25rem) } }
+    @media (max-height: 35rem) { --inset: max(1.125rem, env(safe-area-inset-left), env(safe-area-inset-right)); @variant beside { --covers: calc(var(--steps, 0px) + 0.25rem) } }
     @media (width < 40rem) { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) }
     /* A focus and its caret are brought into view without their own margins: nothing is held back for what stays in place. */
     &:has(.order-foot:focus-within) { --end: 0px }
@@ -1735,12 +1751,6 @@
     b { font-weight: var(--font-weight-medium) }
     p { max-width: var(--line); text-wrap: pretty }
   }
-  .order-journal {
-    display: grid;
-    gap: 0.375rem;
-    ol { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.375rem 0.75rem; margin: 0; padding: 0; list-style: none }
-    li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline }
-  }
   .order-spent {
     width: 100%;
     border-collapse: collapse;
@@ -1833,6 +1843,23 @@
     }
     @variant under { order: 3; padding-top: 0.5rem; &[data-whole] { flex: 1; padding-block: 0.75rem } }
   }
+  /* What was said and what happened, by the hour. What goes together stands closer. */
+  .order-thread {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    > * { position: relative }
+    > :not(:first-child) { margin-top: 1rem }
+    > [data-told]:not(:first-child) { margin-top: 0.5rem }
+    > [data-part=version] + [data-told] { margin-top: 0.1875rem }
+    > [data-part=happened] + [data-part=happened] { margin-top: 0.4375rem }
+    .fact { color: var(--muted-foreground) }
+    time { font: inherit; color: inherit }
+    h3 { font-size: 0.875rem; line-height: 1.375rem; font-weight: var(--font-weight-semibold); color: var(--foreground) }
+    > article { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 0.1875rem; > * { max-width: 100% } }
+    > [data-part=mine] > div { padding: 0.5625rem 0.75rem; border: 1px solid var(--control-edge); box-shadow: var(--control-depth); border-radius: var(--radius-card); background: var(--popover) }
+    > [data-part=version]:not(:first-child) { padding-top: 0.75rem; border-top: 1px solid var(--border) }
+    > [data-part=happened] { display: grid; grid-template-columns: 1rem minmax(0, 1fr) auto; gap: 0 0.625rem; align-items: start; > :first-child { margin-top: 0.0625rem } }
+  }
   @variant under {
     .order-steps { order: 2 }
     .order-body { order: 4 }
@@ -1847,7 +1874,7 @@
     > h2 { grid-column: 1 }
     /* The act that closes the tab of a merged work, at the right of its title, or over the way on when the foot is folded. */
     > [data-part=drop] { grid-area: 1 / 2; margin-right: -0.5rem }
-    &:not(:first-child) { margin-top: 1rem }
+    &:not(:first-child, [data-part=call] + *) { margin-top: 1rem }
     > h2 { display: flex; align-items: center; gap: 0.625rem; font-size: 1.125rem; line-height: 1.5625rem; letter-spacing: -0.014em; text-wrap: balance; > svg { width: 1.125rem; height: 1.125rem } }
     > h2 > button {
       display: flex;
@@ -1929,7 +1956,7 @@
     padding: 0.75rem var(--inset) 1rem;
     &::before { height: 0.75rem }
     &:not(:focus-within) :not([data-part=follow-latest], ol *) { scroll-margin-block: var(--end) calc(-1 * var(--end)) }
-    &[data-hides=field] > :not([data-part=act]), &[data-hides=act] > [data-part=act] { display: none }
+    &[data-hides=field] > :not([data-part=act], [data-part=call]), &[data-hides=act] > [data-part=act] { display: none }
     &[data-hides=field] > [data-part=act] { margin-top: 0 }
     &[data-ready] [data-part=does] > [data-variant=default]:not(:disabled, [aria-disabled=true]:not([data-waiting])) {
       --press-main: var(--press);
@@ -1948,12 +1975,18 @@
       padding: 0.625rem max(1rem, env(safe-area-inset-left), env(safe-area-inset-right));
       border-top: 1px solid var(--border);
       &::before { display: none }
+      > [data-part=call] { --inset: 1rem }
     }
     @media (max-height: 35rem) { padding-block: 0.5rem; border-top: 1px solid var(--border); &::before { display: none } }
   }
   /* On the sheet of an order the text is as large as the rest of the window, and what its agent says a little quieter. */
   :is(.order-sheet, .order-notes) .text-base { font-size: 0.875rem; line-height: 1.25rem }
   .order-notes .reading-copy { color: var(--say) }
+  /* Its talk is read whole: its words are in ink, and as large as the ones that one writes on a phone. */
+  .order-thread {
+    .reading-copy { color: var(--foreground) }
+    .text-base { line-height: 1.375rem; @variant phone { font-size: 1rem; line-height: 1.5rem } }
+  }
   /* What its act waits for stands over it: the act stays where it was pressed. */
   [data-part=act] > [data-part=waiting-line] { order: 0; flex: none; align-self: stretch; margin: 0; font-size: 0.78125rem; line-height: 1.125rem; @variant under { padding-inline: 0.25rem } }
   [data-part=does] > [data-variant] { min-height: 2.5rem; white-space: normal }
@@ -2162,7 +2195,7 @@
     .foot[data-compact] {
       :is(form, div).composer-box { @apply one-row; margin-bottom: var(--fold) }
       [data-part=profile-picker][data-usual] { @apply sr-only }
-      > .foot-line:not(:has(> :not([data-part=recall], [data-part=at-work], [data-part=queued]))) { visibility: hidden }
+      > .foot-line:not(:has(> :not([data-part=at-work], [data-part=queued]))) { visibility: hidden }
     }
     @variant thin {
       /* Three lines in a page and two in a dialog, as long as they stand over the act, and one in a message. */
@@ -2175,7 +2208,7 @@
       /* What comes under the bar too. A screen reader still reads both. */
       #app:has(:is(.foot, form, article, [data-part=ask-decision]):is(:focus-within, [data-writes]) textarea, input:is(:focus, [data-writes])) .notice { @apply sr-only }
       /* A message is one row, with its act at its right. What stops it is said over it, what only waits is not drawn. */
-      .foot:has(textarea:is(:focus, [data-writes])) > .foot-line:not(:has(> :not([data-part=recall], [data-part=at-work], [data-part=queued]))) { @apply sr-only }
+      .foot:has(textarea:is(:focus, [data-writes])) > .foot-line:not(:has(> :not([data-part=at-work], [data-part=queued]))) { @apply sr-only }
       :is(form, div).composer-box { @apply one-row }
       /* The usual model leaves them its room, unless a key goes to it. */
       .foot:is(:focus-within, [data-writes]):not(:has([data-part=profile-picker] :focus)) [data-part=profile-picker][data-usual] { @apply sr-only }
@@ -2294,6 +2327,12 @@
   .rises.picker-list {
     @variant upright { padding: 0 0.75rem max(0.5rem, 0.625rem + var(--below)) }
   }
+}
+
+@property --covers {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
 }
 
 /* What lies over the ground of a control. It has a type, so that it can go back to nothing in its time. */

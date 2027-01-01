@@ -53,6 +53,7 @@ import { Input } from '#components/ui/input';
 import { Field } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
 import { among, moment, weave, type Cleared, type Said } from './answers';
+import { useCall } from './Call';
 import { columns, useMedia } from './media';
 import { draftAt } from './draft';
 import { MovedMessage, type Reach } from './Moved';
@@ -173,8 +174,6 @@ type Props = {
   onDraftChange?: (hasDraft: boolean) => void;
   /** What stops every message from here, said above the field. */
   stopped?: ReactNode;
-  /** What waits for the owner, once its words have left the view. */
-  recall?: ReactNode;
   /** The agents at work, when nothing waits. */
   atWork?: ReactNode;
   /** Its field is at rest while the owner writes in another one. This brings it alive. */
@@ -922,7 +921,6 @@ export function Conversation({
   onMessageAvailabilityChange,
   onDraftChange,
   stopped,
-  recall,
   atWork,
   wake,
 }: Props) {
@@ -2069,7 +2067,7 @@ export function Conversation({
       />
     ));
   const queued = !!outbox?.items.length && <QueuedMessages queue={outbox} last={last} held={!!halted} />;
-  const calls = !halted && unseen.request && recall;
+  const call = useCall('talk', !unseen.request);
   return (
     <div className="contents">
       <div data-part="transcript" ref={transcript} aria-live="polite">
@@ -2234,9 +2232,10 @@ export function Conversation({
             <ArrowDown aria-hidden className="size-4" />
           </button>
         )}
+        {call}
         <FootLine>
-          {halted || calls || (!queued && atWork)}
-          {!calls && queued}
+          {halted || (!queued && atWork)}
+          {queued}
         </FootLine>
         {(alone || wide) && (
           <div className="mb-2 grid gap-2 empty:hidden">

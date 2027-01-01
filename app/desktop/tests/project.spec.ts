@@ -168,6 +168,22 @@ test('Dismissing a lesson never rebases a draft over unseen edits', { tag: '@flo
   await expect(project.getByLabel('Changements')).toContainText('Utilise npm.');
 });
 
+test('A proposal that another window put aside says so in sight of who is under it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 560 });
+  const { chat, project } = await start(page);
+  await project.getByRole('button', { name: 'Usine' }).click();
+  chat.factory.lessons = [{ id: 'stall', kind: 'stall', value: null, orders: ['menu'], of: 6, add: { guidance: null, threatAlways: false, step: null, wakes: 2 } }];
+  await toProject(page);
+  const aside = project.getByRole('button', { name: 'Écarter' });
+  await aside.scrollIntoViewIfNeeded();
+  chat.factory.lines.web = { revision: 'r9', workflow: { ...plain, dismissed: ['stall'] } };
+  chat.factory.lessons = [];
+  await aside.click();
+  await expect(aside).toHaveCount(0);
+  await expect(project.getByRole('alert')).toHaveText('Ces étapes ont changé entre-temps.');
+  await expect(project.getByRole('alert')).toBeInViewport();
+});
+
 test('A second change to the same setting is shown before review', { tag: '@flow' }, async ({ page }) => {
   const { project } = await start(page);
   for (const index of [0, 1]) {

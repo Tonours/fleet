@@ -189,6 +189,9 @@ function Row({ title, was, now = was, act, children }: { title?: string; was: st
   );
 }
 
+/** What is said over the page comes in sight when it is new: its act can be far under it. */
+const reveal = (said: HTMLElement | null) => said?.scrollIntoView({ block: 'center' });
+
 interface Props {
   project: string;
   scope: Scope;
@@ -208,7 +211,6 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
   const [opened, open] = useState<Part[]>([]);
   const [undo, offer] = useState<Removal>();
   const form = useRef<HTMLFormElement>(null);
-  const alert = useRef<HTMLParagraphElement>(null);
   const saved = read && drafted(read.workflow);
   const current = () => kept.get()?.draft ?? saved!;
   const workflow = () => written(current(), read!.workflow.dismissed);
@@ -255,9 +257,6 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
   useLayoutEffect(() => {
     if (reviewing) form.current!.focus();
   }, [reviewing]);
-  useLayoutEffect(() => {
-    if (error) alert.current?.scrollIntoView({ block: 'center' });
-  }, [error]);
   const change = (part: Partial<Draft>) => {
     const draft = { ...current(), ...part };
     const left = kept.get();
@@ -421,7 +420,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
           <h2>Étapes</h2>
           <div>
             {warning && (
-              <p ref={alert} role="alert" className="my-2 text-destructive">
+              <p key={error ?? astray} ref={error || astray ? reveal : undefined} role="alert" className="my-2 text-destructive">
                 {warning}
               </p>
             )}

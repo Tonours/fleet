@@ -616,6 +616,8 @@ export interface Spoken extends Asked {
   acted: boolean;
   /** The rank that came next when they last did something: they had all the messages under it. */
   had: number;
+  /** The latest decided list still linked in `before` or `messages`, with its board. */
+  decided?: { decided: Decided; board: Reading };
   stands: Stands;
 }
 
@@ -644,6 +646,13 @@ function open(reading: Listed, was?: Spoken): Spoken {
     const paragraphs = one.opening ? [] : one.paragraphs.filter((said) => !told(said));
     return paragraphs.length ? { ...one, paragraphs } : [];
   });
+  const nextMessages = message ? [{ ...message, nth: nthAfter(all) }] : [];
+  const hasDecided = reading.decided.items.length > 0 || reading.decided.proposals > 0;
+  const keptDecided = hasDecided
+    ? { decided: reading.decided, board: reading.board }
+    : !message || before.some((one) => one.opening)
+      ? was?.decided
+      : undefined;
   return {
     raised,
     visit,
@@ -653,9 +662,10 @@ function open(reading: Listed, was?: Spoken): Spoken {
     /** One that holds the request alone was not told. */
     from: was && alone ? was.from : from,
     before,
-    messages: message ? [{ ...message, nth: nthAfter(all) }] : [],
+    messages: nextMessages,
     acted: false,
     had,
+    decided: keptDecided,
     stands: stands(complete(reading).board),
   };
 }

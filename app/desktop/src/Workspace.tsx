@@ -36,7 +36,7 @@ import { Missing } from './Absent';
 import { hasAgentDraft, targetOf } from './AgentDialogue';
 import { pageIn, same, spaceOf, targetIn, type Closed, type Late, type Page, type Stand, type Tab as Taken } from './inHand';
 import { type Cursor, type HistoryPage, type Reading, type Scope, type Space, isSheet, pullKey, spaceAt, spaces, spacesOf } from './desktop';
-import { composing, type Attention, type DecidedItem, type MovedPull } from './dialogue';
+import { composing, type DecidedItem, type MovedPull } from './dialogue';
 import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision, type AnswerKeys } from './Decision';
 import { Help } from './Help';
@@ -81,7 +81,8 @@ import { takeBack } from './correction';
 import { Calling, CallRow, useCall, useVoice, type Seat } from './Call';
 import { useCorrectionCounts } from './corrections';
 import { Conversation } from './Conversation';
-import { ChiefPage, type ChiefAttention } from './ChiefPage';
+import { ChiefPage } from './ChiefPage';
+import type { ChiefAttentionState, ChiefOps } from './Tracking';
 import { Stage, Today } from './Day';
 import { Machine } from './Machine';
 import { Tabs, ThumbTabs } from './Tabs';
@@ -336,8 +337,22 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [revealComposer, setRevealComposer] = useState(false);
   const [conversationAvailable, setConversationAvailable] = useState<boolean>();
   const [conversationDraft, setConversationDraft] = useState(false);
-  const [chiefAttention, setChiefAttention] = useState<{ data?: ChiefAttention; error: boolean }>({ error: false });
-  const chiefOps = useRef<{ reload: () => void; apply: (data: Attention) => void } | null>(null);
+  const [chiefAttention, setChiefAttention] = useState<ChiefAttentionState>({ data: undefined, error: false, busy: false });
+  const reportAttention = useCallback(
+    (next: ChiefAttentionState) =>
+      setChiefAttention((was) =>
+        was.error === next.error &&
+        was.busy === next.busy &&
+        was.notice === next.notice &&
+        was.data?.quiet === next.data?.quiet &&
+        was.data?.watches === next.data?.watches &&
+        was.data?.reviews === next.data?.reviews
+          ? was
+          : next,
+      ),
+    [],
+  );
+  const chiefOps = useRef<ChiefOps | null>(null);
   const [place] = useState(createPlace);
   /** The opening comes after all that was said by then. */
   const [raised, raise] = useState({ answers: 0 });
@@ -848,7 +863,7 @@ export const Workspace = memo(function Workspace(props: Props) {
           ? [...behind.filter((one) => one.space !== 'chief'), { space: 'chief' as const, tab: left }]
           : behind;
       const kept = origin.filter((one) => !(one.space === to && one.tab === work));
-      const stayed = from === 'chief' || (from === 'factory' && left !== work);
+      const stayed = from === 'chief' || from === 'settled' || (from === 'factory' && left !== work);
       setTrail([...kept, stayed ? { ...here, linked: true } : here]);
     } else {
       const exact = behind.findIndex((one) => one.space === to && one.tab === work);
@@ -1364,13 +1379,18 @@ export const Workspace = memo(function Workspace(props: Props) {
         if (anew) place.start();
         else place.back();
         const left = anew ? undefined : was;
-        // The day is drawn again each time: its row is another element.
+        // The day and the Chief's page are drawn again each time: their rows are other elements.
         const row = sheet && left?.focus?.closest<HTMLElement>('[data-work]')?.dataset.work;
-        const last = row ? page.querySelector<HTMLElement>(`[data-work="${CSS.escape(row)}"] button`) : left?.focus;
+        const settledRow = sheet && !row && left?.focus?.closest<HTMLElement>('[data-decided]')?.dataset.decided;
+        const last = row
+          ? page.querySelector<HTMLElement>(`[data-work="${CSS.escape(row)}"] button`)
+          : settledRow
+            ? page.querySelector<HTMLElement>(`[data-decided="${CSS.escape(settledRow)}"] button`)
+            : left?.focus;
         const shows = takes(last) ? last : undefined;
         // Meanwhile the row can have moved, or left: the title then takes the focus.
-        if (sheet) page.scrollTo(0, row && !shows ? 0 : (left?.top ?? 0));
-        if (row) shows?.scrollIntoView({ block: 'nearest' });
+        if (sheet) page.scrollTo(0, (row || settledRow) && !shows ? 0 : (left?.top ?? 0));
+        if (row || settledRow) shows?.scrollIntoView({ block: 'nearest' });
         // Who sends a message from the day goes on writing in Fleet.
         if (!focus?.closest('main [data-part=composer]')) (shows ?? title.current)?.focus({ preventScroll: true });
       }
@@ -1949,8 +1969,10 @@ export const Workspace = memo(function Workspace(props: Props) {
       reloadDecided={recap.reread}
       attention={chiefAttention.data}
       attentionError={chiefAttention.error}
+      watchBusy={chiefAttention.busy}
+      watchNotice={chiefAttention.notice}
       reloadAttention={() => chiefOps.current?.reload()}
-      applyAttention={(data) => chiefOps.current?.apply(data)}
+      changeWatch={(input, onWait) => chiefOps.current?.change(input, onWait) ?? Promise.resolve(false)}
       heading={dayTitle}
       strip={strip}
       takeBack={correct}
@@ -2243,7 +2265,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               onDraftChange={setConversationDraft}
               openChiefPage={() => toChiefPage()}
               onChiefPage={space === 'settled'}
-              onAttention={setChiefAttention}
+              onAttention={space === 'settled' ? reportAttention : undefined}
               chiefOps={chiefOps}
               stopped={sheet && halted ? <></> : halted}
               atWork={atWork}

@@ -1,40 +1,44 @@
-import { Fragment, useId, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
+import { Fragment, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { StatusLabel } from '#components/status-label';
 import { AlertDialog } from '#components/ui/alert-dialog';
-import { Button, type Wait } from '#components/ui/button';
-import { dated, dateLabel, unsent } from './board';
+import { Button, useFalls, type Wait } from '#components/ui/button';
+import { dated, dateLabel } from './board';
+import { useHand } from './Day';
+import { AskedBy, authors as decidedAuthors } from './Decided';
 import type { Reading, Scope } from './desktop';
-import { composing, exchange, type Attention, type Change, type Decided, type DecidedItem, type Watch } from './dialogue';
-import { Followup, type ReviewWatch } from './Followup';
-import { distinctNames, knows, shortName, twinsOf, whoIs, wholeName } from './names';
+import { composing, type Change, type Decided, type DecidedItem, type Watch } from './dialogue';
+import { Followup } from './Followup';
+import { whoIs } from './names';
 import { usePoll } from './pollClock';
 import type { ReviewResult } from './proofs';
+import {
+  deadlineState,
+  StopWatchCopy,
+  unconfirmed,
+  watchNames,
+  watchTrouble,
+  type ChiefAttention,
+  type WatchNotice,
+} from './Tracking';
 import { sorted } from './waiting';
-import { until, WaitingLine } from './waiting-line';
+import { WaitingLine } from './waiting-line';
 
-/** The watches, review follow-ups and silence policy read from the Chief's conversation. */
-export interface ChiefAttention {
-  watches: Watch[];
-  reviews: ReviewWatch[];
-  quiet: boolean;
-}
+export type { ChiefAttention };
 
 const few = 4;
 
-const authors: Record<DecidedItem['by'], string> = {
-  chief: '',
-  coordinator: 'Son coordinateur a répondu.',
-  specialist: 'Un spécialiste a répondu.',
-};
-
-/** Fleet books an alert before sending it, so only `sent` is a delivery. */
-const unconfirmed = (w: Watch) => !!w.alert && w.alert !== 'sent';
-
-function deadlineState(watch: Watch, at: string, quiet: boolean) {
-  if (watch.deadline == null || watch.state !== 'active' || watch.alert === 'sent') return;
-  if (watch.checked > watch.deadline || Date.parse(at) > watch.deadline) return 'passed';
-  if (!quiet && !watch.alert) return 'inactive';
+function ReloadLine({ message, disabled, onReload }: { message: string; disabled: boolean; onReload: () => void }) {
+  return (
+    <div className="chief-way">
+      <StatusLabel as="p" tone="warning" role="alert" className="m-0 text-sm/5">
+        {message}
+      </StatusLabel>
+      <Button variant="outline" disabled={disabled} onClick={onReload}>
+        Recharger
+      </Button>
+    </div>
+  );
 }
 
 function WatchRow({
@@ -45,6 +49,7 @@ function WatchRow({
   quiet,
   offline,
   busy,
+  left,
   onStop,
 }: {
   name: string;
@@ -54,23 +59,25 @@ function WatchRow({
   quiet: boolean;
   offline: boolean;
   busy: boolean;
+  left?: boolean;
   onStop: () => void;
 }) {
-  const trouble =
-    item.state === 'missing'
-      ? 'Suivi à vérifier · Mission introuvable dans Fleet'
-      : item.state === 'failed'
-        ? 'Suivi à vérifier · Mission en échec'
-        : undefined;
+  const trouble = watchTrouble(item);
   const deadline = deadlineState(item, at, quiet);
-  const urgent = !!trouble || deadline === 'passed' || unconfirmed(item);
   return (
-    <article data-part="chief-watch" data-watch={item.conversation} className="chief-way">
+    <article
+      data-part="chief-watch"
+      data-watch={item.conversation}
+      data-left={left || undefined}
+      className="chief-way"
+    >
       <div className="min-w-0">
         <h3 title={whole} className="m-0 text-sm/5 font-medium text-foreground">
           {name}
         </h3>
-        {trouble ? (
+        {left ? (
+          <p className="mt-1 mb-0 text-sm/5 text-muted-foreground">Suivi terminé.</p>
+        ) : trouble ? (
           <StatusLabel as="p" tone="warning" className="mt-1 mb-0 text-sm/5">
             {trouble}
           </StatusLabel>
@@ -85,22 +92,22 @@ function WatchRow({
             Vérifie la fin de la mission et la signale ici.
           </p>
         )}
-        {deadline === 'passed' && (
+        {!left && deadline === 'passed' && (
           <StatusLabel as="p" tone="warning" className="mt-1 mb-0 text-sm/5">
             Échéance dépassée
           </StatusLabel>
         )}
-        {deadline === 'inactive' && (
+        {!left && deadline === 'inactive' && (
           <p className="mt-1 mb-0 text-sm/5 text-muted-foreground">
             Aucune alerte avant l’échéance. Active le silence coordonné ci-dessous pour la recevoir.
           </p>
         )}
-        {unconfirmed(item) && (
+        {!left && unconfirmed(item) && (
           <StatusLabel as="p" tone="warning" className="mt-1 mb-0 text-sm/5">
             Fleet ignore si l’alerte est partie. Vérifie l’échéance ici. Aucun renvoi automatique.
           </StatusLabel>
         )}
-        {item.alert === 'sent' && <p className="mt-1 mb-0 text-sm/5 text-muted-foreground">Alerte transmise.</p>}
+        {!left && item.alert === 'sent' && <p className="mt-1 mb-0 text-sm/5 text-muted-foreground">Alerte transmise.</p>}
         <p className="fact mt-1">
           Dernière vérification <time>{dateLabel(item.checked, at)}</time>
           {trouble && (
@@ -120,10 +127,10 @@ function WatchRow({
         </p>
       </div>
       <Button
-        variant={urgent ? 'outline' : 'ghost'}
+        variant="outline"
         data-watch-stop={item.conversation}
-        className={urgent ? undefined : 'chief-quiet'}
-        disabled={busy}
+        aria-label={`Arrêter le suivi de ${name}`}
+        disabled={busy || left}
         onClick={onStop}
       >
         Arrêter…
@@ -146,8 +153,10 @@ export function ChiefPage({
   reloadDecided,
   attention,
   attentionError,
+  watchBusy,
+  watchNotice,
   reloadAttention,
-  applyAttention,
+  changeWatch,
   heading,
   strip,
   takeBack,
@@ -165,8 +174,10 @@ export function ChiefPage({
   reloadDecided: () => void;
   attention: ChiefAttention | undefined;
   attentionError: boolean;
+  watchBusy: boolean;
+  watchNotice?: WatchNotice;
   reloadAttention: () => void;
-  applyAttention: (data: Attention) => void;
+  changeWatch: (input: Change, onWait?: (wait: Wait | undefined) => void) => Promise<boolean>;
   heading: Ref<HTMLHeadingElement>;
   strip?: ReactNode;
   takeBack?: (item: DecidedItem, origin?: Reading) => void;
@@ -180,67 +191,86 @@ export function ChiefPage({
   const page = useRef<HTMLElement>(null);
   const watchedHeading = useRef<HTMLHeadingElement>(null);
   const [allDecided, setAllDecided] = useState(() => unfolded.current.includes('chief-decided'));
-  const [watchBusy, setWatchBusy] = useState(false);
-  const [stopProblem, setStopProblem] = useState('');
   const [stopping, setStopping] = useState<{ open: boolean; conversation: string; name: string; deadline: number | null; index: number }>();
   const [policyWait, setPolicyWait] = useState<Wait>();
-  const [policyProblem, setPolicyProblem] = useState('');
-  const inFlight = useRef(false);
   const stoppedIndex = useRef<number | null>(null);
+  const ownStop = useRef<string | null>(null);
 
-  const epoch = scope.board.desktop.feed.cursor.epoch;
   const offline = scope.disabled;
   const paused = scope.board.paused;
   const disabled = offline || paused || watchBusy;
 
-  const items = decided?.items ?? [];
+  // Daemon returns decided items oldest-first (questions.rs:683); show the newest first.
+  const items = useMemo(() => [...(decided?.items ?? [])].reverse(), [decided?.items]);
   const wholeDecided = allDecided || items.length <= few + 1;
   const shownDecided = wholeDecided ? items : items.slice(0, few);
 
   const watches = attention?.watches ?? [];
   const reviews = attention?.reviews ?? [];
   const quiet = attention?.quiet ?? false;
-  const known = (w: Watch) => knows(w.thread, scope.board);
-  const threadOf = (w: Watch) => (known(w) ? w.thread : shortName(w.label, scope.board));
-  const nameOf = distinctNames(watches.map(threadOf), scope.board);
 
-  async function runChange(input: Change, onWait?: (wait: Wait | undefined) => void): Promise<boolean> {
-    if (inFlight.current || offline || paused) return false;
-    inFlight.current = true;
-    setWatchBusy(true);
-    if (input.kind === 'stop') setStopProblem('');
-    else setPolicyProblem('');
-    try {
-      const call = exchange(scope, 'watch', { epoch, change: input });
-      const data = onWait ? await until(call, { says: 'Fleet enregistre le réglage.', told: onWait }) : await call;
-      applyAttention(data);
-      return true;
-    } catch (reason) {
-      if (reason === 'refused') return false;
-      const rejection =
-        input.kind === 'stop'
-          ? 'Arrêt du suivi refusé. Relis le suivi avant de réessayer.'
-          : 'Réglage refusé. Relis les alertes avant de réessayer.';
-      const message =
-        unsent(reason) ??
-        (reason === 'rejected' ? rejection : 'Modification à vérifier. Relis cette page avant de réessayer.');
-      if (input.kind === 'stop') setStopProblem(message);
-      else setPolicyProblem(message);
-      return false;
-    } finally {
-      inFlight.current = false;
-      setWatchBusy(false);
-      onWait?.(undefined);
+  // Hold watched rows in place under a hand so a departing watch never pulls another row or the silence toggle under it.
+  const hand = useHand(attention === undefined);
+  const heldRef = useRef<readonly Watch[] | null>(null);
+  const lastWatchesRef = useRef<readonly Watch[]>([]);
+  let displayed: { item: Watch; left?: boolean }[];
+  if (!hand.on) {
+    heldRef.current = null;
+    displayed = watches.map((item) => ({ item }));
+  } else {
+    const base = (heldRef.current ?? lastWatchesRef.current).filter((w) => w.conversation !== ownStop.current);
+    const live = new Map(watches.map((w) => [w.conversation, w]));
+    const next = base.map((w) => (live.has(w.conversation) ? { item: live.get(w.conversation)! } : { item: w, left: true }));
+    heldRef.current = next.map(({ item }) => item);
+    displayed = next;
+  }
+  if (attention !== undefined) lastWatchesRef.current = watches;
+
+  // 300 ms arrival guard whenever watches or reviews change layout after initial load (not from the owner's own stop).
+  const loadedAttention = useRef(false);
+  const layoutRef = useRef('');
+  const shiftCount = useRef(0);
+  const layoutKey = `${displayed.map((d) => d.item.conversation).join(',')}|${reviews.map((r) => r.request).join(',')}`;
+  if (attention !== undefined) {
+    if (!loadedAttention.current) {
+      loadedAttention.current = true;
+      layoutRef.current = layoutKey;
+    } else if (layoutRef.current !== layoutKey) {
+      const onlyOwnStop =
+        !!ownStop.current &&
+        layoutRef.current
+          .split('|')[0]
+          .split(',')
+          .filter((id) => id && id !== ownStop.current)
+          .join(',') === displayed.map((d) => d.item.conversation).join(',');
+      if (!onlyOwnStop) shiftCount.current++;
+      layoutRef.current = layoutKey;
     }
   }
+  const falls = useFalls(shiftCount.current);
+  function dropIfShifted(e: MouseEvent) {
+    if (!falls(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  const { nameOf, wholeOf } = watchNames(
+    displayed.map(({ item }) => item),
+    scope.board,
+  );
 
   function focusAfterStop() {
     const idx = stoppedIndex.current;
     stoppedIndex.current = null;
     if (idx === null) return null;
-    const buttons = [...(page.current?.querySelectorAll<HTMLElement>('[data-watch-stop]') ?? [])];
+    const buttons = [...(page.current?.querySelectorAll<HTMLElement>('[data-watch-stop]:not(:disabled)') ?? [])];
     return buttons[idx] ?? buttons.at(-1) ?? watchedHeading.current;
   }
+
+  const stopDialogProblem = watchNotice?.kind === 'stop' && watchNotice.refused ? watchNotice.message : '';
+  const stopInlineNotice = watchNotice?.kind === 'stop' && !watchNotice.refused ? watchNotice.message : '';
+  const policyProblem = watchNotice?.kind === 'policy' ? watchNotice.message : undefined;
+  const decidedStamp = decidedLate ?? (offline && decided ? decidedBoard.at : undefined);
 
   return (
     <section
@@ -273,21 +303,14 @@ export function ChiefPage({
         <section data-section="decided" aria-labelledby={names + 'decided'}>
           <h2 id={names + 'decided'}>Tranché</h2>
           <div className="min-w-0">
-            {decidedLate && (
+            {decidedStamp && (
               <StatusLabel as="p" tone="warning" className="m-0 pt-3.5 text-sm/5">
-                Relevé {dated('jusqu’à', decidedLate, scope.board.at)}
+                Relevé {dated('jusqu’à', decidedStamp, now)}
               </StatusLabel>
             )}
             {decided === undefined ? (
               decidedError ? (
-                <div className="chief-way">
-                  <StatusLabel as="p" tone="warning" role="alert" className="m-0 text-sm/5">
-                    Reprise à vérifier.
-                  </StatusLabel>
-                  <Button variant="outline" disabled={offline} onClick={reloadDecided}>
-                    Recharger
-                  </Button>
-                </div>
+                <ReloadLine message="Reprise à vérifier." disabled={offline} onReload={reloadDecided} />
               ) : (
                 <p className="chief-empty">{offline ? 'Indisponible hors connexion.' : 'Lecture…'}</p>
               )
@@ -299,28 +322,13 @@ export function ChiefPage({
                   <ul className="m-0 list-none p-0">
                     {shownDecided.map((item) => {
                       const questionId = names + 'q:' + encodeURIComponent(item.id);
-                      const who = whoIs(item.thread, item.asker, decidedBoard);
-                      const whoLabel = who ? (
-                        <span title={wholeName(who, decidedBoard)}>
-                          {distinctNames(twinsOf(who, decidedBoard), decidedBoard)(who)}
-                        </span>
-                      ) : item.thread ? (
-                        'Un agent'
-                      ) : (
-                        'On demandait'
-                      );
-                      const extra = authors[item.by];
+                      const canTakeBack = !!takeBack && (!!whoIs(item.thread, item.asker, decidedBoard) || !!item.thread);
                       return (
                         <li key={item.id} data-decided={item.id} tabIndex={-1} className="chief-way outline-none">
                           <div className="min-w-0">
-                            <div className="flex flex-wrap items-baseline gap-x-2">
-                              <p id={questionId} className="m-0 text-sm/5 font-medium text-foreground whitespace-pre-wrap">
-                                {item.question}
-                              </p>
-                              <span className="text-sm/5 text-muted-foreground">
-                                {whoLabel} · <time dateTime={item.at}>{dateLabel(item.at, now)}</time>
-                              </span>
-                            </div>
+                            <p id={questionId} className="m-0 text-sm/5 font-medium text-foreground whitespace-pre-wrap">
+                              {item.question}
+                            </p>
                             <p className="mt-1 mb-0 text-sm/5 whitespace-pre-wrap text-muted-foreground">
                               {item.answer}
                             </p>
@@ -329,9 +337,18 @@ export function ChiefPage({
                                 {item.why}
                               </p>
                             )}
-                            {extra && <p className="fact mt-1">{extra}</p>}
+                            <p className="fact mt-1">
+                              <AskedBy
+                                item={item}
+                                question={questionId}
+                                board={decidedBoard}
+                                when={(at) => dateLabel(at, now)}
+                              >
+                                {decidedAuthors[item.by]}
+                              </AskedBy>
+                            </p>
                           </div>
-                          {takeBack && (who || item.thread) && (
+                          {canTakeBack && (
                             <Button
                               variant="outline"
                               aria-describedby={questionId}
@@ -375,55 +392,50 @@ export function ChiefPage({
           </div>
         </section>
 
-        <section data-section="watched" aria-labelledby={names + 'watched'}>
+        <section
+          data-section="watched"
+          aria-labelledby={names + 'watched'}
+          {...hand.list}
+          onClickCapture={dropIfShifted}
+        >
           <h2 ref={watchedHeading} id={names + 'watched'} tabIndex={-1} className="outline-none">
             Surveillé
           </h2>
           <div className="min-w-0">
-            {stopProblem && (
+            {stopInlineNotice && (
               <StatusLabel as="p" tone="warning" role="alert" className="m-0 pt-3.5 text-sm/5">
-                {stopProblem}
+                {stopInlineNotice}
               </StatusLabel>
             )}
             {attention === undefined ? (
               attentionError ? (
-                <div className="chief-way">
-                  <StatusLabel as="p" tone="warning" role="alert" className="m-0 text-sm/5">
-                    Lecture des suivis à vérifier.
-                  </StatusLabel>
-                  <Button variant="outline" disabled={offline} onClick={reloadAttention}>
-                    Recharger
-                  </Button>
-                </div>
+                <ReloadLine message="Lecture des suivis à vérifier." disabled={offline} onReload={reloadAttention} />
               ) : (
                 <p className="chief-empty">{offline ? 'Indisponible hors connexion.' : 'Lecture des suivis…'}</p>
               )
             ) : (
               <>
                 {attentionError && (
-                  <div className="chief-way">
-                    <StatusLabel as="p" tone="warning" role="alert" className="m-0 text-sm/5">
-                      Lecture à vérifier. Les suivis affichés peuvent être anciens.
-                    </StatusLabel>
-                    <Button variant="outline" disabled={offline} onClick={reloadAttention}>
-                      Recharger
-                    </Button>
-                  </div>
+                  <ReloadLine
+                    message="Lecture à vérifier. Les suivis affichés peuvent être anciens."
+                    disabled={offline}
+                    onReload={reloadAttention}
+                  />
                 )}
-                {watches.map((item, index) => {
-                  const watchName = nameOf(threadOf(item));
+                {displayed.map(({ item, left }, index) => {
+                  const watchName = nameOf(item);
                   return (
                     <WatchRow
                       key={item.conversation}
                       name={watchName}
-                      whole={wholeName(known(item) ? item.thread : item.label, scope.board)}
+                      whole={wholeOf(item)}
                       item={item}
                       at={now}
                       quiet={quiet}
                       offline={offline}
                       busy={disabled}
+                      left={left}
                       onStop={() => {
-                        setStopProblem('');
                         setStopping({
                           open: true,
                           conversation: item.conversation,
@@ -440,7 +452,7 @@ export function ChiefPage({
                     <Followup watch={w} at={now} inspect={inspect} consult={consult} />
                   </div>
                 ))}
-                {watches.length === 0 && reviews.length === 0 && (
+                {displayed.length === 0 && reviews.length === 0 && (
                   <p className="chief-empty">Aucun suivi en cours.</p>
                 )}
               </>
@@ -448,19 +460,12 @@ export function ChiefPage({
           </div>
         </section>
 
-        <section data-section="alerts" aria-labelledby={names + 'alerts'}>
+        <section data-section="alerts" aria-labelledby={names + 'alerts'} onClickCapture={dropIfShifted}>
           <h2 id={names + 'alerts'}>Te prévient</h2>
           <div className="min-w-0">
             {attention === undefined ? (
               attentionError ? (
-                <div className="chief-way">
-                  <StatusLabel as="p" tone="warning" role="alert" className="m-0 text-sm/5">
-                    Lecture des alertes à vérifier.
-                  </StatusLabel>
-                  <Button variant="outline" disabled={offline} onClick={reloadAttention}>
-                    Recharger
-                  </Button>
-                </div>
+                <ReloadLine message="Lecture des alertes à vérifier." disabled={offline} onReload={reloadAttention} />
               ) : (
                 <p className="chief-empty">{offline ? 'Indisponible hors connexion.' : 'Lecture des alertes…'}</p>
               )
@@ -476,25 +481,27 @@ export function ChiefPage({
                         ? 'Questions ordinaires, rappels, propositions et nouvelles de PR retenus, sur le téléphone aussi. Les alertes d’échéance sont actives.'
                         : 'Active-le après mise à jour du mod Herdr. Les alertes d’échéance ont besoin de ce silence. En le désactivant, tu peux recevoir les demandes encore ouvertes.'}
                     </p>
-                    <WaitingLine wait={policyWait} problem={policyProblem || undefined} className="mt-2 mb-0" />
+                    <WaitingLine wait={policyWait} problem={policyProblem} className="mt-2 mb-0" />
                   </div>
-                  <label className="chief-toggle">
-                    <input
-                      type="checkbox"
-                      aria-labelledby={names + 'silence'}
-                      className="size-4 accent-foreground"
-                      checked={quiet}
-                      disabled={disabled}
-                      onChange={() => void runChange({ kind: 'policy', quiet: !quiet }, setPolicyWait)}
-                    />
-                    <span>{quiet ? 'Activé' : 'Désactivé'}</span>
-                  </label>
+                  <Button
+                    variant="outline"
+                    role="checkbox"
+                    aria-checked={quiet}
+                    aria-label={`Silence coordonné avec Herdr et Slack, ${quiet ? 'activé' : 'désactivé'}`}
+                    disabled={offline || paused}
+                    waiting={watchBusy && 'Enregistrement…'}
+                    onClick={() => void changeWatch({ kind: 'policy', quiet: !quiet }, setPolicyWait)}
+                  >
+                    {quiet ? 'Activé' : 'Désactivé'}
+                  </Button>
                 </div>
                 <div className="chief-way chief-thin">
                   <div className="min-w-0">
                     <h3 className="m-0 text-sm/5 font-medium text-foreground">Tout de suite</h3>
                     <p className="mt-1 mb-0 text-sm/5 text-muted-foreground">
-                      Alertes d’exploitation, budget, effets inconnus, relectures en échec, réponses directes et échéances à risque.
+                      {quiet
+                        ? 'Alertes d’exploitation, budget, effets inconnus, relectures en échec, réponses directes et échéances à risque.'
+                        : 'Alertes d’exploitation, budget, effets inconnus, relectures en échec et réponses directes. Les alertes d’échéance demandent le silence coordonné.'}
                     </p>
                   </div>
                 </div>
@@ -511,26 +518,28 @@ export function ChiefPage({
           action="Arrêter le suivi"
           disabled={disabled || !watches.some((w) => w.conversation === stopping.conversation)}
           during="Arrêt…"
-          problem={stopProblem}
+          problem={stopDialogProblem}
           back={() => {
             if (stoppedIndex.current !== null) return focusAfterStop();
-            return page.current?.querySelector<HTMLElement>(`[data-watch-stop="${CSS.escape(stopping.conversation)}"]`) ?? watchedHeading.current;
+            return (
+              page.current?.querySelector<HTMLElement>(`[data-watch-stop="${CSS.escape(stopping.conversation)}"]`) ??
+              watchedHeading.current
+            );
           }}
           confirm={async () => {
+            ownStop.current = stopping.conversation;
             stoppedIndex.current = stopping.index;
-            const ok = await runChange({ kind: 'stop', conversation: stopping.conversation });
-            if (!ok) {
+            hand.release();
+            const done = await changeWatch({ kind: 'stop', conversation: stopping.conversation });
+            ownStop.current = null;
+            if (!done) {
               stoppedIndex.current = null;
               return false;
             }
             return true;
           }}
         >
-          <p>
-            Fleet ne vérifiera plus la fin de cette mission et ne te la signalera plus.
-            {stopping.deadline != null && ' Son échéance et son alerte sont aussi abandonnées.'}
-          </p>
-          <p className="mt-2">La mission continue. Aucun suivi ne reprend tout seul.</p>
+          <StopWatchCopy deadline={stopping.deadline} />
         </AlertDialog>
       )}
     </section>

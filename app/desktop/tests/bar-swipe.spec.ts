@@ -365,7 +365,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
           }
         }, on);
 
-      const dx = -Math.round(vp.width * 0.46);
+      const dx = -Math.round(vp.width * 0.6);
       for (const destIndex of [0, 1]) {
         if (destIndex === 1) {
           // Put the agent tab first so swiping left from Aujourd'hui goes directly to the agent.
@@ -925,11 +925,11 @@ test.describe('bar swipe on a phone (motion on)', () => {
     await setupPhone(page);
     await openWorksFromDay(page, ['Exporter les factures', 'Thème sombre']);
 
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -380, steps: 6, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -500, steps: 6, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -380, steps: 6, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -500, steps: 6, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 380, steps: 6, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 500, steps: 6, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
   });
 });

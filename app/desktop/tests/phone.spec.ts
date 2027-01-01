@@ -991,14 +991,15 @@ test.describe('two vibrations', () => {
     await poll(page);
     const openCall = call(page).locator('[data-part=call-open]');
     await expect(openCall).toBeVisible();
+    const card = page.locator('[data-part=ask-decision]');
+    /** A press too soon after the card has come falls, and one that opens the question takes the card away. */
     await expect(async () => {
-      await openCall.click({ timeout: 500 });
-      await expect(page.locator('[data-part=ask-decision]')).toBeVisible();
+      if (!(await card.isVisible())) await openCall.click({ timeout: 500 });
+      await expect(card).toBeVisible({ timeout: 500 });
     }).toPass();
     // Opening the call card itself does not vibrate.
     expect(vibrations).toEqual([]);
 
-    const card = page.locator('[data-part=ask-decision]');
     await card.getByRole('radio').first().check();
     await awake(page);
     await card.locator('[data-part=request-acts]').getByRole('button').first().click();

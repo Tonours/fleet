@@ -226,3 +226,16 @@ test('An older daemon offers the commands alone, and is asked for nothing', { ta
   await expect(list(page)).toHaveCount(0);
   expect(rig.calls.filter((c) => c.skills)).toEqual([]);
 });
+
+test('The completion list stays inside the window and keeps its first option reachable when little room is left above the field', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 150 });
+  await start(page);
+  await composer(page).pressSequentially('/');
+  await expect(list(page)).toBeVisible();
+  const [listBox, firstOption] = await Promise.all([
+    list(page).boundingBox(),
+    list(page).getByRole('option').first().boundingBox(),
+  ]);
+  expect(listBox!.y, 'completion list must not rise above the top of the window').toBeGreaterThanOrEqual(0);
+  expect(firstOption!.y, 'first option must stay inside the viewport').toBeGreaterThanOrEqual(0);
+});

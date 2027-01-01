@@ -142,14 +142,15 @@ export function Fact({ tone, name, says, children }: { tone: Look; name: ReactNo
   );
 }
 
-/** A part of the page of an order, where one of its steps leads. What it holds can say more itself in the `slot` beside its title. */
-export function Part({ step, name, says, slot, children }: { step?: Place; name: string; says?: ReactNode; slot?: Ref<HTMLDivElement>; children?: ReactNode }) {
+/** A part of the page of an order, where one of its steps leads. What it holds can say more itself in `header` or `slot` beside its title. */
+export function Part({ step, name, says, header, slot, children }: { step?: Place; name: string; says?: ReactNode; header?: ReactNode; slot?: Ref<HTMLDivElement>; children?: ReactNode }) {
   const id = useId();
   return (
     <section data-part="order-part" data-step={step} data-target={step ?? name} aria-labelledby={id}>
       <div>
         <h2 id={id} tabIndex={-1}>{name}</h2>
         {says && <p>{says}</p>}
+        {header}
         {slot && <div ref={slot} className="contents" />}
       </div>
       {children}
@@ -171,30 +172,39 @@ const hears: Record<Heard, string> = {
   never: 'sans réponse de la relecture',
 };
 
+/** The expectations list alone, for `Result` and `ResultSection`. */
+export function Expectations({ all, heard }: { all: Expectation[]; heard: Heard }) {
+  return (
+    <ul aria-label="Tes attentes" className="order-facts">
+      {all.map(({ name, text, state, place }) => {
+        const [tone, says] = heard === 'read' ? stands[state] : unheard[heard];
+        return (
+          <Fact
+            key={name}
+            tone={tone}
+            name={
+              <>
+                <span className="text-muted-foreground">{expectationNames[name] ?? name} :</span> {text}
+              </>
+            }
+            says={(heard === 'read' || heard === 'again') && [says, place?.replace(/:(\d+)$/, ', ligne $1')].filter(Boolean).join(', ')}
+          />
+        );
+      })}
+    </ul>
+  );
+}
+
 /** What the owner wrote at the start, each with the word of the review once it ran. */
 export function Result({ all, heard }: { all: Expectation[]; heard: Heard }) {
   return (
     <Part step="result" name="Résultat" says={`tes attentes, ${hears[heard]}`}>
-      <ul aria-label="Tes attentes" className="order-facts">
-        {all.map(({ name, text, state, place }) => {
-          const [tone, says] = heard === 'read' ? stands[state] : unheard[heard];
-          return (
-            <Fact
-              key={name}
-              tone={tone}
-              name={
-                <>
-                  <span className="text-muted-foreground">{expectationNames[name] ?? name} :</span> {text}
-                </>
-              }
-              says={(heard === 'read' || heard === 'again') && [says, place?.replace(/:(\d+)$/, ', ligne $1')].filter(Boolean).join(', ')}
-            />
-          );
-        })}
-      </ul>
+      <Expectations all={all} heard={heard} />
     </Part>
   );
 }
+
+export const resultHeard = (heard: Heard) => `tes attentes, ${hears[heard]}`;
 
 function Proofs({ pieces, mark }: { pieces: Piece[]; mark: Mark }) {
   if (!pieces.length) return null;

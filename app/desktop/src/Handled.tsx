@@ -1,9 +1,9 @@
 import { useId } from 'react';
 import { StatusMark } from '#components/status-label';
 import { Button } from '#components/ui/button';
-import { became, numberOf, type Correction } from './correction';
+import { became, isPoint, numberOf, pointLabel, type Correction } from './correction';
 import type { Desk } from './corrections';
-import { leadToLine } from './lead';
+import { leadTo, leadToLine } from './lead';
 import type { Pull } from './proofs';
 import type { ChangedFile } from './pull';
 
@@ -19,6 +19,29 @@ const says = { same: 'inchangée', changed: 'changée', gone: 'disparue', unknow
 
 function Row({ one, desk, pull, files, all }: Props & { one: Correction }) {
   const words = desk.useWords(one.id).trim();
+  const digests = desk.digests.use();
+  if (isPoint(one)) {
+    const currentDigest = digests[one.point.width];
+    const changed = !!currentDigest && !!one.point.digest && currentDigest !== one.point.digest;
+    const place = changed ? 'image, changée' : 'image';
+    return (
+      <li>
+        <StatusMark tone={changed ? 'success' : 'muted'} />
+        <span data-part="name" title={words} className="line-clamp-2 font-normal!">
+          {words}
+        </span>
+        <Button
+          variant="link"
+          data-part="says"
+          className="relative p-0 text-[0.78125rem]/5 font-normal"
+          aria-label={`${place}, ${pointLabel(one.point)}`}
+          onClick={() => leadTo(one, pull)}
+        >
+          {place}
+        </Button>
+      </li>
+    );
+  }
   const is = became(one, files.find(({ path }) => path === one.file), all);
   const place = `ligne ${'number' in is ? is.number : numberOf(one.line)}${one.line.now === undefined ? ' retirée' : ''}, ${says[is.state]}`;
   return (

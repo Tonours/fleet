@@ -4,10 +4,11 @@ import { flushSync } from 'react-dom';
 import { Button } from '#components/ui/button';
 import { Field } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
-import { mostCharacters, numberOf, type Correction } from './correction';
+import { isPoint, mostCharacters, numberOf, pointLabel, type Correction } from './correction';
 import type { Desk } from './corrections';
 import { composing } from './dialogue';
 import { clearing, lineOf, showRemark } from './inView';
+import { levels } from './level';
 import { after, takeAway } from './motion';
 import { limited } from './writing';
 
@@ -45,9 +46,65 @@ function withdrawn(card: HTMLElement, act: () => void) {
   const levels = card.closest<HTMLElement>('[data-part=levels]');
   const goes = () => taken(card, act);
   if (levels) return takeAway(card, levels.parentElement!, [...levels.querySelectorAll<HTMLElement>('[data-part=remark]')].filter((one) => one !== card), goes);
-  const row = card.closest('li')!;
+  const row = card.closest('li');
+  if (!row) return takeAway(card, card.parentElement!, after(card, page), goes);
   const thing = row.dataset.row ? card : row.parentElement!.childElementCount > 1 ? row : row.closest('section')!;
   takeAway(thing, thing === card ? card.closest<HTMLElement>('.lines')! : thing.parentElement!, after(thing, page), goes, card.closest('pre')!);
+}
+
+/** What stands in a margin over the boxes, the words of the agent, and under them, the foot of the page. */
+const around = (margin: HTMLElement) =>
+  ['.order-notes > div:not([data-part=strut])', '.foot'].map((part) => margin.parentElement!.querySelector<HTMLElement>(part)).filter((el): el is HTMLElement => !!el);
+
+/** Puts each box of a margin level with its line or pin, over the foot of the page and under the words at its top. */
+export function setLevels(margin: HTMLElement) {
+  if (!margin.getClientRects().length) return;
+  const { top, height } = margin.getBoundingClientRect();
+  const [words, foot] = around(margin);
+  if (!words || !foot) return;
+  const entries = [...margin.children]
+    .flatMap((room) => {
+      if (!(room instanceof HTMLElement)) return [];
+      const card = room.firstElementChild as HTMLElement | null;
+      const target = card && lineOf(card);
+      if (!card || !target?.getClientRects().length) {
+        room.style.display = 'none';
+        return [];
+      }
+      room.style.display = '';
+      const figure = card.firstElementChild as HTMLElement;
+      const box = target.getBoundingClientRect();
+      return [{ room, at: box.top + (box.height - figure.offsetHeight) / 2 - figure.offsetTop - top, end: box.bottom - top, height: card.offsetHeight }];
+    })
+    .sort((a, b) => a.at - b.at);
+  const gap = 12;
+  const covered = foot.offsetHeight + gap;
+  levels(entries, words.getBoundingClientRect().bottom - top + gap, covered, gap, height - covered).forEach(({ from, room, raise }, i) => {
+    const { style } = entries[i].room;
+    style.top = `${from}px`;
+    style.height = `${room}px`;
+    style.setProperty('--over', `${covered + raise}px`);
+  });
+}
+
+/** Keeps every remark portaled into `margin` (from lines or from result pictures) level with its target. */
+export function watchLevels(margin: HTMLElement) {
+  const place = () => setLevels(margin);
+  const sizes = new ResizeObserver(place);
+  const observeAll = () => {
+    sizes.disconnect();
+    for (const part of [margin, ...around(margin), ...margin.querySelectorAll('[data-part=remark]')]) sizes.observe(part);
+    const sheet = margin.closest('.order-one')?.querySelector<HTMLElement>('.order-sheet');
+    if (sheet) sizes.observe(sheet);
+    place();
+  };
+  const changes = new MutationObserver(observeAll);
+  changes.observe(margin, { childList: true });
+  observeAll();
+  return () => {
+    sizes.disconnect();
+    changes.disconnect();
+  };
 }
 
 /** Boxes change height over what one reads, once they have left: the first line that shows does not move for it. */
@@ -77,18 +134,23 @@ export const Figure = ({ n }: { n: number }) => (
 );
 
 /** Where a correction is, in words. */
-export const placeOf = ({ file, line }: Correction) => `${file}, ligne ${numberOf(line)}${line.now === undefined ? ' retirée' : ''}`;
+export const placeOf = (one: Correction) =>
+  isPoint(one) ? pointLabel(one.point) : `${one.file}, ligne ${numberOf(one.line)}${one.line.now === undefined ? ' retirée' : ''}`;
 
 /**
- * A correction, under its line, or in the margin where it is level with it. It is a field at rest too: a press puts the
+ * A correction, under its line or picture, or in the margin where it is level with it. It is a field at rest too: a press puts the
  * caret where it falls, and nothing changes height when one leaves. It has no act: this device keeps each letter, and what
  * sends them all is at the foot of the page. On its way it can only be read, and once it has left it is no field any more.
  */
-export const Remark = memo(function Remark({ desk, one, level }: {
+export const Remark = memo(function Remark({ desk, one, level, moved, onConfirm }: {
   desk: Desk;
   one: Correction;
-  /** The `data-target` of its line, in a margin. */
+  /** The `data-target` of its line or pin, in a margin. */
   level?: string;
+  /** Shown when a later version moved a point correction from the commit or picture it was made on. */
+  moved?: string;
+  /** Confirms a moved point correction on the picture currently seen. */
+  onConfirm?: () => void;
 }) {
   const words = desk.useWords(one.id);
   const leaves = desk.useLeaves(one.id);
@@ -168,6 +230,16 @@ export const Remark = memo(function Remark({ desk, one, level }: {
       >
         <X aria-hidden className="size-3.5" />
       </Button>
+      {moved && (
+        <span data-part="moved">
+          <span>{moved}</span>
+          {onConfirm && !leaves && (
+            <Button variant="link" className="h-auto border-0 p-0 text-[0.78125rem]/4.5 text-foreground" onClick={onConfirm}>
+              Garder ici
+            </Button>
+          )}
+        </span>
+      )}
     </span>
   );
 });

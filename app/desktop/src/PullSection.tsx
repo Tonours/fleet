@@ -5,7 +5,7 @@ import { Dot } from '#components/dot';
 import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import { dated, lateHour } from './board';
-import { placed } from './correction';
+import { isPoint, placed, type LineCorrection } from './correction';
 import { correctionsOf, type Desk } from './corrections';
 import { label, memberPull, type AgentPull, type Member, type Reading, type Scope } from './desktop';
 import { statusText } from './facts';
@@ -302,7 +302,7 @@ function KnownPull({
         )}
       </div>
       {handled && (holder ? holder.handled && createPortal(handled, holder.handled) : <div className="px-(--inset) pb-6">{handled}</div>)}
-      {(shown.length > 0 || !reading) && <Adrift items={own.filter(({ id }) => !found.has(id))} files={shown} all={all} desk={desk} />}
+      {(shown.length > 0 || !reading) && <Adrift items={own.filter((one): one is LineCorrection => !isPoint(one) && !found.has(one.id))} files={shown} all={all} desk={desk} />}
       {shown.length > 0 && (
         <FileChanges
           ref={change}
@@ -491,8 +491,8 @@ export function PullSection({
           title={title}
         />
       ) : (
-        waits.length > 0 && <div className="pt-4">
-          <Adrift items={waits} files={[]} all={false} desk={desk} />
+        waits.some((one) => !isPoint(one)) && <div className="pt-4">
+          <Adrift items={waits.filter((one): one is LineCorrection => !isPoint(one))} files={[]} all={false} desk={desk} />
         </div>
       )}
     </section>

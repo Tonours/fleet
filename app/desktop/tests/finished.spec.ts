@@ -291,7 +291,11 @@ test('L6: loading the last page via keyboard moves focus to the first newly load
   );
   await start(page, { orders: manyClosed, pageSize: 25 });
   await page.locator('[data-part=day-links]').getByRole('button', { name: 'Travaux finis' }).click();
-  await finishedPage(page).locator('[data-part=load-more]').focus();
+  await expect(finishedPage(page).locator('[data-finished-order]')).toHaveCount(25);
+  await expect(finishedPage(page).locator('h1')).toBeFocused();
+  const more = finishedPage(page).locator('[data-part=load-more]');
+  await more.focus();
+  await expect(more).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(finishedPage(page).locator('[data-finished-order]')).toHaveCount(40);
   await expect(finishedPage(page).locator('h1')).not.toBeFocused();

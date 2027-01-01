@@ -1011,6 +1011,9 @@
         > section { min-height: 0 }
         /* Without what holds its length, or the view would stay far under the field. */
         :is([data-part=transcript], [data-part=strut], [data-part=follow-latest]) { display: none }
+        @container (width < 22rem) {
+          [data-part=open-exchange] { min-width: 2.75rem; padding-inline: 0; > span { @apply sr-only } }
+        }
       }
     }
     /* The list keeps its own room there: the field stays in a low window too. */

@@ -776,6 +776,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   const alone = !!sheeted && !(led?.starts && led.id === sheeted && begun !== led);
   const flanked = roomy && space === 'factory' && !alone;
   const exchangeOpen = exchange && sheet && !sided && !!d.dialogue;
+  const exchangeRef = useRef(false);
+  exchangeRef.current = exchangeOpen;
   if (exchange && !exchangeOpen) setExchange(false);
   const home = space === 'chief' || sheet || flanked;
   const chiefVisible = space === 'chief' || flanked || (sheet && (sided || exchangeOpen));
@@ -2302,7 +2304,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               onSent={() => {
                 moved.act();
                 // Its field stands alone under the day: Fleet shows what becomes of a message sent from there, unless its owner has turned to something else since.
-                if (!sheet || shown.current !== space || !document.activeElement?.matches('body, [data-part=composer] *') || matchMedia(beside).matches) return;
+                if (!sheet || exchangeRef.current || shown.current !== space || !document.activeElement?.matches('body, [data-part=composer] *') || matchMedia(beside).matches) return;
                 flushSync(toChief);
                 place.leaves();
               }}
@@ -2316,7 +2318,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               onChiefPage={space === 'settled'}
               onAttention={space === 'settled' ? reportAttention : undefined}
               chiefOps={chiefOps}
-              stopped={sheet && halted ? <></> : halted}
+              stopped={sheet && !exchangeOpen && halted ? <></> : halted}
               atWork={atWork}
               wake={wake}
             />

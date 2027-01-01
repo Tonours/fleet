@@ -2267,11 +2267,11 @@ export function Conversation({
                 <Button
                   variant="ghost"
                   data-part="open-exchange"
-                  className="min-w-0 shrink gap-1.5 px-2 text-xs font-normal phone:min-h-11"
+                  className="shrink-0 gap-1.5 px-2 text-xs font-normal phone:min-h-11"
                   onClick={openExchange}
                 >
                   <MessageSquare aria-hidden className="size-4 shrink-0" />
-                  <span className="truncate">Échange</span>
+                  <span>Échange</span>
                 </Button>
               )}
               {larger.act}

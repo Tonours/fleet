@@ -317,7 +317,19 @@ test.describe('Phone', () => {
     await pocket(page);
     await start(page, { seeded: 16, skills: true });
 
-    // 1. Typing `/` directly in the foot of Aujourd'hui shows the completion list unclipped above the field.
+    // 1. On a standard phone width (390px), the « Échange » button renders its whole label without truncation.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const exchangeBtn = page.locator('#main-pane [data-part=open-exchange]');
+    await expect(exchangeBtn).toBeVisible();
+    const truncated = await exchangeBtn.evaluate((el) => {
+      const span = el.querySelector('span');
+      const target = span ?? el;
+      return target.scrollWidth > target.clientWidth + 1;
+    });
+    expect(truncated, 'Échange label must not truncate at 390px').toBe(false);
+    await page.setViewportSize({ width: 360, height: 780 });
+
+    // 2. Typing `/` directly in the foot of Aujourd'hui shows the completion list unclipped above the field.
     await field(page).tap();
     await page.keyboard.type('/');
     const completion = page.locator('[data-part=completion]');
@@ -349,6 +361,14 @@ test.describe('Phone', () => {
     await expect(transcript(page)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
     await expect(page.locator('#day-pane')).toHaveAttribute('inert', '');
+
+    // Open soft keyboard inside Échange and send a message: it must stay inside Échange (not jump to Fleet).
+    await field(page).tap();
+    await field(page).fill('Point rapide depuis Échange');
+    await page.locator('#main-pane').getByRole('button', { name: 'Envoyer' }).tap();
+    await expect(transcript(page)).toContainText('Point rapide depuis Échange');
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    await expect(page.locator('[data-part=workspace]')).toHaveAttribute('data-exchange', 'true');
 
     // Open soft keyboard inside Échange and type `/`.
     await field(page).tap();

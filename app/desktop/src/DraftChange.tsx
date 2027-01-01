@@ -104,9 +104,30 @@ export function DraftChange({
   standalone?: boolean;
 }) {
   const headingId = useId();
-  const rootRef = useRef<HTMLElement>(null);
+  const rootRef = useRef<HTMLElement | null>(null);
+  const hostFallbackRef = useRef<HTMLElement | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const setRoot = useCallback((el: HTMLElement | null) => {
+    const prev = rootRef.current;
+    rootRef.current = el;
+    if (el) {
+      hostFallbackRef.current =
+        el.closest<HTMLElement>('[data-part=order-part]')?.querySelector<HTMLElement>('h2') ??
+        el.closest<HTMLElement>('[data-part=sheet]')?.querySelector<HTMLElement>('h1') ??
+        el.closest<HTMLElement>('[data-part=subject]') ??
+        null;
+      return;
+    }
+    if (prev?.contains(document.activeElement)) {
+      const fallback = hostFallbackRef.current;
+      queueMicrotask(() => {
+        if (document.activeElement === document.body && fallback?.isConnected) {
+          fallback.focus({ preventScroll: true });
+        }
+      });
+    }
+  }, []);
   const isTouch = useMedia(phone);
   const initialOpens = isTouch ? 0 : opens;
   const epoch = scope.board.desktop.feed.cursor.epoch;
@@ -150,12 +171,17 @@ export function DraftChange({
       }
       return;
     }
-    if (!restoreOnCloseRef.current) return;
-    restoreOnCloseRef.current = false;
-    const fallback = closeFallbackRef.current;
-    closeFallbackRef.current = null;
-    (triggerRef.current ?? fallback)?.focus({ preventScroll: true });
-  }, [open]);
+    if (restoreOnCloseRef.current) {
+      restoreOnCloseRef.current = false;
+      const fallback = closeFallbackRef.current ?? hostFallbackRef.current;
+      closeFallbackRef.current = null;
+      (triggerRef.current ?? fallback)?.focus({ preventScroll: true });
+      return;
+    }
+    if (mode === 'none' && document.activeElement === document.body && hostFallbackRef.current?.isConnected) {
+      hostFallbackRef.current.focus({ preventScroll: true });
+    }
+  }, [open, mode]);
 
   useLayoutEffect(() => {
     if (agentKeyRef.current !== agentKey) {
@@ -430,7 +456,7 @@ export function DraftChange({
     if (standalone) {
       return (
         <section
-          ref={rootRef}
+          ref={setRoot}
           aria-labelledby={headingId}
           data-part="draft-change"
           data-mode={mode}
@@ -460,7 +486,7 @@ export function DraftChange({
     }
     return (
       <section
-        ref={rootRef}
+        ref={setRoot}
         aria-label="Brouillon"
         data-part="draft-change"
         data-mode={mode}
@@ -540,7 +566,7 @@ export function DraftChange({
 
   return (
     <section
-      ref={rootRef}
+      ref={setRoot}
       aria-labelledby={headingId}
       data-part="draft-change"
       data-mode={mode}

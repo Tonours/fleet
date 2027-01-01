@@ -1083,16 +1083,20 @@ test('open draft stays open with focus preserved across agent questions, daemon 
     },
   ];
   await poll(page);
+  await expect(sheet(page)).toContainText('GitHub vérifie cette version');
   await expect(draft).toHaveAttribute('data-open', '');
   await expect(pre).toBeFocused();
 
   await draft.getByRole('button', { name: 'Fermer le brouillon' }).click();
   await expect(draft).toHaveCount(0);
-  const focusedInSheet = await page.evaluate(() => {
-    const active = document.activeElement;
-    return active !== document.body && !!active?.closest('[data-part=sheet]');
-  });
-  expect(focusedInSheet).toBe(true);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const active = document.activeElement;
+        return active !== document.body && !!active?.closest('[data-part=sheet]');
+      }),
+    )
+    .toBe(true);
 });
 
 test('older daemon without desktop.agentChange shows nothing on an order sheet and makes zero requests', { tag: '@component' }, async ({ page }) => {

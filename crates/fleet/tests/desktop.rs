@@ -320,6 +320,7 @@ fn r03_the_socket_and_herdr_read_the_same_decisions_and_work() {
         assert!(latest("thread:t25").is_null());
         assert_eq!(latest("thread:t26")["label"], "Tests");
         assert_eq!(d["missionActivity"], true);
+        assert_eq!(d["sinceRead"], true);
         assert_eq!(d["moreLive"], cli["moreLive"]);
         assert_eq!(d["agents"], cli["agents"]);
         assert_eq!(d["requestsMore"], cli["reviewDetails"]["requestsMore"]);

@@ -10,6 +10,7 @@ export interface Peek {
     extra?: HTMLElement;
     day?: boolean;
     side?: boolean;
+    exchange?: boolean;
   } | null;
   close: () => void;
 }

@@ -146,7 +146,6 @@ type PageSession = {
   extra?: HTMLElement;
   addedUnderInert?: boolean;
   addedExtraInert?: boolean;
-  addedPeekDay?: boolean;
   shade: HTMLElement | null;
   fixedShade?: boolean;
   p: number;
@@ -226,7 +225,6 @@ export function listenToLeaving() {
       session.extra.removeAttribute('data-layer');
       if (session.addedExtraInert) session.extra.inert = false;
     }
-    if (session.addedPeekDay) session.container.querySelector('#main-pane [data-part=workspace]')?.removeAttribute('data-peek-day');
     session.container.removeAttribute('data-leaving');
     session.container.removeAttribute('data-stack');
     session.peek.close();
@@ -261,9 +259,10 @@ export function listenToLeaving() {
   };
 
   function begin(detail: BackDetail) {
+    // While a committed swipe waits for its `popstate`, never release it or start a second visual gesture.
+    if (pendingCommit) return;
     flushSettling();
     clearActive();
-    releasePendingCommit();
     if (!moving()) return;
     const gesture = topGesture();
     if (!gesture) return;
@@ -299,7 +298,7 @@ export function listenToLeaving() {
     if (!peek) return;
     const layers = peek.open();
     if (!layers) return;
-    const { container, front, under, extra, day, side } = layers;
+    const { container, front, under, extra, day, side, exchange } = layers;
     // Finish any entrance animation (`arrive`) still running on the leaving layer so it never turns translucent mid-drag.
     for (const anim of front.getAnimations()) anim.cancel();
     const fixed = under ? container.querySelector<HTMLElement>(':scope > #back-shade') : null;
@@ -312,16 +311,8 @@ export function listenToLeaving() {
     }
 
     const isSplit = container.matches('[data-part=split]');
-    if (isSplit) container.setAttribute('data-leaving', day ? 'day' : side ? 'side' : '');
+    if (isSplit) container.setAttribute('data-leaving', day ? 'day' : side ? 'side' : exchange ? 'exchange' : '');
     else container.setAttribute('data-stack', under ? '' : 'plain');
-    let addedPeekDay = false;
-    if (day && under) {
-      const ws = container.querySelector('#main-pane [data-part=workspace]');
-      if (ws && !ws.hasAttribute('data-warm-day')) {
-        ws.setAttribute('data-peek-day', '');
-        addedPeekDay = true;
-      }
-    }
 
     const alreadyInert = (el: HTMLElement) =>
       el.inert || (el.children.length > 0 && Array.from(el.children).every((c) => !(c instanceof HTMLElement) || c.inert || c.hidden));
@@ -341,7 +332,7 @@ export function listenToLeaving() {
     front.setAttribute('data-layer', 'front');
     front.style.transform = transformOf(p, edge, 0);
 
-    active = { kind: 'page', peek, container, front, under, extra, addedUnderInert, addedExtraInert, addedPeekDay, shade, fixedShade: !!fixed, p, dy: 0, edge, y0, points };
+    active = { kind: 'page', peek, container, front, under, extra, addedUnderInert, addedExtraInert, shade, fixedShade: !!fixed, p, dy: 0, edge, y0, points };
   }
 
   function progress(detail: BackDetail) {

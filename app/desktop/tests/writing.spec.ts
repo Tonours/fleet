@@ -787,13 +787,20 @@ test('A filter stays where the owner writes it, on a page that already keeps its
   await expect.poll(() => under(field, head)).toBe(0);
 });
 
-test('What is beside a filter that its page cannot move does not go under its head', { tag: '@flow' }, async ({ page }) => {
+test('A filter in Reviews stays where the owner writes it and clears the pinned head', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 410 });
   const rig = await open(page, lists, true, true);
   await visit(page, 'Reviews');
-  await page.getByRole('searchbox', { name: 'Filtrer les reviews' }).filter({ visible: true }).fill('a');
+  const field = page.getByRole('searchbox', { name: 'Filtrer les reviews' }).filter({ visible: true });
+  await field.fill('a');
+  await page.getByRole('main').evaluate((el) => (el.scrollTop = 24));
+  await stays(field, (is) => late(page, rig, is));
+
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const head = page.getByRole('region', { name: 'Reviews' }).locator('[data-part=head]');
+  await put(page.getByRole('main'), field, head, 10);
   await late(page, rig, true);
-  await expect.poll(() => page.getByRole('main').evaluate((el) => el.scrollTop)).toBe(0);
+  await expect.poll(() => under(field, head)).toBe(0);
 });
 
 test('A page goes down under a strip, with its first lines, once nobody writes there', { tag: '@flow' }, async ({ page }) => {

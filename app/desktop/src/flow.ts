@@ -3,7 +3,7 @@
  * The daemon says the phase and who acts next, this file says what that means for the change.
  */
 import type { Tone } from '#components/status-label';
-import { contestedIn, fails, isContested, isGiven, isHalted, line, lower, objectionsOf, pieceName, remarksOf, say, type Expectation, type OrderPhase, type OrderRow, type Overlap, type Piece } from './factory.ts';
+import { contestedIn, fails, isContested, isGiven, isHalted, knownHoldKind, line, lower, objectionsOf, pieceName, remarksOf, say, type Expectation, type HoldKind, type OrderPhase, type OrderRow, type Overlap, type Piece } from './factory.ts';
 import { capital } from './names.ts';
 import type { Member } from './desktop';
 import { causeOf, silentSince, type Cause } from './holds.ts';
@@ -33,14 +33,29 @@ export interface Flow {
 const places: Partial<Record<OrderPhase, number>> = { admitted: 0, planning: 0, building: 1, checking: 2, reviewing: 3, ready: 4, delivered: 5 };
 /** Its agent asks something. The Chief answers it, or hands it to the owner. */
 const looksFirst = ({ action }: OrderRow) => /^the Chief answers its question/.test(action);
+const agentHeldKinds = new Set<HoldKind>([
+  'stalled', 'reserved', 'command', 'threadGone', 'threadResolved', 'threadFailed', 'terminal', 'paused',
+]);
 /** Its agent holds the change: it works on it, asks something or cannot go on. */
-const held = (order: OrderRow) => order.who === 'agent' || looksFirst(order) || isHalted(order) || (order.who === 'owner' && /^(?:answer its question|its (?:agent|thread)|Fleet is paused)/.test(order.action));
+const held = (order: OrderRow) =>
+  order.who === 'agent' ||
+  looksFirst(order) ||
+  isHalted(order) ||
+  (order.who === 'owner' &&
+    (order.held && knownHoldKind(order.held.kind)
+      ? agentHeldKinds.has(order.held.kind)
+      : /^(?:answer its question|its (?:agent|thread)|Fleet is paused)/.test(order.action)));
 const sleeps = ({ action }: OrderRow) => /^sleeps until/.test(action);
 /** Its owner put it aside: nothing goes on. */
 const aside = ({ suspended, closedAt }: OrderRow) => closedAt === null && typeof suspended === 'string';
 export const asks = ({ who, action }: OrderRow) => who === 'owner' && /^answer its question/.test(action);
 /** How many objections only its agent answered, while its owner has to settle them. */
-export const objections = ({ hold }: OrderRow) => Number(/^(\d+) blocking objections? that only its agent answered: /.exec(hold ?? '')?.[1] ?? 0);
+export const objections = ({ hold, held }: OrderRow) =>
+  held && knownHoldKind(held.kind)
+    ? held.kind === 'contested'
+      ? (held.count ?? 1)
+      : 0
+    : Number(/^(\d+) blocking objections? that only its agent answered: /.exec(hold ?? '')?.[1] ?? 0);
 /** A check or a review still to be given. Its state alone says it: the line of a list has no why. */
 const lacking = ({ name, state }: Piece) => /^(?:checks\.required|review\.(?:logic|threat))$/.test(name) && (state === 'missing' || state === 'waiting');
 /** No reviewer reads what answers the last round of a review: its owner does. */
@@ -407,7 +422,18 @@ export function stateOf(order: OrderRow, by: string, member?: Member): State {
       return { word: doubt ? 'Prêt, à regarder' : 'Prêt à fusionner', mark: doubt ? 'warning' : 'attention', act: 'Fusionner', now: 'Il ne manque que ta fusion.', then: '' };
     }
     const left = objections(order);
-    if (left) return { word: few(left, 'objection', 'objections'), mark: 'attention', act: 'Trancher', now, then: more };
+    if (left) {
+      if (order.held?.kind === 'contested') {
+        return {
+          word: few(left, 'objection', 'objections'),
+          mark: 'attention',
+          act: 'Trancher',
+          now: `Seul son agent a répondu à ${objectionsOf(left)}.`,
+          then: 'Fais vérifier sa réponse, ou fusionne la PR sur GitHub telle quelle.',
+        };
+      }
+      return { word: few(left, 'objection', 'objections'), mark: 'attention', act: 'Trancher', now, then: more };
+    }
     const cause = causeOf(order);
     if (!cause) return { word: 'Démarre', mark: 'running', now, then: more };
     return { word: cause.word, ...(cause.kind === 'paused' ? { mark: 'resting' } : { mark: cause.kind === 'terminal' ? 'attention' : 'destructive', act: 'Débloquer' }), now: `${cause.title}.`, then: '', cause };

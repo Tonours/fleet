@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { calling, fresh, hushed, open, restore, same, told, type Called, type Calls, type Closed, type Late, type Tab } from './inHand';
 import { inHand } from './kept';
 import type { Hand } from './Tabs';
@@ -29,6 +29,8 @@ export function useInHand(
     unknown?: string;
     /** The pull requests of « Reviews », and whether each one is read. */
     followed: ReadonlyMap<string, boolean>;
+    /** GitHub review requests could not be read in this snapshot. */
+    requestsUnavailable?: boolean;
     /** They are not read yet, or could not be. */
     orders?: 'reading' | 'failed';
     /** The hour of the last reading, once nothing is read any more, and the one of the orders. */
@@ -46,8 +48,12 @@ export function useInHand(
     if (now !== store.get()) store.set(now);
   }, [store, works, orders, read]);
 
+  const remembered = useRef(new Map<string, string>());
   const on = tabs.find(shows);
-  const says = tabs.map((tab) => ({ tab, ...told(tab, day, { orders, ...known, shown: on?.id }) }));
+  const says = tabs.map((tab) => ({ tab, ...told(tab, day, { orders, ...known, remembered: remembered.current, shown: on?.id }) }));
+  for (const one of says) {
+    if (one.work || !known.requestsUnavailable) remembered.current.set(one.tab.id, one.word);
+  }
   const [was, call] = useState<Calls>();
   const seen = says.find(({ tab }) => tab === on)?.work?.key;
   const now = orders === 'reading' ? was : calling(was, day.waits, (key) => today || key === seen || !!visible?.includes(key));

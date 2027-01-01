@@ -66,6 +66,41 @@ export interface Overlap {
   morePrFiles?: number;
 }
 
+/** Closed set of structured hold kinds that the daemon sends on `desktop-orders`. */
+export const HOLD_KINDS = [
+  'closed', 'several', 'unchecked', 'moving', 'unread', 'contested',
+  'command', 'reserved', 'stalled', 'threadGone', 'threadResolved',
+  'threadFailed', 'terminal', 'paused',
+] as const;
+export type HoldKind = (typeof HOLD_KINDS)[number];
+export const knownHoldKind = (kind?: string): kind is HoldKind =>
+  !!kind && (HOLD_KINDS as readonly string[]).includes(kind);
+
+/** How Fleet was installed on the machine that holds the order. */
+export const INSTALL_KINDS = ['clone', 'plugin', 'linked'] as const;
+export type InstallKind = (typeof INSTALL_KINDS)[number];
+export const knownInstall = (install?: string): install is InstallKind =>
+  !!install && (INSTALL_KINDS as readonly string[]).includes(install);
+
+export interface OpenPull {
+  number: number;
+  branch?: string;
+}
+
+/** Structured cause of a hold, sent only to the owner's window. An older daemon leaves it out. */
+export interface Held {
+  kind: string;
+  machine?: string;
+  file?: string;
+  command?: string;
+  install?: string;
+  count?: number;
+  axis?: string;
+  base?: string;
+  reason?: string;
+  pulls?: OpenPull[];
+}
+
 export interface OrderRow {
   id: string;
   project: string;
@@ -81,6 +116,8 @@ export interface OrderRow {
   /** Since when it waits for its owner, when something dates it. Older daemons leave it out. */
   waitsSince?: number;
   hold: string | null;
+  /** Structured hold data. Older daemons leave it out; an unknown kind falls back on the sentence. */
+  held?: Held;
   /** Why its owner put it aside. */
   suspended?: string | null;
   /** What makes its proof weaker than a rule on GitHub would. Older daemons leave it out. */
@@ -527,11 +564,20 @@ export function took({ plans, versions, logic, threat, failed, high, wakes, stal
 /** Since when an order waits for the owner, else when it last moved. */
 export const sinceOf = ({ waitsSince, movedAt, createdAt }: OrderRow) => waitsSince ?? movedAt ?? createdAt;
 
+const retryableKinds = new Set<HoldKind>(['stalled', 'reserved', 'moving', 'unread', 'contested']);
+
 /**
  * Fleet's own command holds it: it goes on by itself once that command runs again. While its PR cannot be read, the
  * daemon does not try the command for it, and gives it the read to wait for.
  */
-export const isHalted = ({ who, hold }: OrderRow) => who === 'owner' && lost.test(hold ?? '');
+export const isHalted = ({ who, hold, held }: OrderRow) =>
+  who === 'owner' && (held && knownHoldKind(held.kind) ? held.kind === 'command' : lost.test(hold ?? ''));
+/** Fleet is paused for this order. */
+export const isPaused = ({ who, action, held }: OrderRow) =>
+  who === 'owner' && (held && knownHoldKind(held.kind) ? held.kind === 'paused' : action.startsWith('Fleet is paused: '));
+/** Whether this hold can be lifted by `fleet order retry`. */
+export const isRetryableHold = ({ hold, held }: OrderRow) =>
+  held && knownHoldKind(held.kind) ? retryableKinds.has(held.kind) : !!hold?.includes('`fleet order retry ');
 /** Fleet has it on record, and its agent is not there yet. */
 export const isStarting = ({ who, action }: OrderRow) => who === 'fleet' && action === 'starts its agent';
 /** Its owner has the next move. */
@@ -545,13 +591,29 @@ export interface Outage {
   file?: string;
   /** How it fails while its files are there. The daemon keeps the first one that it met. */
   failure?: string;
+  /** The machine where the command failed, when the daemon names it. */
+  machine?: string;
+  /** How Fleet was installed on that machine, when known. */
+  install?: InstallKind;
 }
 
 /** The daemon tries the command for each order in turn: the one that moved last says how it is now. */
 export function outageOf(orders: OrderRow[]): Outage | undefined {
   const held = orders.filter(isHalted);
   const [last] = [...held].sort((a, b) => (b.movedAt ?? 0) - (a.movedAt ?? 0));
-  const [said, file, failure] = lost.exec(last?.hold ?? '') ?? [];
+  if (!last) return undefined;
+  if (last.held?.kind === 'command') {
+    const { file, reason, machine, install } = last.held;
+    return {
+      held,
+      since: Math.min(...held.map(sinceOf)),
+      file,
+      failure: file ? undefined : reason,
+      ...(machine && { machine }),
+      ...(knownInstall(install) && { install }),
+    };
+  }
+  const [said, file, failure] = lost.exec(last.hold ?? '') ?? [];
   return said ? { held, since: Math.min(...held.map(sinceOf)), file, failure } : undefined;
 }
 

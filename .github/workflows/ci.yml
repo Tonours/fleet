@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref_name == 'main' }}
 
 defaults:
   run:
@@ -236,11 +236,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2]
     outputs:
       shard-1: ${{ steps.suite.outputs.shard-1 }}
       shard-2: ${{ steps.suite.outputs.shard-2 }}
-      shard-3: ${{ steps.suite.outputs.shard-3 }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -265,7 +264,7 @@ jobs:
         if: steps.linux-suite.outcome != 'success'
         run: |
           sudo mdutil -a -i off
-          # The same crates as macos-build: the Macs cut one list of tests in three, and a slice of another list would miss some.
+          # The same crates as macos-build: the Macs cut one list of tests in two, and a slice of another list would miss some.
           targets="$(node scripts/test-crates.mjs 4)"
           cargo nextest archive --config .github/cargo.toml --locked $targets --archive-file target/suite.tar.zst
       - name: Record what Linux needs to compile the next one
@@ -278,10 +277,10 @@ jobs:
         with:
           key: ${{ needs.macos-build.outputs.apple-files }}
           path: target/apple
-      - name: Run a third of the tests
+      - name: Run half of the tests
         id: suite
         run: |
-          cargo nextest run --archive-file target/suite.tar.zst --extract-to . --extract-overwrite --workspace-remap . --no-fail-fast --partition slice:${{ matrix.shard }}/3 --test-threads 6
+          cargo nextest run --archive-file target/suite.tar.zst --extract-to . --extract-overwrite --workspace-remap . --no-fail-fast --partition slice:${{ matrix.shard }}/2 --test-threads 6
           echo "shard-${{ matrix.shard }}=passed" >> "$GITHUB_OUTPUT"
 
   # The one macOS verdict that main-ci-green.sh and the release workflow read.
@@ -300,7 +299,7 @@ jobs:
             test "${{ needs.macos-tests.result }}" = skipped
           else
             test "${{ needs.macos-tests.result }}" = success
-            test "${{ join(needs.macos-tests.outputs.*, ' ') }}" = "passed passed passed"
+            test "${{ join(needs.macos-tests.outputs.*, ' ') }}" = "passed passed"
           fi
 
   gitleaks:

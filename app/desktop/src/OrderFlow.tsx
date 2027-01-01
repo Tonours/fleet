@@ -50,7 +50,7 @@ const patience = 60_000;
  * Opens the PR on GitHub. The merge itself stays there: where the act has room for words, it says that it waits for it.
  * It is not off meanwhile, and opens the PR again.
  */
-export function PullButton({ pr, merge, variant = 'outline', short, className }: { pr: Pick<NonNullable<OrderRow['pr']>, 'number' | 'url'>; merge: boolean; variant?: Variant; short?: boolean; className?: string }) {
+export function PullButton({ pr, merge, verb, variant = 'outline', short, className }: { pr: Pick<NonNullable<OrderRow['pr']>, 'number' | 'url'>; merge: boolean; verb?: string; variant?: Variant; short?: boolean; className?: string }) {
   const { activate, failure } = useWebLink(pr.url);
   const [asked, ask] = useState<{ since: number; last: number }>();
   const lasts = usePast(asked?.since, 300);
@@ -80,7 +80,7 @@ export function PullButton({ pr, merge, variant = 'outline', short, className }:
           </>
         ) : (
           <span>
-            {merge ? 'Fusionner' : 'Ouvrir'}
+            {verb ?? (merge ? 'Fusionner' : 'Ouvrir')}
             <span className={short ? 'sr-only' : undefined}> #{pr.number}</span>
             {!short && <span data-part="where"> sur GitHub</span>}
           </span>

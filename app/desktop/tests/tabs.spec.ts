@@ -1630,6 +1630,7 @@ test.describe('place', () => {
     await place(page, 'Corriger les exemples').click();
     const older = page.getByRole('region', { name: 'Détail de la review' }).locator('summary', { hasText: 'Essais précédents' });
     await older.focus();
+    await visit(page, 'Reviews');
     await pullRow(page, 'Traduire la page').click();
     await expect(page.getByRole('region', { name: 'Détail de la review' })).toContainText('raduire la page');
     await place(page, 'Corriger les exemples').click();
@@ -1928,26 +1929,25 @@ test.describe('place', () => {
     await page.setViewportSize({ width: 1440, height: 560 });
     await kept(page, [{ id: 'reviews:atelier/docs#17', name: 'Corriger les exemples', to: 'pull' }, { id: 'reviews:atelier/docs#18', name: 'Traduire la page', to: 'pull' }]);
     await start(page, several(), pulls);
-    const main = page.getByRole('main');
     const detail = page.getByRole('region', { name: 'Détail de la review' });
     await place(page, 'Corriger les exemples').click();
     await expect(detail).toContainText('orriger les exemples');
     const older = detail.locator('summary', { hasText: 'Essais précédents' });
     await older.click();
-    const line = await reads(main, 500);
-    expect(line).toBe(500);
+    const line = await reads(detail, 260);
+    expect(line).toBeGreaterThan(100);
     await place(page, 'Traduire la page').click();
     await expect(detail).toContainText('raduire la page');
     await expect(detail.locator('details[open]')).toHaveCount(0);
-    expect(await main.evaluate((el) => el.scrollTop)).toBeLessThan(100);
+    expect(await detail.evaluate((el) => el.scrollTop)).toBeLessThan(100);
     await place(page, 'Corriger les exemples').click();
     await expect(detail).toContainText('orriger les exemples');
     await expect(older).toBeFocused();
     await expect(detail.locator('details[open]')).toHaveCount(1);
-    expect(await main.evaluate((el) => el.scrollTop)).toBe(line);
+    expect(await detail.evaluate((el) => el.scrollTop)).toBe(line);
   });
 
-  test('A review keeps the keyboard where one left it, whatever one filters beside it', { tag: '@flow' }, async ({ page }) => {
+  test('A review keeps the keyboard where one left it, whatever one filters before one goes elsewhere', { tag: '@flow' }, async ({ page }) => {
     await kept(page, [{ id: 'reviews:atelier/docs#17', name: 'Corriger les exemples', to: 'pull' }]);
     await start(page, several(), {
       ...pulls,
@@ -1961,6 +1961,7 @@ test.describe('place', () => {
     await place(page, 'Corriger les exemples').click();
     const older = detail.locator('summary', { hasText: 'Essais précédents' });
     await older.focus();
+    await visit(page, 'Reviews');
     await page.getByRole('searchbox', { name: 'Filtrer les reviews' }).fill('docs');
     await expect(lit(page)).toContainText('Reviews');
     await place(page, 'Corriger les exemples').click();

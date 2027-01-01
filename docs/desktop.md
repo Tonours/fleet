@@ -279,6 +279,9 @@ The first work stands open. A question shows with its answers, as in [Fleet](#de
 - **In one column**, the field for the Chief stays at the foot of the day, and writes after the last messages. When the conversation could not be read, it says so over the field, with **Recharger**, and so does a device that can no longer keep your draft. A message that you send from there opens **Fleet**, where its reply comes, unless you turn to something else before it arrives.
 - **Without Fleet**, the day keeps its last reading with its hour. It no longer says since when a work waits, nor that others go on.
 - **An order that you suspended** is not there, unless something of it still waits for you. **Usine** keeps it.
+- **À ton retour**, at the foot of the day or in search (`Ctrl K`), groups what waits by project. It then lists what moved since your last reading and what the Chief settled meanwhile. The conversation with the Chief stays beside it.
+- **Ce soir**, at the foot of the day or in search, says what stops tonight without you under **Avant de partir**, with **Relancer** when Fleet can retry an order. **Cette nuit** has what goes on alone, and **Fait** the orders closed today. Rows stay in place while you act on them.
+- **Travaux finis**, at the foot of the day, in search or from **Ce soir**, groups the closed orders by day and filters them by project. **Charger plus** reads older ones. The title says **Au moins** as long as some are left to read.
 
 ## Fleet
 

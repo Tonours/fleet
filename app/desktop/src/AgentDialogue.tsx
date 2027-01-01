@@ -512,9 +512,13 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
         } catch {
           warn('Envoi refusé. Reçu local indisponible.');
         }
-      } else if (kept) warn(kept);
-      else if (reason === 'rejected' && !check) {
+        change(waiting(key));
+      } else if (kept) {
+        warn(kept);
+        change(waiting(key));
+      } else if (reason === 'rejected' && !check) {
         warn('Nouvel essai refusé. Vérifie le reçu du premier envoi.');
+        change(waiting(key));
       } else if (check) warn('Confirmation indisponible.');
     } finally {
       sending.current = false;

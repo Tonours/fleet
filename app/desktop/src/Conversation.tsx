@@ -1916,6 +1916,7 @@ export function Conversation({
       ...(stoppable ? [{ name: 'stop', says: 'Arrêter la réponse', run: () => void halt() }] : []),
     ],
     disabled: busy || uncertain,
+    active,
   });
   const larger = useLarger(composerInput, wake ? '' : written, () => {
     const last = about ? undefined : told.flatMap((item) => ('turn' in item && item.turn.reply ? item.turn : [])).at(-1);

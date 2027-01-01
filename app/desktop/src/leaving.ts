@@ -58,7 +58,7 @@ const veilOf = (box: Element) =>
 
 /** Scroll containers whose scroll offset matters when freezing the leaving surface for the exit glide. */
 const scrollers =
-  '.scroller, [data-part=subject], [data-part=sheet], [data-part=day], [data-part=machine], [data-part=chief-page], [data-part=factory], [data-part=project], main, .order-notes, pre';
+  '.scroller, [data-part=subject], [data-part=sheet], [data-part=day], [data-part=machine], [data-part=chief-page], [data-sheet-page], [data-part=factory], [data-part=project], main, .order-notes, pre';
 
 /** Clones only the visible branch of the leaving surface as an inert exit picture, stripping `name`/`id`/`role`. */
 function takePicture(front: HTMLElement, container: HTMLElement) {

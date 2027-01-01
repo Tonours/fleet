@@ -113,11 +113,12 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
     const isSheetBeside = () =>
       page.matches('[data-part=sheet]') && matchMedia('(min-width: 56.25rem), (min-width: 40rem) and (max-height: 35rem)').matches;
     let lockedTop = page.scrollTop;
-    const atEnd = pageAtEnd.current;
+    let atEnd = pageAtEnd.current;
     /** Keeps the hidden page still even on engines without `scrollbar-gutter` or programmatic focus scroll. */
     const holdScroll = () => {
       if (isSheetBeside()) {
         lockedTop = page.scrollTop;
+        atEnd = page.scrollHeight - page.clientHeight - page.scrollTop <= 2;
         return;
       }
       if (page.scrollTop !== lockedTop) page.scrollTop = lockedTop;

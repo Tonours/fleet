@@ -252,13 +252,12 @@ test('4.1.3 · what starts to wait on the owner is said without a focus move', {
     true,
   );
   const news = page.locator('[data-part=waiting-news]');
-  const before = (await news.textContent()) ?? '';
-  expect(before).not.toContain('décision');
+  await expect(news).toHaveText('');
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });
   await input.focus();
   arrived = true;
   await page.clock.fastForward(5100);
-  await expect(news).toContainText('décision');
+  await expect(news).toHaveText('Zendesk t’attend. Autoriser une synchronisation manuelle ? Et 6 autres.');
   await expect(news).toHaveAttribute('role', 'status');
   await expect(input).toBeFocused();
 });

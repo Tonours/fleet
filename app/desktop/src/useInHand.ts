@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useState } from 'react';
-import { calling, fresh, open, restore, same, told, type Calls, type Closed, type Late, type Tab } from './inHand';
+import { calling, fresh, hushed, open, restore, same, told, type Called, type Calls, type Closed, type Late, type Tab } from './inHand';
 import { inHand } from './kept';
 import type { Hand } from './Tabs';
 import { worksIn, type Day } from './works';
@@ -12,6 +12,7 @@ export function useInHand(
     today,
     tab: read,
     shows,
+    visible,
     orders,
     ...known
   }: {
@@ -21,6 +22,8 @@ export function useInHand(
     tab?: string;
     /** Whether its page is the one that shows. */
     shows: (tab: Tab) => boolean;
+    /** A work that the owner reads without opening a tab. */
+    visible?: string;
     /** The orders that they launched, and the one that its page could not read. */
     launched: ReadonlySet<string>;
     unknown?: string;
@@ -47,9 +50,9 @@ export function useInHand(
   const says = tabs.map((tab) => ({ tab, ...told(tab, day, { orders, ...known, shown: on?.id }) }));
   const [was, call] = useState<Calls>();
   const seen = says.find(({ tab }) => tab === on)?.work?.key;
-  const now = orders === 'reading' ? was : calling(was, day.waits, (key) => today || key === seen);
+  const now = orders === 'reading' ? was : calling(was, day.waits, (key) => today || key === seen || key === visible);
   if (now !== was) call(now);
-  const calls = now?.calls ?? new Set<string>();
+  const calls = now?.calls ?? new Map<string, number>();
 
   return {
     tabs,
@@ -58,7 +61,11 @@ export function useInHand(
     on,
     hands: says.map(({ tab: { id, name }, work, ...one }): Hand => ({ ...one, id, name, calls: !!work && calls.has(work.key) })),
     /** A work without a tab began to wait: the day tells it. */
-    calls: [...calls].some((key) => !says.some(({ work }) => work?.key === key)),
+    calls: [...calls.keys()].some((key) => !says.some(({ work }) => work?.key === key)),
+    /** The works that began to wait elsewhere, the first one first. */
+    calling: [...calls].flatMap(([key, turn]) => day.waits.filter((work) => work.key === key).map((work): Called => ({ ...work, turn }))),
+    /** Its owner has opened it, or puts it off. */
+    hush: (key: string) => call((now) => now && hushed(now, key)),
     find: (id?: string) => (id === undefined ? undefined : store.get().find((tab) => tab.id === id)),
     /** Takes a work in hand, or another page of one that is there. Returns its tab. */
     take(work: Omit<Tab, 'id'>) {

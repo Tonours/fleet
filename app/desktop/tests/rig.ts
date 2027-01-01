@@ -135,9 +135,8 @@ export async function openCheck(page: Page, words: string | RegExp = '') {
   await expect(request(page)).toHaveAccessibleName('À vérifier');
 }
 
-/** What says that a question waits once it has left the view: the line of its button while this one stays, else the one above the field. */
-export const recall = (page: Page) =>
-  page.locator('[data-part=asked-again], [data-part=recall]').filter({ visible: true }).last();
+/** The card of a work that began to wait while its owner is in another one. */
+export const call = (page: Page) => page.locator('[data-part=call]');
 
 /** What the text in the field is about, when the app proposed it. */
 export const about = (page: Page) => page.locator('[data-part=composer] [data-part=about]');
@@ -1117,14 +1116,14 @@ function marks(page: Page, asked: boolean) {
 /**
  * What breaks the shapes of the app: texts of 14, 16 and 24 px, corners of 9 px for a card, 8 px for a control, 6 px
  * for what sits inside and 5 px for a key, a round mark, and a shadow under what floats over the page, nowhere else:
- * a hairline has one of 2 px at most. The facts of the day, those of a request, the words of a place in the bar and its
+ * a hairline has one of 2 px at most. The facts of the day, those of a request or a call, the words of a place in the bar and its
  * name on a phone held sideways have a size, what stands open on the day has another, and so has a title on a phone. A
  * large screen has them all one eighth larger.
  */
 export function shapes(page: Page) {
   return page.evaluate(() => {
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
-    const small = '[data-part=tab-word]' + (matchMedia('(height < 35rem)').matches ? ', [data-part=thumb] [data-part=tab-name]' : '');
+    const small = '[data-part=tab-word], [data-part=call] *' + (matchMedia('(height < 35rem)').matches ? ', [data-part=thumb] [data-part=tab-name]' : '');
     const sizes = (el: Element) =>
       [14, 16, 24, ...(el.closest('#day-pane') ? [12.5, 18, 22] : el.closest('[data-part=priority]') ? [12.5, 22] : el.matches(small) ? [12.5] : [])].map((size) => size * root + 'px');
     /** Words of its own, or the ones typed in it. The sign of Fleet is a drawing made of two letters. */
@@ -1235,7 +1234,7 @@ export function raw(page: Page, whole = '') {
 /**
  * Visible elements whose ground has a hue. A colour is a sign, a word or a line of code, never
  * what stands behind them: only a mark without a word, 12 px at most, is painted with one, what
- * changed while the owner answered, and a line that a change adds or removes. The greys lean to blue
+ * changed while the owner answered, the card of a work that calls and a changed line. The greys lean to blue
  * by 8 levels of 255 at most, and to nothing else.
  */
 export function tinted(page: Page) {
@@ -1252,7 +1251,7 @@ export function tinted(page: Page) {
       return b < Math.max(r, g) || b - Math.min(r, g) > 8;
     }
     return [...document.querySelectorAll<HTMLElement>('body, body *')]
-      .filter((el) => el.checkVisibility() && !el.closest('svg, [data-part=request-news], ins') && !el.matches('[data-part=code-line][data-sign], [data-sign] > [data-part=number]'))
+      .filter((el) => el.checkVisibility() && !el.closest('svg, [data-part=request-news], ins') && !el.matches('[data-part=code-line][data-sign], [data-sign] > [data-part=number], [data-part=call], [data-part=call-open]'))
       .filter((el) => {
         const { width, height } = el.getBoundingClientRect();
         if (width <= 12 && height <= 12 && !el.textContent!.trim()) return false;

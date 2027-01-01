@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { changes, compared, mistakes, receiptOf, refusal, rows, ruled, sameLine, slugOf, troubleOf, written } from '../src/line.ts';
-import { age, costIn, costOf, draftOf, factText, factTone, fails, isContested, outageOf, ranked, readBy, restsOn, sameAs, say, span, studyState, waitingIn } from '../src/factory.ts';
+import { age, costIn, costOf, draftOf, dueReviews, factText, factTone, fails, isContested, outageOf, ranked, readBy, restsOn, sameAs, say, span, studyState } from '../src/factory.ts';
 import { briefly, cautionOf, detailed, flowOf, heardOf, leftOf, optionalOf, owedOf, provedOf, rereads, stateOf } from '../src/flow.ts';
 import { causeOf } from '../src/holds.ts';
 import { cases, evidence, halts, order as whole, row } from './factory.ts';
@@ -160,9 +160,7 @@ test('what Fleet’s own command holds is one outage for its owner, however many
   const { held: all, ...said } = outageOf(open);
   assert.deepEqual(all.map(({ id }) => id), ['b', 'c', 'd']);
   assert.deepEqual(said, { since: 7, file: '/a.b/app/fleet', failure: undefined });
-  assert.equal(waitingIn({ open }, board), 2);
   assert.deepEqual(ranked(open).map(({ id }) => id), ['merge', 'b', 'c', 'goes on', 'd'], 'none of them waits for its owner by itself');
-  assert.equal(waitingIn({ open: [merge] }, board), 1);
   assert.equal(outageOf([merge]), undefined);
   // It can be there and not run, and its PR can be unread as well.
   const slow = halts('fleet timed out after 10000 ms');
@@ -994,7 +992,7 @@ test('witness labels preserve the id for ambiguous names and missing metadata', 
   assert.equal(witnessName({}, 'o4'), 'o4');
 });
 
-test('an ended thread with an outstanding PR remains visible and counts once alongside due reviews', async () => {
+test('an ended thread with an outstanding PR remains visible alongside due reviews', async () => {
   const { improvingOf } = await import('../src/factory.ts');
   const member = { id: 'old', state: 'resolved', fact: 'done', pr: { state: 'OPEN', number: 12 } };
   const board = { at: '2026-01-01T10:00:00Z', desktop: { missions: [{ members: [member] }] } };
@@ -1002,14 +1000,11 @@ test('an ended thread with an outstanding PR remains visible and counts once alo
   const closed = { id: 'b', state: 'started', work: 'prior', learning: { stage: 'merged', workKind: 'order', bound: true } };
   const page = { study: { improvements: [one, closed] } };
   assert.deepEqual(improvingOf(page, board).map((x) => x.one.id), ['a']);
-  assert.equal(waitingIn(page, board), 2);
-  const open = ['c', 'd', 'e'].map((id) => ({ ...order('building', halts('/app/fleet is gone')), id }));
-  assert.equal(waitingIn({ ...page, open }, board), 3, 'one outage plus two distinct decisions');
+  assert.deepEqual(dueReviews(page.study, board.at).map((x) => x.id), ['a', 'b']);
   one.learning.canVerify = false;
-  assert.equal(waitingIn(page, board), 2);
+  assert.deepEqual(dueReviews(page.study, board.at).map((x) => x.id), ['b']);
   one.learning.pruned = true;
-  assert.equal(waitingIn(page, board), 1);
   assert.deepEqual(improvingOf(page, board), []);
   closed.learning.stage = 'evaluated';
-  assert.equal(waitingIn(page, board), 0);
+  assert.deepEqual(dueReviews(page.study, board.at), []);
 });

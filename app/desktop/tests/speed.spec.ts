@@ -16,7 +16,7 @@ const SNAPSHOT_MS = 98;
 /** What the owner reads first in each space, and how many of it fit a 1280x800 window. */
 const CONTENT = {
   'Aujourd’hui': { selector: '[data-part=ask-decision] label:has(input:enabled)', count: 2 },
-  Usine: { selector: '#factory-pane ul[aria-label="Ordres"] button[data-item]', count: 5 },
+  'Ce qu’il fait pour toi': { selector: '[data-part=chief-page] [role=checkbox]', count: 1 },
 };
 type Content = { selector: string; count: number; text?: string };
 
@@ -55,6 +55,7 @@ function reachable({ selector, count, text }: Content) {
 function chosen() {
   const el = window.pressed!;
   if (el.matches('summary')) return (el.parentElement as HTMLDetailsElement).open;
+  if (el.matches('[role=checkbox]')) return el.getAttribute('aria-checked') === 'true';
   if (el.matches('button[data-item]')) return !!document.querySelector('section[aria-label="Ordre"]');
   return el.querySelector('input')?.checked ?? el.getAttribute('aria-current') === 'true';
 }
@@ -164,7 +165,7 @@ async function change(page: Page, key: string, label: keyof typeof CONTENT, prob
 test('P6 · opening and changing space', { tag: '@speed' }, async ({ browser }) => {
   test.setTimeout(900_000);
   const opened = builds.map((): number[] => []);
-  const spaces = [['u', 'Usine'], ['0', 'Aujourd’hui']] as const;
+  const spaces = [['f', 'Ce qu’il fait pour toi'], ['0', 'Aujourd’hui']] as const;
   const changed = builds.map(() => spaces.map((): number[] => []));
   // The first round warms the browser and the file cache, and proves that each space answers.
   for (let trial = 0; trial <= TRIALS; trial++)

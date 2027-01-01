@@ -1,12 +1,11 @@
 import { ChevronLeft } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode, type Ref } from 'react';
 import { Button, useFalls } from '#components/ui/button';
 import { useHand, useMoves, useRows, useStill } from './Day';
 import { composing } from './dialogue';
 import type { Member } from './desktop';
 import type { OrderRow } from './factory';
 import { flowOf, stateOf } from './flow';
-import { arrive } from './motion';
 import { ProjectLearnt, type StudyProps } from './ProjectLearnt';
 import { ProjectSteps } from './ProjectSteps';
 import { Ring } from './Ring';
@@ -15,7 +14,10 @@ interface Props extends Omit<StudyProps, 'study'> {
   study?: StudyProps['study'];
   open: OrderRow[];
   closed: OrderRow[];
+  heading?: Ref<HTMLHeadingElement>;
+  strip?: ReactNode;
   back: () => void;
+  backLabel?: string;
   more?: () => void;
   by: (row: OrderRow) => string;
   member: (row: OrderRow) => Member | undefined;
@@ -46,7 +48,7 @@ function Works({ rows, by, member, offline, opens }: Pick<Props, 'by' | 'member'
   );
 }
 
-export function Project({ open, closed, back, more, by, member, children, study, ...props }: Props) {
+export function Project({ open, closed, heading, strip, back, backLabel = 'Aujourd’hui', more, by, member, children, study, ...props }: Props) {
   const { project, scope, offline, opens } = props;
   const page = useRef<HTMLElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -65,14 +67,17 @@ export function Project({ open, closed, back, more, by, member, children, study,
   useStill(hand.on, page, over, list);
   useStill(writing.on || waiting, page, list, under);
   useMoves(list, ghosts, new Set(ids));
-  useLayoutEffect(() => {
-    title.current?.focus({ preventScroll: true });
-    arrive(page.current, true);
-  }, []);
+  const setHeading = (el: HTMLHeadingElement | null) => {
+    title.current = el;
+    if (typeof heading === 'function') heading(el);
+    else if (heading) heading.current = el;
+  };
+  const studyOnly = !project;
   return (
     <article
       data-part="project"
-      aria-label={`Projet ${project}`}
+      data-sheet-page=""
+      aria-label={studyOnly ? 'Analyse des traces' : `Projet ${project}`}
       ref={page}
       className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none]"
       onFocus={walk.onFocus}
@@ -84,44 +89,51 @@ export function Project({ open, closed, back, more, by, member, children, study,
         }
       }}
     >
+      {strip && <div data-part="strip">{strip}</div>}
       <div ref={over}>
         <header className="flex items-start justify-between gap-4 pb-4">
           <div>
-            <p className="fact">Projet</p>
-            <h1 ref={title} tabIndex={-1} className="mt-1 mb-0 text-2xl font-semibold tracking-tight outline-none phone:text-[1.375rem]">
-              {project}
+            <p className="fact">{studyOnly ? 'Amélioration continue' : 'Projet'}</p>
+            <h1 ref={setHeading} tabIndex={-1} className="mt-1 mb-0 text-2xl font-semibold tracking-tight outline-none phone:text-[1.375rem]">
+              {studyOnly ? 'Analyse des traces' : project}
             </h1>
           </div>
           <Button variant="ghost" onClick={back}>
             <ChevronLeft className="size-4" />
-            Usine
+            {backLabel}
           </Button>
         </header>
         {children}
       </div>
-      <section ref={list} className="project-section relative" {...hand.list}>
-        <h2>En cours</h2>
-        {rows.length ? <Works {...{ rows, by, member, offline, opens }} /> : <p className="m-0 text-muted-foreground">Aucun travail en cours</p>}
-        <div inert ref={ghosts} className="pointer-events-none absolute inset-0" />
-      </section>
-      <div ref={under} {...writing.list}>
-        <ProjectSteps {...{ project, scope, offline }}>{study && <ProjectLearnt {...props} study={study} hold={hold} />}</ProjectSteps>
-        <section className="project-section">
-          <h2>Finis</h2>
-          <div>
-            {closed.length ? (
-              <Works rows={closed} {...{ by, member, offline, opens }} />
-            ) : (
-              <p className="m-0 text-muted-foreground">Aucun travail fini dans cette liste</p>
-            )}
-            {more && (
-              <Button variant="ghost" onClick={more}>
-                Tous les travaux finis
-              </Button>
-            )}
+      {studyOnly ? (
+        study && <div className="pt-2">{<ProjectLearnt {...props} project="" study={study} hold={hold} />}</div>
+      ) : (
+        <>
+          <section ref={list} className="project-section relative" {...hand.list}>
+            <h2>En cours</h2>
+            {rows.length ? <Works {...{ rows, by, member, offline, opens }} /> : <p className="m-0 text-muted-foreground">Aucun travail en cours</p>}
+            <div inert ref={ghosts} className="pointer-events-none absolute inset-0" />
+          </section>
+          <div ref={under} {...writing.list}>
+            <ProjectSteps {...{ project, scope, offline }}>{study && <ProjectLearnt {...props} study={study} hold={hold} />}</ProjectSteps>
+            <section className="project-section">
+              <h2>Finis</h2>
+              <div>
+                {closed.length ? (
+                  <Works rows={closed} {...{ by, member, offline, opens }} />
+                ) : (
+                  <p className="m-0 text-muted-foreground">Aucun travail fini dans cette liste</p>
+                )}
+                {more && (
+                  <Button variant="ghost" onClick={more}>
+                    Tous les travaux finis
+                  </Button>
+                )}
+              </div>
+            </section>
           </div>
-        </section>
-      </div>
+        </>
+      )}
     </article>
   );
 }

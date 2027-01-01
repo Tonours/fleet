@@ -320,7 +320,7 @@ for (const [width, height] of [[1280, 800], [900, 720], [412, 915]] as const)
     await honest(page);
   });
 
-for (const [away, key] of [['Aujourd’hui', '0'], ['Usine', 'u']] as const)
+for (const [away, key] of [['Aujourd’hui', '0'], ['Nouveau travail', 'n']] as const)
   test(`a phone that turns on ${away} comes back to what was read near the end`, { tag: '@flow' }, async ({ page, context }) => {
     const whole = await context.newPage();
     await drawsAll(whole);
@@ -338,6 +338,7 @@ for (const [away, key] of [['Aujourd’hui', '0'], ['Usine', 'u']] as const)
       await one.setViewportSize({ width: 412, height: 915 });
       await drawn(one);
       const seen = await blanks(one);
+      if (key === 'n') await one.keyboard.press('Escape');
       await one.keyboard.press('f');
       await drawn(one);
       expect(await seen()).toEqual([]);

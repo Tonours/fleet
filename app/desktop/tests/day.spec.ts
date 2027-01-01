@@ -4,7 +4,7 @@ import type { FullOrder, OrderPhase } from '../src/factory';
 import { beside, cause, day, every, guests, name, now, place, portal, put, renders, rule, search, subjects, type Subject } from './beside';
 import { evidence, halts, order } from './factory';
 import { bars, enlarge, finger, goBack, hears, large, pocket, small, unfit } from './phone';
-import { about, afterWorkspaceResize, appWindow, awake, faint, find, finish, headline, here, hide, moves, offered, otherViews, poll, raw, request, scrolls, seedMessages, shapes, source, still, stopped, tinted, today, unmarked, visit, type View } from './rig';
+import { about, afterWorkspaceResize, appWindow, awake, faint, find, finish, headline, here, hide, moves, otherViews, poll, raw, request, scrolls, seedMessages, shapes, source, still, stopped, tinted, today, unmarked, visit } from './rig';
 import { act, sheet } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -15,7 +15,7 @@ const lead = (page: Page) => pane(page).locator('[data-part=lead]');
 const group = (page: Page, name: string) => pane(page).getByRole('region', { name, exact: true });
 /** A row, by the words that it holds. */
 const work = (page: Page, words: string | RegExp) => pane(page).locator('[data-item]').filter({ hasText: words });
-const factory = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
+const newWork = (page: Page) => page.locator('[data-part=new-work-page]');
 /** The order whose sheet shows. */
 const chosen = (page: Page) => sheet(page).getByRole('heading', { level: 1 });
 /** The names of the rows, in their order. One that has left is between brackets. */
@@ -246,15 +246,15 @@ test('From an outage, Enter leads to what puts the command of Fleet back', { tag
   await expect(today(page)).toHaveAccessibleName('Aujourd’hui 1 pour toi');
   await expect(title(page)).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(factory(page).getByRole('heading', { level: 2, name: 'La commande de Fleet ne se lance plus' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'La commande de Fleet', exact: true }).getByRole('heading', { level: 1, name: 'La commande de Fleet ne se lance plus' })).toBeVisible();
 });
 
 test('From an outage, the digits lead to the spaces, never to an answer that does not show', { tag: '@flow' }, async ({ page }) => {
   await start(page, [{ ...theme(), ...halts() }]);
   await expect(lead(page)).toHaveAccessibleName('À réparer');
   await expect(title(page)).toBeFocused();
-  await page.keyboard.press('1');
-  await expect(here(page)).toHaveText(/^Usine/);
+  await page.keyboard.press('f');
+  await expect(here(page)).toHaveText(/^Le Chief/);
   await page.keyboard.press('0');
   await expect(here(page)).toHaveText(/^Aujourd’hui/);
 });
@@ -284,7 +284,7 @@ test('An outage that comes leaves the answer that its owner has begun', { tag: '
   await expect(lead(page).getByRole('radio').nth(1)).toBeChecked();
   // Once they come back to it, the day opens on what holds the others.
   await page.keyboard.press('Escape');
-  await page.keyboard.press('u');
+  await page.keyboard.press('f');
   await page.keyboard.press('0');
   await expect(lead(page)).toHaveAccessibleName('À réparer');
   await expect(page.locator('#notices')).toHaveText('');
@@ -322,7 +322,7 @@ test('With nothing that waits, the day says so and offers to write a work', { ta
   await expect(today(page)).toHaveAccessibleName('Aujourd’hui rien pour toi');
   expect(await names(pane(page))).toEqual(['Exporter les factures en CSV', 'Thème sombre du site vitrine', 'Factures en double']);
   await lead(page).getByRole('button', { name: 'Nouveau travail' }).click();
-  await expect(factory(page).getByRole('form', { name: 'Nouveau travail' })).toBeVisible();
+  await expect(newWork(page).getByRole('form', { name: 'Nouveau travail' })).toBeVisible();
 });
 
 test('Every key of the day leads somewhere, and Escape comes back from it', { tag: '@flow' }, async ({ page }) => {
@@ -363,7 +363,7 @@ test('Every key of the day leads somewhere, and Escape comes back from it', { ta
   await page.keyboard.press('Escape');
   await expect(title(page)).toBeFocused();
   await expect(lead(page).getByRole('radio').nth(1)).toBeChecked();
-  for (const [key, name] of [['u', 'Usine']]) {
+  for (const [key, name] of [['f', 'Le Chief']]) {
     await page.keyboard.press(key);
     await expect(here(page)).toHaveText(new RegExp(`^${name}`));
     await expect(focus).toHaveCount(1);
@@ -466,8 +466,8 @@ test('Until the day is read, no key acts on what does not show yet', { tag: '@fl
   await start(page, all(), setup);
   await expect(title(page)).toHaveText('Lecture de la journée…');
   await expect(title(page)).toBeFocused();
-  await page.keyboard.press('1');
-  await expect(here(page)).toHaveText(/^Usine/);
+  await page.keyboard.press('f');
+  await expect(here(page)).toHaveText(/^Le Chief/);
   answers();
   await page.keyboard.press('0');
   await expect(title(page)).toHaveText('Neuf travaux t’attendent, dont trois questions');
@@ -791,8 +791,8 @@ test('While the list holds a question back, the digits lead to the spaces', { ta
   asks.push({ ...cause, minutes: 1 });
   await poll(page);
   await expect(more(page)).toBeVisible();
-  await page.keyboard.press('1');
-  await expect(here(page)).toHaveText(/^Usine/);
+  await page.keyboard.press('f');
+  await expect(here(page)).toHaveText(/^Le Chief/);
   await page.keyboard.press('0');
   await expect(more(page)).toHaveCount(0);
   await expect(lead(page).getByRole('radio', { checked: true })).toHaveCount(0);
@@ -1170,8 +1170,8 @@ test('A page comes from its side of the bar, and at once for who asked for still
   await still(page);
   await start(page, all());
   await finish(page);
-  await visit(page, 'Usine');
-  await expect.poll(() => moves(page)).toEqual(['factory-pane from 16px in 240 ms']);
+  await work(page, 'Thème sombre').click();
+  await expect.poll(() => moves(page)).toEqual(['order-pane from 16px in 240 ms']);
   await finish(page);
   /** A page as wide as the window does not widen it while it comes. */
   await page.keyboard.press('Control+k');
@@ -1184,8 +1184,8 @@ test('A page comes from its side of the bar, and at once for who asked for still
   await expect.poll(() => moves(page)).toEqual(['day-pane from -16px in 240 ms']);
   await finish(page);
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await visit(page, 'Usine');
-  await expect(factory(page)).toBeVisible();
+  await work(page, 'Thème sombre').click();
+  await expect(sheet(page)).toBeVisible();
   expect(await moves(page)).toEqual([]);
 });
 
@@ -1211,7 +1211,7 @@ for (const colorScheme of ['light', 'dark'] as const)
     chat.factory.orders = gone();
     await expect(page.locator('#notices')).toContainText('La commande de Fleet');
     await clean('an outage that came');
-    await page.keyboard.press('u');
+    await page.keyboard.press('f');
     await page.keyboard.press('0');
     await expect(lead(page)).toHaveAccessibleName('À réparer');
     await clean('an outage');
@@ -1359,7 +1359,7 @@ test.describe('on a phone', () => {
     await expect(chosen(page)).toHaveText(/Thème sombre/);
     await goBack(page);
     await expect(work(page, 'Thème sombre')).toBeInViewport();
-    await visit(page, 'Usine');
+    await page.getByRole('button', { name: 'Nouveau travail' }).tap();
     await expect(pane(page)).toBeHidden();
     await goBack(page);
     await expect(title(page)).toBeVisible();
@@ -1370,12 +1370,12 @@ test.describe('on a phone', () => {
     await pocket(page);
     await start(page, [invoices()], nothing);
     await lead(page).getByRole('button', { name: 'Nouveau travail' }).tap();
-    const form = factory(page).getByRole('form', { name: 'Nouveau travail' });
+    const form = newWork(page).getByRole('form', { name: 'Nouveau travail' });
     await form.getByLabel('Demande').fill('Réparer la redirection');
     await goBack(page);
     await expect(title(page)).toBeVisible();
     await expect(async () => expect(await page.evaluate(() => history.state?.entries ?? 0)).toBe(0)).toPass();
-    await visit(page, 'Usine');
+    await lead(page).getByRole('button', { name: 'Nouveau travail' }).tap();
     await expect(form.getByLabel('Demande')).toHaveValue('Réparer la redirection');
   });
 
@@ -1661,7 +1661,7 @@ test.describe('on a phone', () => {
     const { chat, row, ask, press, sends, closed } = await acts(page);
     await press('Suspendre…');
     await expect(ask).toHaveAccessibleName('Suspendre « Importer les contacts » ?');
-    await expect(ask).toContainText('Tu le reprends quand tu veux, dans Usine.');
+    await expect(ask).toContainText('Tu le reprends quand tu veux.');
     // The keyboard waits until the field is touched.
     await expect(ask).toBeFocused();
     await expect(ask).toHaveCSS('outline-style', 'none');
@@ -1784,7 +1784,7 @@ test.describe('on a phone', () => {
     await expect(ask).toHaveCount(0);
     await page.clock.runFor(4_000);
     await expect(said).toContainText('Fleet n’a pas encore répondu');
-    await visit(page, 'Usine');
+    await page.getByRole('button', { name: 'Nouveau travail' }).tap();
     await expect(pane(page)).toBeHidden();
     await goBack(page);
     await expect(said).toContainText('Fleet n’a pas encore répondu');
@@ -1960,11 +1960,11 @@ test.describe('on a phone', () => {
     const held = await sends('Suspendre', 'Après la livraison.');
     await ask.getByRole('button', { name: 'Fermer' }).tap();
     await expect(ask).toHaveCount(0);
-    await visit(page, 'Usine');
+    await work(page, 'Thème sombre').tap();
     await expect(pane(page)).toBeHidden();
     // Another order moves, then nothing is read any more.
     chat.factory.orders = [session(), { ...contacts(), acts: ['suspend'] }, { ...theme(), pr: pr('vitrine', 12) }];
-    await expect(page.locator('#factory-pane')).toContainText('#12');
+    await expect(page.locator('#order-pane')).toContainText('#12');
     const reads = holdRequest('orders');
     held.pass();
     await expect.poll(() => chat.factory.acted.length).toBe(1);
@@ -1992,7 +1992,7 @@ test.describe('on a phone', () => {
       await ask.getByRole('button', { name: 'Annuler' }).tap();
       await expect(ask).toHaveCount(0);
       await expect(said).toContainText('Pas parti');
-      await visit(page, 'Usine');
+      await page.getByRole('button', { name: 'Nouveau travail' }).tap();
       await expect(pane(page)).toBeHidden();
       await visit(page, 'Aujourd’hui');
       await expect(row).toBeVisible();
@@ -2096,7 +2096,7 @@ test.describe('on a phone', () => {
     const held = await sends('Suspendre', 'Après la livraison.');
     await ask.getByRole('button', { name: 'Fermer' }).tap();
     await expect(ask).toHaveCount(0);
-    await visit(page, 'Usine');
+    await page.getByRole('button', { name: 'Nouveau travail' }).tap();
     await expect(pane(page)).toBeHidden();
     await goBack(page);
     await stays(row);
@@ -2339,7 +2339,7 @@ test.describe('on a phone', () => {
   });
 
   /** Sends a message from this page. Its receipt comes once the test lets it. */
-  async function sends(page: Page, from: View | 'Aujourd’hui' | 'Échange') {
+  async function sends(page: Page, from: 'Aujourd’hui' | 'Échange') {
     await pocket(page);
     const { holdRequest } = await start(page, all());
     if (from === 'Échange') await page.locator('[data-part=open-exchange]').tap();
@@ -2355,11 +2355,12 @@ test.describe('on a phone', () => {
     };
   }
 
-  for (const [from, ...then] of [['Aujourd’hui', 'Usine'], ['Échange', 'Aujourd’hui'], ['Aujourd’hui', 'Usine', 'Aujourd’hui']] as const)
+  for (const [from, ...then] of [['Aujourd’hui', 'Nouveau travail'], ['Échange', 'Aujourd’hui'], ['Aujourd’hui', 'Nouveau travail', 'Aujourd’hui']] as const)
     test(`A message sent from ${from} that arrives late takes its owner nowhere${then.length > 1 ? ', once they are back' : ''}`, { tag: '@flow' }, async ({ page }) => {
       const arrives = await sends(page, from);
       for (const to of then) {
         if (from === 'Échange' && to === 'Aujourd’hui') await page.locator('[data-part=close-exchange]').tap();
+        else if (to === 'Nouveau travail') await page.getByRole('button', { name: 'Nouveau travail' }).tap();
         else await visit(page, to);
       }
       await arrives();
@@ -2386,10 +2387,11 @@ test.describe('on a phone', () => {
     await expect(page.locator('[data-part=workspace]')).toHaveAttribute('data-exchange', 'true');
   });
 
-  for (const [from, to] of [['Aujourd’hui', 'Usine'], ['Échange', 'Aujourd’hui']] as const)
+  for (const [from, to] of [['Aujourd’hui', 'Nouveau travail'], ['Échange', 'Aujourd’hui']] as const)
     test(`A message sent from ${from} that arrives late leaves its owner on a page where nothing has the focus`, { tag: '@flow' }, async ({ page }) => {
       const arrives = await sends(page, from);
       if (from === 'Échange') await page.locator('[data-part=close-exchange]').tap();
+      else if (to === 'Nouveau travail') await page.getByRole('button', { name: 'Nouveau travail' }).tap();
       else await visit(page, to);
       await blur(page);
       await arrives();

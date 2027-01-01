@@ -7,8 +7,6 @@ import {
   here,
   open,
   openCheck,
-  otherViews,
-  places,
   readingLine,
   request,
   reviewChoices,
@@ -16,8 +14,6 @@ import {
   sends,
   stopped,
   today,
-  viewOf,
-  visit,
 } from './rig';
 import { personal } from './personal';
 
@@ -29,25 +25,14 @@ test.use({
 const zoom = (page: Page, px: number) => page.addStyleTag({ content: `:root {font-size:${px}px}` });
 const ink = (page: Page) => page.evaluate(() => getComputedStyle(document.body).color);
 
-const keys = [
-  ['Usine', '1'],
-] as const;
-
-test('each view shows its key and names the scroller', { tag: '@flow' }, async ({ page }) => {
+test('the day shows its key and names the scroller', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true, {
     prepare: ({ factory }) => void Object.assign(factory, { enabled: true }),
   });
-  await otherViews(page).click();
-  await expect(page.getByRole('menuitem').locator('kbd')).toHaveText(['1']);
-  for (const [name, key] of keys) await expect(viewOf(page, name)).toHaveAttribute('aria-keyshortcuts', key);
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('menu')).toHaveCount(0);
-  for (const [name, key] of keys) {
-    await page.keyboard.press(key);
-    await expect(here(page)).toHaveAccessibleName(new RegExp(`^(${name}|Nouveau travail)`));
-  }
   /** The day has its own scroller, beside the conversation. */
   await expect(today(page)).toHaveAttribute('aria-keyshortcuts', '0');
+  await page.keyboard.press('f');
+  await expect(here(page)).toHaveAccessibleName(/^Le Chief/);
   await page.keyboard.press('0');
   await expect(here(page)).toHaveText(/^Aujourd’hui/);
   await expect(page.getByRole('region', { name: 'Aujourd’hui', exact: true })).toBeVisible();
@@ -61,8 +46,9 @@ test('a waiting decision is counted on the day, from every space', { tag: '@flow
   }, true, true, {
     prepare: ({ factory }) => void Object.assign(factory, { enabled: true }),
   });
-  for (const key of ['u', 'a', 'f']) {
+  for (const key of ['n', 'a', 'f']) {
     await page.keyboard.press(key);
+    if (key === 'n') await page.keyboard.press('Escape');
     await expect(today(page)).toHaveAccessibleName('Aujourd’hui 13 pour toi');
     await expect(today(page).getByText('13 pour toi')).toHaveCSS('color', await ink(page));
   }
@@ -241,8 +227,7 @@ test('help lists every shortcut that works', { tag: '@flow' }, async ({ page }) 
   await page.keyboard.press('?');
   const help = page.getByRole('dialog', { name: 'Raccourcis' });
   await expect(help.locator('kbd')).toHaveText([
-    ...['0', 'A', 'Alt 0', 'Alt 1–9', '←', '→', 'N', 'Suppr', 'Ctrl/⌘ Z'],
-    ...['F', 'J', 'K'],
+    ...['0', 'A', 'Alt 0', 'F', 'Alt 1–9', '←', '→', 'J', 'K', 'N', 'Suppr', 'Ctrl/⌘ Z'],
     ...['↑', '↓', 'J', 'K', 'C', 'Ctrl/⌘ Entrée', 'Ctrl/⌘ Z', 'L', 'Échap'],
     ...['1–9', '↑', '↓', 'Entrée', 'Échap'],
     ...['Entrée', 'Maj Entrée', '/', 'Ctrl/⌘ K', 'Ctrl/⌘ .', '?'],
@@ -284,7 +269,7 @@ test('the bar keeps its one line with large text', { tag: '@flow' }, async ({ pa
   await open(page, undefined, true, true, {
     prepare: ({ factory }) => void Object.assign(factory, { enabled: true }),
   });
-  await page.keyboard.press('u');
+  await page.keyboard.press('f');
   await zoom(page, 24);
   const lines = await page.getByRole('banner').evaluate(
     (el) =>
@@ -467,17 +452,15 @@ test(
     const words = async () => (await page.getByRole('banner').innerText()).split('\n').filter(Boolean);
     const resting = await words();
     const search = process.platform === 'darwin' ? '⌘K' : 'Ctrl K';
-    expect(resting).toEqual(['Aujourd’hui', '13 pour toi', 'Nouveau travail', 'Autres vues', 'Chercher', search, 'Ce poste']);
+    expect(resting).toEqual(['Aujourd’hui', '13 pour toi', 'Nouveau travail', 'Chercher', search, 'Ce poste']);
 
-    // The key of a place is in its tooltip, and beside its name in the menu.
+    // The key of a place is in its tooltip.
     await expect(today(page)).toHaveAttribute('title', /^Touche 0$/m);
     await today(page).hover();
     expect(await words()).toEqual(resting);
-    await otherViews(page).click();
-    for (const [name, key] of keys) await expect(viewOf(page, name).locator('kbd')).toHaveText(key);
-    await page.keyboard.press('Escape');
 
     // The keyboard goes along the bar and moves nothing in it, with zero horizontal overflow.
+    await page.getByRole('button', { name: 'Chercher' }).focus();
     for (let i = 0; i < 10; i++) {
       if (await today(page).evaluate((el) => el === document.activeElement)) break;
       await page.keyboard.press('Shift+Tab');

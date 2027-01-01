@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { here, open, otherViews, poll, today, viewOf } from './rig';
+import { here, open, otherViews, poll, today } from './rig';
 
 function attempt(id: string, repo: string, number: number, head: string, at: string, extra: Record<string, unknown> = {}) {
   return {
@@ -50,13 +50,11 @@ test('Reviews is retired from navigation, shortcuts, help, and search', { tag: '
   await expect(page.locator('[data-part=up]')).toHaveCount(0);
 });
 
-test('With orders, Autres vues lists only Usine', { tag: '@flow' }, async ({ page }) => {
+test('With orders, Autres vues stays absent now that Usine is retired', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true, {
     prepare: ({ factory }) => void Object.assign(factory, { enabled: true }),
   });
-  await otherViews(page).click();
-  await expect(viewOf(page, 'Usine')).toBeVisible();
-  await expect(page.getByRole('menuitem')).toHaveCount(1);
+  await expect(otherViews(page)).toHaveCount(0);
 });
 
 test('Tracked reviews stay folded with alerts surfaced in summary and history pagination', { tag: '@flow' }, async ({ page }) => {

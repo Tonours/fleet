@@ -33,7 +33,7 @@ const marks = (page: Page) => rows(page).locator('svg').evaluateAll((all) => all
 const places = (page: Page) => rows(page).evaluateAll((all) => all.map((row) => Math.round(row.getBoundingClientRect().top)));
 const field = (page: Page) => page.locator('[data-part=composer] textarea');
 const today = (page: Page) => page.getByRole('region', { name: 'Aujourd’hui', exact: true });
-const factory = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
+const newWork = (page: Page) => page.locator('[data-part=new-work-page]');
 
 const minute = 60_000;
 const at = (minutes: number) => new Date(now - minutes * minute).toISOString();
@@ -160,10 +160,8 @@ test('Beside the page of a machine the Chief keeps its conversation, under its o
 test('The page of a machine lists who works, and leaves to the Chief what came since the return', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 900 });
   await start(page, { subjects: [{ ...search }], asks: [], orders: [] });
-  const working = page.locator('[data-part=at-work]');
   await machine(page);
   await expect(work(page, 'Filtres de recherche')).toBeVisible();
-  await expect(working).toBeHidden();
   const summary = page.locator('#main-pane').getByText('Depuis ton retour');
   await expect(summary).toBeVisible();
   await page.setViewportSize({ width: 2560, height: 900 });
@@ -436,7 +434,7 @@ test('The keys go from a work to the next one, to the field and back to the day'
   await machine(page);
   await expect(title(page)).toBeFocused();
   await page.keyboard.press('n');
-  await expect(factory(page).getByRole('form', { name: 'Nouveau travail' }).getByRole('textbox', { name: 'Demande' })).toBeFocused();
+  await expect(newWork(page).getByRole('form', { name: 'Nouveau travail' }).getByRole('textbox', { name: 'Demande' })).toBeFocused();
 });
 
 test('The search finds both machines, and leads to their pages', { tag: '@flow' }, async ({ page }) => {
@@ -971,7 +969,6 @@ test.describe('on a phone', () => {
       await page.setViewportSize({ width, height });
       await pocket(page);
       await start(page, { prepare: lists(2, 3) });
-      await visit(page, 'Usine');
       await find(page, 'Accès par dépôt');
       const access = part(page, 'Accès');
       await expect(access.getByRole('heading')).toBeInViewport({ ratio: 1 });
@@ -986,8 +983,6 @@ test.describe('on a phone', () => {
       await goBack(page);
       await expect(detail).toHaveCount(0);
       await expect(row).toBeFocused();
-      await goBack(page);
-      await expect(factory(page)).toBeVisible();
       await goBack(page);
       await expect(today(page)).toBeVisible();
     });
@@ -1087,7 +1082,6 @@ test.describe('on a phone', () => {
   test('The back button leads from a work to its machine, then to the day, then out of the app', { tag: '@flow' }, async ({ page }) => {
     await pocket(page, attic);
     await start(page);
-    await visit(page, 'Usine');
     await find(page, 'grenier');
     await expect(title(page)).toBeFocused();
     for (const [words, , shows] of opens) {
@@ -1105,12 +1099,12 @@ test.describe('on a phone', () => {
   test('The back button leads from a machine to where its owner was, and not to it again', { tag: '@flow' }, async ({ page }) => {
     await pocket(page, attic);
     await start(page);
-    await visit(page, 'Usine');
-    await expect(factory(page)).toBeVisible();
+    await page.getByRole('button', { name: 'Nouveau travail' }).tap();
+    await expect(newWork(page)).toBeVisible();
     await find(page, 'grenier');
     await expect(title(page)).toBeFocused();
     await goBack(page);
-    await expect(factory(page)).toBeVisible();
+    await expect(newWork(page)).toBeVisible();
     await goBack(page);
     await expect(today(page)).toBeVisible();
   });

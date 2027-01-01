@@ -3,7 +3,7 @@ import { order } from './factory';
 import { personal } from './personal';
 import { small } from './phone';
 import { entries } from './queue';
-import { find, headline, open, plus, seedMessages, today, tour, visit } from './rig';
+import { find, headline, open, plus, projectPage, seedMessages, today, toProject, tour, visit } from './rig';
 import { look, other, sheet, steps } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -35,6 +35,7 @@ const factory = (page: Page) =>
       Object.assign(chat.factory, {
         enabled: true,
         acts: true,
+        projects: ['web'],
         orders: [
           order('export', 'reviewing', now, { title: 'Exporter', who: 'owner', hold: why, action: why }),
           order('menu', 'building', now, { title: 'Garder le menu' }),
@@ -42,7 +43,6 @@ const factory = (page: Page) =>
       });
     },
   });
-const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
 /** The pointer rests in a corner where nothing answers it. */
 const away = (page: Page) => page.mouse.move(2, page.viewportSize()!.height - 2);
 const queue = (page: Page) =>
@@ -68,10 +68,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await factory(page);
     await pressed(page.getByRole('button', { name: 'Chercher' }));
     await pressed(today(page));
-    await visit(page, 'Usine');
-    await pressed(view(page).getByRole('button', { name: 'Nouveau travail' }));
+    await pressed(page.getByRole('button', { name: 'Nouveau travail' }));
+    await toProject(page);
     // The name of an order has its whole line as a target, and the line says it.
-    await pressed(view(page).locator('[data-order=menu] [data-item]'), press, view(page).locator('[data-order=menu]'));
+    await pressed(projectPage(page).locator('[data-work=menu] [data-item]'), press, projectPage(page).locator('[data-work=menu] [data-item]'));
     await look(page, 'Exporter');
     await pressed(sheet(page).getByRole('button', { name: 'Relancer' }), main);
     await pressed(sheet(page).getByRole('button', { name: 'Autres actions' }));
@@ -198,18 +198,19 @@ test('An answer is pressed like the rest, and what is off not at all', { tag: '@
 
 test('What is off says nothing under the pointer, whatever its kind', { tag: '@flow' }, async ({ page }) => {
   await factory(page);
-  await visit(page, 'Usine');
   const kinds = new Set<string | null>();
-  for (const opens of [() => expect(view(page).getByRole('button', { name: 'Nouveau travail' })).toBeVisible(), () => look(page, 'Exporter')]) {
+  for (const opens of [() => toProject(page), () => look(page, 'Exporter')]) {
     await opens();
     for (const one of await page.locator('[data-variant]:visible').all()) {
       kinds.add(await one.getAttribute('data-variant'));
+      const was = await one.getAttribute('aria-disabled');
       await one.evaluate((el) => el.setAttribute('aria-disabled', 'true'));
       const shades = () => one.evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]);
       await away(page);
       const rest = await shades();
       await one.hover({ force: true });
       expect(await shades(), await one.innerText()).toEqual(rest);
+      await one.evaluate((el, had) => (had === null ? el.removeAttribute('aria-disabled') : el.setAttribute('aria-disabled', had)), was);
     }
   }
   expect([...kinds]).toEqual(expect.arrayContaining(['default', 'ghost', 'outline']));
@@ -285,7 +286,6 @@ test('Where the system sets the colours, a press has a line', { tag: '@flow' }, 
   await page.mouse.up();
   await expect(search).toHaveCSS('outline-style', 'none');
   // It keeps the line until its mark comes.
-  await visit(page, 'Usine');
   await look(page, 'Exporter');
   holdRequest('order');
   await (await other(page, 'Abandonner…')).click();
@@ -358,14 +358,14 @@ test('The pointer shades at once, what it leaves goes back in 100 ms, and what c
 
 test('What comes under a pointer that stays still takes no shade until it moves', { tag: '@flow' }, async ({ page }) => {
   await factory(page);
-  await visit(page, 'Usine');
-  const row = view(page).locator('[data-order=menu]');
+  await toProject(page);
+  const row = projectPage(page).getByRole('button', { name: /Garder le menu/ });
   await expect(row).toBeVisible();
   const at = await middle(row);
-  await visit(page, 'Aujourd’hui');
+  await look(page, 'Exporter');
   await page.mouse.move(at.x, at.y);
-  await expect(headline(page)).toBeVisible();
-  await page.keyboard.press('u');
+  await expect(sheet(page)).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(row).toBeVisible();
   const rest = await ground(row);
   await expect.poll(() => row.evaluate((el) => el.matches(':hover'))).toBe(true);

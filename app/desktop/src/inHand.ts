@@ -31,12 +31,12 @@ export interface Stand {
 }
 
 /** The view that has a page. */
-export const spaceOf = (page: Page): Space => (page.to === 'order' ? 'factory' : page.to === 'agent' ? 'agent' : page.space);
+export const spaceOf = (page: Page): Space => (page.to === 'order' ? 'order' : page.to === 'agent' ? 'agent' : page.space);
 
 /** The page of a work in a view: the one that its owner left there, else the one that tells it there. */
 export function pageIn({ page, order, pr }: Tab, space: Space): Page {
   if (spaceOf(page) === space) return page;
-  if (space === 'factory' && order) return { to: 'order' };
+  if (space === 'order' && order) return { to: 'order' };
   if ((space === 'personal' || space === 'reviews') && pr) return { to: 'pull', space };
   return { to: 'agent' };
 }
@@ -118,7 +118,7 @@ const text = (value: unknown) => (typeof value === 'string' && value ? value : u
 function pageOf(value: unknown, { order, thread, pr }: Refs): Page | undefined {
   const { to, space } = Object(value) as Record<string, unknown>;
   if (to === 'agent' && thread) return { to };
-  if (to === 'order' && order) return { to };
+  if ((to === 'order' || to === 'factory') && order) return { to: 'order' };
   if (to === 'pull' && pr && (space === 'personal' || space === 'reviews')) return { to, space };
 }
 const isStep = (at: unknown): at is number => Number.isInteger(at) && (at as number) >= 0 && (at as number) <= line.length;

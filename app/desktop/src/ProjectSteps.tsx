@@ -52,6 +52,7 @@ interface Editor {
 
 const keys = new WeakMap<Step, number>();
 let next = 0;
+const cachedLines = new Map<string, ProjectLine>();
 function keyOf(step: Step) {
   if (!keys.has(step)) keys.set(step, ++next);
   return keys.get(step)!;
@@ -202,7 +203,12 @@ interface Props {
 
 export function ProjectSteps({ project, scope, offline, children }: Props) {
   const kept = draftAt<Typed>(`${cachePrefix(scope)}line:${project}:draft`);
-  const [read, setRead] = useState<ProjectLine>();
+  const lineKey = `${cachePrefix(scope)}${scope.board.daemon?.pid ?? ''}:line:${project}`;
+  const [read, setRead] = useState<ProjectLine | undefined>(() => cachedLines.get(lineKey));
+  const remember = (line: ProjectLine) => {
+    cachedLines.set(lineKey, line);
+    setRead(line);
+  };
   const [error, fail] = useState<string>();
   const [sent, tell] = useState<string>();
   const [pending, wait] = useState<{ id?: string; wait: Wait }>();
@@ -220,21 +226,21 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
     if (left && sameLine(line.workflow, written(left.draft, line.workflow.dismissed), line.recipe.wakes)) kept.set(null);
   };
   useEffect(() => {
-    if (offline || read) return;
+    if (offline) return;
     let live = true;
     exchange(scope, 'line', { project }).then(
       (line) => {
         if (!live) return;
         settle(line);
         fail(undefined);
-        setRead(line);
+        remember(line);
       },
-      (error) => live && fail(whyNot(error)),
+      (error) => live && !cachedLines.has(lineKey) && fail(whyNot(error)),
     );
     return () => {
       live = false;
     };
-  }, [offline, read]);
+  }, [offline, scope.target, scope.board.daemon?.pid, project]);
   const count = kept.useOf(() => (read ? changes(read.workflow, workflow(), read.recipe.wakes).length : 0));
   kept.useOf(() => {
     if (!read) return '';
@@ -310,7 +316,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
           return !found.problem && sameLine(found.workflow, whole, found.recipe.wakes) ? found : { ...found, refused: `order workflow refused: the line of ${project} changed since it was read` };
         },
       });
-      setRead(reply);
+      remember(reply);
       compare(false);
       if (reply.refused) {
         settle(reply);

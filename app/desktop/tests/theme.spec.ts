@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { personal } from './personal';
 import { entries } from './queue';
-import { choose, faint, filled, find, focusMark, open, places, plus, seedMessages, shapes, source, tinted, today, tour, unmarked, visit } from './rig';
+import { choose, faint, filled, find, focusMark, machine, open, places, plus, seedMessages, shapes, source, tinted, today, tour, unmarked, visit } from './rig';
 import { syntheticProfileOption } from './scenario';
 
 /** The colours the system and the top layer really use. */
@@ -399,14 +399,14 @@ test('The place that shows has the ground of its page at once, and nothing arriv
       moves: bar.getAnimations({ subtree: true }).filter((one) => (one.effect as KeyframeEffect).target!.closest('.tab') && Reflect.get(one, 'transitionProperty') !== '--shade').length,
     }));
   for (const act of ['click', 'press'] as const) {
-    await visit(page, 'Usine');
+    await machine(page);
     expect(await lit(), 'the day, then a view').toEqual({ grounds: [false, true], moves: 0 });
     await (act === 'click' ? today(page).click() : today(page).press('Enter'));
     expect(await lit(), `the day after a ${act}`).toEqual({ grounds: [true], moves: 0 });
   }
   await visit(page, 'Aujourd’hui');
   await expect(page.locator('.appear').filter({ visible: true })).toHaveCount(0);
-  await visit(page, 'Usine');
+  await machine(page);
   await visit(page, 'Aujourd’hui');
   const arriving = () =>
     page.evaluate(() => document.getAnimations().filter((one) => one instanceof CSSAnimation && one.animationName === 'appear').length);

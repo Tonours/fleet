@@ -129,7 +129,7 @@ export function requestBelongsToOrder(
 
 /**
  * The waiting questions that an order's sheet carries inline for its owner to answer.
- * Single source of truth shared by the day (`dayOf`), Usine, and the order sheet.
+ * Single source of truth shared by the day (`dayOf`), the project page, and the order sheet.
  */
 export function sheetQuestionsOf(
   order: OrderRow,

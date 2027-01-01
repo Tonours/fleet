@@ -23,28 +23,28 @@ async function openFirstReview(page: Page) {
   await expect(page.locator('section[aria-label="Relecture"]')).toBeVisible();
 }
 
-const title = (page: Page) => page.locator('section[aria-label="Usine"]').getByText('Titre à jour').first();
+const title = (page: Page) => page.locator('section[aria-label="Ordre"]').getByText('Titre à jour').first();
 
 test('a space changed while hidden shows its new content', { tag: '@flow' }, async ({ page }) => {
   const now = Date.parse('2026-12-16T08:45:00Z');
-  const rig = await open(page, undefined, true, false, {
+  const rig = await open(page, undefined, true, true, {
     now,
     prepare(chat) {
       chat.factory.enabled = true;
       chat.factory.follows = true;
-      chat.factory.orders = [order('o1', 'building', now, { title: 'Ancien titre' })];
+      chat.factory.orders = [order('o1', 'checking', now, { title: 'Ancien titre', who: 'owner', hold: 'En attente' })];
     },
   });
-  await page.keyboard.press('u');
-  await expect(here(page)).toContainText('Usine');
+  await day(page).getByRole('button', { name: /Ancien titre/ }).click();
+  await expect(page.locator('section[aria-label="Ordre"] h1')).toHaveText('Ancien titre');
   await page.keyboard.press('0');
   await expect(here(page)).toContainText('Aujourd’hui');
-  rig.chat.factory.orders = [order('o1', 'building', now, { title: 'Titre à jour' })];
+  rig.chat.factory.orders = [order('o1', 'checking', now, { title: 'Titre à jour', who: 'owner', hold: 'En attente' })];
   await rig.refresh();
   // Drawn while hidden, after the visible space.
   await expect(title(page)).toBeAttached();
   await expect(title(page)).toBeHidden();
-  await page.keyboard.press('u');
+  await page.keyboard.press('Alt+1');
   await expect(title(page)).toBeVisible();
 });
 
@@ -92,17 +92,19 @@ test('slash reaches the message field at once after a move', { tag: '@flow' }, a
 
 test('back on Aujourd’hui, a decision answered elsewhere can no longer be sent', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install();
-  const rig = await open(page, undefined, true, true, { prepare(chat) { chat.factory.enabled = true; } });
+  const rig = await open(page, undefined, true, true);
+  await openFirstReview(page);
+  await page.keyboard.press('0');
   const card = page.locator('[data-part=ask-decision]');
   await expect(card.getByRole('radio').first()).toBeEnabled();
-  await page.keyboard.press('u');
-  await expect(here(page)).toContainText('Usine');
+  await page.keyboard.press('Alt+1');
+  await expect(page.locator('section[aria-label="Relecture"]')).toBeVisible();
   // No poll from here on: only the return can read it.
   await page.clock.pauseAt(Date.now() + 1_000);
   await page.keyboard.press('0');
   await expect(card.getByRole('radio').first()).toBeEnabled();
-  await page.keyboard.press('u');
-  await expect(here(page)).toContainText('Usine');
+  await page.keyboard.press('Alt+1');
+  await expect(page.locator('section[aria-label="Relecture"]')).toBeVisible();
   rig.chat.decisions.flags.change = 'replace';
   await page.keyboard.press('0');
   await expect(card.getByRole('heading', { name: 'Envoi suspendu' })).toBeVisible();
@@ -229,17 +231,24 @@ test('several moves at once keep the place left in each space', { tag: '@flow' }
 
 test('a review out of reach goes at once, even behind another space', { tag: '@flow' }, async ({ page }) => {
   let reachable = true;
+  const now = Date.parse('2026-12-16T08:45:00Z');
   const rig = await open(page, (board) => {
     const row = board.desktop.history.items[2];
     board.desktop.history.items = reachable ? [{ ...row, repo: 'atelier/ailleurs' }] : [];
     board.desktop.watch = [];
     board.prs!.requests = [];
     if (!reachable) board.needsYou.questions.items[0].text = 'Relevé sans ce dépôt';
-  }, true, false, { prepare(chat) { chat.factory.enabled = true; } });
+  }, true, false, {
+    now,
+    prepare(chat) {
+      chat.factory.enabled = true;
+      chat.factory.orders = [order('o1', 'building', now, { title: 'Ordre de fond' })];
+    },
+  });
   const dayPane = page.locator('[data-part=day]');
   await expect(dayPane).toContainText('ailleurs');
-  await page.keyboard.press('u');
-  await expect(here(page)).toContainText('Usine');
+  await dayPane.getByRole('button', { name: /Ordre de fond/ }).click();
+  await expect(page.locator('section[aria-label="Ordre"]')).toBeVisible();
   await page.evaluate(() => {
     const kept: boolean[] = [];
     Object.assign(window, { kept });
@@ -303,15 +312,17 @@ test('a short conversation followed to its end does not scroll the next space', 
 test('back on Aujourd’hui, an answer without its receipt is looked for at once', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize(appWindow);
   await page.clock.install();
-  const rig = await open(page, undefined, true, true, { prepare(chat) { chat.factory.enabled = true; } });
+  const rig = await open(page, undefined, true, true);
+  await openFirstReview(page);
+  await page.keyboard.press('0');
   const card = await draftChoices(page);
   await card.getByRole('checkbox', { name: 'Contacts' }).check();
   await card.getByText('Relire', { exact: true }).click();
   rig.chat.decisions.flags.lost = true;
   await card.getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
   await expect(card.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
-  await page.keyboard.press('u');
-  await expect(here(page)).toContainText('Usine');
+  await page.keyboard.press('Alt+1');
+  await expect(page.locator('section[aria-label="Relecture"]')).toBeVisible();
   // No poll from here on: only the return can look for it.
   await page.clock.pauseAt(Date.now() + 1_000);
   const calls = journal(rig.chat);
@@ -393,12 +404,14 @@ test('an action drawn while its space was hidden still changes space', { tag: '@
 
 for (const by of ['its label', 'the option itself']) {
   test(`an option clicked by ${by} right after a move is chosen`, { tag: '@flow' }, async ({ page }) => {
-    await open(page, undefined, true, true, { prepare(chat) { chat.factory.enabled = true; } });
+    await open(page, undefined, true, true);
+    await openFirstReview(page);
+    await page.keyboard.press('0');
     const option = page.locator('[data-part=ask-decision]').getByRole('radio').last();
     await expect(option).toBeEnabled();
     await expect(option).not.toBeChecked();
-    await page.keyboard.press('u');
-    await expect(here(page)).toContainText('Usine');
+    await page.keyboard.press('Alt+1');
+    await expect(page.locator('section[aria-label="Relecture"]')).toBeVisible();
     await page.waitForTimeout(200);
     await page.evaluate(async (byLabel) => {
       document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true, cancelable: true }));
@@ -494,13 +507,15 @@ test('a review chosen from the palette while another space settles opens its she
       number: 100 + i,
       title: `Avis ${i}`,
     }));
-  }, true, true, { prepare(chat) { chat.factory.enabled = true; } });
+  }, true, true);
+  await openFirstReview(page);
+  await page.keyboard.press('0');
   await page.getByRole('main').focus();
   await page.evaluate(async () => {
-    const press = (key: string, ctrlKey = false) =>
-      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey, bubbles: true, cancelable: true }));
-    press('u');
-    press('k', true);
+    const press = (key: string, opts: { ctrlKey?: boolean; altKey?: boolean } = {}) =>
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, code: opts.altKey ? `Digit${key}` : '', ...opts, bubbles: true, cancelable: true }));
+    press('1', { altKey: true });
+    press('k', { ctrlKey: true });
     const drawn = async <T,>(find: () => T | null | undefined) => {
       for (let i = 0; i < 200 && !find(); i++) await Promise.resolve();
       return find()!;

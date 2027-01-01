@@ -181,8 +181,6 @@ type Props = {
   chiefOps?: RefObject<ChiefOps | null>;
   /** What stops every message from here, said above the field. */
   stopped?: ReactNode;
-  /** The agents at work, when nothing waits. */
-  atWork?: ReactNode;
 };
 
 const said = 'm-0 text-base whitespace-pre-wrap text-foreground';
@@ -614,7 +612,6 @@ export function Conversation({
   onAttention,
   chiefOps,
   stopped,
-  atWork,
 }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope);
@@ -2079,7 +2076,7 @@ export function Conversation({
         )}
         {call}
         <FootLine>
-          {halted || (!queued && atWork)}
+          {halted}
           {queued}
         </FootLine>
         {(alone || wide) && (

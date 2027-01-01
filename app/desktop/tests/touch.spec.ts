@@ -40,8 +40,7 @@ const proposal = (id: string) => ({
   expiresAt: new Date(now + 3_600_000).toISOString(),
 });
 
-/** The one of Usine: the bar has another of the same name. */
-const writes = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true }).getByRole('button', { name: 'Nouveau travail' });
+const writes = (page: Page) => page.getByRole('button', { name: 'Nouveau travail' });
 
 type Adjust = Parameters<typeof open>[1];
 type Prepare = NonNullable<NonNullable<Parameters<typeof open>[4]>['prepare']>;
@@ -101,7 +100,6 @@ async function corrected(page: Page, where: (typeof pages)[number] = 'agent', co
   } else {
     const { pull } = await works(page, [ready()]);
     pull.files = files;
-    await visit(page, 'Usine');
     await lineOf(page, ready().id).tap();
   }
   const on = where === 'agent' ? beside(page) : sheet(page);
@@ -173,15 +171,10 @@ for (const [held, viewport] of [
 
     test('fits its pages and a finger: the factory', { tag: '@flow' }, async ({ page }) => {
       await factory(page);
-      await visit(page, 'Usine');
-      await expect(page.getByRole('list', { name: 'Ordres' })).toBeVisible();
-      await fits(page, 'orders');
-      for (const name of ['Terminés', /^Projets/]) {
-        await page.getByRole('navigation', { name: 'Vues de l’usine' }).getByRole('button', { name }).tap();
-        if (typeof name !== 'string') await page.getByRole('menuitem', { name: 'web' }).tap();
-        await fits(page, String(name));
-      }
-      await projectPage(page).getByRole('button', { name: 'Usine' }).tap();
+      await page.locator('[data-project-link=web]').tap();
+      await expect(projectPage(page)).toBeVisible();
+      await fits(page, 'project');
+      await projectPage(page).getByRole('button', { name: 'Aujourd’hui' }).tap();
       await writes(page).tap();
       await expect(page.getByRole('form', { name: 'Nouveau travail' })).toBeVisible();
       await fits(page, 'new order');
@@ -340,7 +333,6 @@ async function type(page: Page, [, left]: Phone) {
 async function line(page: Page, text = 1, adjust?: Adjust) {
   await factory(page, adjust);
   if (text > 1) await enlarge(page, text);
-  await visit(page, 'Usine');
   const project = await toProject(page);
   await project.getByRole('button', { name: 'Changer · Code' }).tap();
   return project;
@@ -443,7 +435,6 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
   },
   async 'a new order'(page, _, adjust) {
     await factory(page, adjust);
-    await visit(page, 'Usine');
     await writes(page).tap();
     const form = page.getByRole('form', { name: 'Nouveau travail' });
     return [form.getByLabel('Demande'), form.getByRole('button', { name: /^Lancer/ })];
@@ -451,7 +442,6 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
   /** What is said of the other one takes a line of its own, over the button. */
   async 'a work close to another'(page, _, adjust) {
     await factory(page, adjust);
-    await visit(page, 'Usine');
     await writes(page).tap();
     const form = page.getByRole('form', { name: 'Nouveau travail' });
     await form.getByLabel('Demande').fill('Exporter les factures en PDF. ');
@@ -461,7 +451,6 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
   /** What it says of that stands with its button. */
   async 'a new order that did not leave'(page) {
     const { holdRequest } = await factory(page);
-    await visit(page, 'Usine');
     await writes(page).tap();
     const form = page.getByRole('form', { name: 'Nouveau travail' });
     await form.getByLabel('Demande').fill('Réparer la redirection');
@@ -879,7 +868,6 @@ test('what comes over a form, and what leaves, moves neither the field nor what 
   await pocket(page);
   await bars(page);
   const { state } = await factory(page);
-  await visit(page, 'Usine');
   await writes(page).tap();
   const field = page.getByRole('form', { name: 'Nouveau travail' }).getByLabel('Résultat attendu');
   await field.tap();
@@ -1103,7 +1091,6 @@ const toAgent = async (page: Page) => {
   await expect(beside(page).locator('[data-part=head] h2')).toBeVisible();
 };
 const toSheet = async (page: Page) => {
-  await visit(page, 'Usine');
   await lineOf(page, 'dark').tap();
   await sheet(page).waitFor();
 };
@@ -1115,7 +1102,6 @@ const toExchange = async (page: Page) => {
 const places: [string, string, string, ((page: Page) => Promise<unknown>)?][] = [
   ['Fleet', 'main .foot', 'main .foot', toExchange],
   ['an agent', '[data-part=subject] .foot', '.call-row', toAgent],
-  ['Usine', '.call-row', '.call-row', (page) => visit(page, 'Usine')],
   ['a machine', 'main .foot', 'main .foot', (page) => machine(page, 'atelier')],
   ['the sheet of an order', '.order-foot', '.order-foot', toSheet],
 ];
@@ -1225,7 +1211,6 @@ for (const high of [456, 590]) {
     await pocket(page);
     await bars(page);
     const { chat } = await factory(page);
-    await visit(page, 'Usine');
     await writes(page).tap();
     const send = page.getByRole('form').getByRole('button', { name: /^Lancer/ });
     for (const name of ['Demande', 'Résultat attendu', 'À ne pas changer', 'Nom du travail']) {

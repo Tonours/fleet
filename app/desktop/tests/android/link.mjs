@@ -525,6 +525,9 @@ await step('nothing is approved without a finger', async () => {
   shell('input keyevent BACK');
   assert.equal(await answer, 'canceled');
   assert.equal(host.status('left'), 'pending');
+  // On Android 11 the callback can arrive while SystemUI is still removing the dialog.
+  await until('the biometric window to close', () =>
+    !/^\s*Window #\d+ Window\{[^\n]*\bBiometricPrompt\b[^\n]*\}:/m.test(shell('dumpsys window windows')));
 });
 
 await step('a locked phone opens no connection and approves nothing', async () => {

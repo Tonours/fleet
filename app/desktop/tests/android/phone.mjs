@@ -114,8 +114,13 @@ export function lock() {
 }
 
 export async function unlock() {
-  shell('input keyevent WAKEUP && wm dismiss-keyguard');
-  await see('the field of the PIN', ({ password }) => password);
+  shell('input keyevent WAKEUP');
+  await until('the field of the PIN', async () => {
+    if ((await screen()).some(({ password }) => password)) return true;
+    // The first request can arrive before SystemUI has drawn its lock screen.
+    if (locked()) shell('wm dismiss-keyguard');
+    return false;
+  }, 40_000);
   shell(`input text ${PIN} && input keyevent ENTER`);
   await until('an unlocked phone', () => !locked());
 }

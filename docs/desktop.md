@@ -212,7 +212,7 @@ Escape returns to the day.
 
 Single-key shortcuts stay off in text fields, inside the answers and while a dialog is open. The title of the day, the headline and the question are the exception, and so is the page of an agent that asks a question with choices: a digit picks an answer from there and a letter keeps its meaning. The answer it picks comes back into view, and it leaves with Enter or the button only. From any other control, and from the name of anything else, a digit never answers. The arrows go on from an empty field, never from one that has words. What scrolls and has the focus keeps the arrows that scroll it: the text of an agent takes Up and Down, the changes of a file take all four. No letter and no arrow closes a page. The window opens on the title of the day, and **Continuer** leads to the question. Enter or Space on a control scrolled out of view only shows that control again. If it stays covered, neither key activates it and neither a digit nor an arrow can pick it.
 
-If you dictate or press keys by accident, clear **Raccourcis à une touche** at the bottom of help. It turns off the digits and the letters of the spaces, `N`, `J`, `K`, `/`, `H`, `L` and `?` on this machine. A digit then picks nothing from a title, the question or the page that shows its text. The keys of the answers, the arrows, Escape, Ctrl or Command K and Alt with a digit stay active, and **Raccourcis** in the menu of the machine still opens help.
+If you dictate or press keys by accident, clear **Raccourcis à une touche** at the bottom of help. It turns off the digits and the letters of the spaces, `N`, `J`, `K`, `/`, `L` and `?` on this machine. A digit then picks nothing from a title, the question or the page that shows its text. The keys of the answers, the arrows, Escape, Ctrl or Command K and Alt with a digit stay active, and **Raccourcis** in the menu of the machine still opens help.
 
 ## On a phone
 
@@ -866,7 +866,7 @@ Type these words in the terminal that launched `npm run demo`, then refresh. The
 | Scenario | Steps |
 | --- | --- |
 | Decisions (R07, R08) | Answer two linked questions, open a pull request or **Reviews**, come back and change the first answer from the review. Send once and check both recipients. Restart the demo for each conflict and type `replace`, `outside` or `withdraw` before sending |
-| Results (R11) | Press `P`, open **Affiner les droits** and its result. Compare the captures, complete the blocked test and review the section. Type `push` and reload: the earlier checks move to the history |
+| Results (R11) | Open **Affiner les droits** from **Aujourd’hui** and its result. Compare the captures, complete the blocked test and review the section. Type `push` and reload: the earlier checks move to the history |
 | Review request (R12) | Preview a message, then type `push`: the old confirmation fails. Reload, repeat a check, publish the section and prepare a new preview. Then type `lost` before confirming, then reopen the request to find the receipt. In another run, type `unknown`, confirm, withdraw, type `found` and check the request: the late delivery stays withdrawn. `refused` simulates a refusal. The receipt is simulated and nothing reaches Slack |
 | Follow-up (R13, R14) | Confirm a request, then type `decision`, `unavailable` and `updated` one at a time. Type `obsolete` before withdrawing, and retire the earlier question from **Examiner la question précédente** |
 

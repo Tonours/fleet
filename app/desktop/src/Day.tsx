@@ -54,6 +54,8 @@ interface Props {
   reading: boolean;
   /** Every source of the day answered. */
   whole: boolean;
+  /** The waiting count is a lower bound (e.g. partial PR list). */
+  atLeast?: boolean;
   /** Counts the visits: another one starts without a hand on the list. */
   visit: number;
   /** The groups that the owner unfolded, kept while another page shows. */
@@ -554,7 +556,7 @@ const Then = ({ works }: { works: readonly Work[] }) =>
  * What waits for the owner, by what they do of it, and what goes on without them. The first one stands open at the top.
  * Nothing changes place under a hand, so that a press never lands on another work.
  */
-export const Today = memo(function Today({ day, acts, skew, offline, reading, whole, visit, unfolded, heading, tools, keys, request, strip, notes, requests, open, repair, links, create, write, shown: isShown = true, hidden }: Props) {
+export const Today = memo(function Today({ day, acts, skew, offline, reading, whole, atLeast, visit, unfolded, heading, tools, keys, request, strip, notes, requests, open, repair, links, create, write, shown: isShown = true, hidden }: Props) {
   const page = useRef<HTMLElement>(null);
   const over = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -674,7 +676,7 @@ export const Today = memo(function Today({ day, acts, skew, offline, reading, wh
               go();
             }}
           >
-            {reading ? 'Lecture de la journée…' : titleOf(day, whole)}
+            {reading ? 'Lecture de la journée…' : titleOf(day, whole, atLeast)}
           </h1>
         </header>
         {notes}

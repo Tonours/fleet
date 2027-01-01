@@ -7,7 +7,7 @@ const places = ['reviews'] as const;
 type Place = (typeof places)[number];
 
 /** What is marked for the owner in a space. Undefined when its last reading failed: it says nothing new. */
-export function marked(board: Reading, _place: Place): string[] | undefined {
+export function marked(board: Reading): string[] | undefined {
   if (board.sources.some((source) => source.stale && source.name.toLowerCase() === 'github')) return;
   return board.prs?.requests?.map(identity);
 }
@@ -28,7 +28,7 @@ export function useNews(scope: Scope, space: Space): Record<Place, boolean> {
   const { board, disabled } = scope;
   useEffect(() => {
     const place = places.find((id) => id === space);
-    const rows = place && !disabled && marked(board, place);
+    const rows = place && !disabled && marked(board);
     if (!rows) return;
     try {
       localStore.setItem(key(scope, place), JSON.stringify(rows));
@@ -37,7 +37,7 @@ export function useNews(scope: Scope, space: Space): Record<Place, boolean> {
     }
   }, [scope.target, board, disabled, space]);
   const fresh = (place: Place) => {
-    const rows = place !== space && !disabled && marked(board, place);
+    const rows = place !== space && !disabled && marked(board);
     if (!rows || !rows.length) return false;
     const known = seen(key(scope, place));
     return rows.some((id) => !known.includes(id));

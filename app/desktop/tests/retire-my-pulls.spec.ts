@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { day, night } from './beside';
 import { personal } from './personal';
-import { here, machine, offered, open, otherViews, poll, visit } from './rig';
+import { here, machine, offered, open, otherViews, poll, today, visit } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -356,3 +356,33 @@ for (const motion of ['no-preference', 'reduce'] as const)
       );
       expect(under).toBe(aimed);
     });
+
+test('M2 · partial reading of own PRs says Au moins in headline and tab', { tag: '@flow' }, async ({ page }) => {
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions.items = [];
+      b.desktop.missions = [];
+      b.desktop.agents = [];
+      b.prs = {
+        total: 12,
+        read: 2,
+        readAt: new Date(now).toISOString(),
+        requests: [],
+        groups: [
+          {
+            key: 'feedback',
+            items: [
+              { repo: 'atelier/web', number: 10, title: 'Une PR', fact: 'Changes requested', head: 'a'.repeat(40), updatedAt: new Date(now).toISOString(), forYou: true },
+            ],
+          },
+        ],
+      };
+    },
+    true,
+    true,
+    { now, today: true },
+  );
+  await expect(page.locator('[data-part=day] h1')).toHaveText(/^Au moins un travail t’attend/);
+  await expect(today(page)).toHaveAccessibleName('Aujourd’hui au moins 1 pour toi');
+});

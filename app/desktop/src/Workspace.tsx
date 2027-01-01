@@ -2333,12 +2333,13 @@ export const Workspace = memo(function Workspace(props: Props) {
   const n = works.waits.length + (works.outage ? 1 : 0);
   /** What goes on from a work that is over: the first one that waits for its owner, but for itself. */
   const upNext = works.waits.find((work) => inHand.on && !same([inHand.on], work));
-  const toMe = (n: number) => (n ? { word: `${n} pour toi`, mine: true } : {});
+  const atLeast = !!board.prs && board.prs.read < board.prs.total;
+  const toMe = (n: number, more = false) => (n ? { word: `${more ? 'au moins ' : ''}${n} pour toi`, mine: true } : {});
   const counted = reading
     ? { word: 'lecture…', mine: false }
     : props.disabled
       ? { word: `état ${dated('de', hour, new Date().toISOString())}`, mine: false }
-      : { word: greeting.leftOut ? 'relevé incomplet' : 'rien pour toi', mine: false, says: greeting.leftOut ?? undefined, ...toMe(n) };
+      : { word: greeting.leftOut ? 'relevé incomplet' : 'rien pour toi', mine: false, says: greeting.leftOut ?? undefined, ...toMe(n, atLeast) };
   // Drawn only while it shows: each work has its name there and in the page that it opens.
   const writes = lit === 'apart' && space === 'factory' && creates;
   const inFactory = toMe(waitingIn(factory.page, board));
@@ -2394,6 +2395,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       offline={!connection}
       reading={reading}
       whole={greeting.complete && (!orders || (!!factory.page && !factory.failure))}
+      atLeast={atLeast}
       visit={visit.count}
       unfolded={unfolded}
       heading={day ? dayTitle : undefined}

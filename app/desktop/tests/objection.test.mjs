@@ -88,7 +88,7 @@ test('a set-aside objection unlocks merge truthfully in stateOf, flowOf, leftOf 
   assert.equal(state.word, 'Objection écartée');
   assert.equal(state.mark, 'warning');
   assert.ok(!/Prêt|Il ne manque que ta fusion|pas encore/i.test(`${state.word} ${state.now} ${state.then}`));
-  assert.match(state.now, /brouillon/);
+  assert.match(state.now, /ne sort pas cette PR du brouillon/);
   assert.match(state.now, /GitHub/);
 
   const flow = flowOf(enriched);

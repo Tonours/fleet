@@ -653,6 +653,12 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
           data-folds={folds || undefined}
           data-writes={(folds && !merged && !!write) || undefined}
           onClickCapture={(e) => (merges || settles) && e.detail > 1 && !pen.current?.contains(e.target as Node) && e.stopPropagation()}
+          onKeyDownCapture={(e) => {
+            if ((merges || settles) && e.repeat && /^(Enter| )$/.test(e.key) && !pen.current?.contains(e.target as Node)) {
+              e.preventDefault();
+              e.stopPropagation();
+            }
+          }}
         >
           {folds && !merged && write && (
             <Button ref={pen} variant="outline" size="icon" aria-label="Écrire à son agent, et lire tout l’échange" onClick={write}>

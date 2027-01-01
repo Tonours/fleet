@@ -380,7 +380,7 @@ export function stateOf(order: OrderRow, by: string, member?: Member): State {
         word: off ? 'Écart accepté' : 'Objection écartée',
         mark: 'warning',
         act: 'Fusionner',
-        now: 'Fleet laisse cette PR en brouillon tant que l’objection tient. La fusion se fait sur GitHub.',
+        now: 'Fleet ne sort pas cette PR du brouillon tant que l’objection tient. La fusion se fait sur GitHub.',
         then: '',
       };
     }

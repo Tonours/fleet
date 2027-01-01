@@ -62,6 +62,9 @@ export function PullButton({ pr, merge, variant = 'outline', short, className }:
         variant={variant}
         role="link"
         className={cn('whitespace-nowrap', short && 'py-0.25', className)}
+        onKeyDown={(e) => {
+          if (e.repeat && /^(Enter| )$/.test(e.key)) e.preventDefault();
+        }}
         onClick={() => {
           const now = Date.now();
           ask({ since: waits ? asked!.since : now, last: now });

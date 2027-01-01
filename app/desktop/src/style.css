@@ -2143,6 +2143,7 @@
       @variant hover { color: var(--foreground) }
       &:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-inside) }
       @media (max-height: 35rem) { &:focus-visible { outline-offset: -2px } }
+      @media (pointer: coarse) { min-height: 2.75rem; padding-block: 0.8125rem; margin-block: -0.5rem }
     }
     > pre {
       margin: 0;

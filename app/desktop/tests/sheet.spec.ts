@@ -3,7 +3,7 @@ import type { FullOrder } from '../src/factory';
 import { beside, news, now, says } from './beside';
 import { evidence, only, said } from './factory';
 import { act, agent, checking, contested, lineOf, links, mending, merged, other, part, passed, planning, pr, read, ready, rereading, reviewing, second, sheet, starting, step, steps, stepsAre, title, up, works, worker } from './sheet';
-import { enlarge, goBack, pocket } from './phone';
+import { enlarge, goBack, pocket, small } from './phone';
 import { changed } from './pull';
 import { caretAt, find, here, places, poll, scrolls, source, today, visit } from './rig';
 
@@ -1795,7 +1795,7 @@ test.describe('Settling an objection on its sheet', () => {
     await expect(card).toContainText('Écartée ici');
     await expect(act(page).getByRole('heading', { level: 2 })).toHaveText('Objection écartée');
     await expect(act(page)).not.toContainText(/Prêt|Il ne manque que ta fusion|pas encore/);
-    await expect(act(page)).toContainText('Fleet laisse cette PR en brouillon tant que l’objection tient. La fusion se fait sur GitHub.');
+    await expect(act(page)).toContainText('Fleet ne sort pas cette PR du brouillon tant que l’objection tient. La fusion se fait sur GitHub.');
     await expect(act(page)).toContainText('Objection écartée ici');
     await expect(act(page)).toContainText('Branche non mise à jour');
     await expect(act(page)).toContainText('Plan non archivé');
@@ -2178,11 +2178,19 @@ test.describe('Settling an objection on its sheet', () => {
     await agent(page).getByRole('button', { name: 'Échange' }).click();
     await agent(page).getByRole('button', { name: 'Échange' }).click();
     await expect(card.getByRole('button', { name: /Envoi/ })).toBeVisible();
-    // Move focus to AgentField and type while send resolves -> focus is NOT stolen!
+    heldOk.pass();
+    await expect(card).toContainText('Claude la corrige');
+
+    // Stay on the card (no unmount): moving focus to AgentField while a send is in flight must not steal focus on resolve.
+    await card.getByRole('button', { name: 'Revenir dessus' }).click();
+    await card.locator('[data-choice=fix]').click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    const heldStay = rig.holdRequest('agent-message');
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
     const chatBox = agent(page).locator('.order-foot').getByRole('textbox');
     await chatBox.click();
     await chatBox.fill('Autre message en cours');
-    heldOk.pass();
+    heldStay.pass();
     await expect(card).toContainText('Claude la corrige');
     await expect(chatBox).toBeFocused();
     await expect(chatBox).toHaveValue('Autre message en cours');
@@ -2256,5 +2264,169 @@ test.describe('Settling an objection on its sheet', () => {
     await expect(card).toContainText('order redirection moved');
     await expect(act(page)).not.toContainText('order redirection moved');
     await expect.poll(async () => (await sheet(page).innerText()).split('order redirection moved').length - 1).toBe(1);
+  });
+
+  test('Reg A (Échange) · Typing after a failure that returned from Échange keeps the box open and every letter typed in the middle', { tag: '@flow' }, async ({ page }) => {
+    const rig = await read(page, contested());
+    const card = slip(page);
+    await card.locator('[data-choice=fix]').click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    const box = card.getByRole('textbox', { name: 'Précision pour la correction' });
+    await box.fill('début fin');
+
+    const held = rig.holdRequest('agent-message');
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+    await agent(page).getByRole('button', { name: 'Échange' }).click();
+    await expect(card).toHaveCount(0);
+    held.release('offline');
+    await agent(page).getByRole('button', { name: 'Échange' }).click();
+    await expect(card).toContainText('Pas parti');
+
+    // Place caret in the middle and type a whole word at human speed: box stays open, caret stays in place, all letters kept.
+    await box.focus();
+    await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(6, 6));
+    await page.keyboard.type('milieu ', { delay: 30 });
+    await expect(box).toBeVisible();
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue('début milieu fin');
+  });
+
+  test('Reg A (without Échange) · Pressing Faire vérifier during a send that fails then typing keeps Faire corriger open', { tag: '@flow' }, async ({ page }) => {
+    const rig = await read(page, contested());
+    const card = slip(page);
+    await card.locator('[data-choice=fix]').click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    const box = card.getByRole('textbox', { name: 'Précision pour la correction' });
+    await box.fill('avant après');
+
+    const held = rig.holdRequest('agent-message');
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+    // Press Faire vérifier while the fix send is in flight.
+    await card.locator('[data-choice=verify]').click();
+    held.release('offline');
+    await expect(card).toContainText('Pas parti');
+
+    await box.focus();
+    await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(6, 6));
+    await page.keyboard.type('abc ', { delay: 30 });
+    await expect(box).toBeVisible();
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue('avant abc après');
+  });
+
+  test('Reg B · An unanswered send from an earlier agent or round keeps Vérifier l’envoi in reach and never silently locks the new one', { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    let generation: string | undefined;
+    const rig = await read(page, contested(), {
+      adjust: (board) => void (generation && Object.assign(board.desktop.missions[0].members[0], { generation })),
+    });
+    const card = slip(page);
+    await card.locator('[data-choice=fix]').click();
+    await page.clock.runFor(450);
+
+    // Reply AND automatic receipt check are both lost for agent 1.
+    const prev = rig.chat.handle;
+    let blockReceipt = true;
+    rig.chat.handle = (q) => {
+      if (blockReceipt && q['agent-message'] && !q['agent-message'].message) return 'offline' as never;
+      return prev(q);
+    };
+    const held = rig.holdRequest('agent-message');
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+    held.release('offline');
+    await page.clock.runFor(1200);
+    await expect(card.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+
+    // Agent is replaced -> Vérifier l’envoi for the earlier agent stays in reach AND sending to the new agent works!
+    generation = 'g-next';
+    await poll(page);
+    await expect(card.locator('[data-part=earlier-fix]')).toBeVisible();
+    await expect(card.locator('[data-part=earlier-fix]').getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+
+    await card.locator('[data-choice=fix]').click();
+    await page.clock.runFor(450);
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+    await expect(card).toContainText('Claude la corrige');
+    const sent = rig.calls.flatMap((c) => (c['agent-message']?.message ? [c['agent-message']] : []));
+    expect(sent.some((m) => m.target.generation === 'g-next')).toBe(true);
+
+    // Another round arrives while the earlier send is still unanswered -> earlier Vérifier l’envoi stays in reach and round 3 can send too.
+    const round3 = contested({ movedAt: now + 5000, tally: { ...contested().tally, logic: 3 } });
+    rig.chat.factory.orders = [round3];
+    await poll(page);
+    await expect(card.locator('[data-part=earlier-fix]').getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+    await card.locator('[data-choice=fix]').click();
+    await page.clock.runFor(450);
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+    await expect(card).toContainText('Claude la corrige');
+    blockReceipt = false;
+  });
+
+  test('Reg C · A late answer from round 2 never closes round 3 or wipes the new note written on round 3', { tag: '@flow' }, async ({ page }) => {
+    const base = contested();
+    const round3 = contested({ movedAt: now + 5000, tally: { ...base.tally, logic: 3 } });
+    const rig = await read(page, base);
+    const card = slip(page);
+
+    // Start a send on round 2 and hold it in flight.
+    await card.locator('[data-choice=fix]').click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    await card.getByRole('textbox', { name: 'Précision pour la correction' }).fill('Note tour 2');
+    const held = rig.holdRequest('agent-message');
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+
+    // Round 3 arrives; owner opens Faire corriger and types a new note with caret in the middle.
+    rig.chat.factory.orders = [round3];
+    await poll(page);
+    await card.locator('[data-choice=fix]').click();
+    const box = card.getByRole('textbox', { name: 'Précision pour la correction' });
+    await box.focus();
+    await page.keyboard.type('Note tour 3', { delay: 20 });
+    await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(5, 5));
+    await page.keyboard.type('neuve ', { delay: 20 });
+    await expect(box).toHaveValue('Note neuve tour 3');
+
+    // Now the old round-2 send resolves -> round 3 stays open and its note stays untouched in UI and storage.
+    held.pass();
+    await expect(box).toBeVisible();
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue('Note neuve tour 3');
+    const stored = await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((k) => k.endsWith(':objection:fix:draft'));
+      return key ? localStorage.getItem(key) : null;
+    });
+    expect(stored).toContain('Note neuve tour 3');
+  });
+
+  test('Small · Held real Enter on confirm Écarter never opens GitHub', { tag: '@flow' }, async ({ page }) => {
+    await read(page, contested());
+    const browser = await links(page);
+    const card = slip(page);
+    await card.locator('[data-choice=aside]').click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    const confirmBtn = card.getByRole('button', { name: 'Écarter l’objection', exact: true });
+    await confirmBtn.focus();
+
+    // Real trusted key repeat: holding Enter down confirms Écarter, focuses Fusionner, and repeated Enter must NOT open GitHub!
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await expect(act(page).getByRole('link', { name: 'Fusionner #241 sur GitHub' })).toBeFocused();
+    expect(browser.opened, 'held Enter on Écarter must not trigger Fusionner').toEqual([]);
+  });
+
+  test.describe('Under a finger', () => {
+    test.use(small);
+    test('Small · Voir le message complet is at least 44 px tall under a finger', { tag: '@flow' }, async ({ page }) => {
+      await pocket(page);
+      await read(page, contested());
+      const card = slip(page);
+      await card.locator('[data-choice=fix]').tap();
+      const summary = card.locator('details summary');
+      await expect(summary).toBeVisible();
+      const box = (await summary.boundingBox())!;
+      expect(box.height, 'Voir le message complet height under a finger').toBeGreaterThanOrEqual(44);
+    });
   });
 });

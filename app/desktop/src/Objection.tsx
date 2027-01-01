@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { StatusLabel } from '#components/status-label';
-import { Button, firstClick, useFalls, type Wait } from '#components/ui/button';
+import { Button, firstClick, useFalls, usePast, type Wait } from '#components/ui/button';
 import { Textarea } from '#components/ui/textarea';
 import { inSentence, unsent } from './board';
 import type { Member, Scope } from './desktop';
@@ -92,8 +92,10 @@ export function useWithAside(scope: Scope, orders: Orders): Orders {
 export const fixDraftAt = (scope: Scope, id: string) =>
   draftAt<FixDraft>(`${cachePrefix(scope)}order:${id}:objection:fix:draft`);
 
-/** In-flight or failed fix sends outlive the card (e.g. when opening and closing « Échange »). */
+/** In-flight or failed fix sends outlive the card (e.g. when opening and closing « Échange »), keyed by order, round and agent. */
 interface FixSend {
+  key: string;
+  orderKey: string;
   stamp: string;
   to: string;
   operation: string;
@@ -102,16 +104,44 @@ interface FixSend {
   problem: string;
 }
 const fixSends = new Map<string, FixSend>();
+let fixSendsList: readonly FixSend[] = [];
 const fixWatchers = new Set<() => void>();
 const watchFix = (fn: () => void) => {
   fixWatchers.add(fn);
   return () => void fixWatchers.delete(fn);
 };
+const getFixSends = () => fixSendsList;
 const setFixSend = (key: string, next?: FixSend) => {
   if (next) fixSends.set(key, next);
   else fixSends.delete(key);
+  fixSendsList = [...fixSends.values()];
   for (const fn of fixWatchers) fn();
 };
+/** Latest observed `(stamp, to)` per order so late async replies from earlier mounts never clobber a newer round or agent. */
+const liveOrders = new Map<string, { stamp: string; to?: string }>();
+
+function EarlierFix({ send, sameStamp }: { send: FixSend; sameStamp: boolean }) {
+  const check = send.wait?.check;
+  const long = usePast(check && send.wait?.since, 15_000);
+  const canCheck = !!check && (long || send.wait?.doubt !== undefined);
+  return (
+    <div className="order-choice" data-part="earlier-fix">
+      <p className="text-muted-foreground">
+        {sameStamp
+          ? 'Une demande à l’agent précédent attend encore sa réponse.'
+          : 'Une demande d’un tour précédent attend encore sa réponse.'}
+      </p>
+      <WaitingLine wait={send.wait} />
+      {canCheck && (
+        <div>
+          <Button variant="outline" wait={send.wait}>
+            Vérifier l’envoi
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 type Choice = 'fix' | 'verify' | 'aside';
 
@@ -158,7 +188,11 @@ export function Objection({
 
   const target = agentOf(scope, member);
   const to = target ? JSON.stringify(target) : undefined;
-  const sendKey = `${cachePrefix(scope)}${order.id}`;
+  const orderKey = `${cachePrefix(scope)}${order.id}`;
+  const sendKey = to ? `${orderKey}|${stamp}|${to}` : undefined;
+  useLayoutEffect(() => {
+    liveOrders.set(orderKey, { stamp, to });
+  }, [orderKey, stamp, to]);
 
   const aside = asideOf(scope);
   const asideMap = aside.use();
@@ -167,8 +201,9 @@ export function Objection({
   const draft = fixDraft.use();
   const fixSent = fixWent(draft, stamp, to) && draft?.sent ? (draft.queued ?? 'now') : undefined;
 
-  const savedSend = useSyncExternalStore(watchFix, () => fixSends.get(sendKey));
-  const fixState = savedSend && savedSend.stamp === stamp && savedSend.to === to ? savedSend : undefined;
+  const allSends = useSyncExternalStore(watchFix, getFixSends);
+  const fixState = sendKey ? allSends.find((one) => one.key === sendKey) : undefined;
+  const earlierSends = allSends.filter((one) => one.orderKey === orderKey && one.sending && one.key !== sendKey);
   const fixSending = !!fixState?.sending;
   const fixWait = fixState?.wait;
   const fixProblem = fixState?.problem ?? '';
@@ -180,8 +215,10 @@ export function Objection({
     if (draft?.sent && draft.stamp && draft.stamp !== stamp) fixDraft.set(null);
   }, [draft?.sent, draft?.stamp, stamp, fixDraft]);
   useEffect(() => {
-    if (savedSend && !savedSend.sending && (savedSend.stamp !== stamp || savedSend.to !== to)) setFixSend(sendKey, undefined);
-  }, [savedSend, sendKey, stamp, to]);
+    for (const one of allSends) {
+      if (one.orderKey === orderKey && !one.sending && one.key !== sendKey) setFixSend(one.key, undefined);
+    }
+  }, [allSends, orderKey, sendKey]);
 
   /** Keep focus from dropping to `document.body` if the card or its active choices leave while focused. */
   const leave = useEffectEvent(onLeave);
@@ -204,6 +241,10 @@ export function Objection({
   const settled = mode === 'settle' ? (isSetAside ? 'aside' : fixSent ? 'fix' : verifyAccepted ? 'verify' : undefined) : undefined;
   const retryActive = acts.about === 'retry' && (acts.waits || !!acts.problem) && !verifyAccepted;
   const fixActive = fixSending || !!fixProblem || !!fixWait;
+  /** A failure that shows opens « Faire corriger » for good so the first letter never closes the box. */
+  if (mode === 'settle' && !settled && !waits && !ahead && !retryActive && fixProblem && picked.value !== 'fix') {
+    pick({ stamp, value: 'fix' });
+  }
   const openChoice: Choice | null =
     mode === 'settle' && !settled && !waits && !ahead
       ? retryActive
@@ -239,7 +280,7 @@ export function Objection({
   const later = member?.pane?.state === 'working' && member.pane.harness.toLowerCase() !== 'claude';
   const agentName = by === 'Son agent' ? 'son agent' : by;
 
-  const fixText = draft && (!draft.sent || !fixWent(draft, stamp, to)) ? draft.text : '';
+  const fixText = draft && !draft.sent && (!draft.stamp || draft.stamp === stamp) ? draft.text : '';
   const body = fixBody(contested, fixText);
   const fixLimit = limited(body, { bytes: 8192 });
   const canSend = !!target && hasDetail && !offline && !recalled && !paused && !fixLimit.past;
@@ -247,19 +288,24 @@ export function Objection({
 
   const choose = (next: Choice | null, row?: HTMLElement) => {
     if (row) pin.current = { el: row, top: row.getBoundingClientRect().top };
-    if (next !== 'verify' && acts.about === 'retry' && acts.problem) acts.forget();
-    if (next !== 'fix' && fixProblem && !fixSending) setFixSend(sendKey, undefined);
-    pick({ stamp, value: openChoice === next ? null : next });
+    const nextValue = openChoice === next ? null : next;
+    if (nextValue !== 'verify' && acts.about === 'retry' && acts.problem) acts.forget();
+    if (nextValue !== 'fix' && sendKey && fixProblem && !fixSending) setFixSend(sendKey, undefined);
+    pick({ stamp, value: nextValue });
   };
 
   async function sendFix() {
-    if (!target || !to || !canSend || fixSends.get(sendKey)?.sending) return;
+    if (!target || !to || !sendKey || !canSend || fixSends.get(sendKey)?.sending) return;
+    const sentKey = sendKey;
+    const sentStamp = stamp;
+    const sentTo = to;
     const current = fixDraft.get();
     const sentText = fixText;
-    const same = fixWent(current, stamp, to) && !current?.sent && current?.text === sentText;
+    const same = fixWent(current, sentStamp, sentTo) && !current?.sent && current?.text === sentText;
     const operation = same ? current!.operation! : operationId();
-    fixDraft.set({ text: sentText, operation, to, stamp });
-    setFixSend(sendKey, { stamp, to, operation, sending: true, problem: '' });
+    liveOrders.set(orderKey, { stamp: sentStamp, to: sentTo });
+    fixDraft.set({ text: sentText, operation, to: sentTo, stamp: sentStamp });
+    setFixSend(sentKey, { key: sentKey, orderKey, stamp: sentStamp, to: sentTo, operation, sending: true, problem: '' });
     try {
       await deliverAgentMessage({
         scope,
@@ -267,27 +313,41 @@ export function Objection({
         operation,
         message: body,
         says: 'Fleet transmet ta demande à l’agent. Tu peux aller ailleurs.',
-        told: (wait) => setFixSend(sendKey, { stamp, to, operation, sending: true, wait, problem: '' }),
+        told: (wait) => setFixSend(sentKey, { key: sentKey, orderKey, stamp: sentStamp, to: sentTo, operation, sending: true, wait, problem: '' }),
       });
       const queued = member?.pane?.state === 'working' && member.pane.harness.toLowerCase() !== 'claude' ? 'later' : 'now';
+      const nowOrder = liveOrders.get(orderKey);
+      const stillSame = nowOrder?.stamp === sentStamp && nowOrder?.to === sentTo;
       const latest = fixDraft.get();
-      const keepText = latest && !latest.sent && latest.text !== sentText ? latest.text : '';
-      const inside = !!card.current?.isConnected && (card.current.contains(document.activeElement) || document.activeElement === document.body);
+      const draftOurs = stillSame && !!latest && latest.operation === operation && latest.stamp === sentStamp && latest.to === sentTo;
+      const connected = !!card.current?.isConnected && stillSame;
+      const inside = connected && (card.current!.contains(document.activeElement) || document.activeElement === document.body);
       flushSync(() => {
-        setFixSend(sendKey, undefined);
-        fixDraft.set({ text: keepText, operation, to, stamp, sent: true, queued });
-        pick({ stamp, value: null });
+        setFixSend(sentKey, undefined);
+        if (draftOurs) {
+          const keepText = !latest.sent && latest.text !== sentText ? latest.text : '';
+          fixDraft.set({ text: keepText, operation, to: sentTo, stamp: sentStamp, sent: true, queued });
+        }
+        if (connected) pick({ stamp: sentStamp, value: null });
       });
       onSentRef.current();
       if (inside) undoRef.current?.focus({ preventScroll: true });
     } catch (error) {
-      setFixSend(sendKey, {
-        stamp,
-        to,
-        operation,
-        sending: false,
-        problem: unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. Ton message reste ici.`,
-      });
+      const nowOrder = liveOrders.get(orderKey);
+      const stillSame = nowOrder?.stamp === sentStamp && nowOrder?.to === sentTo;
+      if (stillSame) {
+        setFixSend(sentKey, {
+          key: sentKey,
+          orderKey,
+          stamp: sentStamp,
+          to: sentTo,
+          operation,
+          sending: false,
+          problem: unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. Ton message reste ici.`,
+        });
+      } else {
+        setFixSend(sentKey, undefined);
+      }
     }
   }
 
@@ -456,6 +516,10 @@ export function Objection({
         </div>
       )}
 
+      {mode === 'settle' && earlierSends.map((one) => (
+        <EarlierFix key={one.key} send={one} sameStamp={one.stamp === stamp} />
+      ))}
+
       {mode === 'settle' && !settled && !waits && !ahead && (
         <div ref={leaves} role="group" aria-label="Ta décision" className="order-choices">
           <div>
@@ -494,7 +558,7 @@ export function Objection({
                   value={fixText}
                   onChange={(e) => {
                     const value = e.currentTarget.value;
-                    if (fixProblem && !fixSending) setFixSend(sendKey, undefined);
+                    if (sendKey && fixProblem && !fixSending) setFixSend(sendKey, undefined);
                     fixDraft.set(value ? { text: value, stamp } : null);
                   }}
                   onKeyDown={(e) => {
@@ -585,7 +649,7 @@ export function Objection({
                   {off
                     ? 'Cet écart est accepté sur cet appareil seulement, pour cette version et ce tour.'
                     : 'Cette objection est écartée sur cet appareil seulement, pour cette version et ce tour.'}{' '}
-                  Fleet laisse cette PR en brouillon tant que l’objection tient. La fusion se fait sur GitHub.
+                  Fleet ne sort pas cette PR du brouillon tant que l’objection tient. La fusion se fait sur GitHub.
                 </p>
                 {!hasDetail && <p className="text-muted-foreground">Attends que le détail de l’objection soit affiché avant d’écarter.</p>}
                 {recalled && <p className="text-muted-foreground">Attends la fin de la lecture avant d’écarter.</p>}

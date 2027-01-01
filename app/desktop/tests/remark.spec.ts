@@ -198,7 +198,7 @@ test('A letter redraws its box alone, and the page stays where it is', { tag: '@
     .toBe(true);
   for (const read of reads) read.pass();
   /** The first letter counts one more correction: the day is drawn again, then the hidden views once the window has time. */
-  await box(page, 2).evaluate(async (card) => {
+  await box(page, 2).evaluate((card) => {
     const seen: string[] = [];
     Object.assign(window, { seen });
     const scroller = card.closest('.scroller')!;
@@ -206,14 +206,18 @@ test('A letter redraws its box alone, and the page stays where it is', { tag: '@
     new MutationObserver((all) => {
       for (const { target } of all) if (!card.contains(target)) seen.push((target as Element).outerHTML?.slice(0, 80) ?? target.textContent);
     }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
-    do {
-      seen.length = 0;
-      await new Promise((done) => setTimeout(done, 500));
-    } while (seen.length);
   });
+  const seen = () => page.evaluate(() => (window as unknown as { seen: string[] }).seen);
+  await expect
+    .poll(async () => {
+      await page.evaluate(() => void ((window as unknown as { seen: string[] }).seen.length = 0));
+      await page.clock.runFor(500);
+      return seen();
+    })
+    .toEqual([]);
   await page.keyboard.type(' autre phrase');
   await expect(field(page, 2)).toHaveValue('Une autre phrase');
-  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
+  expect(await seen()).toEqual([]);
 });
 
 test('A box keeps its place at the left while the code slides, and is as wide as its column', { tag: '@flow' }, async ({ page }) => {

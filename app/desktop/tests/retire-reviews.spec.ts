@@ -753,6 +753,12 @@ test('N2 · answering a scrolled decision never slides under mouse, typing, phon
   const choice = day.locator('.choice-row').first();
   await day.locator('.choice-row').nth(1).click();
   await expect(choice.locator('input')).not.toBeChecked();
+  /** The page glides to what was chosen, and takes its place back from who writes it meanwhile. */
+  await expect(async () => {
+    const top = await day.evaluate((el) => el.scrollTop);
+    await page.waitForTimeout(150);
+    expect(await day.evaluate((el) => el.scrollTop)).toBe(top);
+  }).toPass();
   await day.evaluate((el) => (el.scrollTop = 60));
   await expect(day).not.toHaveAttribute('data-hand');
   const box = (await choice.boundingBox())!;
@@ -777,6 +783,37 @@ test('N2 · answering a scrolled decision never slides under mouse, typing, phon
   await expect(day.getByText('Arrivée 1').first()).toBeAttached();
   expect(Math.abs((await field.boundingBox())!.y - beforeY)).toBeLessThan(2);
   await expect(field).toBeInViewport();
+});
+
+test('A hand that reaches a row before the browser says that the fold is open still holds it', { tag: '@flow' }, async ({ page }) => {
+  let more = 0;
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions = { items: [], more: 0 };
+      b.desktop.missions = [];
+      b.desktop.agents = [];
+      b.desktop.watch = [];
+      b.prs!.groups = [];
+      b.prs!.requests = [];
+      b.desktop.history = {
+        version: 1, epoch: 'demo', reset: false, total: 3 + more, next: null,
+        items: Array.from({ length: 3 + more }, (_, i) => attempt('q' + i, 'atelier/portail', 103 - more + i, 'b'.repeat(40), '2026-12-12T08:10:00Z')),
+      };
+    },
+    true,
+    true,
+  );
+  const fold = page.locator('[data-part=followed-reviews]');
+  await fold.evaluate((el) => {
+    el.querySelector('summary')!.click();
+    el.querySelector('[data-pull$="#104"]')!.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+  });
+  await expect(fold).toHaveAttribute('open');
+  more = 1;
+  await poll(page);
+  await expect(fold.getByRole('button', { name: '1 relecture de plus' })).toBeVisible();
+  await expect(fold.locator('button[data-pull$="#102"]')).toHaveCount(0);
 });
 
 test('The closed fold stays under the pointer when a review comes over it', { tag: '@flow' }, async ({ page }) => {

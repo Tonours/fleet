@@ -271,7 +271,7 @@ export function FollowedReviews({
   const alertedCount = followed.filter((item) => item.causes.length > 0).length;
   const [expanded, setExpanded] = useState(() => unfolded.current.includes('followed-reviews'));
   const [showAll, setShowAll] = useState(false);
-  const foldHand = useHand(`${expanded}:${archive.length}`);
+  const foldHand = useHand(archive.length);
   const [drawn, setDrawn] = useState(followed);
   const scroller = typeof document !== 'undefined' ? document.querySelector<HTMLElement>('#day-pane [data-part=day]') : null;
   const freeze = foldHand.on && (scroller?.scrollTop ?? 0) === 0;

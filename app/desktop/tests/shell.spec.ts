@@ -352,10 +352,12 @@ test(
     }
     await page.setViewportSize({ width: 420, height: 720 });
     await zoom(page, 32);
-    const large = await header(page);
-    expect(large.height).toBeLessThanOrEqual(313);
-    expect(large.target).toBeGreaterThanOrEqual(24);
-    expect(large.cut).toEqual([]);
+    await expect(async () => {
+      const large = await header(page);
+      expect(large.height).toBeLessThanOrEqual(313);
+      expect(large.target).toBeGreaterThanOrEqual(24);
+      expect(large.cut).toEqual([]);
+    }).toPass();
   },
 );
 

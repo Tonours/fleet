@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { beside } from '../src/media';
 import {
   confirm,
   attention,
@@ -214,10 +215,17 @@ test('T2 · the read button keeps its word on one line', { tag: '@flow' }, async
     await page.setViewportSize({ width, height });
     await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
     const exchange = page.locator('[data-part=open-exchange]');
-    if (await exchange.isVisible()) await exchange.click();
+    const sideBySide = await page.evaluate((query) => matchMedia(query).matches, beside);
+    if (sideBySide) {
+      await expect(exchange).toBeHidden();
+    } else {
+      await exchange.click();
+    }
     expect.soft(await lines(button), `${width} px · ${root} px`).toBe(1);
-    const close = page.locator('[data-part=close-exchange]');
-    if (await close.isVisible()) await close.click();
+    if (!sideBySide) {
+      await page.locator('[data-part=close-exchange]').click();
+      await expect(exchange).toBeVisible();
+    }
   }
 });
 

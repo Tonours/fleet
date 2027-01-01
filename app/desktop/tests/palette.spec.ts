@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
+import { order } from './factory';
 import { about, appWindow, headline, journal, open, request, reviewChoices, seedMessages, talk } from './rig';
 
 type Rig = Awaited<ReturnType<typeof open>>;
@@ -112,10 +113,10 @@ for (const [name, words, option, lit, space, target] of [
 test('S9 · the two pull requests 42 stay apart', { tag: '@flow' }, async ({ page }) => {
   await open(page, adjust, true, true);
   await find(page, 'atelier/docs #42');
-  const rows = palette(page).getByRole('group', { name: 'PR' }).getByRole('option');
+  const rows = palette(page).getByRole('option');
   await expect(rows).toHaveText([
+    'Guide reludocs',
     'Réécrire le guideAtelier/Docs #42 · Mes PR',
-    'Guide reluatelier/docs #42 · Reviews',
   ]);
 });
 
@@ -150,7 +151,9 @@ for (const [name, words, space, forget] of [
       true,
     );
     await find(page, words);
-    const option = palette(page).getByRole('option').first();
+    const option = (name === 'decision' ? palette(page).getByRole('group', { name: 'Décisions' }) : palette(page))
+      .getByRole('option')
+      .first();
     await expect(option).toBeVisible();
     gone = true;
     await expect.poll(() => after, { timeout: 15000 }).toBeGreaterThan(1);
@@ -289,7 +292,7 @@ test(
     await trigger.focus();
     await page.keyboard.press('Control+k');
     const groups = palette(page).locator('[cmdk-group-heading]');
-    await expect(groups).toHaveText(['Vues', 'Décisions']);
+    await expect(groups).toHaveText(['À toi', 'Sans toi', 'Vues', 'Décisions']);
     await expect(palette(page).getByRole('option', { name: 'Mes PR' }).locator('kbd')).toHaveText('2');
     await expect(palette(page).getByRole('option').locator('kbd'), 'a space has a key, what waits has none').toHaveCount(4);
     await expect(palette(page).getByText(/Écris un mot/)).toBeVisible();
@@ -302,9 +305,11 @@ test(
     await expect(palette(page).getByRole('option')).toHaveCount(1);
     await box(page).fill('');
     const selected = palette(page).locator('[aria-selected=true]');
-    await expect(selected).toHaveText(/^Aujourd’hui/);
+    const first = (await palette(page).getByRole('option').first().textContent())!;
+    const second = (await palette(page).getByRole('option').nth(1).textContent())!;
+    await expect(selected).toHaveText(first);
     await page.keyboard.press('ArrowDown');
-    await expect(selected).toHaveText(/^Fleet/);
+    await expect(selected).toHaveText(second);
 
     // While a word is being composed, Enter belongs to the input method.
     await box(page).dispatchEvent('keydown', { key: 'Enter', isComposing: true });
@@ -615,3 +620,76 @@ for (const key of ['p', '3']) {
     await expect(input).toHaveValue('p');
   });
 }
+
+test('The search begins with À toi, Sans toi, Finis, and Enter on nothing starts a new work', { tag: '@flow' }, async ({ page }) => {
+  const at = Date.parse('2026-12-16T08:45:00Z');
+  const waiting = [
+    order('dark', 'ready', at, { title: 'Thème sombre', project: 'portail', who: 'owner', action: 'merge PR #12 on GitHub' }),
+    order('import', 'building', at - 60_000, {
+      title: 'Importer les contacts',
+      project: 'portail',
+      who: 'owner',
+      action: 'its agent was woken 3 times and brought nothing new: look at its thread, then `fleet order retry import`',
+    }),
+  ];
+  const going = Array.from({ length: 8 }, (_, i) => order(`go-${i + 1}`, 'building', at - i * 1000, { title: `Travail ${i + 1}`, project: 'portail' }));
+  const done = Array.from({ length: 7 }, (_, i) => order(`done-${i + 1}`, 'delivered', at - i * 1000, { title: `Fini ${i + 1}`, project: 'portail' }));
+  await open(page, (b) => { b.desktop.missions = []; b.needsYou.questions.items = []; b.prs = { total: 0, read: 0, groups: [], requests: [] }; }, true, true, {
+    now: at,
+    today: true,
+    prepare({ factory }) {
+      Object.assign(factory, { enabled: true, acts: true, projects: ['portail'], orders: [...waiting, ...going, ...done] });
+    },
+  });
+  await page.keyboard.press('Control+k');
+  const headings = palette(page).locator('[cmdk-group-heading]');
+  await expect(headings).toHaveText(['À toi', 'Sans toi', 'Vues']);
+  const mine = palette(page).getByRole('group', { name: 'À toi' }).getByRole('option');
+  await expect(mine).toHaveCount(2);
+  await expect(mine.first().locator('svg[data-part=ring]')).toHaveCount(1);
+  await expect(mine.first()).toContainText('Thème sombre');
+  await expect(mine.first()).toContainText('portail');
+  await expect(palette(page).getByRole('group', { name: 'Sans toi' }).getByRole('option')).toHaveCount(6);
+  await expect(palette(page).getByRole('group', { name: 'Finis' })).toHaveCount(0);
+
+  await box(page).fill('Travail 8');
+  await expect(palette(page).getByRole('group', { name: 'Sans toi' }).getByRole('option')).toHaveCount(1);
+
+  await box(page).fill('Fini');
+  const finished = palette(page).getByRole('group', { name: 'Finis' }).getByRole('option');
+  await expect(finished).toHaveCount(5);
+  await expect(finished.first().locator('svg[data-part=ring]')).toHaveCount(1);
+
+  await box(page).fill('Thème sombre');
+  await page.keyboard.press('Enter');
+  await expect(palette(page)).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
+
+  await find(page, 'Réparer le filtre des factures');
+  await expect(palette(page).getByRole('option')).toHaveCount(0);
+  await expect(palette(page).getByRole('status')).toHaveText('Rien ne porte ce nom. Entrée en fait un nouveau travail.');
+  // WebKit IME leaves only keyCode 229 on Enter: composition never starts a new work.
+  await box(page).evaluate((el) => {
+    const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'keyCode', { value: 229 });
+    el.dispatchEvent(event);
+  });
+  await expect(palette(page)).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(palette(page)).toHaveCount(0);
+  const field = page.getByRole('form', { name: 'Nouveau travail' }).getByLabel('Demande');
+  await expect(field).toHaveValue('Réparer le filtre des factures');
+
+  // An existing non-blank draft is never replaced by Enter on an empty search.
+  await field.fill('Garder ce brouillon précis');
+  await page.keyboard.press('Control+k');
+  await box(page).fill('Un tout autre travail');
+  await expect(palette(page).getByRole('option')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(palette(page)).toHaveCount(0);
+  await expect(field).toHaveValue('Garder ce brouillon précis');
+  const stored = await page.evaluate(() =>
+    Object.entries(localStorage).find(([k]) => k.endsWith(':order:draft'))?.[1] ?? '',
+  );
+  expect(stored).toContain('Garder ce brouillon précis');
+});

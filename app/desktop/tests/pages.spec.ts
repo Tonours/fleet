@@ -41,7 +41,7 @@ const transcript = (page: Page) => page.getByRole('main');
 async function opens(page: Page, title: string) {
   await page.keyboard.press('Control+k');
   await page.getByRole('searchbox').fill(title);
-  await page.getByRole('option', { name: new RegExp(title) }).first().click();
+  await page.getByRole('group', { name: 'Agents' }).getByRole('option', { name: new RegExp(title) }).first().click();
   await expect(name(page)).toHaveText(title);
   await expect(name(page)).toBeFocused();
 }

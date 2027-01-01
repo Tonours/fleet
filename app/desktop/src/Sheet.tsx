@@ -325,14 +325,20 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const [read, turn] = useState(latest);
   /** Another version came while its owner reads this one: the page stays, until they ask for it. Its agent and its act go on. */
   const waits = shown && isNext(read, latest);
-  /** The commit that Fleet had checked when its owner went on to files that came after. */
+  /** The commit that Fleet had checked when files that came after took their place on this page. */
   const [checked, passes] = useState<string>();
-  const ahead = !!checked && checked === order.pr?.head && moves(checked, seen?.known?.head);
-  if (!waits && (read.order !== order || read.full !== full || read.seen !== seen)) turn(latest);
+  const ahead = !!checked && checked === order.pr?.head && seen?.known?.head !== checked;
+  const turnOn = () => {
+    const head = order.pr?.head;
+    const files = seen?.known?.head;
+    turn(latest);
+    passes((was) => (files !== head && (was === head || moves(read.seen?.known?.head, files)) ? head : undefined));
+  };
+  if (!waits && (read.order !== order || read.full !== full || read.seen !== seen)) turnOn();
   const version = waits ? read : latest;
   const acts = useActs({ scope, order, listed: listing, offline, recalled, shown, seen: version.order, acted });
   /** Who comes to the page has its last version. */
-  const renew = useEffectEvent(() => waits && turn(latest));
+  const renew = useEffectEvent(() => waits && turnOn());
   useLayoutEffect(() => void renew(), [aim, shown]);
 
   const flow = flowOf(version.order);
@@ -484,9 +490,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const toLatest = () => {
     flushSync(() => {
       if (!sided) open(false);
-      turn(latest);
-      const files = seen?.known?.head;
-      passes(moves(read.seen?.known?.head, files) && files !== order.pr?.head ? order.pr?.head : undefined);
+      turnOn();
     });
     still.toTop();
     heading.current!.focus({ preventScroll: true });
@@ -517,7 +521,14 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
 
   /** The act that freed it leaves with the focus: who pressed it goes on from the title, which says that the work does too. */
   const freed = useRef(false);
-  const leaves = useCallback((el: HTMLElement | null) => () => void (freed.current = !!el?.contains(document.activeElement)), []);
+  const leaves = useCallback((el: HTMLElement | null) => () => {
+    freed.current = !!el?.contains(document.activeElement);
+    /** A hint that left alone changes nothing else here: only the focus has to go on. */
+    queueMicrotask(() => {
+      if (freed.current && document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
+      freed.current = false;
+    });
+  }, []);
   const was = useRef(cause?.kind);
   useLayoutEffect(() => {
     if (was.current === cause?.kind) return;

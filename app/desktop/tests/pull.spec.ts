@@ -1640,6 +1640,19 @@ test('A click marks no file whose button came under a hand that was on its lines
   await expect(count(page)).toHaveText('3 fichiers à lire');
 });
 
+test('A hand that moves on the button that came under it marks the file with one click', { tag: '@flow' }, async ({ page }) => {
+  const pull = longer();
+  await start(page, 'two', pull);
+  const { height } = (await code(page, 'src/rates.ts').locator('[data-part=code-line]').last().boundingBox())!;
+  const under = await rests(mark(page, 'src/rates.ts'), 2 * height);
+  await replaces(page, pull, 'base');
+  await expect.poll(under).toBe('Marquer lu, src/rates.ts');
+  const { x, y, width, height: tall } = (await mark(page, 'src/rates.ts').boundingBox())!;
+  await page.mouse.move(x + width / 2 + 3, y + tall / 2);
+  await click(page);
+  await expect(readOnes(page)).toHaveText([/rates\.ts/]);
+});
+
 test('A click marks the next file once L has put its button under a hand at rest', { tag: '@flow' }, async ({ page }) => {
   await start(page, 'two', longer());
   const under = await rests(mark(page, 'src/rates.ts'));

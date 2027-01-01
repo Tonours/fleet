@@ -12,7 +12,7 @@ import type { Member, Scope } from './desktop';
 import { composing } from './dialogue';
 import { costIn, costOf, isGiven, isStarting, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
 import { useActs } from './FactoryLine';
-import { briefly, cautionOf, flowOf, heardOf, leftOf, markSays, objections, rereads, type Mark, type Place, type State, type Step, type StepPhase } from './flow';
+import { briefly, cautionOf, flowOf, heardOf, leftOf, markSays, objections, rereads, sameVersion, type Mark, type Place, type State, type Step, type StepPhase } from './flow';
 import { Act, actOf, adrift, Margin, type Onward } from './Margin';
 import { beside, folded, useMedia } from './media';
 import { Change, Checks, Course, Plan, planAt, Result, Reviews, Sigil, standOf, type Look } from './OrderFlow';
@@ -229,7 +229,7 @@ function isNext({ order, seen }: Version, now: Version) {
   const { pr, tally } = order;
   const files = now.seen?.known?.head;
   /** Its files were read first: the order only catches up with them. */
-  if (moves(pr?.head, now.order.pr?.head) && now.order.pr?.head === seen?.known?.head) return false;
+  if (moves(pr?.head, now.order.pr?.head) && now.order.pr?.head === seen?.known?.head && !moves(seen?.known?.head, files)) return false;
   return (
     (tally.versions > 0 && now.order.tally.versions > tally.versions) ||
     moves(pr?.head, now.order.pr?.head) ||
@@ -446,7 +446,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   /** Its own reading says what its merge did not wait for, or that nothing was noted. Until it comes, what is not given does. */
   const lacked = full?.phase === 'delivered' ? full.missingAtMerge : order.evidence.filter((piece) => !isGiven(piece)).map(({ name }) => name);
   const missing = (order.phase === 'delivered' && lacked) || [];
-  const arrivedAt = version.full?.tally.versions === tally.versions ? version.full.facts.filter(({ kind }) => kind === 'submit').at(-1)?.at : undefined;
+  const arrivedAt = version.full && sameVersion(version.full, version.order) ? version.full.facts.filter(({ kind }) => kind === 'submit').at(-1)?.at : undefined;
   return (
     <section
       ref={box}
@@ -526,7 +526,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
             </div>
             <div>
               <Checks step={checks} order={version.order} caution={cautionOf(version.order)} />
-              <Reviews step={review} order={version.order} full={decides && moves(version.full?.pr?.head, pr?.head) ? undefined : version.full} />
+              <Reviews step={review} order={version.order} full={decides && version.full && !sameVersion(version.full, version.order) ? undefined : version.full} />
             </div>
             <Course flow={flow} order={version.order} started={started} />
           </div>

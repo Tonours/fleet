@@ -156,6 +156,78 @@ test('A Fleet command outage opens its own sheet beside the Chief and recovers c
   await expect(page.locator('[data-part=day]')).toBeVisible();
 });
 
+test('The page of an outage never says that the command is back when its last work was put aside', { tag: '@flow' }, async ({ page }) => {
+  const stopped = { title: 'Exporter en CSV', ...halts('/opt/fleet/bin/fleet is gone') };
+  const { chat, refresh } = await open(page, (b) => {
+    b.needsYou.questions = { items: [], more: 0 };
+  }, true, true, {
+    now,
+    prepare: ({ factory }) => {
+      Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['web'], orders: [order('csv', 'building', now, stopped)] });
+    },
+  });
+  await page.locator('[data-part=lead]').getByRole('button', { name: 'Voir ce qui bloque' }).click();
+  const outage = page.locator('[data-part=outage]');
+  await expect(outage.getByRole('heading', { level: 1 })).toHaveText('La commande de Fleet ne se lance plus');
+  chat.factory.orders = [order('csv', 'building', now, { ...stopped, who: 'nobody', hold: null, held: undefined, suspended: 'Plus tard.', acts: ['resume'] })];
+  await refresh();
+  await expect(outage.getByRole('heading', { level: 1 })).toHaveText('La commande de Fleet');
+  await expect(outage).toContainText('Plus aucun travail ne l’attend.');
+  await expect(here(page)).not.toContainText('Revenue');
+});
+
+test('Escape leads back to the project from its finished works and from Nouveau travail', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (b) => {
+    b.needsYou.questions = { items: [], more: 0 };
+  }, true, true, {
+    now,
+    prepare: ({ factory }) => {
+      Object.assign(factory, { enabled: true, acts: true, projects: ['web'], orders: [order('menu', 'delivered', now, { title: 'Garder le menu ouvert' })] });
+    },
+  });
+  await toProject(page, 'web');
+  await projectPage(page).getByRole('button', { name: 'Tous les travaux finis' }).click();
+  await expect(page.locator('[data-part=finished]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(projectPage(page)).toBeVisible();
+
+  await page.keyboard.press('n');
+  const create = page.locator('[data-part=new-work-page]');
+  await expect(create).toBeVisible();
+  await create.getByRole('heading', { level: 1 }).press('Escape');
+  await expect(projectPage(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-part=day]')).toBeVisible();
+});
+
+test('A launched order that is still read keeps the Chief beside it after a look at a project', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await open(page, (b) => {
+    b.needsYou.questions = { items: [], more: 0 };
+  }, true, true, {
+    now,
+    prepare: ({ factory }) => {
+      Object.assign(factory, { enabled: true, acts: true, projects: ['web'], orders: [] });
+    },
+  });
+  await page.keyboard.press('n');
+  const form = page.getByRole('form', { name: 'Nouveau travail' });
+  await form.getByRole('textbox', { name: 'Demande' }).fill('Corriger le filtre, sur web');
+  const held = holdRequest('orders');
+  await form.locator('[type=submit]').click();
+  const starting = page.locator('[data-part=starting-order]');
+  await expect(starting).toBeVisible();
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('dialog', { name: 'Rechercher' });
+  await search.getByRole('searchbox').fill('web');
+  await search.getByRole('group', { name: 'Projets' }).getByRole('option', { name: /web/ }).click();
+  await expect(projectPage(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(starting).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Message au Chief' })).toBeVisible();
+  held.pass();
+  await expect(title(page)).toHaveText('Corriger le filtre, sur web');
+});
+
 test('Suspended orders have no Usine copy and remain reachable via Project and search', { tag: '@flow' }, async ({ page }) => {
   await open(page, (b) => {
     b.needsYou.questions = { items: [], more: 0 };

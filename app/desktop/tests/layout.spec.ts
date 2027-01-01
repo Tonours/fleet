@@ -285,10 +285,13 @@ test(
   async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, personal, true, true, {
-      prepare: ({ factory }) => void Object.assign(factory, { enabled: true }),
+      prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, projects: ['web'] }),
     });
     for (const view of ['Aujourd’hui', 'Nouveau travail'] as const) {
-      if (view === 'Nouveau travail') await page.getByRole('button', { name: 'Nouveau travail' }).click();
+      if (view === 'Nouveau travail') {
+        await page.getByRole('button', { name: 'Nouveau travail' }).click();
+        await expect(page.locator('[data-part=new-work-page]')).toBeVisible();
+      }
       else await visit(page, view);
       const state = await page.evaluate(() => {
         const bar = document.querySelector('header')!.getBoundingClientRect();

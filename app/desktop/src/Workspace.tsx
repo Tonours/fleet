@@ -474,7 +474,9 @@ export const Workspace = memo(function Workspace(props: Props) {
                 ? '[data-part=new-work-page]'
                 : of === 'outage'
                   ? '[data-part=outage]'
-                  : '[data-sheet-page]',
+                  : of === 'order'
+                    ? '[data-part=starting-order]'
+                    : '[data-sheet-page]',
     );
   const [daySnapshot] = useState(createSnapshotStore);
   const seenSheets = useRef(new Set<Space>());
@@ -662,6 +664,11 @@ export const Workspace = memo(function Workspace(props: Props) {
   if (stood !== there) stand(there);
   /** The day and the outage page tell it in their content. A list that could not be read again says nothing of now. */
   const outage = !factory.failure && space !== 'outage' && stands ? works.outage : undefined;
+  /** The works that the command held when it was last seen to fail. */
+  const heldByOutage = useRef<readonly string[]>([]);
+  useLayoutEffect(() => {
+    if (works.outage) heldByOutage.current = works.outage.held.map(({ id }) => id);
+  }, [works.outage]);
   const asks = first?.question;
   /** One that keeps the place stays an answer to give or to verify, even if its thread has ended meanwhile. */
   const deciding = asks?.id && d.decisions && (asks.actionable || asks.id === kept) ? { id: asks.id, text: asks.text } : undefined;
@@ -1101,7 +1108,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     setFinishedProject(onlyProject);
     flushSync(() => {
       uncover();
-      go('finished', searched && unchecked, false);
+      go('finished', searched && unchecked, false, undefined, onlyProject !== null && shown.current === 'project');
       setTrail((was) => was.map((one, i) => (i === was.length - 1 && one.space === 'finished' ? { ...one, finished: onlyProject } : one)));
       want(({ times }) => ({ times }));
     });
@@ -1122,7 +1129,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     flushSync(() => {
       uncover();
       setDialog(undefined);
-      go('new', false, true, undefined, linked);
+      go('new', false, true, undefined, linked || shown.current === 'project' || shown.current === 'machine');
       setNewAim((n) => n + 1);
     });
   }
@@ -1428,7 +1435,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (to === 'finished' && prevFinished !== undefined) setFinishedProject(prevFinished);
       go(to, false, true, next, kept, prevProject);
       if (leaving?.exchange && isSheet(to)) setExchange(true);
-      if (to === 'order') setLed(undefined);
+      if (to === 'order') setLed((was) => (was?.starts && was !== begun && was.id === inHand.find(next)?.order ? was : undefined));
       setTrail(kept ? behind.slice(0, -2) : behind.slice(0, -1));
     }
   }
@@ -2492,6 +2499,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** Whether a project takes orders is known with them: until then Nouveau travail says that it reads. */
   const order = d.lines && (reading || factory.page?.projects.length) ? () => toNewWork() : undefined;
   const create = order ?? (d.dialogue ? toField : undefined);
+  /** One that it held goes on again. Put aside or over, they say nothing of the command. */
+  const recovered = !works.outage && !!factory.page?.open.some(({ id, suspended }) => heldByOutage.current.includes(id) && typeof suspended !== 'string');
   const n = works.waits.length + (works.outage ? 1 : 0);
   /** What goes on from a work that is over: the first one that waits for its owner, but for itself. */
   const upNext = works.waits.find((work) => inHand.on && !same([inHand.on], work));
@@ -2514,7 +2523,7 @@ export const Workspace = memo(function Workspace(props: Props) {
           : space === 'new'
             ? { name: 'Nouveau travail', word: 'pas encore lancé' }
             : space === 'outage'
-              ? { name: 'La commande de Fleet', word: works.outage ? 'En panne' : 'Revenue', mine: !!works.outage }
+              ? { name: 'La commande de Fleet', word: works.outage ? 'En panne' : recovered ? 'Revenue' : undefined, mine: !!works.outage }
               : { name: space === 'machine' ? machines[props.target] : space === 'agent' ? (pages.listTitle ?? spaces.agent) : spaces[space] },
     lit,
     open(id: string, pointer: boolean) {
@@ -2889,6 +2898,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const outagePageNode = space === 'outage' && daySlot && createPortal(
     <OutagePage
       outage={works.outage}
+      recovered={recovered}
       target={props.target}
       now={board.at}
       heading={dayTitle}

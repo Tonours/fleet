@@ -24,7 +24,7 @@ async function start(page: Page, change: (turns: ReturnType<typeof turn>[]) => v
   }, true, false, {
     today: onDay,
     prepare(chat) {
-      chat.factory.enabled = true;
+      Object.assign(chat.factory, { enabled: true, acts: true, projects: ['web'] });
       const turns = Array.from({ length: 20 }, (_, n) => turn(n));
       change(turns);
       chat.turns.push(...turns);
@@ -334,11 +334,12 @@ for (const [away, key] of [['Aujourd’hui', '0'], ['Nouveau travail', 'n']] as 
       const all = one.locator('[data-part=transcript] > *');
       const first = await all.evaluateAll((all) => all.findIndex((el) => el.getBoundingClientRect().bottom > 120));
       await one.keyboard.press(key);
+      if (key === 'n') await expect(one.locator('[data-part=new-work-page]')).toBeVisible();
       await drawn(one);
       await one.setViewportSize({ width: 412, height: 915 });
       await drawn(one);
       const seen = await blanks(one);
-      if (key === 'n') await one.keyboard.press('Escape');
+      if (key === 'n') await one.locator('[data-part=new-work-page]').getByRole('heading', { level: 1 }).press('Escape');
       await one.keyboard.press('f');
       await drawn(one);
       expect(await seen()).toEqual([]);

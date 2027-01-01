@@ -25,6 +25,7 @@ const byInstall: Record<InstallKind, (typeof ways)[number]> = {
 /** Standalone sheet for a Fleet command outage: what is missing, what puts it back, and the works waiting for it. */
 export function OutagePage({
   outage,
+  recovered,
   target,
   now,
   heading,
@@ -36,6 +37,8 @@ export function OutagePage({
   write,
 }: {
   outage?: Outage;
+  /** Without an outage: a work that the command held goes on again. */
+  recovered: boolean;
   target: Scope['target'];
   now: string;
   heading?: Ref<HTMLHeadingElement>;
@@ -76,7 +79,7 @@ export function OutagePage({
                 write();
               }}
             >
-              {outage ? 'La commande de Fleet ne se lance plus' : 'La commande de Fleet répond de nouveau'}
+              {outage ? 'La commande de Fleet ne se lance plus' : recovered ? 'La commande de Fleet répond de nouveau' : 'La commande de Fleet'}
             </h1>
             {outage && (
               <p className="mt-0.5 mb-0 text-base text-muted-foreground">
@@ -154,7 +157,7 @@ export function OutagePage({
           </>
         ) : (
           <p className="m-0 text-base text-muted-foreground">
-            Elle se lance de nouveau. Chaque travail qui l’attendait repart tout seul.
+            {recovered ? 'Elle se lance de nouveau. Chaque travail qui l’attendait repart tout seul.' : 'Plus aucun travail ne l’attend.'}
           </p>
         )}
       </article>

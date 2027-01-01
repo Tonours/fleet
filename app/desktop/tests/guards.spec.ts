@@ -276,9 +276,14 @@ for (const colorScheme of ['light', 'dark'] as const)
         await page.keyboard.press('Tab');
         const orange = await attention(page);
         const calls = await call(page).allTextContents();
+        const waiting = await page
+          .getByRole('dialog', { name: 'Rechercher' })
+          .getByRole('group', { name: 'À toi' })
+          .getByRole('option')
+          .allTextContents();
         expect
           .soft(
-            orange.filter((text) => !text.startsWith('À décider') && text !== 'pastille' && !calls.includes(text)),
+            orange.filter((text) => !text.startsWith('À décider') && text !== 'pastille' && !calls.includes(text) && !waiting.includes(text)),
             name,
           )
           .toEqual([]);

@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ChangedFile } from '../src/pull';
 import { beside, day, name, now, portal, says as speaks, search, type Ask } from './beside';
 import { changed, codeIn, lineIn, many, opens, pulls, table } from './pull';
-import { caretAt, poll } from './rig';
+import { afterWorkspaceResize, caretAt, poll } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -219,6 +219,7 @@ test('A letter redraws its box alone, and the page stays where it is', { tag: '@
   await expect(field(page, 2)).toHaveValue('Une autre phrase');
   /** What a letter would draw later counts too. */
   await page.clock.runFor(500);
+  await afterWorkspaceResize(page);
   expect(await seen()).toEqual([]);
 });
 

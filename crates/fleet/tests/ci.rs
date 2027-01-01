@@ -657,7 +657,11 @@ fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
     }
     let command = step[0]["run"].as_str().expect("verdict command");
     let given = |results: [&str; 4], [daemon, window]: [&str; 2], signed: [&str; 4]| {
-        let android = if daemon == "true" || window == "true" { "true" } else { "false" };
+        let android = if daemon == "true" || window == "true" {
+            "true"
+        } else {
+            "false"
+        };
         let values = [
             ("needs.scope.result", results[0]),
             ("needs.interface.result", results[1]),
@@ -689,15 +693,27 @@ fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
     for case in 0..144 {
         let answer = |place: u32| ["true", "", "false"][case / 16 / 3_usize.pow(place) % 3];
         let scope @ [daemon, window] = [0, 1].map(answer);
-        let android = if daemon == "true" || window == "true" { "true" } else { "false" };
+        let android = if daemon == "true" || window == "true" {
+            "true"
+        } else {
+            "false"
+        };
         let signed = [0, 1, 2, 3].map(|place| ["passed", ""][case >> place & 1]);
         let [linux, mac, native_linux, native_mac] = signed.map(|name| name == "passed");
         let interface = linux && (mac || window == "false");
         let native = native_linux && (native_mac || scope == ["false"; 2]);
         // When the scope leaves the APK alone, the android job is skipped, not successful.
-        let android_result = if android == "false" { "skipped" } else { "success" };
+        let android_result = if android == "false" {
+            "skipped"
+        } else {
+            "success"
+        };
         assert_eq!(
-            given(["success", "success", "success", android_result], scope, signed),
+            given(
+                ["success", "success", "success", android_result],
+                scope,
+                signed
+            ),
             interface && native,
             "scope {scope:?}, signed {signed:?}"
         );
@@ -762,7 +778,11 @@ fn a_pull_request_takes_a_mac_only_for_what_it_touches() {
     let [ci, desktop] = ["ci.yml", "desktop.yml"].map(workflow_file);
     for (workflow, outputs, step_ids) in [
         (&ci, &["daemon"][..], &["scope"][..]),
-        (&desktop, &["daemon", "window", "android"][..], &["scope", "android"][..]),
+        (
+            &desktop,
+            &["daemon", "window", "android"][..],
+            &["scope", "android"][..],
+        ),
     ] {
         let job = &workflow["jobs"]["scope"];
         for key in ["if", "needs", "continue-on-error", "env", "defaults"] {
@@ -771,7 +791,11 @@ fn a_pull_request_takes_a_mac_only_for_what_it_touches() {
         let given = pairs(&job["outputs"]);
         assert!(given.iter().map(|(name, _)| name).eq(outputs));
         for (name, value) in given {
-            let step_id = if name == "android" { "android" } else { "scope" };
+            let step_id = if name == "android" {
+                "android"
+            } else {
+                "scope"
+            };
             assert_eq!(value, format!("${{{{ steps.{step_id}.outputs.{name} }}}}"));
         }
         let steps = steps(workflow, "scope");

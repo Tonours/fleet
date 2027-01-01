@@ -4,7 +4,7 @@ import { beside, day, every, morning } from './beside';
 import { order } from './factory';
 import { pocket } from './phone';
 import { entries } from './queue';
-import { caretAt, deaf, find, ink, lines, machine, open, poll, precision, projectPage, result, scrolls, seedMessages, today, toProject, visit } from './rig';
+import { afterWorkspaceResize, caretAt, deaf, find, ink, lines, machine, open, poll, precision, projectPage, result, scrolls, seedMessages, today, toProject, visit } from './rig';
 import { act, agent, checking, look, other, read, ready } from './sheet';
 
 /** Somewhere the owner writes. */
@@ -845,6 +845,8 @@ test('the works stay under the finger while less than half of an answer shows ov
   const field = (await one.reach(page)).getByRole('textbox');
   await field.fill('Une ligne\n'.repeat(5));
   await page.setViewportSize({ width: 1280, height: 420 });
+  /** The field that has the keyboard is brought into view with the resize: later, it would undo the place taken below. */
+  await afterWorkspaceResize(page);
   const day = page.locator('[data-part=day]');
   const over = () =>
     field.evaluate((el) => {

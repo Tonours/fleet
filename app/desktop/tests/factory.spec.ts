@@ -946,10 +946,14 @@ test('An order to arbitrate names the optional checks that failed before what it
   await look(page, 'Arrondir la TVA');
   await expect(act(page).getByRole('button', { name: 'Contrôle facultatif en échec : compare, dans Contrôles' })).toHaveAttribute('data-tone', 'attention');
   const said = act(page).getByText(/(?:Contrôle facultatif en échec : compare|Compare en échec)/);
+  const way = act(page).getByRole('button', { name: 'Aller à l’objection' });
   for (const width of [350, 390, 1280, 1512]) {
     await page.setViewportSize({ width, height: 900 });
-    const [own, sent] = await Promise.all([said, act(page).getByRole('button', { name: 'Aller à l’objection' })].map(async (one) => (await one.boundingBox())!));
-    expect(own.y + own.height <= sent.y || own.x + own.width <= sent.x, `apart from its buttons at ${width} px`).toBe(true);
+    for (const one of [said, way]) await expect(one).toBeVisible();
+    await expect(async () => {
+      const [own, sent] = await Promise.all([said, way].map(async (one) => (await one.boundingBox())!));
+      expect(own.y + own.height <= sent.y || own.x + own.width <= sent.x, `apart from its buttons at ${width} px`).toBe(true);
+    }).toPass();
   }
 });
 

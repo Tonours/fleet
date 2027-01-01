@@ -116,7 +116,13 @@ const whole = () =>
 const message = '[data-part=composer] textarea';
 /** The IME still covers part of the window. A tap goes to the field where it is drawn now. */
 async function turnBack() {
-  const full = await page.evaluate('innerHeight');
+  let full = 0;
+  let since = 0;
+  await until('a page that keeps its height', async () => {
+    const height = await page.evaluate('innerHeight');
+    if (height !== full) [full, since] = [height, Date.now()];
+    return Date.now() - since > 1000;
+  });
   const top = () => page.evaluate(`document.querySelector('${message}').getBoundingClientRect().top`);
   await page.evaluate(`addEventListener('fleet:keyboard', () => {
     window.beforeKeyboard = document.querySelector('${message}').getBoundingClientRect().top;
@@ -153,6 +159,11 @@ if (draws)
     for (const sideways of [true, false]) {
       shell(`settings put system user_rotation ${Number(sideways)}`);
       await until('a turned page', () => page.evaluate(`innerWidth > innerHeight === ${sideways}`));
+      /** A keyboard that still left while the phone turned, or that has yet to start, would pass for the slow one. */
+      await page.touch('textbox', /^Message à Fleet$/);
+      await until('a first keyboard', typing, 40_000);
+      shell('input keyevent BACK');
+      await until('the page whole again', async () => !(await typing()) && !(await page.evaluate("!!document.querySelector('[data-clips]')")));
       shell('settings put global animator_duration_scale 10');
       try {
         await turnBack();

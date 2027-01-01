@@ -50,6 +50,9 @@ impl Threads {
             return Some(format!("{CLEANUP_FAILED}cannot move it aside: {error}"));
         }
         let restore = |reason: String| -> Option<String> {
+            if !folder_gone(dir) {
+                return Some(format!("{reason}; left at {removing}: {dir} came back"));
+            }
             Some(match fs::rename(&removing, dir) {
                 Ok(()) => reason,
                 Err(back) => format!("{reason}; left at {removing}: {back}"),
@@ -74,7 +77,7 @@ impl Threads {
                 if moved_status.has_submodule {
                     return restore("worktree kept: contains a submodule".into());
                 }
-                let moved_head = self
+                let moved_head = match self
                     .git_at(
                         repo,
                         &[
@@ -87,9 +90,13 @@ impl Threads {
                         false,
                         GIT_TIMEOUT_MS,
                     )
-                    .await;
+                    .await
+                {
+                    Ok(head) => head,
+                    Err(error) => return restore(format!("{CLEANUP_FAILED}{}", why(&error))),
+                };
                 if moved_status.porcelain != expected_status
-                    || !moved_head.is_ok_and(|head| head.trim() == expected_head)
+                    || moved_head.trim() != expected_head
                     || !unchanged(&removing)
                     || !folder_gone(dir)
                 {

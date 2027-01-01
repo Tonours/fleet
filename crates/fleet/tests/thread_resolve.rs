@@ -5173,10 +5173,70 @@ fn verifies_head_on_the_url_origin_fetches_from() {
             &["config", "--replace-all", "remote.origin.url", &t.remote],
         );
         git(&t.repo, &["config", "--add", "remote.origin.url", &other]);
+        git(&t.repo, &["config", "--add", "remote.origin.url", ""]);
+        assert!(
+            t.resolve(json!({"id":"t1"})).await.unwrap()["kept"]
+                .as_str()
+                .is_some_and(|kept| kept.contains("cannot verify origin"))
+        );
+        git(
+            &t.repo,
+            &[
+                "config",
+                "--unset",
+                "--fixed-value",
+                "remote.origin.url",
+                "",
+            ],
+        );
         assert_eq!(
             t.resolve(json!({"id":"t1"})).await.unwrap()["kept"],
             Value::Null
         );
         assert!(!Path::new(&t.dir).exists());
+    });
+}
+
+#[test]
+fn leaves_an_empty_folder_that_came_back_during_cleanup_to_its_owner() {
+    run(async {
+        let (binary, control) = git_once_moved(r#"mkdir "$dir""#);
+        let t = setup(Some(binary), true);
+        fs::write(format!("{control}/dir"), &t.dir).unwrap();
+        let result = t.resolve(json!({"id":"t1"})).await.unwrap();
+        assert!(Path::new(&format!("{control}/ran")).exists());
+        assert!(
+            result["kept"]
+                .as_str()
+                .is_some_and(|kept| kept.contains("; left at ") && kept.contains(".removing")),
+            "{result}"
+        );
+        assert_eq!(entries(&t.dir), Vec::<String>::new());
+        fs::remove_dir(&t.dir).unwrap();
+        fs::write(
+            format!("{control}/git"),
+            format!("#!/bin/sh\nexec '{}' \"$@\"\n", common::git_path()),
+        )
+        .unwrap();
+        let again = t.resolve(json!({"id":"t1"})).await.unwrap();
+        assert_eq!(again["kept"], Value::Null, "{again}");
+    });
+}
+
+#[test]
+fn tries_again_when_the_head_of_the_moved_worktree_cannot_be_read() {
+    run(async {
+        let t = setup(
+            Some(failing_git("/worktrees/t1 rev-parse --verify HEAD")),
+            true,
+        );
+        let result = t.resolve(json!({"id":"t1"})).await.unwrap();
+        assert!(
+            result["kept"].as_str().is_some_and(
+                |kept| kept.contains("broke") && !kept.contains("changed during cleanup")
+            ),
+            "{result}"
+        );
+        assert!(Path::new(&format!("{}/two", t.dir)).exists());
     });
 }

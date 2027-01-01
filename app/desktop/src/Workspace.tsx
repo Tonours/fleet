@@ -743,9 +743,9 @@ export const Workspace = memo(function Workspace(props: Props) {
   const lit = day ? 'day' : (inHand.on?.id ?? 'apart');
   const sheeted = space === 'factory' && factory.page ? inHand.on?.order : undefined;
   /** The last one that was read after it had just started: until then the page where it was asked for stays. */
-  const [begun, sheets] = useState<string>();
+  const [begun, sheets] = useState<Aim>();
   /** The sheet of an order takes the whole window. */
-  const alone = !!sheeted && !(led?.starts && led.id === sheeted && begun !== sheeted);
+  const alone = !!sheeted && !(led?.starts && led.id === sheeted && begun !== led);
   const flanked = roomy && space === 'factory' && !alone;
   const home = space === 'chief' || sheet || flanked;
   const low = useMedia('(height < 30rem)');
@@ -1117,7 +1117,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       go(space, false, true, tab);
       setTrail(behind.slice(0, -1));
     }
-  }, listed ? 'page' : false);
+  }, sheeted || listed ? 'page' : false);
   /** The button that brings the column back takes the place of the one that hid it. */
   function hideColumn() {
     flushSync(pages.hide);
@@ -2043,8 +2043,9 @@ export const Workspace = memo(function Workspace(props: Props) {
             aim={led}
             open={(id) => openOrder({ id, here: true })}
             started={(id, name, left) => {
+              const closed = inHand.met(id) === 'closed';
               begin(id, name);
-              if (!left) acts.current.openOrder({ id, starts: true }, name);
+              if (!left && !closed) acts.current.openOrder({ id, starts: true }, name);
             }}
             chose={chose}
             onward={{

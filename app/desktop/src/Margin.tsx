@@ -13,7 +13,7 @@ import { useCall } from './Call';
 import { isFinished, type Member, type Scope } from './desktop';
 import { composing, type AgentTarget } from './dialogue';
 import { asks, briefly, cautionOf, flowOf, leftOf, optionalOf, provedOf, type Files, type Left, type Place, type State } from './flow';
-import { lower, pieceName, remarksOf, sinceOf, span, type FullOrder, type OrderRow } from './factory';
+import { isStarting, lower, pieceName, remarksOf, sinceOf, span, type FullOrder, type OrderRow } from './factory';
 import type { OrderActs } from './FactoryLine';
 import { Markdown } from './Markdown';
 import { inView } from './inView';
@@ -36,8 +36,10 @@ import type { ChatReference } from './writing';
 /** What had the focus is gone from the page, or hidden in it. */
 export const adrift = () => document.activeElement === document.body || !document.activeElement?.getClientRects().length;
 
-/** Its agent, in a few words: what it does now, or what it waits for. It can go on with something else once it `gave` all. */
-function doing({ phase, who, tally: { ms } }: OrderRow, { act, mark, word }: State, member?: Member): Pick<State, 'mark' | 'word'> & { gave?: 'rests' | 'goes on' } {
+/** The agent of an order, `by` its name, in a few words: what it does now, or what it waits for. It can go on with something else once it `gave` all. */
+function doing(order: OrderRow, { act, mark, word }: State, by: string, member?: Member): Pick<State, 'mark' | 'word'> & { gave?: 'rests' | 'goes on' } {
+  const { phase, who, tally: { ms } } = order;
+  if (isStarting(order)) return { mark, word: `Fleet lance ${by === 'Son agent' ? 'son agent' : by}` };
   if (phase === 'delivered' || act === 'Fusionner') {
     if (member?.pane?.state === 'working') return { mark: 'running', word: 'Travaille encore', gave: 'goes on' };
     const work = (['planning', 'building', 'checking', 'reviewing'] as const).reduce((sum, step) => sum + (ms[step] ?? 0), 0);
@@ -112,7 +114,7 @@ export function Margin({ scope, title, order, full, state, member, by, skew, off
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, []);
-  const { mark, word, gave } = late ? { mark: 'muted' as const, word: `${scope.lost ?? 'Hors connexion'}, état ${dated('de', scope.board.at, scope.board.at)}` } : doing(order, state, member);
+  const { mark, word, gave } = late ? { mark: 'muted' as const, word: `${scope.lost ?? 'Hors connexion'}, état ${dated('de', scope.board.at, scope.board.at)}` } : doing(order, state, by, member);
   return (
     <aside aria-label="Son agent" className="order-margin">
       <header ref={head} className="order-who">
@@ -499,6 +501,7 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
   write?: () => void;
 }) {
   const id = useId();
+  const pen = useRef<HTMLButtonElement>(null);
   const closed = order.closedAt !== null;
   const merged = order.phase === 'delivered';
   const own = useLands(merged);
@@ -547,7 +550,7 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
       data-step="ready"
       tabIndex={-1}
       aria-label={named ? title : 'La suite'}
-      onClickCapture={(e) => falls(e) && e.stopPropagation()}
+      onClickCapture={(e) => !pen.current?.contains(e.target as Node) && falls(e) && e.stopPropagation()}
     >
       {named && (
         <h2>
@@ -583,9 +586,16 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
         </Button>
       )}
       {button && (
-        <div key={button.key} ref={leaves} data-part="does" data-folds={folds || undefined} data-writes={(folds && !merged && !!write) || undefined}>
+        <div
+          key={button.key}
+          ref={leaves}
+          data-part="does"
+          data-folds={folds || undefined}
+          data-writes={(folds && !merged && !!write) || undefined}
+          onClickCapture={(e) => (merges || settles) && e.detail > 1 && !pen.current?.contains(e.target as Node) && e.stopPropagation()}
+        >
           {folds && !merged && write && (
-            <Button variant="outline" size="icon" aria-label="Écrire à son agent, et lire tout l’échange" onClick={write}>
+            <Button ref={pen} variant="outline" size="icon" aria-label="Écrire à son agent, et lire tout l’échange" onClick={write}>
               <MessageSquare aria-hidden className="size-4" />
             </Button>
           )}

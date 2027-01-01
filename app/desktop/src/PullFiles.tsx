@@ -20,12 +20,11 @@ import { Button, firstClick } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
 import { codeParts } from './code';
-import { became, foundAt, isLine, numberOf, type Correction } from './correction';
+import { became, foundAt, isLine, isPoint, numberOf, pointLabel, type Correction, type LineCorrection, type PointCorrection } from './correction';
 import type { Desk } from './corrections';
 import { composing } from './dialogue';
 import { filesRead, markRead, useFilesRead } from './filesRead';
 import { inView, lineOf, showLine } from './inView';
-import { levels } from './level';
 import { behindModal } from './modal';
 import {
   byFolder,
@@ -45,7 +44,7 @@ import {
   type Same,
 } from './pull';
 import { host } from './phone';
-import { Figure, Remark, writeIn } from './Remark';
+import { Figure, Remark, setLevels, writeIn } from './Remark';
 import { singleKeys, useSingleKeys } from './singleKeys';
 import { named } from './useWalk';
 import { WebLink } from './WebLink';
@@ -299,45 +298,16 @@ function Diff({ path, patch, ...corrects }: { path: string; patch: string } & Co
   );
 }
 
-/** What stands in a margin over the boxes, the words of the agent, and under them, the foot of the page. */
-const around = (margin: HTMLElement) =>
-  ['.order-notes > div:not([data-part=strut])', '.foot'].map((part) => margin.parentElement!.querySelector<HTMLElement>(part)!);
-
-/** Puts each box of a margin level with its line, over the foot of the page and under the words that stand at its top. */
-function setLevels(margin: HTMLElement) {
-  if (!margin.getClientRects().length) return;
-  const { top, height } = margin.getBoundingClientRect();
-  const [words, foot] = around(margin);
-  const all = [...margin.children].map((room) => {
-    const card = room.firstElementChild as HTMLElement;
-    const figure = card.firstElementChild as HTMLElement;
-    const line = lineOf(card)!.getBoundingClientRect();
-    return { at: line.top + (line.height - figure.offsetHeight) / 2 - figure.offsetTop - top, end: line.bottom - top, height: card.offsetHeight };
-  });
-  const gap = 12;
-  const covered = foot.offsetHeight + gap;
-  levels(all, words.getBoundingClientRect().bottom - top + gap, covered, gap, height - covered).forEach(({ from, room, raise }, i) => {
-    const { style } = margin.children[i] as HTMLElement;
-    style.top = `${from}px`;
-    style.height = `${room}px`;
-    style.setProperty('--over', `${covered + raise}px`);
-  });
-}
-
 /** The corrections of these files, in the margin of the page: the files are unfolded, and their lines are there. */
 function Levels({ files, head, desk, margin }: { files: ChangedFile[]; margin: HTMLElement } & Pick<Corrects, 'head' | 'desk'>) {
-  const own = desk.useAll(head);
+  const own = desk.useAll(head).filter((one): one is LineCorrection => !isPoint(one));
   const all = files.flatMap(({ path, patch }) => {
     const lines = patchLines(patch ?? '');
     const here = own.filter(({ file }) => file === path).map((one) => ({ one, at: foundAt(lines, one) ?? -1 }));
     return here.filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at).map(({ one, at }) => ({ one, target: targetOf(here.filter((other) => other.at === at).map(({ one }) => one)) }));
   });
   useLayoutEffect(() => {
-    const place = () => setLevels(margin);
-    place();
-    const sizes = new ResizeObserver(place);
-    for (const part of [margin, ...around(margin), ...margin.querySelectorAll('[data-part=remark]')]) sizes.observe(part);
-    return () => sizes.disconnect();
+    setLevels(margin);
   });
   return createPortal(
     all.map(({ one, target }) => (
@@ -351,7 +321,7 @@ function Levels({ files, head, desk, margin }: { files: ChangedFile[]; margin: H
 
 /** The corrections of these files, while they are folded. */
 function Asked({ files, head, desk }: { files: ChangedFile[] } & Pick<Corrects, 'head' | 'desk'>) {
-  const all = desk.useAll(head).filter(({ file }) => files.some(({ path }) => path === file));
+  const all = desk.useAll(head).filter((one): one is LineCorrection => !isPoint(one) && files.some(({ path }) => path === one.file));
   return (
     all.length > 0 && (
       <span data-part="figures">
@@ -842,7 +812,7 @@ const lost = { same: 'pas affichée ici', unknown: 'pas affichée ici', changed:
  * as under its line.
  */
 export function Adrift({ items, files, all, desk }: {
-  items: readonly Correction[];
+  items: readonly LineCorrection[];
   files: readonly ChangedFile[];
   /** Every file is there. */
   all: boolean;
@@ -903,6 +873,53 @@ export function Adrift({ items, files, all, desk }: {
             </li>
           );
         })}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * Point corrections whose picture does not show here (missing on this version, replaced by another scenario, or on the
+ * agent's page). Each stays visible with its words, withdrawal, and optional re-anchor when a live picture allows it.
+ */
+export function AdriftPoints({
+  items,
+  desk,
+  reason,
+  moved,
+  confirm,
+  className,
+}: {
+  items: readonly PointCorrection[];
+  desk: Desk;
+  /** Explains why each point has no picture here. */
+  reason: (one: PointCorrection) => string;
+  /** Optional warning shown inside the remark box when the point moved on a later version. */
+  moved?: (one: PointCorrection) => string | undefined;
+  /** Optional action to re-anchor a point onto the live After picture when possible. */
+  confirm?: (one: PointCorrection) => (() => void) | undefined;
+  className?: string;
+}) {
+  const heading = useId();
+  if (!items.length) return null;
+  const many = items.length > 1;
+  return (
+    <section aria-labelledby={heading} data-part="adrift-points" className={cn('@container', className)}>
+      <div className="flex flex-wrap items-baseline gap-x-3 pb-2">
+        <h4 id={heading} className="m-0 text-base font-semibold">
+          {many ? `${items.length} corrections sans leur image` : 'Une correction sans son image'}
+        </h4>
+      </div>
+      <ul className="m-0 grid list-none gap-3 p-0">
+        {items.map((one) => (
+          <li key={one.id} className="grid gap-1.5">
+            <p className="m-0 flex flex-wrap items-baseline gap-x-2 text-sm wrap-anywhere text-muted-foreground">
+              <span className="font-medium text-foreground">{pointLabel(one.point)}</span>
+              <span>{reason(one)}</span>
+            </p>
+            <Remark desk={desk} one={one} moved={!one.sent ? moved?.(one) : undefined} onConfirm={confirm?.(one)} />
+          </li>
+        ))}
       </ul>
     </section>
   );

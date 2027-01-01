@@ -133,7 +133,8 @@ export async function picture(scope: Scope, pr: Pull, p: Proof, side: Side, acti
         if (!active()) throw Error();
         const offset = index * CHUNK_BYTES;
         const res = await exchange(scope, 'proof-file', {
-          ...pr,
+          repo: pr.repo,
+          number: pr.number,
           action: 'file',
           epoch: scope.board.desktop.feed.cursor.epoch,
           proof: p.id,

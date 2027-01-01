@@ -725,7 +725,13 @@ export const Workspace = memo(function Workspace(props: Props) {
   useLayoutEffect(() => {
     const release = () => {
       height.current = 0;
-      drawnCard.current?.style.removeProperty('min-height');
+      const card = drawnCard.current;
+      if (!card?.style.minHeight) return;
+      const scroller = card.closest<HTMLElement>('[data-part=day]');
+      const before = scroller && !scroller.hasAttribute('data-hand') ? card.getBoundingClientRect().bottom : undefined;
+      const above = before !== undefined && scroller!.scrollTop > 0 && before <= clearing(scroller!).top;
+      card.style.removeProperty('min-height');
+      if (above) scroller!.scrollTop = Math.max(0, scroller!.scrollTop + card.getBoundingClientRect().bottom - before!);
     };
     if (awaited) {
       const timer = setTimeout(release, 1000);

@@ -229,6 +229,52 @@ export function useStill(held: unknown, page: RefObject<HTMLElement | null>, ove
 }
 
 /**
+ * When the owner scrolled past `over` (headline and leading request) without holding a hand on the list,
+ * any height change in `over` (a taller/shorter request or the last request leaving) would yank the rows
+ * under their eyes. Shift `scrollTop` by the exact uncompensated delta so what is being read stays put.
+ */
+function useAnchorOver(held: unknown, shown: boolean, page: RefObject<HTMLElement | null>, over: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    if (held || !shown || !page.current || !over.current) return;
+    const scroller = page.current;
+    const top = over.current;
+    let wide = scroller.clientWidth;
+    let height = top.offsetHeight;
+    let bottom = top.getBoundingClientRect().bottom;
+    let viewTop = clearing(scroller).top;
+    const note = () => {
+      wide = scroller.clientWidth;
+      height = top.offsetHeight;
+      bottom = top.getBoundingClientRect().bottom;
+      viewTop = clearing(scroller).top;
+    };
+    const adjust = () => {
+      if (!top.isConnected || !scroller.offsetHeight || !top.offsetHeight) return;
+      if (scroller.clientWidth !== wide) return note();
+      const nowHeight = top.offsetHeight;
+      const delta = nowHeight - height;
+      const nowBottom = top.getBoundingClientRect().bottom;
+      if (delta !== 0 && scroller.scrollTop > 0 && bottom <= viewTop) {
+        const shift = nowBottom - bottom;
+        if (Math.sign(shift) === Math.sign(delta)) {
+          const by = Math.sign(delta) * Math.min(Math.abs(delta), Math.abs(shift));
+          scroller.scrollTop = Math.max(0, scroller.scrollTop + by);
+        }
+      }
+      note();
+    };
+    scroller.addEventListener('scroll', note, { passive: true });
+    const observer = new ResizeObserver(adjust);
+    observer.observe(top);
+    observer.observe(scroller);
+    return () => {
+      observer.disconnect();
+      scroller.removeEventListener('scroll', note);
+    };
+  }, [held, shown]);
+}
+
+/**
  * What stays glides to its new place, what leaves fades where it stood, and what comes rises. The list is in its new
  * state at once, and a second change starts from where the rows are.
  */
@@ -549,6 +595,7 @@ export const Today = memo(function Today({ day, acts, skew, offline, reading, wh
     seen.more > 0 && `${seen.more} ${seen.more > 1 ? 'travaux' : 'travail'}`,
   ].filter(Boolean).join(' et ');
   useStill(hand.on, page, over, list);
+  useAnchorOver(hand.on, isShown, page, over);
   const shown: Kept<Work | Mine>[] = [...seen.waits, ...seen.going, ...seen.halted];
   useMoves(list, ghosts, new Set(shown.map(({ key }) => key)), isShown);
 

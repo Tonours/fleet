@@ -20,6 +20,7 @@ const chat = dialogue();
 const methods = [
   'conversation',
   'advice',
+  'agent-change',
   'agent-history',
   'agent-message',
   'approve-advice',

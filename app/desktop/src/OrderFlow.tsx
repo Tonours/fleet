@@ -335,7 +335,7 @@ function Crossings({ works, more, unknown }: NonNullable<ReturnType<typeof cross
 }
 
 /** The files of the version, as `children`, which count themselves in the `slot`, and the commit that they are of. What it still owes comes over them. */
-export function Change({ step, order, crossed, head, slot, children }: Shown & { crossed: OrderRow; head?: string; slot: Ref<HTMLDivElement>; children?: ReactNode }) {
+export function Change({ step, order, crossed, head, slot, draft, children }: Shown & { crossed: OrderRow; head?: string; slot: Ref<HTMLDivElement>; draft?: ReactNode; children?: ReactNode }) {
   const { pr } = order;
   const owed = step.pieces.filter((piece) => !isGiven(piece));
   const crossings = crossingsOf(crossed);
@@ -347,6 +347,7 @@ export function Change({ step, order, crossed, head, slot, children }: Shown & {
       {apart && <p className="m-0">Ces fichiers sont ceux de {shortRevision(head, [pr.head])}. Les contrôles et la relecture portent sur {shortRevision(pr.head!, [head])}.</p>}
       {crossings && <Crossings {...crossings} />}
       {children ?? (pr && <ToFiles pull={pr} />)}
+      {draft}
     </Part>
   );
 }

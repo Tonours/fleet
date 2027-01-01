@@ -320,7 +320,8 @@ export type API = import('./ReviewRequest').ReviewAPI &
   import('./access').AccessAPI &
   import('./blockages').BlockageAPI &
   import('./factory').OrderAPI &
-  import('./line').LineAPI & {
+  import('./line').LineAPI &
+  import('./draftChanges').AgentChangeAPI & {
     personal: import('./usePull').PersonalRead;
     'agent-stream': [{ epoch: string; target: AgentTarget; before?: string }, AgentStream];
     'agent-history': [

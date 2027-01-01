@@ -13,6 +13,7 @@ import { correctionsOf, useLeftToSend } from './corrections';
 import { Decision, type AnswerKeys } from './Decision';
 import { draftOf, type Detail, type Draft, type Receipt } from './decisions';
 import { hears, isFinished, pullAt, type Member, type Scope } from './desktop';
+import { OrderDraftChange } from './DraftChange';
 import { composing } from './dialogue';
 import { costIn, costOf, isGiven, isStarting, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
 import { useActs } from './FactoryLine';
@@ -985,7 +986,14 @@ export function Sheet({ scope, order, full, crossed, outcome, listing, state, me
                   onStatus={setResultStatus}
                 />
               )}
-              <Change step={code} order={version.order} crossed={crossed} head={known?.head} slot={hold}>
+              <Change
+                step={code}
+                order={version.order}
+                crossed={crossed}
+                head={known?.head}
+                slot={hold}
+                draft={<OrderDraftChange scope={scope} order={order} member={member} opens={sided ? 1 : 0} />}
+              >
                 {change && (known || held || writing) ? (
                   <PullSection
                     scope={scope}

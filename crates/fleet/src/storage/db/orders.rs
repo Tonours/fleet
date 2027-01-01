@@ -208,6 +208,19 @@ pub(super) fn keep_owner_questions(conn: &Connection, gone: &str, value: &dyn To
     Ok(())
 }
 
+/// General pruning can leave an open question answerable. Add the answer
+/// to the saved total in the same transaction that accepts it.
+pub(super) fn keep_late_owner_answer(conn: &Connection, question: &str) -> Res<()> {
+    execute(
+        conn,
+        "UPDATE factory_orders SET pruned_owner_questions = pruned_owner_questions + 1
+         WHERE closed_at IS NULL AND pruned_owner_questions IS NOT NULL
+           AND id = (SELECT factory_order FROM questions WHERE id = ?)",
+        [question],
+    )?;
+    Ok(())
+}
+
 impl Storage {
     pub fn order(&self, id: &str) -> Result<Option<Order>, StorageError> {
         self.with("read order", |conn| {
@@ -347,7 +360,8 @@ impl Storage {
 
     /// Scan nearest the boundary on each side, even after newer work
     /// elsewhere has filled the main window. Only identified checkouts from
-    /// cited orders can establish the scope, even when both paths agree.
+    /// cited orders establish the scope. For migrated work, the owner can
+    /// also explicitly bind the checkout for post-activation evidence.
     pub(crate) fn comparable_orders(
         &self,
         one: &Improvement,
@@ -382,6 +396,15 @@ impl Storage {
                 OrderWindow::After(_) => ("o.created_at > ?3", "o.created_at, o.rowid", record.at("activate")),
             };
             let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+            let launch = record.get("launch");
+            let confirmed = record.get("confirm");
+            let legacy = matches!(window, OrderWindow::After(_))
+                && (launch["confirmedLegacy"] == true
+                    || (confirmed["id"].as_str().is_some()
+                        && confirmed["id"] == launch["id"]
+                        && confirmed["binding"] == one.body["binding"]));
+            let legacy_project = legacy.then(|| launch["project"].as_str()).flatten();
+            let legacy_checkout = legacy.then(|| one.body["binding"].as_str()).flatten();
             query_all(
                 conn,
                 &format!(
@@ -389,13 +412,14 @@ impl Storage {
                      AND o.id IS NOT ?2
                      AND (?9 IS NULL OR o.id IN (SELECT value FROM json_each(?9)))
                      AND o.id NOT IN (SELECT value FROM json_each((SELECT orders FROM factory_studies WHERE seq = ?1)))
-                     AND (o.project, o.checkout) IN (
+                     AND ((o.project, o.checkout) = (?10, ?11) OR (o.project, o.checkout) IN (
                         SELECT q.project, q.checkout FROM factory_orders q
                         JOIN json_each((SELECT body FROM factory_improvements WHERE id = ?4), '$.evidence') e
-                        ON q.id = json_extract(e.value, '$.order'))
+                        ON q.id = json_extract(e.value, '$.order')))
                      ORDER BY {sort} LIMIT ?5"
                 ),
-                params![one.study, one.work, at, one.id, limit, last, through_order, through_fact, cited.map(json_text).transpose()?],
+                params![one.study, one.work, at, one.id, limit, last, through_order, through_fact,
+                    cited.map(json_text).transpose()?, legacy_project, legacy_checkout],
                 order_row,
             )
         })

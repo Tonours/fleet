@@ -576,7 +576,7 @@ before correcting it. Each call appends one revision.
 | Open improvement, `launch` | Optional `request` replaces the brief, up to 4,000 characters. Add `includeReport: true` to include a checked experiment summary. The project, repository and route stay fixed. If that target changed, study fresh work. |
 | Improvement from before schema 109, `launchLegacy` | [Confirm the checkout](#launch-an-older-proposal). This starts an open proposal. For work already started, it records the checkout and returns the existing work id. |
 | Merged improvement, `activate` | No other fields. Record that the change is now in use. If the thread ended while its PR was open, Fleet checks the original GitHub repository and PR number on demand. An unavailable or unconfirmed merge leaves the observation unchanged. |
-| Activated improvement, `verdict` | `verdict` is `helped`, `ineffective`, `harmed` or `inconclusive`. Give a `finding` of up to 2,000 characters and `orders`, an array of up to ten distinct ids. Cite closed orders begun after activation on a project and repository that supplied evidence. Only an inconclusive finding may have an empty array. |
+| Activated improvement, `verdict` | `verdict` is `helped`, `ineffective`, `harmed` or `inconclusive`. Give a `finding` of up to 2,000 characters and `orders`, an array of up to ten distinct ids. Cite closed orders begun after activation on a checkout that supplied evidence or that you confirmed for migrated work. Only an inconclusive finding may have an empty array. |
 
 ### Launch an older proposal
 

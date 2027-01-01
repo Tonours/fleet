@@ -11,7 +11,7 @@ use crate::config::schema::{
     ConfiguredHomes, FleetConfig, HarnessKind, HarnessProfile, harness_value, is_name,
 };
 use crate::daemon::threads::{SessionThread, session_harness};
-use crate::harness::transcripts::TranscriptKind;
+use crate::harness::transcripts::{TranscriptKind, resolve_homes};
 use crate::storage::db::{SessionKind, SessionRecord, Storage, StorageError};
 use crate::tools::registry::ToolRegistry;
 use std::cell::RefCell;
@@ -221,9 +221,25 @@ fn launch(config: &FleetConfig, harness: HarnessProfile) -> Launch {
     (harness, home)
 }
 
-/// The form a session records its launch in (`sessions.launch`).
-fn launch_text((harness, home): &Launch) -> String {
-    serde_json::json!({ "harness": harness_value(harness), "home": home }).to_string()
+/// The launch configuration that mode changes compare.
+fn launch_value((harness, home): &Launch) -> serde_json::Value {
+    serde_json::json!({ "harness": harness_value(harness), "home": home })
+}
+
+/// Keep the resolved default for later trace discovery. The configured
+/// value is separate so older launches still compare across modes.
+fn launch_text(launch: &Launch) -> String {
+    let mut value = launch_value(launch);
+    if launch.1.is_none() {
+        let kind = match launch.0.kind {
+            HarnessKind::Claude => TranscriptKind::Claude,
+            HarnessKind::Codex => TranscriptKind::Codex,
+            HarnessKind::Pi => TranscriptKind::Pi,
+        };
+        let homes = resolve_homes(&Default::default(), None);
+        value["traceHome"] = serde_json::json!(homes.of(kind));
+    }
+    value.to_string()
 }
 
 /// The thread's launch under `config` for a session on `profile`: that
@@ -291,7 +307,13 @@ impl Moves {
         };
         let now = of(&active);
         if let Some(recorded) = &session.launch {
-            return now.as_ref().map(launch_text).as_ref() != Some(recorded);
+            let Ok(mut recorded) = serde_json::from_str::<serde_json::Value>(recorded) else {
+                return true;
+            };
+            if let Some(fields) = recorded.as_object_mut() {
+                fields.remove("traceHome");
+            }
+            return now.as_ref().map(launch_value).as_ref() != Some(&recorded);
         }
         match self.configs.get(session.mode.as_deref()) {
             None => true,
@@ -595,6 +617,24 @@ mod tests {
         assert!(!perso.agent(&chief(Some("perso"))));
         assert!(perso.agent(&chief(Some("cheap"))));
         assert!(perso.agent(&chief(Some("ghost"))));
+    }
+
+    #[test]
+    fn a_launch_records_its_default_trace_home() {
+        let launch = (
+            HarnessProfile {
+                kind: HarnessKind::Codex,
+                model: None,
+                args: None,
+                context_limit: None,
+            },
+            None,
+        );
+        let record: serde_json::Value = serde_json::from_str(&launch_text(&launch)).unwrap();
+        let homes = resolve_homes(&Default::default(), None);
+        assert_eq!(record["traceHome"], homes.codex);
+        assert!(record["home"].is_null());
+        assert!(launch_value(&launch).get("traceHome").is_none());
     }
 
     #[test]

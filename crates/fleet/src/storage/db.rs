@@ -2196,6 +2196,9 @@ fn write_answer(
         )?,
     } == 1;
     if answered {
+        if by == Some("owner") {
+            orders::keep_late_owner_answer(conn, id)?;
+        }
         let thread: Option<String> = conn.query_row(
             "SELECT from_thread FROM questions WHERE id = ?",
             params![id],

@@ -3,9 +3,7 @@
 
 use super::{Order, Orders};
 use crate::daemon::socket::CallResult;
-use crate::harness::transcripts::{
-    Budget, Homes, TranscriptKind, cwd_forms, resolve_homes, study_files,
-};
+use crate::harness::transcripts::{Budget, Homes, TranscriptKind, cwd_forms, study_files};
 use crate::storage::db::SessionRecord;
 use crate::time::{iso_string, parse_ms};
 use serde_json::{Value, json};
@@ -137,7 +135,6 @@ impl Orders {
         let Some(closed) = order.closed_at.as_deref() else {
             return Ok((windows, 0));
         };
-        let defaults = resolve_homes(&Default::default(), None);
         'panes: for pane in sessions {
             let (Some(kind), Some(cwd)) =
                 (TranscriptKind::parse(&pane.harness), pane.cwd.as_deref())
@@ -175,7 +172,7 @@ impl Orders {
                 .as_deref()
                 .and_then(|v| serde_json::from_str(v).ok())
                 .unwrap_or_default();
-            let Some(home) = launch_home(&launch, kind, &self.homes, &defaults) else {
+            let Some(home) = launch_home(&launch, kind, &self.homes) else {
                 continue;
             };
             let requested = (launch["harness"]["kind"] == pane.harness)
@@ -213,13 +210,12 @@ fn launch_home<'a>(
     launch: &'a Value,
     kind: TranscriptKind,
     configured: &'a Homes,
-    defaults: &'a Homes,
 ) -> Option<&'a str> {
-    // launch_text records the harness default as null. Only older records
-    // without the field need the configured fallback.
+    // A recorded null needs the default captured at launch. An older
+    // explicit null cannot tell which account the pane used.
     let home = match launch.get("home") {
         None => configured.of(kind),
-        Some(Value::Null) => defaults.of(kind),
+        Some(Value::Null) => launch["traceHome"].as_str()?,
         Some(value) => value.as_str()?,
     };
     Path::new(home).is_absolute().then_some(home)
@@ -239,22 +235,22 @@ fn candidates(pane: &Value, budget: &mut Budget) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::transcripts::resolve_homes;
 
     #[test]
     fn a_recorded_default_home_survives_a_change_of_account() {
         let configured = resolve_homes(&Default::default(), Some("/current"));
-        let defaults = resolve_homes(&Default::default(), Some("/original"));
         for kind in [
             TranscriptKind::Codex,
             TranscriptKind::Claude,
             TranscriptKind::Pi,
         ] {
-            let home =
-                |launch| launch_home(&launch, kind, &configured, &defaults).map(str::to_owned);
+            let home = |launch| launch_home(&launch, kind, &configured).map(str::to_owned);
             assert_eq!(
-                home(json!({"home":null})).as_deref(),
-                Some(defaults.of(kind))
+                home(json!({"home":null,"traceHome":"/original"})).as_deref(),
+                Some("/original")
             );
+            assert_eq!(home(json!({"home":null})), None);
             assert_eq!(
                 home(json!({"home":"/recorded"})).as_deref(),
                 Some("/recorded")

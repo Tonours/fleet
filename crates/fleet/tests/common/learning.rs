@@ -961,9 +961,29 @@ fn upgraded_work_follows_the_original_order_or_thread_through_activation() {
             std::fs::rename(away, root).unwrap();
             made.call(activate).await.unwrap();
             let active = proposal(&made).await;
-            made.call(record("i1-1", revision(&active), json!({
-                "kind":"verdict","verdict":"inconclusive","orders":[],"finding":"No comparable order yet."
-            }))).await.unwrap();
+            let other = repos();
+            for (slug, repo) in [("wrong", Path::new(&other.clone)), ("next", root)] {
+                let later = admit_sample(&made.env, slug, slug, repo.to_str().unwrap(), "p1");
+                assert!(
+                    made.env
+                        .storage
+                        .move_order(&later, OrderPhase::Delivered, "daemon", "merged")
+                        .unwrap()
+                );
+            }
+            let finding = |orders: Value| {
+                record(
+                    "i1-1",
+                    revision(&active),
+                    json!({
+                        "kind":"verdict","verdict":"helped","orders":orders,"finding":"The new order passed."
+                    }),
+                )
+            };
+            for bad in [json!(["o-n0"]), json!(["o-wrong"])] {
+                assert!(made.call(finding(bad)).await.is_err());
+            }
+            made.call(finding(json!(["o-next"]))).await.unwrap();
             assert_eq!(proposal(&made).await["learning"]["stage"], "evaluated");
         }
     });
@@ -1464,7 +1484,7 @@ fn pilot_keeps_the_first_thirteen_admissions_when_the_clock_moves_back() {
 #[test]
 fn closing_an_order_keeps_owner_questions_before_either_prune_path() {
     run(async {
-        for (general, owners) in [(true, 2), (false, 2), (true, 0)] {
+        for (general, owners, late) in [(true, 2, false), (false, 2, false), (true, 0, true)] {
             let line = Line::new(RECIPE).await;
             let storage = &line.env.storage;
             let order = storage.order(&line.id).unwrap().unwrap();
@@ -1497,6 +1517,10 @@ fn closing_an_order_keeps_owner_questions_before_either_prune_path() {
             // behind when its id is reused by this order.
             asks(&line, "prior", |q| q.project = Some("p2".into()));
             answered(&line, "prior", 1, [None, Some("prior answer")], "owner");
+            if late {
+                asks(&line, "late-owner", |_| {});
+                asks(&line, "late-other", |_| {});
+            }
             // Questions from before the upgrade must keep their association too.
             if !general {
                 upgrade_learning(&line.env);
@@ -1524,7 +1548,29 @@ fn closing_an_order_keeps_owner_questions_before_either_prune_path() {
             }
             storage.prune("2099-01-01T00:00:00.000Z").unwrap();
             assert!(storage.thread(&order.thread).unwrap().is_none());
-            assert_eq!(count(&line.env, "questions"), 0);
+            assert_eq!(count(&line.env, "questions"), if late { 2 } else { 0 });
+            if late {
+                let answer = QuestionAnswer {
+                    key: None,
+                    text: Some("private answer".into()),
+                    at: order.created_at.clone(),
+                };
+                assert!(
+                    storage
+                        .answer_question_by("late-owner", &answer, "owner")
+                        .unwrap()
+                );
+                assert!(
+                    !storage
+                        .answer_question_by("late-owner", &answer, "owner")
+                        .unwrap()
+                );
+                assert!(
+                    storage
+                        .answer_question_by("late-other", &answer, "interlocutor")
+                        .unwrap()
+                );
+            }
             assert!(
                 storage
                     .move_order(&order, OrderPhase::Delivered, "daemon", "merged")
@@ -1532,7 +1578,7 @@ fn closing_an_order_keeps_owner_questions_before_either_prune_path() {
             );
             let facts = storage.order_facts(&order.id).unwrap();
             let last = &facts.last().unwrap().body;
-            assert_eq!(last["ownerQuestions"], owners);
+            assert_eq!(last["ownerQuestions"], owners + usize::from(late));
             assert!(!last.to_string().contains("private answer"));
         }
     });
@@ -2734,10 +2780,12 @@ fn study_windows_use_real_session_bounds_and_only_owned_files_with_no_concurrent
         }
         // More sessions than the per-window limit, all in this same directory,
         // but none can supply evidence for the order that just ended.
+        let contents = std::fs::read(folder.join("rollout-one.jsonl")).unwrap();
         for n in 0..65 {
             let path = folder.join(format!("rollout-after-{n}.jsonl"));
-            std::fs::copy(folder.join("rollout-one.jsonl"), &path).unwrap();
-            written_at(&path, fleet::time::parse_ms(to).unwrap() + 2_000 + n);
+            // Keep the new files' real times. Setting a historical mtime can
+            // also change a fixture's birth time.
+            std::fs::write(path, &contents).unwrap();
         }
         made.call(json!({"act":"run"})).await.unwrap();
         made.settled().await;
@@ -3347,6 +3395,16 @@ fn a_prevented_check_failure_stays_measurable_when_no_failed_order_remains() {
         assert_eq!(rule["eligible"], 10);
         assert_eq!(rule["recurrences"], 0);
         assert_eq!(rule["suggestion"], "retire");
+        closed(
+            &made.env,
+            &made.repo,
+            "unreadable",
+            Some(&json!(true)),
+            &pass,
+        );
+        let rule = &line_of(&made.orders)["health"]["rules"][0];
+        assert_eq!(rule["exposures"], 0);
+        assert!(rule["suggestion"].is_null());
     });
 }
 
@@ -3379,12 +3437,29 @@ fn the_closing_pane_and_small_headers_survive_a_busy_codex_home() {
             }
             written_at(&path, start + 1_000);
         }
+        let pane_file = |n| {
+            if n == 0 {
+                "rollout-0.jsonl".into()
+            } else {
+                format!("rollout-pane-{n}.jsonl")
+            }
+        };
+        let mut panes = Vec::new();
         for n in 0..11 {
+            let name = pane_file(n);
+            let path = folder.join(&name);
             if n > 0 {
-                let path = folder.join(format!("rollout-pane-{n}.jsonl"));
                 std::fs::copy(folder.join("rollout-0.jsonl"), &path).unwrap();
                 written_at(&path, start + 3000 * n + 1_000);
             }
+            let born = path
+                .metadata()
+                .unwrap()
+                .created()
+                .ok()
+                .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|at| at.as_millis());
+            panes.push((name, born));
             let from = fleet::time::iso_string(start + 3000 * n);
             let end = (n < 10).then(|| fleet::time::iso_string(start + 3000 * n + 2000));
             conn.execute(
@@ -3406,28 +3481,25 @@ fn the_closing_pane_and_small_headers_survive_a_busy_codex_home() {
                 .iter()
                 .any(|win| win["to"] == "2026-12-01T00:00:00.000Z")
         );
-        let births = folder
-            .join("rollout-0.jsonl")
-            .metadata()
-            .unwrap()
-            .created()
-            .is_ok();
         for win in windows {
-            let n = (fleet::time::parse_ms(win["from"].as_str().unwrap()).unwrap() - start) / 3000;
-            // Without birth times the reader has to check all later panes too.
-            let last = if births { n } else { 10 };
+            let from = fleet::time::parse_ms(win["from"].as_str().unwrap()).unwrap();
+            let end = fleet::time::parse_ms(win["to"].as_str().unwrap()).unwrap() as u128;
+            let n = ((from - start) / 3000) as usize;
+            // Backdating mtime can backdate birth as well. Include later
+            // panes while their metadata still allows for a resumption.
+            let expected: Vec<_> = panes
+                .iter()
+                .enumerate()
+                .skip(n)
+                .filter(|(index, (_, birth))| *index == n || birth.is_none_or(|at| at <= end))
+                .collect();
             let files = win["files"].as_array().unwrap();
-            assert_eq!(files.len() as i64, last - n + 1, "{win}");
-            for pane in n..=last {
-                let name = if pane == 0 {
-                    "/rollout-0.jsonl".into()
-                } else {
-                    format!("/rollout-pane-{pane}.jsonl")
-                };
+            assert_eq!(files.len(), expected.len(), "{win}");
+            for (_, (name, _)) in expected {
                 assert!(
                     files
                         .iter()
-                        .any(|file| file.as_str().unwrap().ends_with(&name)),
+                        .any(|file| Path::new(file.as_str().unwrap()).ends_with(name)),
                     "{win}"
                 );
             }

@@ -102,11 +102,17 @@ comparisons, verdict evidence, follow-up PR suggestions and restart links.
 They cannot bring local decisions into another study on the strength of a
 matching path alone.
 
+For migrated improvements, the owner's checkout confirmation also sets
+the scope for later observations. Those orders still need a recorded
+checkout at admission. Earlier orders without one remain outside the
+comparison.
+
 Fleet links new sessions to the order when the pane starts. A clock rollback
 cannot hide a matching pane or give it the traces of a previous thread.
 On upgrade, Fleet uses the session that asked a question to distinguish
-successive uses of a thread ID. For questions without a session it uses the
-question time. Once upgraded, Fleet links new questions at creation, even
+successive uses of a thread ID. It uses question time for sessionless
+questions only when the thread has a single admission. Once upgraded,
+Fleet links new questions at creation, even
 if the clock moves back. When a question names a session, Fleet counts
 the answer only if that session belongs to the open order. A delayed
 question from an earlier session cannot inflate a replacement's count.

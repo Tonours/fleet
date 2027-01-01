@@ -229,7 +229,7 @@ fn troubles(facts: &[OrderFact]) -> Evidence {
 struct Told {
     admission: i64,
     order: Order,
-    line: Workflow,
+    line: Option<Workflow>,
     troubles: Rc<Evidence>,
 }
 
@@ -257,14 +257,12 @@ impl Orders {
             // An order whose recipe is unreadable followed no line known here.
             let line = serde_json::from_str(&order.recipe).ok();
             let line = line.and_then(|mut recipe: Value| added(&mut recipe).ok());
-            if let Some(line) = line {
-                all.push(Told {
-                    admission,
-                    order,
-                    line,
-                    troubles,
-                });
-            }
+            all.push(Told {
+                admission,
+                order,
+                line,
+                troubles,
+            });
         }
         self.troubles.borrow_mut().insert(project.into(), kept);
         Ok(all)
@@ -284,6 +282,7 @@ impl Orders {
         started.truncate(READ);
         let all: BTreeSet<&Trouble> = told
             .iter()
+            .filter(|one| one.line.is_some())
             .flat_map(|one| one.troubles.hits.iter())
             .collect();
         let (mut lessons, mut effects, mut blocked) = (Vec::new(), Vec::new(), Vec::new());
@@ -295,8 +294,12 @@ impl Orders {
                 // An answer can have been there, left, and come back: only this time counts.
                 let side = |from: usize, held: bool| {
                     let rest = started[from..].iter();
-                    rest.take_while(|one| answer.held_by(&one.line) == held)
-                        .count()
+                    rest.take_while(|one| {
+                        one.line
+                            .as_ref()
+                            .is_some_and(|line| answer.held_by(line) == held)
+                    })
+                    .count()
                 };
                 let after = side(0, true);
                 let before = side(after, false);
@@ -308,7 +311,11 @@ impl Orders {
                 }
                 continue;
             }
-            let last: Vec<&Told> = told.iter().take(LAST).collect();
+            let last: Vec<&Told> = told
+                .iter()
+                .filter(|one| one.line.is_some())
+                .take(LAST)
+                .collect();
             let seen = last
                 .iter()
                 .filter(|one| one.troubles.hits.contains(trouble));
@@ -354,7 +361,7 @@ fn rule_health(line: &Workflow, started: &[&Told], blocked: &[Value]) -> Value {
         let runs: Vec<_> = started
             .iter()
             .copied()
-            .take_while(|one| held(&one.line))
+            .take_while(|one| one.line.as_ref().is_some_and(held))
             .collect();
         let mut eligible = 0;
         let mut recurrences = 0;

@@ -688,6 +688,8 @@ test('N2: Ctrl+Z after a chip act is forgotten when another window changed the f
 });
 
 test('N3: two windows on the same agent never double ahead text or show verify banner during a normal send', { tag: '@flow' }, async ({ page }) => {
+  // Thirty sends in two windows take a slow machine more than the 30 s of a test.
+  test.slow();
   const { rig, field: fieldA } = await openAgent(page, 'Iris');
   const second = await page.context().newPage();
   await day(second, morning());

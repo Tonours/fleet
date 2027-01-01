@@ -1454,10 +1454,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   const key = useEffectEvent((e: KeyboardEvent) => {
     if (composing(e) || !(e.target instanceof HTMLElement)) return;
     const undoKey = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z';
-    if (undoKey && (listed || !behindModal(e)) && !e.defaultPrevented && !e.target.matches('input:not([type=checkbox], [type=radio]), textarea') && !e.target.isContentEditable) {
-      undo.take();
-      /** Outside a field the browser would undo the last edit in a field that has lost focus. */
-      e.preventDefault();
+    if (undoKey && (listed || !behindModal(e)) && !e.target.matches('input:not([type=checkbox], [type=radio]), textarea') && !e.target.isContentEditable) {
+      if (undo.take()) e.preventDefault();
       return;
     }
     if (behindModal(e)) return;

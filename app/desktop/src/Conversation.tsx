@@ -1110,7 +1110,9 @@ export function Conversation({
   useEffect(() => {
     const resumed = wasDeferred.current && !deferred;
     wasDeferred.current = deferred;
-    if (resumed && uncertainRef.current && activeRef.current) reload((n) => n + 1);
+    if (!resumed || !uncertainRef.current) return;
+    if (!activeRef.current) missed.current = true;
+    else if (!loading.current) reload((n) => n + 1);
   }, [deferred]);
 
   // A slow operation lookup must finish even when snapshots arrive faster.

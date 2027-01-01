@@ -1,0 +1,216 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  agentDraftOffer,
+  draftBinding,
+  draftCountLabel,
+  draftFileBadge,
+  draftFileNotice,
+  draftLineTotals,
+  draftProblemMessage,
+  interpretDraftChangeReply,
+  mergeDraftPage,
+  orderDraftOffer,
+} from '../src/draftChanges.ts';
+
+const baseSha = 'a'.repeat(40);
+const headSha = 'b'.repeat(40);
+const baseTally = {
+  ms: {},
+  plans: 0,
+  versions: 0,
+  logic: 0,
+  threat: 0,
+  failed: 0,
+  high: 0,
+  wakes: 0,
+  stalls: 0,
+  retries: 0,
+};
+
+const sampleFile = (over = {}) => ({
+  path: 'src/app.ts',
+  previousPath: null,
+  status: 'modified',
+  additions: 4,
+  deletions: 1,
+  partial: false,
+  patch: '@@ -1 +1,4 @@\n-a\n+b',
+  binary: false,
+  tooLarge: false,
+  secret: false,
+  ...over,
+});
+
+test('orderDraftOffer requires agentChange capability and distinguishes pre-push, mending, remote and closed orders', () => {
+  const prePush = {
+    closedAt: null,
+    phase: 'building',
+    who: 'agent',
+    thread: 'working',
+    threadId: 't-local',
+    pr: null,
+    tally: baseTally,
+  };
+  assert.equal(orderDraftOffer({ agentChange: false }, prePush), null);
+  assert.equal(orderDraftOffer({}, prePush), null);
+  assert.deepEqual(orderDraftOffer({ agentChange: true }, prePush), { thread: 't-local', mode: 'primary' });
+
+  // Placed on another machine: no local member, but order.threadId is set.
+  assert.deepEqual(orderDraftOffer({ agentChange: true }, { ...prePush, threadId: 't-remote' }, undefined), {
+    thread: 't-remote',
+    mode: 'primary',
+  });
+
+  // Agent still starting has no draft offer yet.
+  assert.equal(
+    orderDraftOffer({ agentChange: true }, { ...prePush, phase: 'planning', who: 'fleet', thread: 'starting' }),
+    null,
+  );
+  assert.equal(orderDraftOffer({ agentChange: true }, { ...prePush, thread: null }), null);
+
+  // Published version with agent writing next version: discreet secondary offer.
+  const published = {
+    ...prePush,
+    phase: 'reviewing',
+    pr: { number: 12, url: 'https://github.com/atelier/portail/pull/12', weakened: [] },
+    tally: { ...baseTally, versions: 1 },
+  };
+  assert.deepEqual(orderDraftOffer({ agentChange: true }, published), { thread: 't-local', mode: 'secondary' });
+
+  // Published version waiting on GitHub, Fleet or owner merge: no draft offer.
+  assert.equal(orderDraftOffer({ agentChange: true }, { ...published, who: 'github', phase: 'checking' }), null);
+  assert.equal(orderDraftOffer({ agentChange: true }, { ...published, who: 'fleet', phase: 'reviewing' }), null);
+  assert.equal(orderDraftOffer({ agentChange: true }, { ...published, who: 'owner', phase: 'ready' }), null);
+
+  // Closed order: never offered.
+  assert.equal(orderDraftOffer({ agentChange: true }, { ...prePush, closedAt: 123456 }), null);
+});
+
+test('agentDraftOffer requires agentChange and a worktree branch, respecting kept on resolved threads', () => {
+  const withWorktree = { id: 't1', state: 'working', branch: 'fleet/t1-demo', kept: false };
+  assert.equal(agentDraftOffer({ agentChange: false }, withWorktree, false), null);
+  assert.deepEqual(agentDraftOffer({ agentChange: true }, withWorktree, false), { thread: 't1', mode: 'primary' });
+  assert.deepEqual(agentDraftOffer({ agentChange: true }, withWorktree, true), { thread: 't1', mode: 'secondary' });
+
+  // Discussion thread (branch null/absent) has no worktree.
+  assert.equal(agentDraftOffer({ agentChange: true }, { ...withWorktree, branch: null }, false), null);
+  assert.equal(agentDraftOffer({ agentChange: true }, { id: 't1', state: 'working' }, false), null);
+
+  // Starting thread has no draft offer yet.
+  assert.equal(agentDraftOffer({ agentChange: true }, { ...withWorktree, state: 'starting' }, false), null);
+
+  // Resolved thread offers draft only when its worktree was kept.
+  assert.equal(agentDraftOffer({ agentChange: true }, { ...withWorktree, state: 'resolved', kept: false }, false), null);
+  assert.deepEqual(
+    agentDraftOffer({ agentChange: true }, { ...withWorktree, state: 'resolved', kept: true }, false),
+    { thread: 't1', mode: 'primary' },
+  );
+});
+
+test('interpretDraftChangeReply validates envelope, page match, sha256/sha1 oids and rejects secret patch leaks', () => {
+  const ok = {
+    version: 1,
+    state: 'ok',
+    at: '2026-12-16T07:45:00Z',
+    base: baseSha,
+    head: headSha,
+    uncommitted: true,
+    page: 1,
+    total: 1,
+    more: false,
+    partial: false,
+    files: [sampleFile()],
+  };
+  const parsed = interpretDraftChangeReply(ok, 1);
+  assert.equal(parsed.kind, 'ok');
+  if (parsed.kind === 'ok') {
+    assert.equal(parsed.data.files.length, 1);
+    assert.equal(parsed.data.uncommitted, true);
+  }
+
+  // Wrong page number is rejected.
+  assert.equal(interpretDraftChangeReply(ok, 2).kind, 'error');
+
+  // SHA-256 oids are accepted.
+  assert.equal(interpretDraftChangeReply({ ...ok, base: 'c'.repeat(64), head: 'd'.repeat(64) }, 1).kind, 'ok');
+
+  // Non-ok typed states pass through cleanly.
+  for (const state of ['refused', 'gone', 'unavailable']) {
+    assert.deepEqual(interpretDraftChangeReply({ version: 1, state }, 1), { kind: state });
+  }
+
+  // Secret file with leaked patch is rejected; secret file without patch zeroes counts defensively.
+  assert.equal(
+    interpretDraftChangeReply({ ...ok, files: [sampleFile({ secret: true, patch: '@@ -1 +1 @@\n+SECRET' })] }, 1).kind,
+    'error',
+  );
+  const redacted = interpretDraftChangeReply(
+    { ...ok, files: [sampleFile({ path: '.env.local', secret: true, patch: null, additions: 5, deletions: 2 })] },
+    1,
+  );
+  assert.equal(redacted.kind, 'ok');
+  if (redacted.kind === 'ok') {
+    assert.equal(redacted.data.files[0].additions, null);
+    assert.equal(redacted.data.files[0].deletions, null);
+    assert.equal(redacted.data.files[0].patch, null);
+  }
+});
+
+test('draftLineTotals, mergeDraftPage, labels, notices and problem messages cover every edge case', () => {
+  const f1 = sampleFile({ path: 'a.ts', additions: 10, deletions: 3 });
+  const f2 = sampleFile({ path: 'img.png', binary: true, additions: null, deletions: null, patch: null });
+  const f3 = sampleFile({ path: '.env', secret: true, additions: null, deletions: null, patch: null });
+  const f4 = sampleFile({ path: 'big.json', tooLarge: true, additions: 12000, deletions: 0, patch: null });
+
+  assert.deepEqual(draftLineTotals([f1, f2], 2, false), {
+    additions: 10,
+    deletions: 3,
+    hasCounts: true,
+    complete: true,
+  });
+  assert.deepEqual(draftLineTotals([f1, f3], 2, false), {
+    additions: 10,
+    deletions: 3,
+    hasCounts: true,
+    complete: false,
+  });
+  assert.deepEqual(draftLineTotals([f1], 3, false), {
+    additions: 10,
+    deletions: 3,
+    hasCounts: true,
+    complete: false,
+  });
+  assert.deepEqual(draftLineTotals([f2, f3], 2, false), {
+    additions: 0,
+    deletions: 0,
+    hasCounts: false,
+    complete: false,
+  });
+
+  const merged = mergeDraftPage([f1, f2], [f2, f3]);
+  assert.deepEqual(
+    merged.map((f) => f.path),
+    ['a.ts', 'img.png', '.env'],
+  );
+
+  assert.equal(draftCountLabel(0, false), 'Aucun fichier modifié');
+  assert.equal(draftCountLabel(1, false), '1 fichier');
+  assert.equal(draftCountLabel(3, true), 'au moins 3 fichiers');
+
+  assert.equal(draftFileBadge(f3), 'secret');
+  assert.equal(draftFileBadge(f2), 'binaire');
+  assert.equal(draftFileBadge(f4), 'trop long');
+  assert.equal(draftFileBadge(sampleFile({ status: 'untracked' })), 'non suivi');
+
+  assert.match(draftFileNotice(f3) ?? '', /nom est affiché/i);
+  assert.match(draftFileNotice(f2) ?? '', /binaire/i);
+  assert.match(draftFileNotice(f4) ?? '', /trop long/i);
+  assert.match(draftFileNotice(sampleFile({ partial: true })) ?? '', /tronqué/i);
+
+  assert.notEqual(draftBinding('local', 'e1', 't1'), draftBinding('local', 'e2', 't1'));
+  assert.notEqual(draftBinding('local', 'e1', 't1'), draftBinding('local', 'e1', 't2'));
+  for (const kind of ['refused', 'gone', 'unavailable', 'error']) {
+    assert.ok(draftProblemMessage(kind).length > 10);
+  }
+});

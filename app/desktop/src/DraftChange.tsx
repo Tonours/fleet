@@ -1,0 +1,603 @@
+import { RefreshCw, X } from 'lucide-react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { StatusLabel } from '#components/status-label';
+import { Turning } from '#components/turning';
+import { Button, useLate } from '#components/ui/button';
+import { cn } from '#lib/utils';
+import { dated } from './board';
+import type { Member, Scope } from './desktop';
+import { composing, exchange } from './dialogue';
+import {
+  agentDraftOffer,
+  draftBinding,
+  draftCountLabel,
+  draftFileBadge,
+  draftFileNotice,
+  draftLineTotals,
+  draftProblemMessage,
+  interpretDraftChangeReply,
+  MAX_DRAFT_FILES,
+  mergeDraftPage,
+  orderDraftOffer,
+  type DraftChangeFile,
+  type DraftChangeOk,
+  type DraftMode,
+} from './draftChanges';
+import type { OrderRow } from './factory';
+import { phone, useMedia } from './media';
+import { byFolder, figure, folderRow, showBidi, type ChangedFile, type Group } from './pull';
+import { Fold, Name, ReadOnlyDiff } from './PullFiles';
+
+type DraftProblem = {
+  kind: 'refused' | 'gone' | 'unavailable' | 'error';
+  offline?: boolean;
+  error?: unknown;
+};
+
+function DraftSize({ additions, deletions, complete = true }: { additions: number; deletions: number; complete?: boolean }) {
+  return (
+    <span className="shrink-0 whitespace-nowrap tabular-nums">
+      {!complete && 'au moins '}
+      <span className="text-success">+{figure(additions)}</span>{' '}
+      <span className="text-destructive">−{figure(deletions)}</span>
+    </span>
+  );
+}
+
+function asChangedFiles(files: readonly DraftChangeFile[]): ChangedFile[] {
+  return files.map((file) => ({
+    path: file.path,
+    previousPath: file.previousPath ?? undefined,
+    status: file.status,
+    patch: file.patch,
+    partial: file.partial,
+  }));
+}
+
+function initialOpenRows(
+  files: readonly DraftChangeFile[],
+  total: number,
+  opens: number,
+): Map<string, boolean> {
+  const rows = new Map<string, boolean>();
+  if (opens <= 0) return rows;
+  const groups = byFolder(asChangedFiles(files), total);
+  const byPath = new Map(files.map((file) => [file.path, file]));
+  const folders = groups.some(({ folder }) => folder !== undefined);
+  const candidates = groups.flatMap((group) =>
+    group.made
+      ? []
+      : group.files
+          .filter((file) => {
+            const raw = byPath.get(file.path);
+            return !!raw && !raw.secret && !raw.binary && !raw.tooLarge && !!raw.patch;
+          })
+          .map((file) => ({ group, file })),
+  );
+  for (const { group, file } of candidates.slice(0, folders ? Math.min(opens, 1) : opens)) {
+    if (folders) rows.set(folderRow(group), true);
+    rows.set(file.path, true);
+  }
+  return rows;
+}
+
+/**
+ * On-demand, read-only draft worktree viewer shared by order sheets and standalone agent pages.
+ * Reuses the file row and diff primitives from `PullFiles`, never polls, never stores file text,
+ * and exposes no read-marking, review judgement, merge or GitHub line-comment controls.
+ */
+export function DraftChange({
+  scope,
+  thread,
+  mode,
+  opens,
+  standalone = false,
+}: {
+  scope: Scope;
+  thread: string;
+  mode: Exclude<DraftMode, 'none'>;
+  /** Number of diff files unfolded automatically when the draft opens. */
+  opens: number;
+  /** True on an agent page where the draft is its own top-level block rather than inside `Change`. */
+  standalone?: boolean;
+}) {
+  const headingId = useId();
+  const rootRef = useRef<HTMLElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const isTouch = useMedia(phone);
+  const initialOpens = isTouch ? 0 : opens;
+  const epoch = scope.board.desktop.feed.cursor.epoch;
+  const binding = draftBinding(scope.target, epoch, thread);
+
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState<DraftChangeOk | null>(null);
+  const [problem, setProblem] = useState<DraftProblem | null>(null);
+  const [loading, setLoading] = useState<'open' | 'refresh' | 'more' | null>(null);
+  const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+
+  const requestGen = useRef(0);
+  const openRef = useRef(false);
+  const bindingRef = useRef(binding);
+  const disabledRef = useRef(scope.disabled);
+
+  useLayoutEffect(() => {
+    disabledRef.current = scope.disabled;
+  }, [scope.disabled]);
+
+  useLayoutEffect(() => {
+    if (bindingRef.current === binding) return;
+    bindingRef.current = binding;
+    requestGen.current += 1;
+    openRef.current = false;
+    setOpen(false);
+    setData(null);
+    setProblem(null);
+    setLoading(null);
+    setChosen(new Map());
+  }, [binding]);
+
+  useEffect(() => {
+    return () => {
+      requestGen.current += 1;
+      openRef.current = false;
+    };
+  }, []);
+
+  const readPages = useCallback(
+    async (kind: 'open' | 'refresh', pagesToRead: number) => {
+      if (disabledRef.current) {
+        setProblem({ kind: 'error', offline: true });
+        setLoading(null);
+        return;
+      }
+      const reqId = ++requestGen.current;
+      const startedBinding = bindingRef.current;
+      const stale = () => reqId !== requestGen.current || bindingRef.current !== startedBinding || !openRef.current;
+      setLoading(kind);
+      if (kind === 'open') setProblem(null);
+
+      try {
+        let combined: DraftChangeOk | null = null;
+        for (let page = 1; page <= pagesToRead; page += 1) {
+          const reply = await exchange(scope, 'agent-change', { epoch, thread, page });
+          if (stale()) return;
+          const interpreted = interpretDraftChangeReply(reply, page);
+          if (interpreted.kind !== 'ok') {
+            if (interpreted.kind === 'refused' || interpreted.kind === 'gone') {
+              setData(null);
+              setChosen(new Map());
+            }
+            setProblem(interpreted);
+            return;
+          }
+          if (!combined) {
+            combined = interpreted.data;
+          } else {
+            combined = {
+              ...interpreted.data,
+              partial: combined.partial || interpreted.data.partial,
+              files: mergeDraftPage(combined.files, interpreted.data.files),
+            };
+          }
+          if (!interpreted.data.more) break;
+        }
+        if (stale() || !combined) return;
+        setData(combined);
+        if (kind === 'open') {
+          setChosen(initialOpenRows(combined.files, combined.total, initialOpens));
+        }
+        setProblem(null);
+      } catch (error) {
+        if (stale()) return;
+        setProblem({ kind: 'error', offline: disabledRef.current || error === 'offline', error });
+      } finally {
+        if (!stale()) setLoading(null);
+      }
+    },
+    [epoch, initialOpens, scope, thread],
+  );
+
+  const loadMore = useCallback(async () => {
+    if (!data || !data.more || loading !== null || disabledRef.current) return;
+    const nextPage = data.page + 1;
+    const reqId = ++requestGen.current;
+    const startedBinding = bindingRef.current;
+    const stale = () => reqId !== requestGen.current || bindingRef.current !== startedBinding || !openRef.current;
+    setLoading('more');
+    try {
+      const reply = await exchange(scope, 'agent-change', { epoch, thread, page: nextPage });
+      if (stale()) return;
+      const interpreted = interpretDraftChangeReply(reply, nextPage);
+      if (interpreted.kind !== 'ok') {
+        if (interpreted.kind === 'refused' || interpreted.kind === 'gone') {
+          setData(null);
+          setChosen(new Map());
+        }
+        setProblem(interpreted);
+        return;
+      }
+      setData((current) =>
+        current
+          ? {
+              ...interpreted.data,
+              partial: current.partial || interpreted.data.partial,
+              files: mergeDraftPage(current.files, interpreted.data.files),
+            }
+          : interpreted.data,
+      );
+      setProblem(null);
+    } catch (error) {
+      if (stale()) return;
+      setProblem({ kind: 'error', offline: disabledRef.current || error === 'offline', error });
+    } finally {
+      if (!stale()) setLoading(null);
+    }
+  }, [data, epoch, loading, scope, thread]);
+
+  const openDraft = () => {
+    if (openRef.current) return;
+    openRef.current = true;
+    setOpen(true);
+    setData(null);
+    setProblem(null);
+    setChosen(new Map());
+    void readPages('open', 1);
+  };
+
+  const closeDraft = () => {
+    requestGen.current += 1;
+    openRef.current = false;
+    setOpen(false);
+    setData(null);
+    setProblem(null);
+    setLoading(null);
+    setChosen(new Map());
+    queueMicrotask(() => triggerRef.current?.focus({ preventScroll: true }));
+  };
+
+  const refreshDraft = () => {
+    if (loading !== null || scope.disabled) return;
+    void readPages('refresh', Math.max(1, data?.page ?? 1));
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (!open || e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent)) return;
+    closeDraft();
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const files = data?.files ?? [];
+  const byPath = useMemo(() => new Map(files.map((file) => [file.path, file])), [files]);
+  const groups = useMemo(() => byFolder(asChangedFiles(files), data?.total ?? 0), [files, data?.total]);
+  const openRows = useMemo(() => {
+    const rows = new Set<string>();
+    for (const [row, unfolded] of chosen) if (unfolded) rows.add(row);
+    return rows;
+  }, [chosen]);
+  const fold = useCallback((rows: [string, boolean][]) => {
+    setChosen((prev) => {
+      const next = new Map(prev);
+      for (const [row, unfolded] of rows) next.set(row, unfolded);
+      return next;
+    });
+  }, []);
+
+  const late = useLate(loading === 'open');
+  const totals = useMemo(
+    () => (data ? draftLineTotals(data.files, data.total, data.partial) : null),
+    [data],
+  );
+
+  if (!open) {
+    if (standalone) {
+      return (
+        <section
+          ref={rootRef}
+          aria-labelledby={headingId}
+          data-part="draft-change"
+          data-mode={mode}
+          className="draft-change draft-standalone"
+        >
+          <div className="draft-offer">
+            <h3 id={headingId} className="m-0 text-base font-semibold text-foreground">
+              Brouillon
+            </h3>
+            <p className="m-0 text-sm text-muted-foreground">
+              {mode === 'secondary'
+                ? 'Changements locaux non publiés dans son dossier de travail.'
+                : 'Changements en cours dans son dossier de travail, avant tout push.'}
+            </p>
+            <Button
+              ref={triggerRef}
+              variant={mode === 'secondary' ? 'ghost' : 'outline'}
+              data-part="draft-open"
+              className={cn('ml-auto shrink-0 phone:min-h-11', mode === 'secondary' && '-mr-2')}
+              onClick={openDraft}
+            >
+              Voir le brouillon
+            </Button>
+          </div>
+        </section>
+      );
+    }
+    return (
+      <section
+        ref={rootRef}
+        aria-label="Brouillon"
+        data-part="draft-change"
+        data-mode={mode}
+        className={cn('draft-entry', mode === 'secondary' && 'draft-discreet')}
+      >
+        {mode === 'secondary' && (
+          <span className="text-sm text-muted-foreground">Brouillon en cours sur sa machine</span>
+        )}
+        <Button
+          ref={triggerRef}
+          variant={mode === 'secondary' ? 'ghost' : 'outline'}
+          data-part="draft-open"
+          className={cn('w-fit phone:min-h-11', mode === 'secondary' && '-mx-2 text-sm text-muted-foreground hover:text-foreground')}
+          onClick={openDraft}
+        >
+          Voir le brouillon
+        </Button>
+      </section>
+    );
+  }
+
+  const renderFileRow = (group: Group) => (changed: ChangedFile) => {
+    const file = byPath.get(changed.path);
+    if (!file) return null;
+    const { path } = file;
+    const base = path.lastIndexOf('/') + 1;
+    const inside = group.folder !== undefined;
+    const badge = draftFileBadge(file);
+    const notice = draftFileNotice(file);
+    const canShowCounts = !file.secret && !file.binary && file.additions !== null && file.deletions !== null;
+    return (
+      <Fold
+        key={path}
+        row={path}
+        open={openRows.has(path)}
+        fold={fold}
+        inside={inside}
+        targetPrefix="draft:"
+        head={
+          <>
+            <Name folder={inside && !group.made ? undefined : showBidi(path.slice(0, base))} title={showBidi(path)}>
+              {showBidi(path.slice(base))}
+            </Name>
+            {canShowCounts && (
+              <DraftSize
+                additions={file.additions!}
+                deletions={file.deletions!}
+                complete={!file.partial && !file.tooLarge}
+              />
+            )}
+            {file.patch !== null && file.partial && !file.secret && !file.binary && !file.tooLarge && (
+              <span>extrait</span>
+            )}
+          </>
+        }
+        state={
+          <span className="ml-auto shrink-0 text-muted-foreground">
+            {badge ?? (group.made && !inside ? 'écrit par un outil' : null)}
+          </span>
+        }
+      >
+        {!file.secret && !file.binary && !file.tooLarge && file.patch && (
+          <ReadOnlyDiff path={path} patch={file.patch} />
+        )}
+        {notice && (
+          <p data-part="draft-file-note" className={cn('m-0 px-(--inset) py-2 text-sm text-muted-foreground', (!file.patch || file.secret || file.binary || file.tooLarge) && 'border-t')}>
+            {notice}
+          </p>
+        )}
+      </Fold>
+    );
+  };
+
+  return (
+    <section
+      ref={rootRef}
+      aria-labelledby={headingId}
+      data-part="draft-change"
+      data-mode={mode}
+      data-open=""
+      onKeyDown={onKeyDown}
+      className={cn('draft-change -mx-(--inset)', standalone && 'border-t')}
+    >
+      <div data-target="draft-head" className="draft-head">
+        <div className="draft-title-row">
+          <h3 id={headingId} className="m-0 text-base font-semibold text-foreground">
+            Brouillon
+          </h3>
+          {data?.uncommitted && (
+            <span data-part="draft-uncommitted" className="draft-pill">
+              pas encore commité
+            </span>
+          )}
+          <div className="draft-actions">
+            <Button
+              variant="ghost"
+              data-part="draft-refresh"
+              aria-disabled={loading !== null || scope.disabled}
+              during="Relecture…"
+              className="phone:min-h-11"
+              onClick={refreshDraft}
+            >
+              <RefreshCw aria-hidden className="size-3.5" />
+              Relire
+            </Button>
+            <Button
+              variant="ghost"
+              data-part="draft-close"
+              aria-label="Fermer le brouillon"
+              className="-mr-2 phone:min-h-11"
+              onClick={closeDraft}
+            >
+              <X aria-hidden className="size-4" />
+              Fermer
+            </Button>
+          </div>
+        </div>
+        {data && (
+          <div data-part="draft-meta" className="draft-meta">
+            <span>{draftCountLabel(data.total, data.partial)}</span>
+            {totals?.hasCounts && (
+              <DraftSize additions={totals.additions} deletions={totals.deletions} complete={totals.complete} />
+            )}
+            <span className="tabular-nums">lu {dated('à', data.at, scope.board.at)}</span>
+          </div>
+        )}
+        {data?.partial && (
+          <StatusLabel as="p" tone="warning" data-part="draft-partial" className="m-0 text-sm">
+            Liste partielle : certains fichiers ou extraits n’ont pas pu être lus.
+          </StatusLabel>
+        )}
+        {problem && data && (
+          <StatusLabel as="p" tone="warning" role="alert" data-part="draft-problem" className="m-0 text-sm">
+            {draftProblemMessage(problem.kind, problem)}
+          </StatusLabel>
+        )}
+      </div>
+
+      {loading === 'open' && !data && !problem && (
+        <p role="status" data-part="draft-loading" className="m-0 px-(--inset) pb-3 text-sm text-muted-foreground">
+          <span className={cn('inline-flex items-center gap-2', late ? 'appear' : 'invisible')}>
+            {late ? <Turning /> : <span aria-hidden className="inline-block size-3.5 shrink-0 phone:size-4" />}
+            <span>Lecture du brouillon…</span>
+          </span>
+        </p>
+      )}
+
+      {problem && !data && (
+        <div data-part="draft-problem" data-state={problem.kind} className="draft-problem">
+          <p role="alert" className="m-0 text-sm text-muted-foreground">
+            {draftProblemMessage(problem.kind, problem)}
+          </p>
+          <div className="draft-problem-acts">
+            {(problem.kind === 'unavailable' || problem.kind === 'error') && (
+              <Button
+                variant="outline"
+                aria-disabled={loading !== null || scope.disabled}
+                className="phone:min-h-11"
+                onClick={refreshDraft}
+              >
+                Relire
+              </Button>
+            )}
+            <Button variant="ghost" className="phone:min-h-11" onClick={closeDraft}>
+              Fermer le brouillon
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {data && data.files.length === 0 && (
+        <p data-part="draft-empty" className="m-0 px-(--inset) pb-4 text-sm text-muted-foreground">
+          Aucun changement dans le dossier de travail pour le moment.
+        </p>
+      )}
+
+      {data && data.files.length > 0 && (
+        <ul aria-label="Fichiers du brouillon" className="m-0 list-none border-b p-0">
+          {groups.map((group) => {
+            if (group.folder === undefined) return group.files.map(renderFileRow(group));
+            const name = folderRow(group);
+            const rawFiles = group.files.flatMap((file) => {
+              const raw = byPath.get(file.path);
+              return raw ? [raw] : [];
+            });
+            const groupTotals = draftLineTotals(rawFiles, rawFiles.length, false);
+            return (
+              <Fold
+                key={name}
+                row={name}
+                open={openRows.has(name)}
+                fold={fold}
+                targetPrefix="draft:"
+                head={
+                  <>
+                    <Name>{group.made ? 'Écrits par un outil' : showBidi(group.folder) || 'À la racine'}</Name>
+                    <span>
+                      {figure(group.files.length)} fichier{group.files.length > 1 && 's'}
+                    </span>
+                    {groupTotals.hasCounts && (
+                      <DraftSize
+                        additions={groupTotals.additions}
+                        deletions={groupTotals.deletions}
+                        complete={groupTotals.complete && !data.partial}
+                      />
+                    )}
+                  </>
+                }
+                state={group.made ? <span className="ml-auto shrink-0 text-muted-foreground">écrits par un outil</span> : null}
+              >
+                <ul className="m-0 list-none p-0">{group.files.map(renderFileRow(group))}</ul>
+              </Fold>
+            );
+          })}
+        </ul>
+      )}
+
+      {data && (data.more || data.files.length < data.total) && (
+        <div className="flex flex-wrap items-center gap-3 px-(--inset) pt-3 pb-4">
+          {data.files.length >= MAX_DRAFT_FILES ? (
+            <p className="m-0 text-sm text-muted-foreground">Limite de 3 000 fichiers atteinte.</p>
+          ) : (
+            <>
+              <Button
+                variant="outline"
+                data-part="draft-more"
+                aria-disabled={loading !== null || scope.disabled}
+                during="Lecture…"
+                className="phone:min-h-11"
+                onClick={() => void loadMore()}
+              >
+                Lire la suite
+              </Button>
+              <span className="text-sm text-muted-foreground tabular-nums">
+                {figure(data.files.length)} fichiers sur {figure(data.total)}
+              </span>
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Order sheet entry point for « Brouillon », keeping `Sheet.tsx` minimal. */
+export function OrderDraftChange({
+  scope,
+  order,
+  member,
+  opens,
+}: {
+  scope: Scope;
+  order: OrderRow;
+  member?: Member;
+  opens: number;
+}) {
+  const offer = orderDraftOffer(scope.board.desktop, order, member);
+  if (!offer) return null;
+  return <DraftChange scope={scope} thread={offer.thread} mode={offer.mode} opens={opens} />;
+}
+
+/** Standalone agent page entry point for « Brouillon ». */
+export function AgentDraftChange({
+  scope,
+  member,
+  hasPull,
+  opens,
+}: {
+  scope: Scope;
+  member: Member;
+  hasPull: boolean;
+  opens: number;
+}) {
+  const offer = agentDraftOffer(scope.board.desktop, member, hasPull);
+  if (!offer) return null;
+  return <DraftChange scope={scope} thread={offer.thread} mode={offer.mode} opens={opens} standalone />;
+}

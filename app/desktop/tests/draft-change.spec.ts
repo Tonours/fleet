@@ -1,0 +1,618 @@
+import { expect, test, type Page } from '@playwright/test';
+import { day, now, type Subject } from './beside';
+import { draftFile, type DraftBehavior } from './draftChange';
+import { unfit } from './phone';
+import { poll, visit } from './rig';
+import { agent, lineOf, mending, planning, read, ready, sheet, starting, worker } from './sheet';
+
+const baseSha = 'a'.repeat(40);
+const headSha = 'b'.repeat(40);
+
+const building = (over: Parameters<typeof planning>[0] = {}) =>
+  planning({
+    phase: 'building',
+    who: 'agent',
+    action: 'its agent writes the code',
+    thread: 'working',
+    ...over,
+  });
+
+async function openOrderDraft(
+  page: Page,
+  order = building(),
+  {
+    agentChange = true,
+    behavior,
+    subjects,
+    prepare,
+  }: {
+    agentChange?: boolean;
+    behavior?: DraftBehavior;
+    subjects?: Subject[];
+    prepare?: NonNullable<Parameters<typeof read>[2]>['prepare'];
+  } = {},
+) {
+  let chatRef: Parameters<NonNullable<NonNullable<Parameters<typeof read>[2]>['prepare']>>[0] | undefined;
+  const rig = await read(page, order, {
+    ...(subjects ? { subjects } : {}),
+    adjust(board) {
+      board.desktop.agentChange = agentChange;
+    },
+    prepare(chat) {
+      chatRef = chat;
+      if (behavior !== undefined && order.threadId) {
+        chat.draftChange.byThread.set(order.threadId, behavior);
+      }
+      prepare?.(chat);
+    },
+  });
+  return { rig, chat: chatRef! };
+}
+
+test('order sheet before first version offers Brouillon, shows metadata and diff without PR controls, and leaves exchange usable', { tag: '@flow' }, async ({ page }) => {
+  const { rig, chat } = await openOrderDraft(page, building(), {
+    behavior: {
+      uncommitted: true,
+      base: baseSha,
+      head: headSha,
+      at: new Date(now).toISOString(),
+      files: [
+        draftFile('src/auth/redirect.ts', {
+          status: 'modified',
+          additions: 5,
+          deletions: 2,
+          patch: '@@ -10,2 +10,5 @@\n export function afterLogin(next: string) {\n-  return "/";\n+  if (next.startsWith("/")) return next;\n+  return "/";\n }',
+        }),
+        draftFile('src/auth/newHelper.ts', {
+          status: 'untracked',
+          additions: 2,
+          deletions: 0,
+          patch: '@@ -0,0 +1,2 @@\n+export const defaultRoute = "/";\n+export const loginRoute = "/login";',
+        }),
+      ],
+    },
+  });
+
+  const code = sheet(page).locator('[data-part=order-part][data-step=building]');
+  const trigger = code.getByRole('button', { name: 'Voir le brouillon' });
+  await expect(trigger).toBeVisible();
+  expect(chat.draftChange.calls).toHaveLength(0);
+
+  // Opening reads once and shows file count, +/-, uncommitted, read time and shared diff viewer.
+  await trigger.click();
+  const draft = code.locator('[data-part=draft-change]');
+  await expect(draft).toBeVisible();
+  await expect(draft.getByRole('heading', { name: 'Brouillon' })).toBeVisible();
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('2 fichiers');
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('+7');
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('−2');
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText(/lu à \d\d:\d\d/);
+  await expect(draft.locator('[data-part=draft-uncommitted]')).toHaveText('pas encore commité');
+  expect(chat.draftChange.calls).toHaveLength(1);
+  expect(chat.draftChange.calls[0]).toMatchObject({ thread: worker.id, page: 1 });
+
+  // First file is unfolded automatically on desktop using shared .lines renderer.
+  await expect(draft.locator('.lines')).toContainText('next.startsWith("/")');
+  await expect(draft.locator('[data-row="src/auth/newHelper.ts"]')).toContainText('non suivi');
+
+  // Not a version: no read mark, no merge, no judgement, no GitHub link or line comment controls.
+  await expect(draft.getByRole('button', { name: /Marquer lu/ })).toHaveCount(0);
+  await expect(draft.getByRole('button', { name: /Fusionner|Trancher/ })).toHaveCount(0);
+  await expect(draft.getByRole('link', { name: /GitHub/ })).toHaveCount(0);
+  await expect(draft.locator('[data-part=code-line][tabindex]')).toHaveCount(0);
+
+  // Pressing L does not mark anything as read or create remarks.
+  await page.keyboard.press('l');
+  await expect(draft.locator('[data-part=mark]')).toHaveCount(0);
+
+  // Existing exchange with the agent stays usable while the draft is open.
+  const field = agent(page).getByRole('textbox');
+  await expect(field).toBeVisible();
+  await field.fill('Pense aussi au hash dans la redirection.');
+  await expect(field).toHaveValue('Pense aussi au hash dans la redirection.');
+
+  // No polling on subsequent board polls.
+  await poll(page);
+  await poll(page);
+  expect(chat.draftChange.calls).toHaveLength(1);
+
+  // Starting order (agent not started yet) does not offer Brouillon.
+  void rig;
+});
+
+test('starting order without a live agent does not offer Brouillon', { tag: '@component' }, async ({ page }) => {
+  await openOrderDraft(page, starting());
+  await expect(sheet(page).getByRole('button', { name: 'Voir le brouillon' })).toHaveCount(0);
+});
+
+test('published version with agent writing the next one keeps Brouillon discreet beside published change', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await openOrderDraft(page, mending(), {
+    behavior: {
+      uncommitted: true,
+      files: [
+        draftFile('src/auth/afterLogin.ts', {
+          additions: 1,
+          deletions: 0,
+          patch: '@@ -1,1 +1,2 @@\n export const ok = true;\n+export const draftNext = true;',
+        }),
+      ],
+    },
+  });
+
+  const change = sheet(page).locator('[data-part=order-part][data-step=building]');
+  // Published PR change is present and untouched.
+  const published = change.locator('[data-part=agent-pull]');
+  await expect(published).toBeVisible();
+  await expect(published).toContainText('afterLogin.ts');
+
+  const draft = change.locator('[data-part=draft-change]');
+  await expect(draft).toHaveAttribute('data-mode', 'secondary');
+  await expect(draft).toContainText('Brouillon en cours');
+  await draft.getByRole('button', { name: 'Voir le brouillon' }).click();
+
+  await expect(draft.getByRole('heading', { name: 'Brouillon' })).toBeVisible();
+  await expect(draft).toContainText('draftNext = true');
+  // Published change remains mounted and distinct from the draft.
+  await expect(published).toBeVisible();
+  await expect(published).not.toContainText('draftNext = true');
+  expect(chat.draftChange.calls).toHaveLength(1);
+
+  // Ready order (waiting on owner merge, not agent writing) hides Brouillon.
+});
+
+test('ready order waiting to merge does not offer Brouillon', { tag: '@component' }, async ({ page }) => {
+  await openOrderDraft(page, ready());
+  await expect(sheet(page).getByRole('button', { name: 'Voir le brouillon' })).toHaveCount(0);
+});
+
+test('standalone agent page offers Brouillon only when the agent has a worktree', { tag: '@flow' }, async ({ page }) => {
+  let chatRef: Parameters<NonNullable<Parameters<typeof day>[1]['prepare']>>[0] | undefined;
+  await day(page, {
+    subjects: [
+      { id: 't-wt', agent: 'Nora', project: 'portail', slug: 'atelier-brouillon', branch: 'fleet/t-wt-atelier-brouillon', kept: false, said: 'J’avance sur le filtre.' },
+      { id: 't-disc', agent: 'Léo', project: 'portail', slug: 'discussion-libre', branch: null, kept: false, said: 'On regarde les options.' },
+      { id: 't-kept', agent: 'Mila', project: 'portail', slug: 'travail-garde', state: 'resolved', branch: 'fleet/t-kept-travail', kept: true, said: 'Fini.' },
+      { id: 't-clean', agent: 'Sami', project: 'portail', slug: 'travail-nettoye', state: 'resolved', branch: 'fleet/t-clean-travail', kept: false, said: 'Fini.' },
+    ],
+    adjust(board) {
+      board.desktop.agentChange = true;
+    },
+    prepare(chat) {
+      chatRef = chat;
+      chat.draftChange.byThread.set('t-wt', {
+        uncommitted: true,
+        files: [draftFile('src/filters.ts', { additions: 3, deletions: 1, patch: '@@ -1 +1,3 @@\n-old\n+const filter = "actif";\n+export { filter };' })],
+      });
+      chat.draftChange.byThread.set('t-kept', {
+        uncommitted: false,
+        files: [draftFile('src/kept.ts', { additions: 1, deletions: 0, patch: '@@ -0,0 +1 @@\n+export const kept = 1;' })],
+      });
+    },
+  });
+
+  // Open agent with worktree from Aujourd'hui.
+  await page.getByRole('button', { name: /Atelier brouillon/ }).click();
+  const subjectRegion = page.getByRole('region', { name: 'Conversation de l’agent' });
+  await expect(subjectRegion).toBeVisible();
+  const openBtn = subjectRegion.getByRole('button', { name: 'Voir le brouillon' });
+  await expect(openBtn).toBeVisible();
+  await openBtn.click();
+  await expect(subjectRegion.locator('[data-part=draft-change]')).toContainText('const filter = "actif"');
+  await expect(subjectRegion.locator('[data-part=draft-uncommitted]')).toHaveText('pas encore commité');
+  expect(chatRef!.draftChange.calls).toHaveLength(1);
+
+  // Open discussion agent (branch: null) -> no draft offer.
+  await visit(page, 'Aujourd’hui');
+  await page.getByRole('button', { name: /Discussion libre/ }).click();
+  await expect(page.getByRole('region', { name: 'Conversation de l’agent' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Voir le brouillon' })).toHaveCount(0);
+});
+
+test('pagination (Lire la suite) and Relire keep the open file, scroll place and focus', { tag: '@flow' }, async ({ page }) => {
+  const manyFiles = Array.from({ length: 24 }, (_, i) =>
+    draftFile(`src/mod/file-${String(i + 1).padStart(2, '0')}.ts`, {
+      additions: 12,
+      deletions: 0,
+      patch: [
+        '@@ -0,0 +1,12 @@',
+        ...Array.from({ length: 12 }, (_, l) => `+export const f${i + 1}_line_${l + 1} = ${l + 1};`),
+      ].join('\n'),
+    }),
+  );
+  let reads = 0;
+  const { chat } = await openOrderDraft(page, building(), {
+    behavior(query) {
+      const pageNum = query.page ?? 1;
+      if (pageNum === 1) reads += 1;
+      const prepended =
+        reads >= 2
+          ? [draftFile('src/mod/aaa-new-file.ts', { additions: 1, deletions: 0, patch: '@@ -0,0 +1 @@\n+export const brandNew = true;' }), ...manyFiles]
+          : manyFiles;
+      const start = (pageNum - 1) * 20;
+      const slice = prepended.slice(start, start + 20);
+      return {
+        version: 1,
+        state: 'ok',
+        at: new Date(now + reads * 60_000).toISOString(),
+        base: baseSha,
+        head: headSha,
+        uncommitted: true,
+        page: pageNum,
+        total: prepended.length,
+        more: start + slice.length < prepended.length,
+        partial: false,
+        files: slice,
+      };
+    },
+  });
+
+  const draft = sheet(page).locator('[data-part=draft-change]');
+  await draft.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('24 fichiers');
+  await expect(draft.getByRole('button', { name: 'Lire la suite' })).toBeVisible();
+  await expect(draft).toContainText('20 fichiers sur 24');
+
+  // Load page 2 via Lire la suite.
+  await draft.getByRole('button', { name: 'Lire la suite' }).click();
+  await expect(draft.locator('[data-row="src/mod/file-22.ts"]')).toBeVisible();
+  await expect(draft.getByRole('button', { name: 'Lire la suite' })).toHaveCount(0);
+
+  // Open file-03.ts inside the folder and scroll down slightly.
+  const file3 = draft.locator('[data-row="src/mod/file-03.ts"]');
+  await file3.locator('summary').click();
+  await expect(file3.locator('details')).toHaveAttribute('open', '');
+  await expect(file3).toContainText('f3_line_1');
+
+  const refresh = draft.getByRole('button', { name: 'Relire' });
+  await refresh.focus();
+  await expect(refresh).toBeFocused();
+  const scroller = sheet(page);
+  await scroller.evaluate((el) => {
+    el.scrollTop = 180;
+  });
+  const topBefore = await refresh.evaluate((el) => el.getBoundingClientRect().top);
+
+  // Trigger Relire while focused on Relire (a new file prepends on refresh!).
+  await refresh.press('Enter');
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('25 fichiers');
+  // Focus stays on Relire.
+  await expect(refresh).toBeFocused();
+  // Open file-03.ts stays open (did not collapse or jump to the newly prepended file).
+  await expect(draft.locator('[data-row="src/mod/file-03.ts"] details')).toHaveAttribute('open', '');
+  await expect(draft.locator('[data-row="src/mod/aaa-new-file.ts"] details')).not.toHaveAttribute('open', '');
+  // Refresh button stays at the same vertical position (place preserved).
+  await expect
+    .poll(() => refresh.evaluate((el, before) => Math.abs(el.getBoundingClientRect().top - before), topBefore))
+    .toBeLessThan(4);
+  // Two pages re-read on refresh: initial p1, loadMore p2, refresh p1 + p2.
+  expect(chat.draftChange.calls.map((c) => c.page)).toEqual([1, 2, 1, 2]);
+});
+
+test('per-file notices explain secret (name only), binary, tooLarge, truncated patch and partial list', { tag: '@component' }, async ({ page }) => {
+  await openOrderDraft(page, building(), {
+    behavior: {
+      uncommitted: false,
+      partial: true,
+      files: [
+        draftFile('.env.production', { secret: true, additions: null, deletions: null, patch: null }),
+        draftFile('assets/logo.png', { binary: true, additions: null, deletions: null, patch: null }),
+        draftFile('data/huge.json', { tooLarge: true, additions: 15000, deletions: 0, patch: null }),
+        draftFile('src/long.ts', {
+          partial: true,
+          additions: 120,
+          deletions: 4,
+          patch: '@@ -1 +1,2 @@\n+const firstPart = true;',
+        }),
+      ],
+    },
+  });
+
+  const draft = sheet(page).locator('[data-part=draft-change]');
+  await draft.getByRole('button', { name: 'Voir le brouillon' }).click();
+
+  await expect(draft.locator('[data-part=draft-partial]')).toContainText('Liste partielle');
+  await expect(draft.locator('[data-part=draft-uncommitted]')).toHaveCount(0);
+
+  // Secret: name only, secret badge, clear notice, no lines or counts.
+  const secretRow = draft.locator('[data-row=".env.production"]');
+  await expect(secretRow).toContainText('.env.production');
+  await expect(secretRow).toContainText('secret');
+  await secretRow.locator('summary').click();
+  await expect(secretRow.locator('[data-part=draft-file-note]')).toContainText('seul son nom est affiché');
+  await expect(secretRow.locator('.lines')).toHaveCount(0);
+
+  // Binary: binaire badge & notice.
+  const binaryRow = draft.locator('[data-row="assets/logo.png"]');
+  await expect(binaryRow).toContainText('binaire');
+  await binaryRow.locator('summary').click();
+  await expect(binaryRow.locator('[data-part=draft-file-note]')).toContainText('binaire');
+
+  // Too large: trop long badge & notice.
+  const largeRow = draft.locator('[data-row="data/huge.json"]');
+  await expect(largeRow).toContainText('trop long');
+  await largeRow.locator('summary').click();
+  await expect(largeRow.locator('[data-part=draft-file-note]')).toContainText('trop long');
+
+  // Truncated patch: extrait badge & notice under the diff.
+  const partialRow = draft.locator('[data-row="src/long.ts"]');
+  await expect(partialRow).toContainText('extrait');
+  await expect(partialRow.locator('.lines')).toContainText('firstPart = true');
+  await expect(partialRow.locator('[data-part=draft-file-note]')).toContainText('tronqué');
+});
+
+test('non-ok states (refused, gone, unavailable) and transport errors each show a helpful sentence and an exit', { tag: '@flow' }, async ({ page }) => {
+  const cases: { behavior: DraftBehavior; expected: RegExp; hasRetry: boolean }[] = [
+    { behavior: { state: 'refused' }, expected: /pas accessible/i, hasRetry: false },
+    { behavior: { state: 'gone' }, expected: /n’existe plus/i, hasRetry: false },
+    { behavior: { state: 'unavailable' }, expected: /momentanément indisponible/i, hasRetry: true },
+    { behavior: 'timeout', expected: /expiré/i, hasRetry: true },
+  ];
+
+  let current: DraftBehavior = cases[0].behavior;
+  await openOrderDraft(page, building(), {
+    behavior: () => {
+      if (typeof current === 'string') return current;
+      if ('state' in current) return { version: 1, state: current.state };
+      return { version: 1, state: 'unavailable' };
+    },
+  });
+
+  const code = sheet(page).locator('[data-part=order-part][data-step=building]');
+  for (const item of cases) {
+    current = item.behavior;
+    await code.getByRole('button', { name: 'Voir le brouillon' }).click();
+    const problem = code.locator('[data-part=draft-problem]');
+    await expect(problem).toBeVisible();
+    await expect(problem).toContainText(item.expected);
+    if (item.hasRetry) {
+      await expect(problem.getByRole('button', { name: 'Relire' })).toBeVisible();
+    }
+    const closeBtn = problem.getByRole('button', { name: 'Fermer le brouillon' });
+    await expect(closeBtn).toBeVisible();
+    await closeBtn.click();
+    await expect(code.getByRole('button', { name: 'Voir le brouillon' })).toBeFocused();
+  }
+});
+
+test('closing cancels an in-flight read and a late reply from another epoch or another agent never displays', { tag: '@flow' }, async ({ page }) => {
+  const firstOrder = building({ id: 'ord-a', slug: 'premier', title: 'Premier ordre', threadId: 't0' });
+  const secondOrder = building({ id: 'ord-b', slug: 'second', title: 'Second ordre', threadId: 't1' });
+  const pending: { thread: string; epoch: string; release: () => void }[] = [];
+  let epochNow = 'epoch-1';
+  let firstReads = 0;
+
+  await read(page, firstOrder, {
+    subjects: [
+      worker,
+      { id: 't1', agent: 'Nora', project: 'portail', slug: 'second', pane: { agent: 'Nora', state: 'working', harness: 'Claude' }, said: 'En cours.' },
+    ],
+    adjust(board) {
+      board.desktop.agentChange = true;
+      board.desktop.feed.cursor.epoch = epochNow;
+      board.desktop.history.epoch = epochNow;
+    },
+    prepare(chat) {
+      chat.factory.orders = [firstOrder, secondOrder];
+      chat.draftChange.byThread.set('t0', (q) => {
+        firstReads += 1;
+        const tag = firstReads === 1 ? 'STALE_CANCELLED_OPEN' : `FRESH_OPEN_${firstReads}_${q.epoch}`;
+        return {
+          version: 1,
+          state: 'ok',
+          at: new Date(now).toISOString(),
+          base: baseSha,
+          head: headSha,
+          uncommitted: true,
+          page: 1,
+          total: 1,
+          more: false,
+          partial: false,
+          files: [draftFile(`src/${tag}.ts`, { patch: `@@ -0,0 +1 @@\n+const marker = "${tag}";` })],
+        };
+      });
+      chat.draftChange.byThread.set('t1', {
+        uncommitted: true,
+        files: [draftFile('src/second.ts', { patch: '@@ -0,0 +1 @@\n+const SECOND_AGENT = 2;' })],
+      });
+      const prev = chat.handle;
+      chat.handle = (q) => {
+        if (q['agent-change']) {
+          const reply = prev(q);
+          return new Promise((resolve) => {
+            pending.push({ thread: q['agent-change']!.thread, epoch: q['agent-change']!.epoch, release: () => resolve(reply) });
+          }) as ReturnType<typeof prev>;
+        }
+        return prev(q);
+      };
+    },
+  });
+
+  // 1. Close while in flight cancels: even after reopening immediately, the late reply from the closed open never displays.
+  const code = sheet(page).locator('[data-part=order-part][data-step=building]');
+  await code.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect.poll(() => pending.length).toBe(1);
+  const cancelledOpen = pending.shift()!;
+  await code.getByRole('button', { name: 'Fermer le brouillon' }).click();
+  await code.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect.poll(() => pending.length).toBe(1);
+  const secondOpen = pending.shift()!;
+  cancelledOpen.release();
+  // Give microtasks a chance by verifying the second request's loading state is still active and stale text is absent.
+  await expect(code.locator('[data-part=draft-loading]')).toBeVisible();
+  await expect(code).not.toContainText('STALE_CANCELLED_OPEN');
+  secondOpen.release();
+  await expect(code).toContainText('FRESH_OPEN_2_epoch-1');
+  await expect(code).not.toContainText('STALE_CANCELLED_OPEN');
+
+  // 2. Epoch changes while in flight: reopening on epoch-2 ignores the late reply from epoch-1.
+  await code.getByRole('button', { name: 'Relire' }).click();
+  await expect.poll(() => pending.length).toBe(1);
+  const staleEpoch = pending.shift()!;
+  epochNow = 'epoch-2';
+  await poll(page);
+  if (!(await sheet(page).isVisible())) {
+    await visit(page, 'Usine');
+    await lineOf(page, 'ord-a').click();
+    await sheet(page).waitFor();
+  }
+  await expect(code.getByRole('button', { name: 'Voir le brouillon' })).toBeVisible();
+  await code.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect.poll(() => pending.length).toBe(1);
+  const freshEpoch = pending.shift()!;
+  staleEpoch.release();
+  await expect(code.locator('[data-part=draft-loading]')).toBeVisible();
+  await expect(code).not.toContainText('epoch-1');
+  freshEpoch.release();
+  await expect(code).toContainText('epoch-2');
+
+  // 3. Switch to another order while in flight: late reply from first agent never appears on second agent.
+  await code.getByRole('button', { name: 'Relire' }).click();
+  await expect.poll(() => pending.length).toBe(1);
+  const staleAgent = pending.shift()!;
+  await visit(page, 'Usine');
+  await lineOf(page, 'ord-b').click();
+  await expect(sheet(page).getByRole('heading', { level: 1 })).toHaveText('Second ordre');
+  await code.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect.poll(() => pending.length).toBe(1);
+  const secondAgent = pending.shift()!;
+  staleAgent.release();
+  await expect(code.locator('[data-part=draft-loading]')).toBeVisible();
+  await expect(sheet(page)).not.toContainText('FRESH_OPEN_');
+  secondAgent.release();
+  await expect(sheet(page)).toContainText('SECOND_AGENT');
+});
+
+test('older daemon without desktop.agentChange shows nothing on an order sheet and makes zero requests', { tag: '@component' }, async ({ page }) => {
+  const { chat } = await openOrderDraft(page, building(), { agentChange: false });
+  await expect(sheet(page).getByRole('button', { name: 'Voir le brouillon' })).toHaveCount(0);
+  expect(chat.draftChange.calls).toHaveLength(0);
+});
+
+test('older daemon without desktop.agentChange shows nothing on a standalone agent page', { tag: '@component' }, async ({ page }) => {
+  await day(page, {
+    subjects: [{ id: 't-wt', agent: 'Nora', project: 'portail', slug: 'ancien-daemon', branch: 'fleet/t-wt', said: 'Ok.' }],
+    adjust(board) {
+      board.desktop.agentChange = false;
+    },
+  });
+  await page.getByRole('button', { name: /Ancien daemon/ }).click();
+  await expect(page.getByRole('region', { name: 'Conversation de l’agent' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Voir le brouillon' })).toHaveCount(0);
+});
+
+test('order whose agent is placed on another machine (no local member) still reads Brouillon', { tag: '@flow' }, async ({ page }) => {
+  const remoteOrder = building({
+    id: 'ord-remote',
+    slug: 'agent-distant',
+    title: 'Correction sur une autre machine',
+    threadId: 't-remote-99',
+    thread: 'working',
+  });
+  const { chat } = await openOrderDraft(page, remoteOrder, {
+    subjects: [],
+    behavior: {
+      uncommitted: true,
+      files: [
+        draftFile('src/remote/patch.ts', {
+          additions: 2,
+          deletions: 0,
+          patch: '@@ -0,0 +1,2 @@\n+export const onRemote = true;\n+export const machine = "distant";',
+        }),
+      ],
+    },
+  });
+
+  const code = sheet(page).locator('[data-part=order-part][data-step=building]');
+  await code.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect(code.locator('[data-part=draft-change]')).toContainText('onRemote = true');
+  expect(chat.draftChange.calls[0]).toMatchObject({ thread: 't-remote-99', page: 1 });
+});
+
+test('no file text leaks into localStorage, sessionStorage, URL or console logs', { tag: '@component' }, async ({ page }) => {
+  const canary = 'CANARY_DRAFT_CONTENT_7731_NEVER_STORE';
+  const canaryPath = 'src/canary_file_7731.ts';
+  const logs: string[] = [];
+  page.on('console', (msg) => logs.push(msg.text()));
+
+  await openOrderDraft(page, building(), {
+    behavior: {
+      uncommitted: true,
+      files: [
+        draftFile(canaryPath, {
+          additions: 1,
+          deletions: 0,
+          patch: `@@ -0,0 +1 @@\n+export const token = "${canary}";`,
+        }),
+      ],
+    },
+  });
+
+  const code = sheet(page).locator('[data-part=order-part][data-step=building]');
+  await code.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect(code.locator('.lines')).toContainText(canary);
+
+  const storageDump = await page.evaluate(() => ({
+    local: JSON.stringify(Object.entries(localStorage)),
+    session: JSON.stringify(Object.entries(sessionStorage)),
+    href: location.href,
+  }));
+  expect(storageDump.local).not.toContain(canary);
+  expect(storageDump.local).not.toContain(canaryPath);
+  expect(storageDump.session).not.toContain(canary);
+  expect(storageDump.session).not.toContain(canaryPath);
+  expect(storageDump.href).not.toContain(canary);
+  expect(storageDump.href).not.toContain(canaryPath);
+  expect(logs.join('\n')).not.toContain(canary);
+});
+
+test.describe('phone viewports (portrait 390x844 and landscape 844x390 with touch)', () => {
+  test.use({ isMobile: true, hasTouch: true });
+
+  for (const [label, viewport] of [
+    ['portrait 390x844', { width: 390, height: 844 }],
+    ['landscape 844x390', { width: 844, height: 390 }],
+  ] as const) {
+    test(`Brouillon works cleanly by touch on ${label}`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await openOrderDraft(page, building(), {
+        behavior: {
+          uncommitted: true,
+          files: [
+            draftFile('src/phone/layout.ts', {
+              additions: 2,
+              deletions: 1,
+              patch:
+                '@@ -1 +1,2 @@\n-const narrow = true;\n+const longHorizontalLine = "abcdefghijklmnopqrstuvwxyz0123456789_very_long_identifier_for_sideways_scroll";\n+export { longHorizontalLine };',
+            }),
+            draftFile('.env.local', { secret: true, additions: null, deletions: null, patch: null }),
+          ],
+        },
+      });
+
+      const code = sheet(page).locator('[data-part=order-part][data-step=building]');
+      const trigger = code.getByRole('button', { name: 'Voir le brouillon' });
+      await expect(trigger).toBeVisible();
+      await trigger.tap();
+
+      const draft = code.locator('[data-part=draft-change]');
+      await expect(draft.getByRole('heading', { name: 'Brouillon' })).toBeVisible();
+      await expect(draft.locator('[data-part=draft-uncommitted]')).toHaveText('pas encore commité');
+
+      // On phone (opens = 0), unfold the file by touch and verify diff + touch target sizes.
+      const row = draft.locator('[data-row="src/phone/layout.ts"] summary');
+      await row.tap();
+      await expect(draft.locator('.lines')).toContainText('longHorizontalLine');
+
+      // Page itself does not overflow horizontally.
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(1);
+
+      // Every control on the page (including inside draft) meets >= 44 px touch target and stays within viewport.
+      expect(await unfit(page)).toEqual([]);
+
+      // Close by touch.
+      await draft.getByRole('button', { name: 'Fermer le brouillon' }).tap();
+      await expect(code.getByRole('button', { name: 'Voir le brouillon' })).toBeVisible();
+    });
+  }
+});

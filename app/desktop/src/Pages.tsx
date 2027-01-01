@@ -276,8 +276,9 @@ export function usePages(
       const before = document.activeElement;
       back?.();
       flushSync(() => {
-        leave(kind);
+        /** Where it leads can first finish a drawing of its own: this page still has to be open in it. */
         then?.(leaves.from);
+        leave(kind);
       });
       const { activeElement: active } = document;
       if (active instanceof HTMLElement && active !== document.body && ((back && (active === before || active.matches('h1, main'))) || !active.getClientRects().length)) active.blur();

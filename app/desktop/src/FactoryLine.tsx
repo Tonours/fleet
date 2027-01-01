@@ -127,7 +127,7 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, { 
   async function send(act: Act, says = goesOn[act.act], before?: { call: (told: (wait?: Wait) => void) => Promise<void>; stays: () => string }) {
     const { wait, done: did } = left(key, listed);
     if (wait || did) return false;
-    const told = (wait?: Wait) => wait && set({ act, row, wait });
+    const told = (wait?: Wait) => wait && set({ act, row, study, wait });
     try {
       if (before) await before.call(told);
       const { order, refused } = await until(exchange(scope, 'order', act), {

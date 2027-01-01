@@ -275,6 +275,8 @@ test('A work is given up from its ways out: a question says what that does, and 
   const sent = rig.holdRequest('order');
   await ask.getByRole('button', { name: 'Abandonner' }).click();
   await expect.poll(sent.waiting).toBe(true);
+  await ask.getByRole('button', { name: 'Fermer' }).click();
+  await expect(ask).toHaveCount(0);
   await expect(last).toHaveText(/Abandon…/);
   await expect(act(page), 'it waits where it was pressed').toHaveCount(0);
   sent.release('rejected');
@@ -295,6 +297,8 @@ test('A suspension of a held work waits in its foot, and leaves it its ways out'
   const sent = rig.holdRequest('order');
   await ask.getByRole('button', { name: 'Suspendre' }).click();
   await expect.poll(sent.waiting).toBe(true);
+  await expect(act(page), 'its question says it first').toHaveCount(0);
+  await ask.getByRole('button', { name: 'Fermer' }).click();
   await expect(act(page).getByRole('button', { name: 'Suspension…' })).toBeVisible();
   await expect(relaunch(page)).toBeDisabled();
   sent.release('rejected');

@@ -200,7 +200,14 @@ test('What is off says nothing under the pointer, whatever its kind', { tag: '@f
   await factory(page);
   await visit(page, 'Usine');
   const kinds = new Set<string | null>();
-  for (const opens of [() => expect(view(page).getByRole('button', { name: 'Nouveau travail' })).toBeVisible(), () => look(page, 'Exporter')]) {
+  const list = () => expect(view(page).getByRole('button', { name: 'Nouveau travail' })).toBeVisible();
+  const read = async () => {
+    await look(page, 'Exporter');
+    await expect(act(page).getByRole('button', { name: 'Relancer' })).toBeVisible();
+    /** It comes later and stands before that act, which would leave the places that are counted below. */
+    await expect(sheet(page).getByRole('button', { name: 'Échange' })).toBeVisible();
+  };
+  for (const opens of [list, read]) {
     await opens();
     for (const one of await page.locator('[data-variant]:visible').all()) {
       kinds.add(await one.getAttribute('data-variant'));

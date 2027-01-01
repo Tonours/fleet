@@ -188,7 +188,7 @@ Escape returns to the day.
 | `J`, `K` | **Aujourd’hui**, the page of a machine | Next, previous work |
 | Up, Down, `J`, `K` | **Usine** | Next, previous order |
 | Right | An order of **Usine** | Open its sheet |
-| Escape | The sheet of an order | Leave the message being written, then the whole exchange, then the sheet: for its line when you opened it from **Usine**, else for **Aujourd’hui** |
+| Escape | The sheet of an order | Leave the message, then the full exchange (both together in one column). Leave the sheet for its line in **Usine** or for **Aujourd’hui** |
 | `J`, `K` | **Fleet** | Next, previous name, then the rows of the third column. The agent of that name shows beside, unless the second column is hidden. The conversation and the field where you write do not move |
 | `J`, `K` | **Mes PR**, **Reviews** | Next, previous item |
 | Left, Right | **Fleet** | Previous, next column. From a name, Right goes in its agent |
@@ -455,6 +455,8 @@ When the daemon lets you act:
 
 On the left, what the change is worth. On the right, who works on it and, at the foot, what is left to you. An order that you start opens here, and so does one that the Chief names, on the step it speaks of. When you open an order from **Usine**, its sheet takes the full width at once. Going back returns the keyboard to its line.
 
+- **At launch**, the plan shows how long Fleet has been starting the agent. When the agent arrives, the next line says what it is doing. The first version appears as soon as it arrives.
+- **Version 4 est là** keeps the files, checks and review you are reading in place. The agent and the status keep up with the work. Choose the notice to read the new version from the top. A commit without a new version says **Un nouveau commit est là**. Before you can merge or settle an objection, the button at the foot takes you to the change first. When you return to the sheet, it shows the latest version.
 - **The steps** stay in sight over the left side. They say where the order is and lead to the part of each one: **Changement**, **Contrôles**, **Relecture** and **Fusion**, after **Résultat** when you wrote what you expected. Before a first version, **Plan** and **Code** stand in the place of the first two. The one you read is highlighted. When GitHub or a reviewer refuses a version, that step is red and has what was found, and **Changement** is under way again. What Fleet reads once more, or what a new version puts in doubt, is grey until it is sure again.
 - **Résultat** has each sentence that you wrote at the start, with what the review says of it on this version ([ADR 0065](adr/0065-an-order-shows-its-owner-what-they-expected.md)): **montré** and where, **contredit**, or **non vérifié**. None of them holds the merge back.
 - **Changement** has the files of the version, read one by one as on the [page of its agent](#read-and-write-to-a-thread). Its step counts what is left, **3 à lire**, then **tout lu**. When its agent pushed since the version that the checks and the review are about, a line names both. When that reading is not there, a link leads to the files on GitHub. **Travaux voisins** names the other live threads and open PRs that change [the same files](cli.md#fleet-order-plan), with these files, and says which of them the PR of a thread has when it is not all. It also says when Fleet could not read all of them. It holds nothing back: you decide which one goes on.

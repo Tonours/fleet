@@ -5,9 +5,10 @@ import { Running } from '#components/turning';
 import { Button, usePast, type Variant } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import type { Member } from './desktop';
-import { age, axes, contestedIn, expectationNames, factText, fails, isContested, isGiven, pieceName, say, severity, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
+import { age, axes, contestedIn, expectationNames, factText, fails, isContested, isGiven, isStarting, pieceName, say, severity, sinceOf, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
 import { crossingsOf, objections, owedOf, sameVersion, waived, type Flow, type Heard, type Mark, type Place, type Step, type StepPhase } from './flow';
 import { Exactly } from './ProposalDetail';
+import { ToFiles } from './PullSection';
 import { shortRevision } from './Revision';
 import { useSecond } from './useOrders';
 import { useWebLink, WebLink } from './WebLink';
@@ -262,12 +263,48 @@ const said = ({ phase, mark }: Step) => leads[phase][mark] ?? leads[phase].next;
 /** Before a step starts, all that it owes is said in one sentence. */
 const quiet = ({ mark, pieces }: Step) => mark === 'next' && pieces.every((piece) => !isGiven(piece) && !isContested(piece) && !fails(piece));
 
-/** The plan, as long as no version follows from it. */
-export const Plan = ({ step }: { step: Step }) => (
-  <Part step="planning" name={step.name} says={said(step)}>
-    {!quiet(step) && <Proofs pieces={step.pieces} mark={step.mark} />}
-  </Part>
-);
+/** Its agent is there, as far as the daemon says. */
+const isThere = ({ thread }: OrderRow) => !!thread && !['starting', 'failed'].includes(thread);
+/** Which of its two steps the plan is at: its agent starts, then writes it. */
+export const planAt = ({ mark }: Step, order: OrderRow) => (mark === 'now' || mark === 'mine' ? `étape ${isThere(order) ? 2 : 1} sur 2` : undefined);
+
+/** A start that goes on longer than most of them. */
+function Slow({ since, skew }: { since: number; skew: number }) {
+  return useSecond() + skew - since < 30_000 ? null : (
+    <p role="status" className="arrive m-0 text-muted-foreground">
+      Plus long que d’habitude. Fleet essaie encore tout seul, tu n’as rien à faire.
+    </p>
+  );
+}
+
+/** The plan, as long as no version follows from it: its agent, that Fleet starts, then what it writes. The one that it is at has the `look` of its step. */
+export function Plan({ step, look, order, by, skew, offline }: Shown & { look: Look; by: string; skew: number; offline: boolean }) {
+  const starts = !offline && isStarting(order);
+  const agent = by === 'Son agent' ? 'son agent' : by;
+  const there = isThere(order) || step.mark === 'done';
+  const asked = 'Lire le code concerné et écrire le plan';
+  return (
+    <Part step="planning" name={step.name} says={step.mark === 'now' ? 'pas encore écrit' : said(step)}>
+      <ul aria-label="Étapes du plan" className="order-facts">
+        <Fact
+          tone={there ? 'success' : look}
+          name={there ? `${by} lancé` : <b>{starts ? 'Fleet lance' : 'Lancer'} {agent}</b>}
+          says={starts && <Since at={sinceOf(order)} skew={skew} />}
+        />
+        {step.pieces.map((piece) => (
+          <Fact
+            key={piece.name}
+            tone={isGiven(piece) || fails(piece) ? toneOf(piece, step.mark) : there ? look : 'next'}
+            name={isGiven(piece) ? pieceName(piece.name) : there ? <b>{asked}</b> : asked}
+          >
+            {!isGiven(piece) && piece.why && say(piece.why)}
+          </Fact>
+        ))}
+      </ul>
+      {starts && <Slow since={sinceOf(order)} skew={skew} />}
+    </Part>
+  );
+}
 
 /** The other live work on the files of an order. */
 function Crossings({ works, more, unknown }: NonNullable<ReturnType<typeof crossingsOf>>) {
@@ -303,7 +340,7 @@ export function Change({ step, order, crossed, head, slot, children }: Shown & {
       {pr && <Proofs pieces={owed} mark={step.mark} />}
       {apart && <p className="m-0">Ces fichiers sont ceux de {shortRevision(head, [pr.head])}. Les contrôles et la relecture portent sur {shortRevision(pr.head!, [head])}.</p>}
       {crossings && <Crossings {...crossings} />}
-      {children ?? (pr && <p className="m-0"><WebLink href={`${pr.url}/files`} text="Lire ses fichiers sur GitHub" label={`Lire les fichiers de la PR ${pr.number} sur GitHub`} /></p>)}
+      {children ?? (pr && <ToFiles pull={pr} />)}
     </Part>
   );
 }

@@ -1,20 +1,21 @@
 import { ChevronLeft, Ellipsis } from 'lucide-react';
-import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
+import { useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { MenuRule, ToolLine, ToolMenu } from '#components/tool-menu';
 import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { useBack } from './back';
 import { dated } from './board';
+import { targetOf } from './AgentDialogue';
 import type { DiscussionAction } from './Conversation';
 import type { Member, Scope } from './desktop';
 import { composing } from './dialogue';
-import { costIn, costOf, isGiven, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
+import { costIn, costOf, isGiven, isStarting, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
 import { useActs } from './FactoryLine';
-import { briefly, cautionOf, flowOf, heardOf, leftOf, markSays, objections, rereads, type Mark, type Place, type State, type Step, type StepPhase } from './flow';
+import { briefly, cautionOf, flowOf, heardOf, leftOf, markSays, objections, rereads, sameVersion, type Mark, type Place, type State, type Step, type StepPhase } from './flow';
 import { Act, actOf, adrift, Margin, type Onward } from './Margin';
 import { beside, folded, useMedia } from './media';
-import { Change, Checks, Course, Plan, Result, Reviews, Sigil, standOf, type Look } from './OrderFlow';
+import { Change, Checks, Course, Plan, planAt, Result, Reviews, Sigil, standOf, type Look } from './OrderFlow';
 import { rise } from './motion';
 import { onToField } from './phone';
 import { figure } from './pull';
@@ -216,6 +217,26 @@ function Spent({ order, title, close }: { order: OrderRow; title: string; close:
   );
 }
 
+/** What a page tells of one version of an order: its line, its own reading, and its pull request with the commit of its files. */
+interface Version {
+  order: OrderRow;
+  full?: FullOrder;
+  seen: ReturnType<typeof seenPull>;
+}
+const moves = (one?: string, other?: string) => !!one && !!other && one !== other;
+/** Whether another version came since. The first one replaces none, and files that catch up with the commit of their order complete it. */
+function isNext({ order, seen }: Version, now: Version) {
+  const { pr, tally } = order;
+  const files = now.seen?.known?.head;
+  /** Its files were read first: the order only catches up with them. */
+  if (moves(pr?.head, now.order.pr?.head) && now.order.pr?.head === seen?.known?.head && !moves(seen?.known?.head, files)) return false;
+  return (
+    (tally.versions > 0 && now.order.tally.versions > tally.versions) ||
+    moves(pr?.head, now.order.pr?.head) ||
+    (moves(seen?.known?.head, files) && files !== pr?.head)
+  );
+}
+
 interface Props {
   scope: Scope;
   order: OrderRow;
@@ -279,24 +300,44 @@ export function Sheet({ scope, order, full, crossed, listing, state, member, by,
   const [unread, count] = useState<number>();
   const acts = useActs({ scope, order, listed: listing, offline, recalled, acted });
 
-  const flow = flowOf(order);
+  /** A commit on the agent's other PR changes nothing on this sheet. */
+  const seen = useMemo(() => {
+    const pull = member && seenPull(member, scope.board);
+    return pull && pull.url.toLowerCase() === order.pr?.url.toLowerCase() ? pull : null;
+  }, [member, scope.board, order.pr?.url]);
+  const decides = state.act === 'Fusionner' || state.act === 'Trancher';
+  const latest: Version = { order, full, seen };
+  const [read, turn] = useState(latest);
+  /** Another version came while its owner reads this one: the page stays, until they ask for it. Its agent and its act go on. */
+  const waits = shown && isNext(read, latest);
+  /** The commit that Fleet had checked when its owner went on to files that came after. */
+  const [checked, passes] = useState<string>();
+  const ahead = !!checked && checked === order.pr?.head && moves(checked, seen?.known?.head);
+  if (!waits && (read.order !== order || read.full !== full || read.seen !== seen)) turn(latest);
+  const version = waits ? read : latest;
+  /** Who comes to the page has its last version. */
+  const renew = useEffectEvent(() => waits && turn(latest));
+  useLayoutEffect(() => void renew(), [aim, shown]);
+
+  const flow = flowOf(version.order);
   const [plan, code, checks, review, merge] = flow.steps;
-  const { pr, tally, expectations: expected } = order;
+  const { pr, tally, expectations: expected } = version.order;
+  const newer = order.tally.versions > tally.versions ? order.tally.versions : undefined;
+  const came = newer ? `Version ${newer} est là` : 'Un nouveau commit est là';
   const closed = order.closedAt !== null;
   const started = !!pr || tally.versions > 0;
-  const objected = objections(order);
+  const starts = isStarting(order);
+  const objected = objections(version.order);
   /** What others say of the change has its own column once there is some of it, or once its owner needs it. */
-  const wide = started && (order.who === 'owner' || review.mark !== 'next' || tally.logic + tally.threat > 0 || checks.mark === 'bad');
-  const seen = member && seenPull(member, scope.board);
-  /** Its agent can have the PR of another work. */
-  const pull = seen?.url.toLowerCase() === pr?.url.toLowerCase() ? seen : undefined;
+  const wide = started && (version.order.who === 'owner' || review.mark !== 'next' || tally.logic + tally.threat > 0 || checks.mark === 'bad');
+  const pull = version.seen;
   const known = scope.board.desktop.personalDetail ? pull?.known : undefined;
   const title = order.title || order.slug;
-  const heard = heardOf(order);
+  const heard = heardOf(version.order);
   const stand = expected && standOf(expected, heard);
-  const counted = objected ? `${objected} ${objected > 1 ? 'objections' : 'objection'}` : order.remarks ? remarksOf(order.remarks) : undefined;
+  const counted = objected ? `${objected} ${objected > 1 ? 'objections' : 'objection'}` : version.order.remarks ? remarksOf(version.order.remarks) : undefined;
   const parts: Entry[] = [
-    ...(!started ? [{ id: plan.phase, name: plan.name, ...stateIn(plan) }] : stand ? [{ id: 'result' as const, name: 'Résultat', ...(heard === 'again' ? again : { look: stand[0], says: stand[1] }) }] : []),
+    ...(!started ? [{ id: plan.phase, name: plan.name, count: planAt(plan, order), ...stateIn(plan) }] : stand ? [{ id: 'result' as const, name: 'Résultat', ...(heard === 'again' ? again : { look: stand[0], says: stand[1] }) }] : []),
     {
       ...{ id: code.phase, name: started ? 'Changement' : code.name, ...stateIn(code) },
       ...(unread !== undefined && { count: unread ? `${figure(unread)} à lire` : 'tout lu' }),
@@ -307,7 +348,8 @@ export function Sheet({ scope, order, full, crossed, listing, state, member, by,
     { id: merge.phase, name: merge.name, ...stateIn(merge) },
   ];
 
-  function go(step: Place) {
+  /** Leads to one of its steps, and takes the focus there unless it is `apart`, with who went elsewhere. */
+  function go(step: Place, apart = false) {
     /** The talk covers the page in one column, and the act wherever the foot has one line. */
     if (whole && (step === 'ready' ? folds : !sided)) flushSync(() => open(false));
     if (step === 'ready') {
@@ -315,7 +357,7 @@ export function Sheet({ scope, order, full, crossed, listing, state, member, by,
       contents.current!.ask(step);
       const act = box.current!.querySelector<HTMLElement>('[data-part=act]');
       /** Without a connection nobody knows what is left: the last words of its agent say of when they are. */
-      (act ?? box.current!.querySelector<HTMLElement>('.order-notes')!).focus({ preventScroll: !!act });
+      if (!apart) (act ?? box.current!.querySelector<HTMLElement>('.order-notes')!).focus({ preventScroll: !!act });
       return;
     }
     const part = box.current!.querySelector<HTMLElement>(`[data-part=order-part][data-step=${step}]`);
@@ -325,7 +367,7 @@ export function Sheet({ scope, order, full, crossed, listing, state, member, by,
     part.scrollIntoView({ block: 'start' });
     contents.current!.ask(step);
     still.hold();
-    part.querySelector<HTMLElement>('h2')!.focus({ preventScroll: true });
+    if (!apart) part.querySelector<HTMLElement>('h2')!.focus({ preventScroll: true });
   }
   const page = useRef<HTMLElement>(null);
   const arrive = useEffectEvent(() => {
@@ -333,9 +375,21 @@ export function Sheet({ scope, order, full, crossed, listing, state, member, by,
     if (aim.starts) rise(box.current!);
     arrived(page.current!);
     /** Its page has its place by then, and the talk that covers a step can leave: both wait for the end of this drawing. */
-    if (aim.step) queueMicrotask(() => go(aim.step!));
+    if (aim.step) queueMicrotask(() => go(aim.step!, !page.current!.contains(document.activeElement)));
   });
   useLayoutEffect(() => arrive(), [aim]);
+
+  /** To the version that came: its page is read from its first line. */
+  const toLatest = () => {
+    flushSync(() => {
+      if (!sided) open(false);
+      turn(latest);
+      const files = seen?.known?.head;
+      passes(moves(read.seen?.known?.head, files) && files !== order.pr?.head ? order.pr?.head : undefined);
+    });
+    still.toTop();
+    heading.current!.focus({ preventScroll: true });
+  };
 
   /** Where the page was read when its talk took its place. */
   const left = useRef(0);
@@ -355,15 +409,30 @@ export function Sheet({ scope, order, full, crossed, listing, state, member, by,
   /** The field can leave with the talk: who wrote in it goes on from the title. */
   const close = () => {
     flushSync(() => talking(false));
-    if (adrift()) heading.current!.focus({ preventScroll: true });
+    if (adrift() || document.activeElement?.matches('[data-hides=field] textarea')) heading.current!.focus({ preventScroll: true });
   };
+  useBack(shown && !!up, () => up!(), 'sheet');
   useBack(shown && whole, close, 'sheet');
   const chief = talk && ((words?: Partial<ChatReference>) => {
     const one = parts.find(({ id }) => id === contents.current!.at);
     const step = one ? `, ${one.name}` : '';
     talk.open({ label: title + step, canonical: `order:${order.id} « ${title.replace(/\s+/g, ' ')} » (${order.project})${step}`, ...words });
   });
-  const button = actOf({ order, state, acts, recalled, answer, blocked, next: onward.next });
+  /** Nobody decides here of a version that this page did not show them. */
+  const button =
+    waits && decides && !acts.waits ? (
+      <Button key="version" variant="default" onClick={toLatest}>
+        {newer ? `Lire la version ${newer}` : 'Lire le nouveau commit'}
+      </Button>
+    ) : ahead && decides && !acts.waits ? (
+      <p key="ahead" className="fact">
+        Fleet n’a pas encore contrôlé ce commit. {state.act} revient quand ce sera fait.
+      </p>
+    ) : (
+      actOf({ order, state, acts, recalled, answer, blocked, next: onward.next })
+    );
+  /** Whom the owner can write to, when this window can hold a talk with them. */
+  const target = targetOf(scope, member?.generation ? { memberId: member.id, generation: member.generation, privateRoot: member.privateRoot ?? null } : null);
 
   function key(e: KeyboardEvent<HTMLElement>) {
     if (e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent) || !e.currentTarget.contains(e.target as Node)) return;
@@ -379,7 +448,7 @@ export function Sheet({ scope, order, full, crossed, listing, state, member, by,
   /** Its own reading says what its merge did not wait for, or that nothing was noted. Until it comes, what is not given does. */
   const lacked = full?.phase === 'delivered' ? full.missingAtMerge : order.evidence.filter((piece) => !isGiven(piece)).map(({ name }) => name);
   const missing = (order.phase === 'delivered' && lacked) || [];
-  const arrivedAt = full?.facts.filter(({ kind }) => kind === 'submit').at(-1)?.at;
+  const arrivedAt = version.full && sameVersion(version.full, version.order) ? version.full.facts.filter(({ kind }) => kind === 'submit').at(-1)?.at : undefined;
   return (
     <section
       ref={box}
@@ -425,8 +494,16 @@ export function Sheet({ scope, order, full, crossed, listing, state, member, by,
             <div data-part="name">
               <h1 ref={heading} tabIndex={-1} className="outline-none">{title}</h1>
               <p>
-                {tally.versions > 0 && <b>Version {tally.versions}</b>}
-                {tally.versions > 0 ? arrivedAt && <span>arrivée {dated('à', arrivedAt, now)}</span> : !pr && !closed && <span>pas encore de version</span>}
+                {tally.versions > 0 ? <b>Version {tally.versions}</b> : !started && !closed && <b>Lancé</b>}
+                {waits ? (
+                  <Button variant="link" className="arrive border-0 p-0 text-[0.78125rem]/4.5 text-foreground pointer-coarse:-my-3.25" onClick={toLatest}>
+                    {came}
+                  </Button>
+                ) : tally.versions > 0 ? (
+                  arrivedAt && <span>arrivée {dated('à', arrivedAt, now)}</span>
+                ) : (
+                  !started && !closed && <span>{starts ? dated('à', order.createdAt, now) : 'pas encore de version'}</span>
+                )}
               </p>
             </div>
             {children}
@@ -434,14 +511,15 @@ export function Sheet({ scope, order, full, crossed, listing, state, member, by,
           <Steps ref={contents} row={pinned.steps} box={box} all={parts} go={go} />
           <div className="order-body" data-wide={wide || undefined}>
             <div>
-              {!started ? <Plan step={plan} /> : expected && <Result all={expected} heard={heard} />}
-              <Change step={code} order={order} crossed={crossed} head={known?.head} slot={hold}>
+              {!started ? <Plan step={plan} look={stateIn(plan).look} order={version.order} by={by} skew={skew} offline={offline} /> : expected && <Result all={expected} heard={heard} />}
+              <Change step={code} order={version.order} crossed={crossed} head={known?.head} slot={hold}>
                 {known && (
                   <PullSection
                     scope={scope}
                     pull={pull!}
                     opens={sided ? Infinity : 0}
                     active={shown && (sided || !whole)}
+                    past={waits}
                     title={heading}
                     holder={{ said: slot, left: count }}
                   />
@@ -449,10 +527,10 @@ export function Sheet({ scope, order, full, crossed, listing, state, member, by,
               </Change>
             </div>
             <div>
-              <Checks step={checks} order={order} caution={cautionOf(order)} />
-              <Reviews step={review} order={order} full={full} />
+              <Checks step={checks} order={version.order} caution={cautionOf(version.order)} />
+              <Reviews step={review} order={version.order} full={decides && version.full && !sameVersion(version.full, version.order) ? undefined : version.full} />
             </div>
-            <Course flow={flow} order={order} started={started} />
+            <Course flow={flow} order={version.order} started={started} />
           </div>
         </div>
         <Margin
@@ -484,7 +562,7 @@ export function Sheet({ scope, order, full, crossed, listing, state, member, by,
             order={order}
             state={state}
             acts={acts}
-            files={{ left: unread, apart: !!known && !!pr?.head && known.head !== pr.head }}
+            files={{ left: unread, apart: !!known && !!order.pr?.head && known.head !== order.pr.head }}
             missing={missing}
             late={late}
             at={now}
@@ -494,16 +572,23 @@ export function Sheet({ scope, order, full, crossed, listing, state, member, by,
             folds={folds}
             open={told}
             unfold={tell}
-            go={go}
-            write={member && (() => {
-              flushSync(() => talking(true));
-              onToField(field.current);
-            })}
+            go={(to) => {
+              if (waits) toLatest();
+              go(to);
+            }}
+            write={
+              target
+                ? () => {
+                    flushSync(() => talking(true));
+                    onToField(field.current);
+                  }
+                : undefined
+            }
           />
         </Margin>
       </article>
       <p role="status" className="sr-only">
-        {title} : {state.now} {[briefly(leftOf(order)), late && `État ${dated('de', late, now)}`].filter(Boolean).join('. ')}
+        {title} : {state.now} {[briefly(leftOf(order)), late && `État ${dated('de', late, now)}`, waits && came].filter(Boolean).join('. ')}
       </p>
       {acts.asks}
       {spent && <Spent order={order} title={title} close={() => show(false)} />}

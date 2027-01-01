@@ -229,6 +229,17 @@ impl Storage {
         }))
     }
 
+    /// A later read fences the whole PR answer, including any action it would take.
+    pub(crate) fn ci_read_after(&self, thread: &str, at: &str) -> Result<bool, StorageError> {
+        self.with("check PR read order", |conn| {
+            exists(
+                conn,
+                "SELECT 1 FROM ci_reads WHERE thread=? AND read_at>?",
+                params![thread, at],
+            )
+        })
+    }
+
     /// The PR, commit and check result of the last read that found one.
     pub fn last_ci_read(&self, thread: &str) -> Result<Option<CiSeen>, StorageError> {
         self.with("read the last PR read", |conn| {

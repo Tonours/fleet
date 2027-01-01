@@ -100,6 +100,12 @@ pub const UNREAD_MARKS: &str = "marks not looked for: its diff cannot be read";
 /// Ends the name of a file that tells a CI what to run.
 pub const CI: &str = " (CI)";
 
+/// Older snapshots predate diff readings. Keep that distinction when a
+/// cached pull is written back as a new fact for the same head.
+fn unread_marks() -> Vec<String> {
+    vec![UNREAD_MARKS.to_owned()]
+}
+
 /// What Fleet knows of the checks of a head whose base requires none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unruled {
@@ -162,7 +168,7 @@ pub struct Pull {
     pub opened: Option<String>,
     /// Where the change removes a test or keeps one from running. It proves
     /// nothing wrong: it is what the reviewer and the owner look at first.
-    #[serde(default)]
+    #[serde(default = "unread_marks")]
     pub weakened: Vec<String>,
     /// True only when a required check is missing while an optional upstream
     /// check still runs, so `Checking` phase keeps waiting across `kept(false)`.
@@ -903,7 +909,12 @@ impl Orders {
         Ok(id.trim().to_string())
     }
 
-    async fn ask(&self, gh: &str, query: &str, fields: &[&str]) -> Result<Value, String> {
+    pub(super) async fn ask(
+        &self,
+        gh: &str,
+        query: &str,
+        fields: &[&str],
+    ) -> Result<Value, String> {
         let mut args = vec!["api".to_string(), "graphql".into()];
         args.extend(fields.iter().map(ToString::to_string));
         args.extend(["--hostname".into(), "github.com".into()]);

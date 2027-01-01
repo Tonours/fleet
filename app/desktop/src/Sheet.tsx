@@ -284,6 +284,7 @@ interface Props {
   full?: FullOrder;
   /** The later reading of it, which tells the other work on its files. */
   crossed: OrderRow;
+  outcome?: ReactNode;
   /** Its line in the list, another object at each reading. */
   listing: OrderRow;
   /** The same as on its line. */
@@ -330,7 +331,7 @@ interface Props {
 }
 
 /** One order on one page: at the left what it is worth, at the right who works on it and what is left to its owner. */
-export function Sheet({ scope, order, full, crossed, listing, state, member, by, now, skew, offline, late, lost, shown, recalled, answer, question, blocked, work, start, up, upGesture, onward, aim, arrived, talk, acted, onSent, children }: Props) {
+export function Sheet({ scope, order, full, crossed, outcome, listing, state, member, by, now, skew, offline, late, lost, shown, recalled, answer, question, blocked, work, start, up, upGesture, onward, aim, arrived, talk, acted, onSent, children }: Props) {
   const box = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -967,6 +968,7 @@ export function Sheet({ scope, order, full, crossed, listing, state, member, by,
           )}
           <div className="order-body" data-wide={wide || undefined}>
             <div>
+              {outcome}
               {!started ? (
                 <Plan step={plan} look={stateIn(plan, !!cause).look} order={version.order} by={by} skew={skew} offline={offline} />
               ) : (

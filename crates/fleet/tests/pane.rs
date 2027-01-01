@@ -410,7 +410,20 @@ fn gives_the_pane_the_harness_homes_set_in_homes_and_reads_its_context_size_from
             .open(toml)
             .expect("toml");
         write!(file, "[homes]\nclaude = \"{}\"\n", home.display()).expect("append");
-        let daemon = start_daemon(rig.options()).await.expect("start");
+        let path = std::env::var("PATH").unwrap_or_default();
+        let supplied_home = rig.data().join("isolated-home");
+        let supplied_codex = rig.data().join("isolated-codex");
+        let mut options = rig.options();
+        options.environment = Some(vec![
+            ("PATH".into(), path.clone()),
+            ("HOME".into(), supplied_home.display().to_string()),
+            ("CODEX_HOME".into(), supplied_codex.display().to_string()),
+            (
+                "CLAUDE_CONFIG_DIR".into(),
+                supplied_home.join("claude").display().to_string(),
+            ),
+        ]);
+        let daemon = start_daemon(options).await.expect("start");
         let cwd = temp_dir();
         let id = start(&daemon, cwd.path(), "a").await;
         let calls = rig.calls();
@@ -424,12 +437,13 @@ fn gives_the_pane_the_harness_homes_set_in_homes_and_reads_its_context_size_from
             .filter(|(index, _)| *index > 0 && create[index - 1] == "--env")
             .map(|(_, arg)| arg.clone())
             .collect();
-        let path = std::env::var("PATH").unwrap_or_default();
         assert_eq!(
             envs,
             [
                 format!("PATH={}:{path}", rig.data().join("bin").display()),
+                format!("HOME={}", supplied_home.display()),
                 format!("CLAUDE_CONFIG_DIR={}", home.display()),
+                format!("CODEX_HOME={}", supplied_codex.display()),
                 format!("FLEET_SESSION_ID={id}"),
                 format!("FLEET_SOCKET={}", daemon.socket_path.display()),
             ]
@@ -500,6 +514,55 @@ fn gives_the_pane_the_harness_homes_set_in_homes_and_reads_its_context_size_from
         let error = daemon.pane_context_size(&one).await.expect_err("unknown");
         assert_eq!(error.message(), format!("unknown pane session {one}"));
         daemon.stop().await.expect("stop");
+    });
+}
+
+#[test]
+fn reads_codex_transcripts_from_the_environment_supplied_to_the_pane() {
+    run(async {
+        for explicit in [false, true] {
+            let rig = rig();
+            let home = rig.data().join("isolated-home");
+            let path = std::env::var("PATH").unwrap_or_default();
+            let mut env = vec![
+                ("PATH".into(), path),
+                ("HOME".into(), home.display().to_string()),
+            ];
+            let codex = if explicit {
+                let codex = rig.data().join("isolated-codex");
+                env.push(("CODEX_HOME".into(), codex.display().to_string()));
+                codex
+            } else {
+                home.join(".codex")
+            };
+            let mut options = rig.options();
+            options.environment = Some(env);
+            let daemon = start_daemon(options).await.expect("start");
+            let cwd = temp_dir();
+            let mut request = pane(cwd.path(), "a");
+            request.harness.kind = HarnessKind::Codex;
+            let id = session_id(&daemon.start_pane_session(request).await.expect("pane"));
+            assert!(daemon.pane_context_size(&id).await.unwrap().is_none());
+
+            let date = jiff::Timestamp::now()
+                .to_zoned(jiff::tz::TimeZone::system())
+                .strftime("%Y/%m/%d")
+                .to_string();
+            let folder = codex.join("sessions").join(date);
+            std::fs::create_dir_all(&folder).unwrap();
+            let transcript = folder.join("rollout-test.jsonl");
+            let header = json!({"type":"session_meta","payload":{"cwd":cwd.path()}});
+            let usage = json!({"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":42}}}});
+            std::fs::write(&transcript, format!("{header}\n{usage}\n")).unwrap();
+            let size = daemon
+                .pane_context_size(&id)
+                .await
+                .unwrap()
+                .expect("transcript");
+            assert_eq!(size.tokens, 42);
+            assert_eq!(size.transcript, transcript.to_string_lossy());
+            daemon.stop().await.expect("stop");
+        }
     });
 }
 

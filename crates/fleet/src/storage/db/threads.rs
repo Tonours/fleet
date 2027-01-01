@@ -55,7 +55,20 @@ impl Storage {
         thread: &NewThread,
         order: &NewOrder,
     ) -> Result<ThreadRecord, StorageError> {
-        self.record_thread_for(thread, None, None, None, None, None, Some(order), None)
+        self.record_thread_for(
+            thread,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(&FactoryWork {
+                order: Some(order.clone()),
+                launch: None,
+                provenance: None,
+            }),
+            None,
+        )
     }
 
     /// Records the thread that this hub starts itself in place of its own
@@ -144,7 +157,7 @@ impl Storage {
         guard: Option<&SpecialistStart>,
         target: Option<(i64, &str)>,
         mission: Option<(&MissionBinding, Option<&str>)>,
-        order: Option<&NewOrder>,
+        work: Option<&FactoryWork>,
         dispatch: Option<DispatchLink>,
     ) -> Result<ThreadRecord, StorageError> {
         self.with("record thread", |conn| transaction(conn, true, || {
@@ -213,8 +226,8 @@ impl Storage {
             if let Some(guard) = guard {
                 guard.bind(conn, &thread.id)?;
             }
-            if let Some(order) = order {
-                orders::admit_order_on(conn, order, thread, &at)?;
+            if let Some(work) = work {
+                work.admit_on(conn, thread, &at)?;
             }
             if let Some((number,url))=target {
                 execute(conn,"INSERT INTO thread_pr_targets(thread,url) VALUES(?,?)",params![thread.id,url])?;

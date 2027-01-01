@@ -192,7 +192,12 @@ impl Orders {
             return Ok(());
         };
         let facts = self.storage.order_facts(id)?;
-        if order.closed_at.is_some() {
+        let owns_thread = || {
+            self.storage
+                .open_order_of(&order.thread)
+                .map(|current| current.is_some_and(|current| current.id == id))
+        };
+        if order.closed_at.is_some() || !owns_thread()? {
             return Ok(());
         }
         if refused(&facts).is_some() && suspended(&facts).is_none() {
@@ -232,7 +237,8 @@ impl Orders {
             return Ok(());
         };
         let rests = self.threads.rests(&order.thread)?;
-        let moved = rests.is_none_or(|rested| rested < patience)
+        let moved = !owns_thread()?
+            || rests.is_none_or(|rested| rested < patience)
             || self.storage.order(id)?.as_ref() != Some(&order);
         if moved || (self.stopping)() || self.storage.paused()? {
             return Ok(());

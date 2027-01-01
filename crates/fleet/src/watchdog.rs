@@ -405,7 +405,7 @@ async fn evaluate(
         timeout_ms: 10 * 60_000,
         env: std::env::vars()
             .filter(|(key, _)| !key.starts_with("FLEET_"))
-            .chain(crate::daemon::modes::homes_env(&config.homes))
+            .chain(crate::daemon::modes::homes_env(&config.homes, &[]))
             .collect(),
         scanner,
         signal,

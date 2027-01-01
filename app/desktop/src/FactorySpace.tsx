@@ -11,7 +11,7 @@ import { CallRow, Hearing } from './Call';
 import { useLeftToSend } from './corrections';
 import type { Member, Scope } from './desktop';
 import { providerLabel, type DiscussionAction } from './Conversation';
-import { improvementsOf, improvingOf, isHalted, isMine, ordersOf, outageOf, ranked, sinceOf, waitingIn, type OrderRow } from './factory';
+import { dueReviews, improvementsOf, improvingOf, isHalted, isMine, ordersOf, outageOf, ranked, sinceOf, waitingIn, type OrderRow } from './factory';
 import { Improvements } from './FactoryImproving';
 import { OutagePage, OutageRow } from './FactoryOutage';
 import { Project } from './Project';
@@ -23,6 +23,7 @@ import { asideOf } from './Objection';
 import { withAside } from './settle';
 import { githubStaleAt } from './lonePull';
 import { Marks, PullButton, Since } from './OrderFlow';
+import { OrderOutcome } from './OrderOutcome';
 import { Sheet, type SheetQuestion } from './Sheet';
 import { SheetMount } from './sheetMount';
 import { useOrder, type Orders } from './useOrders';
@@ -33,6 +34,15 @@ function Merge({ scope, pr }: { scope: Scope; pr: NonNullable<OrderRow['pr']> })
 }
 
 type View = 'open' | 'closed' | 'new';
+
+function badge(proposals: number, decisions = 0) {
+  const count = proposals + decisions;
+  const label = [
+    proposals && `${proposals} proposition${proposals > 1 ? 's' : ''}`,
+    decisions && `${decisions} décision${decisions > 1 ? 's' : ''}`,
+  ].filter(Boolean).join(' et ');
+  return { count, label };
+}
 
 /** An order that a link leads to, on one of its steps when it names one, else what comes first. Each use of the link is another one. */
 export interface Aim {
@@ -156,7 +166,9 @@ export function Factory({ scope, connection, orders, shown, answer, question, wo
   /** A project can stop taking orders while one of its own goes on. */
   const own = acts && !!page?.projects.length;
   const study = acts ? page?.study : undefined;
-  const studied = study && (own || study.last || study.unread > 0 || study.improvements.length) ? study : undefined;
+  const studied = study && (own || study.last || study.unread > 0 || study.improvements.length || study.diagnostics) ? study : undefined;
+  const reviews = dueReviews(page?.study, now);
+  const due = reviews.length;
   const projects = acts && page ? [...new Set([
     ...page.projects,
     ...page.open.map((one) => one.project),
@@ -165,7 +177,8 @@ export function Factory({ scope, connection, orders, shown, answer, question, wo
     ...Object.keys(study?.last?.projects ?? {}),
   ])] : [];
   const proposed = study?.improvements.filter(({ state }) => state === 'open').length ?? 0;
-  const lessons = Object.values(page?.lessons ?? {}).reduce((all, n) => all + n, 0);
+  const lineProposals = (name: string) => (page?.lessons?.[name] ?? 0) + (page?.blockedLessons?.[name] ?? 0);
+  const lessons = (page?.projects ?? []).reduce((all, name) => all + lineProposals(name), 0);
   /** What a view shows can leave while it is open. */
   const there = { open: true, closed: past.rows.length > 0, new: own };
   const view = !page || there[chosen] ? chosen : 'open';
@@ -175,6 +188,8 @@ export function Factory({ scope, connection, orders, shown, answer, question, wo
   const members = scope.board.desktop.missions.flatMap((mission) => mission.members);
   const improving = improvingOf(page, scope.board);
   const waiting = waitingIn(page, scope.board);
+  const activity = [open.length && ordersOf(open.length), improving.length && improvementsOf(improving.length)].filter(Boolean).join(' et ');
+  const followUp = due ? `${due} décision${due > 1 ? 's' : ''} pour toi` : 'Rien en cours';
   const had = view === 'closed' ? past.rows : open;
   const listed = view === 'open' || view === 'closed';
   /** The outage comes before every order of the list. */
@@ -351,7 +366,7 @@ export function Factory({ scope, connection, orders, shown, answer, question, wo
     { id: 'open', name: 'En cours' },
     ...(there.closed ? [{ id: 'closed' as const, name: 'Terminés' }] : []),
   ];
-  const count = lessons + proposed;
+  const notice = badge(lessons + proposed, due);
 
   const failed = orders.failure && (
     <StatusLabel as="p" tone="warning" className="my-3">
@@ -374,10 +389,10 @@ export function Factory({ scope, connection, orders, shown, answer, question, wo
   );
 
   const inProject = {
-    scope, offline, now, acted: orders.act, agent: work,
+    scope, offline, now, acted: orders.act, agent: work, learning: page?.learning === true,
     started: (id: string, name: string) => started(id, name, true),
     going: improving.map(({ one }) => one.id),
-    opens: (id: string) => [...open, ...past.rows].some((one) => one.id === id) ? () => opens(id) : undefined,
+    opens: (id: string, knownOrder?: boolean) => knownOrder || [...open, ...past.rows].some((one) => one.id === id) ? () => opens(id) : undefined,
   };
   let body: ReactNode = null;
   if (awaited) body = <p className="appear my-6 text-muted-foreground [animation-delay:300ms] [animation-fill-mode:backwards]">{offline ? `L’ordre ${older} sera lu au prochain relevé.` : 'Lecture de l’ordre…'}</p>;
@@ -572,10 +587,8 @@ export function Factory({ scope, connection, orders, shown, answer, question, wo
               first.focus();
             }}
           >
-            {!page
-              ? 'Usine'
-              : [open.length && ordersOf(open.length), improving.length && improvementsOf(improving.length)].filter(Boolean).join(' et ') || 'Rien en cours'}
-            {waiting > 0 && `, ${waiting} pour toi`}
+            {page ? activity || followUp : 'Usine'}
+            {activity && waiting > 0 && `, ${waiting} pour toi`}
             {oldest && !offline && (
               <span className="font-normal text-muted-foreground">
                 {waiting > 1 && ', le premier'} depuis <Since at={oldest} skew={skew} />
@@ -597,11 +610,15 @@ export function Factory({ scope, connection, orders, shown, answer, question, wo
               ))}
               {projects.length > 0 && (
                 <ToolMenu side="bottom" align="start" trigger={
-                  <Button data-projects variant="ghost" className="-outline-offset-2">Projets{count > 0 && <span>{count}<span className="sr-only"> {count > 1 ? 'propositions' : 'proposition'}</span></span>}</Button>
+                  <Button data-projects variant="ghost" className="-outline-offset-2">
+                    Projets{notice.count > 0 && <><span aria-hidden="true">{notice.count}</span><span className="sr-only"> {notice.label}</span></>}
+                  </Button>
                 }>
                   {projects.map((name) => {
-                    const n = (page?.lessons[name] ?? 0) + (study?.improvements.filter((one) => one.state === 'open' && one.target === name).length ?? 0);
-                    return <ToolLine key={name} tool={{ label: name, detail: n ? `${n} proposition${n > 1 ? 's' : ''}` : undefined, open: () => (chose(), setLine(name)) }} />;
+                    const proposals = lineProposals(name) + (study?.improvements.filter((one) => one.state === 'open' && one.target === name).length ?? 0);
+                    const decisions = reviews.filter((one) => one.target === name).length;
+                    const { label } = badge(proposals, decisions);
+                    return <ToolLine key={name} tool={{ label: name, detail: label || undefined, open: () => (chose(), setLine(name)) }} />;
                   })}
                 </ToolMenu>
               )}
@@ -613,6 +630,14 @@ export function Factory({ scope, connection, orders, shown, answer, question, wo
             </Button>
           )}
         </header>
+        {!studied && due > 0 && (
+          <section aria-label="Améliorations à suivre" className="my-3 text-sm">
+            <p>Pour suivre ces décisions, lance <code>fleet order study</code> dans le terminal du propriétaire.</p>
+            <ul className="mt-2 list-disc pl-5">
+              {reviews.map(({ title, id }) => <li key={id}>{title} ({id})</li>)}
+            </ul>
+          </section>
+        )}
         <div role="status" className="empty:hidden">
           {!page && !orders.failure && <p className="my-6 text-muted-foreground">Lecture des ordres…</p>}
           {failed}
@@ -644,6 +669,9 @@ export function Factory({ scope, connection, orders, shown, answer, question, wo
               order={row}
               full={read?.order}
               crossed={crossed ?? row}
+              outcome={acts && page?.learning && row.closedAt !== null && read?.order.learning && (
+                <OrderOutcome scope={scope} order={row} record={read.order.learning} offline={offline || recalled || !!lost} acted={orders.act} />
+              )}
               listing={listing}
               state={stateOf(row, byOf(row), memberOf(row))}
               member={memberOf(row)}

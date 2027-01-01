@@ -2616,8 +2616,8 @@ enum StartMode {
     Now,
     Check,
     Item(String),
-    /// An order's thread, admitted with its order.
-    Order(Box<crate::storage::db::NewOrder>),
+    /// Work admitted with its order or the decision to launch it.
+    Factory(Box<crate::storage::db::FactoryWork>),
     PrEvent(Box<crate::storage::db::SpecialistStart>),
     /// The dispatch, and the `go` of the project relay it runs.
     Dispatch(String, Option<RelayGo>),

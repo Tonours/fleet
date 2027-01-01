@@ -34,7 +34,7 @@ A Linear ticket that you approve can start as an order too, from Linear or from 
 
 Then leave it. Fleet wakes the agent when something is its to give, asks the reviewers, brings the base in, takes the PR out of draft and tells you. It calls you before that in two cases only: the agent has a question that is yours, or the order is held, with the reason. The reviewers read what you answer to such a question, and nothing of what you write in the conversation of the agent ([ADR 0073](adr/0073-a-reviewer-reads-what-the-owner-answered.md)).
 
-The agent is told when another live thread or an open PR of the repository [changes the same files](cli.md#fleet-order-plan), and you see the same list on the order. It holds nothing back: the agent reads the other change, and asks you when both solve the same problem ([ADR 0076](adr/0076-an-order-names-the-work-that-crosses-it.md)).
+The agent is told when another live thread or an open PR of the repository [changes the same files](cli.md#fleet-order-plan), and you see the same list on the order. It holds nothing back: the agent reads the other change, and asks you when both solve the same problem ([ADR 0077](adr/0077-an-order-names-the-work-that-crosses-it.md)).
 
 Read the remarks of the reviews before you merge: the notice that the PR is ready says how many there are. A defect graded `medium` holds nothing back, and no agent is asked to fix it ([ADR 0072](adr/0072-a-review-blocks-by-what-it-found.md)).
 
@@ -77,7 +77,89 @@ A project can ask for more than the recipe, never for less: its own steps, reser
 
 When the same trouble comes back in the last orders, Fleet proposes one addition for it. You add it or set it aside, then see in how many orders the trouble came before and after ([ADR 0057](adr/0057-a-line-learns-only-by-its-owner.md)).
 
-Every ten closed orders, a model also reads what their agents did and proposes three improvements at most, of the code, of Fleet or of Etabli's rules. Each one shows its cause and quotes. You start it or set it aside, and you merge its PR ([ADR 0058](adr/0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md)). `fleet order study --run` asks for one now.
+Once ten closed orders have new evidence, a model reads what their agents did and proposes up to three improvements to the code, Fleet or Etabli's rules. A new owner observation makes an earlier order eligible again. Each proposal shows its cause and quotes. You start it or set it aside, and you merge its PR ([ADR 0058](adr/0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md)). `fleet order study --run` asks for one now.
+
+## Check whether an improvement helped
+
+1. **Record what happened.** On a closed order in **Usine**, use **Noter le résultat**. If a later PR corrects or reverts the change, give its number, the cause and, for an abandonment, any order that took over. A later PR or another order with the same request is a lead. Confirm the link yourself. An unevaluated delivery stays unknown.
+2. **Check the proposal.** In **Usine**, open **Projets**, select the project, and find **Analyse des traces**. Read the quotes alongside the trace coverage, the proposed remedy and the measure it should change. A quote can be accurate while the explanation is wrong. If you have a repeatable failure, ask for a test or a check in the brief. If you set a proposal aside, say why. Future studies see the decision in context.
+3. **Try the idea.** Optionally [compare variants on a synthetic task](cli.md#test-a-proposal). Inspect the failures and the independent control. This can suggest a variant to try. Keep a test of the actual failure in the affected repository. Edit the brief and start it when you are ready.
+4. **Distinguish merge from use.** A new rule may take effect days after its PR merges. Once you know it is in use, choose **Confirmer la mise en service**. If the agent stopped while its PR was open, Fleet can check the original PR on GitHub when you confirm. Only a verified merge can proceed. This records a date. It deploys nothing.
+5. **Come back to the result.** Compare later orders and cite the ones that support your conclusion. Look for more rework or weakened tests, even when the change saves tokens. If the evidence is thin, record an inconclusive finding. You can revise a finding. If it shows harm, decide whether to undo the change in its repository. Fleet never reverts it on its own.
+
+The [owner terminal](cli.md#record-an-observation) can do the same work. A new
+assessment keeps the previous one and leaves the order journal intact
+([ADR 0076](adr/0076-the-owner-judges-an-improvement-after-activation.md)).
+
+### Read the numbers
+
+The overview covers the last 40 closed orders, in the order Fleet recorded
+their closures. A clock change or late cost report leaves that sequence
+intact. Each comparison uses only the projects and checkouts that supplied
+the quotes. Fleet records the checkout when an order starts. Two paths to
+that checkout count together, even if a symlink later changes destination.
+Orders from before schema 109 and newer orders whose checkout Fleet could
+not identify at admission stay in the journal. Fleet excludes them from
+comparisons, verdict evidence, follow-up PR suggestions and restart links.
+They cannot bring local decisions into another study on the strength of a
+matching path alone.
+
+For migrated improvements, the owner's checkout confirmation also sets
+the scope for later observations. Those orders still need a recorded
+checkout at admission. Earlier orders without one remain outside the
+comparison.
+
+Fleet links new sessions to the order when the pane starts. A clock rollback
+cannot hide a matching pane or give it the traces of a previous thread.
+On upgrade, Fleet uses the session that asked a question to distinguish
+successive uses of a thread ID. It uses question time for sessionless
+questions only when the thread has a single admission. Once upgraded,
+Fleet links new questions at creation, even
+if the clock moves back. When a question names a session, Fleet counts
+the answer only if that session belongs to the open order. A delayed
+question from an earlier session cannot inflate a replacement's count.
+
+Among orders that Fleet has never studied, the earliest admission sets the cutoff.
+Reference orders must have closed before that admission.
+Fleet uses the order of admissions and closing events, even when the clock
+moves back. Later cost readings do not count. If every order was studied
+before, Fleet uses the last admission and event recorded when the study began.
+A late correction therefore cannot move the cutoff back to an old incident.
+Later orders must start after activation and be closed. Fleet records the
+last order admitted at activation. The comparison and the owner's citations
+use that same boundary even when timestamps tie or the clock moves back.
+Both sides exclude the whole study batch and the order implementing the change.
+Fleet looks at up to 40 candidates
+per side, stopping at ten that can answer the chosen question. The figures
+can change when further evidence arrives. The study prompts you to review
+the result at ten eligible orders, when the search reaches its limit, or
+after 30 days. You can decide earlier or leave it in observation. Only you
+can record a verdict.
+
+Each indicator has its own denominator. Repeated reads and tool calls require
+complete counters, even if the text of the study was shortened. An order
+without a Logic review says nothing about what that review
+would have found. A failure counts at most once per order. The 95% Wilson
+interval gives a sense of sample uncertainty. Similar orders can share a cause,
+and the workload, model and rules can all change together. Fleet flags differences
+in the rules, recipe, requested model and effort recorded at admission. Each
+sample counts missing settings separately. Read the orders
+before drawing a conclusion. A token total includes complete counts only.
+Partial and missing counts appear separately.
+
+For owner attention, Fleet links each question to the open order when the
+agent asks it. If the thread is pruned before the order closes, Fleet keeps
+the number of questions the owner answered. If the thread was already gone
+at upgrade, the count is unknown.
+
+Under **Appris** on the project page, **Suivi des règles** shows which rules the orders actually
+carried. The first and last dates come from observed use. They cannot date
+an installation. A finding can name a file without telling us how often
+it was reviewed. Fleet shows those recurrences without a rate. On a full
+line you can inspect or dismiss an addition while keeping your draft.
+If trouble keeps returning, consider a check. If a rule looks obsolete,
+review its removal in the usual workflow diff. All edits still go through
+the owner and the base recipe still applies.
 
 ## What it does not do
 
@@ -85,4 +167,4 @@ Every ten closed orders, a model also reads what their agents did and proposes t
 - It deploys nothing. An order ends when its PR is merged, and **Usine** then says **Fusionné**.
 - It deletes no order. Operations says [what is kept](operations.md#what-is-kept-of-an-order) and [what model providers receive](operations.md#what-an-order-sends-to-model-providers).
 - Steps marked `declared` are the agent's word, which never lifts what a review blocks on. A demand that a machine can check belongs in the CI of the project.
-- The first orders are a trial. ADR 0055 says when to judge it, and [ADR 0066](adr/0066-two-failed-plans-reopen-the-choice-to-build-without-approval.md) which failed plans count. You keep that count by hand.
+- The first orders are a trial. The overview checks the first thirteen admissions and counts only orders that reached a plan. Two owner-attributed plan failures reopen the decision to build without approval. Where missing causes could change that result, the count is undecided. You still decide what to do ([ADR 0066](adr/0066-two-failed-plans-reopen-the-choice-to-build-without-approval.md)).

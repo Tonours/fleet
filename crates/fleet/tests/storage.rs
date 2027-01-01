@@ -33,6 +33,10 @@ macro_rules! undo_desktop {
     ($rest:literal) => {
         concat!(
             "DROP TABLE factory_told; ",
+            "DROP TABLE factory_learning; ",
+            "DROP TRIGGER factory_session; ",
+            "ALTER TABLE sessions DROP COLUMN factory_order; ",
+            "ALTER TABLE questions DROP COLUMN factory_order; ",
             "DROP TABLE slack_says; ",
             "DROP TABLE dispatches; DROP TABLE dispatch_receipts; DROP TABLE dispatch_past_branches; ",
             "ALTER TABLE tickets DROP COLUMN order_request; ",
@@ -5003,13 +5007,250 @@ fn schema_dump(db: &Connection) -> String {
     text
 }
 
+#[test]
+fn factory_learning_checks_the_subject_revision_in_the_same_transaction() {
+    use fleet::storage::db::Subject;
+
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let store = open(&path);
+    let study = store
+        .begin_study(&["a".into()], store.study_snapshot().unwrap())
+        .unwrap()
+        .unwrap();
+    store
+        .end_study(
+            study,
+            fleet::storage::db::StudyStatus::Complete,
+            &json!({}),
+            &[json!({}), json!({})],
+        )
+        .unwrap();
+    let earlier = store.orders_mark().unwrap();
+    let one = Subject::Improvement("i1-1");
+    let other = Subject::Improvement("i1-2");
+    let before = open(&path);
+    assert_eq!(before.learning(one).unwrap().revision, 0);
+    assert!(
+        store
+            .record_learning(one, 0, "report", &json!({"trials": 3}))
+            .unwrap()
+    );
+    assert_ne!(store.orders_mark().unwrap(), earlier);
+    assert!(
+        !before
+            .record_learning(one, 0, "dismiss", &json!({}))
+            .unwrap()
+    );
+    assert!(!before.dismiss_improvement("i1-1", 0, &json!({})).unwrap());
+    assert_eq!(
+        store.improvement("i1-1").unwrap().unwrap().state.as_str(),
+        "open"
+    );
+    assert_eq!(before.learning(other).unwrap().revision, 0);
+    assert!(
+        before
+            .dismiss_improvement("i1-2", 0, &json!({"reason":"fixed"}))
+            .unwrap()
+    );
+    let revision = store.learning(one).unwrap().revision;
+    assert!(
+        store
+            .record_learning(one, revision, "report", &json!({"trials": 4}))
+            .unwrap()
+    );
+    let latest = before.learning(one).unwrap();
+    assert!(latest.revision > revision);
+    assert_eq!(latest.get("report")["trials"], 4);
+    assert!(latest.get("dismiss").is_null());
+    assert_eq!(
+        store.learning(other).unwrap().get("dismiss")["reason"],
+        "fixed"
+    );
+    assert!(
+        store
+            .record_learning(Subject::Order("absent"), 0, "outcome", &json!({}))
+            .is_err()
+    );
+}
+
+#[test]
+fn factory_learning_recovers_only_unambiguous_admissions_from_schema_104() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let old = seed_at(&path, 104);
+    old.execute_batch(
+        "INSERT INTO factory_studies(orders,status,started_at,ended_at)
+         VALUES ('[]','complete','2026-10-10T00:00:00.000Z','2026-10-10T00:01:00.000Z');",
+    )
+    .unwrap();
+    let at = "2026-10-10T00:02:00.000Z";
+    let earlier = "2026-10-09T00:00:00.000Z";
+    for (id, project, slug, created, order, thread) in [
+        ("valid", "p1", "fix", earlier, true, false),
+        ("removed", "p1", "fix", at, false, false),
+        ("reused", "p1", "fix", at, false, true),
+        ("previous", "p1", "fix", earlier, false, true),
+        ("foreign", "p2", "fix", at, true, false),
+        ("unrelated", "p1", "other", at, true, false),
+        ("ambiguous", "p1", "fix", at, true, true),
+    ] {
+        old.execute(
+            "INSERT INTO factory_improvements(id,study,body,state,work,decided_at)
+             VALUES ('i-'||?1,1,json_object('target','p1','slug','fix'),'started',?1,?2)",
+            [id, at],
+        )
+        .unwrap();
+        if thread {
+            old.execute(
+                "INSERT INTO threads(id,project,slug,repo,dir,task,state,created_by,created_at,updated_at)
+                 VALUES (?1,?2,?3,'/checkout','/'||?1,'work','resolved','owner',?4,?4)",
+                [id, project, slug, created],
+            ).unwrap();
+        }
+        if order {
+            old.execute(
+                "INSERT INTO factory_orders(id,request,project,slug,repo,thread,tier,recipe,recipe_digest,phase,seq,created_at)
+                 VALUES (?1,?1,?2,?3,'/checkout','worker-'||?1,'standard','{}','digest','planning',1,?4)",
+                [id, project, slug, created],
+            ).unwrap();
+        }
+    }
+    drop(old);
+    for _ in 0..2 {
+        Storage::open(&path).unwrap().close().unwrap();
+        let db = raw(&path);
+        let count = db
+            .query_row("SELECT COUNT(*) FROM factory_learning", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap();
+        assert_eq!(count, 1);
+        let (who, kind, created): (String, String, String) = db
+            .query_row(
+                "SELECT improvement,json_extract(body,'$.kind'),json_extract(body,'$.createdAt')
+             FROM factory_learning WHERE kind='launch'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (who.as_str(), kind.as_str(), created.as_str()),
+            ("i-valid", "order", earlier)
+        );
+    }
+}
+
+// A migration builds the tables and triggers. Opening the database also
+// installs read indexes, which are present in the released schema dumps.
+fn tables_and_triggers(dump: &str) -> &str {
+    dump.split_once("\ntable|").expect("tables").1
+}
+
+#[test]
+fn factory_learning_survives_a_restart_and_leaves_the_previous_database_restorable() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let old = seed_at(&path, 108);
+    let previous = fs::read_to_string(fixture("schema-v108.txt")).expect("previous schema");
+    let before = schema_dump(&old);
+    assert_eq!(tables_and_triggers(&before), tables_and_triggers(&previous));
+    old.execute_batch(
+        "INSERT INTO slack_says(dedup_key,channel,text_hash,attempt,state,started_at)
+         VALUES ('key','channel','hash','attempt','sending','a');
+         INSERT INTO dispatch_receipts(dispatch,thread,created_at) VALUES ('sent','worker','a');
+         INSERT INTO dispatch_past_branches(branch,dispatch) VALUES ('topic','sent');
+         INSERT INTO relays(thread,plan_profile,implement_profile,phase,authors,created_at,updated_at,go)
+         VALUES ('worker','plan','build','planning','[]','a','a','owner');
+         INSERT INTO factory_studies(orders,status,started_at,ended_at) VALUES ('[]','complete','a','b');
+         INSERT INTO factory_improvements(id,study,body) VALUES ('i1-1',1,'{}');"
+    ).unwrap();
+    drop(old);
+    Storage::open(&path).unwrap().close().unwrap();
+    let db = raw(&path);
+    let insert = "INSERT INTO factory_learning(improvement,kind,body,recorded_at) VALUES ('i1-1','dismiss','{}','c')";
+    db.execute_batch(insert).expect("record a decision");
+    for sql in [
+        "UPDATE factory_learning SET body = '{}'",
+        "DELETE FROM factory_learning",
+        &insert.replace("i1-1", "i1-2"),
+        &insert.replace("dismiss", "outcome"),
+        &insert.replace("{}", "[]"),
+        &insert.replace("{}", &format!("{{\"key\":\"{}\"}}", "x".repeat(65536))),
+    ] {
+        assert!(db.execute_batch(sql).is_err(), "{sql}");
+    }
+    drop(db);
+    Storage::open(&path).unwrap().close().unwrap();
+    let count = |db: &Connection, table: &str| {
+        db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    let relay_go = |db: &Connection| {
+        db.query_row("SELECT go FROM relays WHERE thread='worker'", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(relay_go(&raw(&path)), "owner");
+    assert_eq!(count(&raw(&path), "factory_learning"), 1);
+    assert_eq!(count(&raw(&path), "slack_says"), 1);
+    assert_eq!(count(&raw(&path), "dispatch_receipts"), 1);
+    assert_eq!(count(&raw(&path), "dispatch_past_branches"), 1);
+    let restore = dir.path().join("restore.sqlite");
+    fs::copy(&pre_migration_backups(&dir)[0], &restore).unwrap();
+    let restored = raw(&restore);
+    assert_eq!(user_version(&restored), 108);
+    assert_eq!(schema_dump(&restored), before);
+    assert_eq!(count(&restored, "slack_says"), 1);
+    assert_eq!(count(&restored, "dispatch_receipts"), 1);
+    assert_eq!(count(&restored, "dispatch_past_branches"), 1);
+    assert_eq!(relay_go(&restored), "owner");
+    assert_eq!(count(&restored, "factory_improvements"), 1);
+    assert!(restored.prepare("SELECT * FROM factory_learning").is_err());
+}
+
+#[test]
+fn what_an_order_was_told_comes_after_factory_learning_and_keeps_it() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let old = seed_at(&path, 109);
+    let released = fs::read_to_string(fixture("schema-v109.txt")).expect("released schema");
+    let before = schema_dump(&old);
+    assert_eq!(tables_and_triggers(&before), tables_and_triggers(&released));
+    old.execute_batch(
+        "INSERT INTO factory_studies(orders,status,started_at,ended_at) VALUES ('[]','complete','a','b');
+         INSERT INTO factory_improvements(id,study,body) VALUES ('i1-1',1,'{}');
+         INSERT INTO factory_learning(improvement,kind,body,recorded_at) VALUES ('i1-1','dismiss','{}','c');",
+    )
+    .unwrap();
+    drop(old);
+    Storage::open(&path).unwrap().close().unwrap();
+    let count = |db: &Connection, table: &str| {
+        db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    let db = raw(&path);
+    let current = fs::read_to_string(fixture("schema-v110.txt")).expect("current schema");
+    assert_eq!(schema_dump(&db), current);
+    assert_eq!(count(&db, "factory_learning"), 1);
+    assert_eq!(count(&db, "factory_told"), 0);
+    let backup = raw(&pre_migration_backups(&dir)[0]);
+    assert_eq!(schema_dump(&backup), before);
+    assert_eq!(count(&backup, "factory_learning"), 1);
+}
+
 // it: (no TS counterpart) a fresh database has exactly the documented schema and read indexes
 #[test]
 fn schema_parity() {
     let dir = temp_dir();
     let path = db_path(&dir);
     migrate(&path).close().expect("close");
-    let expected = fs::read_to_string(fixture("schema-v109.txt")).expect("schema fixture");
+    let expected = fs::read_to_string(fixture("schema-v110.txt")).expect("schema fixture");
     assert_eq!(schema_dump(&raw(&path)), expected);
     let prepared = dir.path().join("prepared.sqlite");
     open(&prepared).close().expect("close");
@@ -5030,12 +5271,13 @@ fn a_released_v99_database_upgrades_to_the_current_schema() {
     old.execute_batch("PRAGMA user_version = 99")
         .expect("version");
     let released = fs::read_to_string(fixture("schema-v99.txt")).expect("released schema");
-    // An open adds the read indexes, so the tables and triggers alone are compared.
-    let tables = |dump: &str| dump.split_once("\ntable|").expect("tables").1.to_string();
-    assert_eq!(tables(&schema_dump(&old)), tables(&released));
+    assert_eq!(
+        tables_and_triggers(&schema_dump(&old)),
+        tables_and_triggers(&released)
+    );
     drop(old);
     open(&path).close().expect("upgrade");
-    let current = fs::read_to_string(fixture("schema-v109.txt")).expect("current schema");
+    let current = fs::read_to_string(fixture("schema-v110.txt")).expect("current schema");
     assert_eq!(schema_dump(&raw(&path)), current);
 }
 
@@ -10088,7 +10330,7 @@ fn v59_health_upgrade_preserves_populated_sessions_and_wakes() {
     for (table, sql) in before {
         let expected = if table == "sessions" {
             format!(
-                "{}, runtime TEXT, mode TEXT, follow_up INTEGER NOT NULL DEFAULT 0, launch TEXT)",
+                "{}, runtime TEXT, mode TEXT, follow_up INTEGER NOT NULL DEFAULT 0, launch TEXT, factory_order TEXT)",
                 sql.strip_suffix(')').unwrap()
             )
         } else if table == "wakes" {
@@ -10111,6 +10353,14 @@ fn v59_health_upgrade_preserves_populated_sessions_and_wakes() {
             1
         );
     }
+    let order: Option<String> = db
+        .query_row(
+            "SELECT factory_order FROM sessions WHERE id='s-health'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(order.is_none());
     assert_eq!(
         db.query_row::<i64, _, _>("SELECT count(*) FROM health_buckets", [], |r| r.get(0))
             .unwrap(),

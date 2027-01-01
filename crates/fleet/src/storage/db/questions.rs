@@ -66,7 +66,8 @@ impl Storage {
     ) -> Result<(QuestionRecord, bool), StorageError> {
         self.with("ask question", |conn| {
             transaction(conn, false, || {
-                let (mut record, created) = record_question_in(conn, question)?;
+                let order = question_order(conn, question)?;
+                let (mut record, created) = insert_question(conn, question, order.as_deref())?;
                 if created && plan {
                     execute(
                         conn,
@@ -78,14 +79,14 @@ impl Storage {
                     && record.status == QuestionStatus::Withdrawn
                     && execute(
                         conn,
-                        "UPDATE questions SET status = 'open', session_id = ?, coordinator = ?, answer_key = NULL, answer_text = NULL, answered_at = NULL, delivered_at = NULL, escalated_at = NULL, reminded_at = NULL, escalation = NULL, recommended = NULL, recommended_text = NULL, answered_by = NULL, decider_at = NULL, tick = NULL, opened = opened + 1 WHERE id = ? AND status = 'withdrawn'",
-                        params![question.session_id, coordinator, record.id],
+                        "UPDATE questions SET status = 'open', session_id = ?, factory_order = ?, coordinator = ?, answer_key = NULL, answer_text = NULL, answered_at = NULL, delivered_at = NULL, escalated_at = NULL, reminded_at = NULL, escalation = NULL, recommended = NULL, recommended_text = NULL, answered_by = NULL, decider_at = NULL, tick = NULL, opened = opened + 1 WHERE id = ? AND status = 'withdrawn'",
+                        params![question.session_id, order, coordinator, record.id],
                     )? == 1;
                 if !created && !reopened {
                     execute(
                         conn,
-                        "UPDATE questions SET session_id = ? WHERE id = ? AND status = 'open'",
-                        params![question.session_id, record.id],
+                        "UPDATE questions SET session_id = ?, factory_order = ? WHERE id = ? AND status = 'open'",
+                        params![question.session_id, order, record.id],
                     )?;
                     return Ok((record, false));
                 }

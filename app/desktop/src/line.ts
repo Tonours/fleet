@@ -1,4 +1,5 @@
 import { expectationNames, sameAs, type OrderAPI } from './factory.ts';
+import type { LearningChange } from './learning.ts';
 import { inWords } from './waiting.ts';
 import { inOne, limited, type Limit } from './writing.ts';
 
@@ -39,6 +40,24 @@ export interface Effect extends Trouble {
   after: { seen: number; of: number };
 }
 
+export interface RuleHealth {
+  sample: number;
+  limit: number;
+  capacity: Record<string, { used: number; max: number }>;
+  blocked: (Omit<Lesson, 'add'> & { add?: Lesson['add'] | null })[];
+  rules: {
+    field: string;
+    label: string;
+    exposures: number;
+    since: number | null;
+    lastUsed: number | null;
+    lastHit: number | null;
+    eligible: number;
+    recurrences: number;
+    suggestion: 'retire' | 'consolidate' | 'promote' | null;
+  }[];
+}
+
 export interface ProjectLine {
   version: 1;
   project: string;
@@ -54,6 +73,7 @@ export interface ProjectLine {
   families: string[];
   lessons: Lesson[];
   effects: Effect[];
+  health?: RuleHealth;
   /** The reserved names that the `task` asked about writes as a path. */
   named: string[];
 }
@@ -65,6 +85,7 @@ export const opens = ({ recipe, workflow }: ProjectLine) => {
 };
 
 export type Act =
+  | { act: 'learn'; id: string; revision: number; change: LearningChange }
   | { act: 'start'; project: string; slug: string; task: string; repo?: string; expected?: string; mustNotChange?: string }
   | { act: 'retry'; id: string }
   | { act: 'abandon' | 'suspend'; id: string; reason: string }
@@ -77,11 +98,45 @@ export type LineAPI = {
   order: [Act, { version: 1; order: string | null; refused: string | null }];
 };
 
+/** A later revision can be a different owner's decision. Check what was recorded too. */
+function learningReceipt({ id, revision, change }: Extract<Act, { act: 'learn' }>, read: OrderAPI['orders'][1]) {
+  if (change.kind === 'outcome') {
+    if (!('order' in read) || read.order.id !== id) return;
+    const seen = read.order.learning;
+    if (!seen || seen.revision <= revision || seen.source !== 'owner') return;
+    const outcome = read.order.phase === 'abandoned' ? 'abandoned' : change.outcome;
+    const restart = seen.restartSource === 'owner' ? seen.restart : null;
+    if (seen.outcome === outcome && seen.cause === change.cause && seen.pr === (change.pr ?? null) && restart === (change.restart ?? null)) return id;
+    return;
+  }
+  if ('order' in read) return;
+  const one = read.study?.improvements.find((item) => item.id === id);
+  const progress = one?.learning;
+  if (!one || !progress || progress.revision <= revision) return;
+  switch (change.kind) {
+    case 'launch':
+      // The study says whether the request changed, never which edit was sent.
+      if (change.request !== undefined || progress.edited !== false) return;
+      if (one.state === 'started' && one.work && progress.reportIncluded === !!change.includeReport) return one.work;
+      return;
+    case 'dismiss':
+      return one.state === 'dismissed' && progress.reason === change.reason ? id : undefined;
+    case 'activate':
+      return one.state === 'started' && progress.activatedAt != null ? id : undefined;
+    case 'verdict': {
+      const { verdict } = progress;
+      if (one.state === 'started' && verdict?.value === change.verdict && verdict.finding === change.finding &&
+          verdict.orders.length === change.orders.length && verdict.orders.every((order, i) => order === change.orders[i])) return id;
+    }
+  }
+}
+
 /**
  * What an act left behind it, as its reply would have named it: nothing when Fleet has not done it. What is older is not
  * its receipt: `from` is the last move of its order that the window had read, or the hour of the press for the daemon.
  */
 export function receiptOf(act: Act, read: OrderAPI['orders'][1], from: number): string | undefined {
+  if (act.act === 'learn') return learningReceipt(act, read);
   if ('order' in read) {
     const { id, phase, facts } = read.order;
     const did = act.act === 'abandon' ? phase === 'abandoned' : facts.some(({ kind, by, at }) => kind === act.act && by === 'owner' && at !== null && at > from);
@@ -129,7 +184,7 @@ const troubles: Record<string, (value: string) => string> = {
 };
 export const troubleOf = ({ kind, value, id }: Trouble) => troubles[kind]?.(value ?? '') ?? id;
 
-export const seenIn = ({ orders: names, of }: Lesson) => `Vu dans ${names.length} des ${of} derniers travaux : ${names.join(', ')}`;
+export const seenIn = ({ orders: names, of }: Pick<Lesson, 'orders' | 'of'>) => `Vu dans ${names.length} des ${of} derniers travaux : ${names.join(', ')}`;
 /** Counts, not a rate: so few works make none. */
 export function cameOf({ before, after }: Effect): string {
   const seen = (n: number, of: number) => (of ? `${n || 'aucun'} ${n > 1 ? 'travaux' : 'travail'} sur ${of}` : 'aucun travail fini');
@@ -314,7 +369,24 @@ const refusals: [RegExp, (...values: string[]) => string][] = [
   [/^order resume refused: order \S+ is not suspended$/, () => 'Cet ordre n’est plus suspendu'],
   [/^order \S+ refused: order \S+ is (?:already )?\w+$/, () => 'Cet ordre est déjà terminé'],
   [/^order start refused: (.+) cannot be used: (.+)$/s, (file, why) => `Aucun ordre ne part tant que ${file} n’est pas corrigé : ${why}`],
-  [/^order study refused: Fleet is paused$/, () => 'Fleet est en pause'],
+  [/^(?:order study|improvement) refused: Fleet is paused$/, () => 'Fleet est en pause'],
+  [/^(?:the assessment changed|the improvement changed)/, () => 'Le suivi a changé. Relis les dernières observations avant de décider'],
+  [/^the observations changed/, () => 'Les observations ont changé. Relance l’essai avant de le joindre'],
+  [/^the target is not bound, confirm the checkout/, () => 'Vérifie le dépôt dans le terminal avec fleet order study'],
+  [/^(?:the target changed|the target is not bound)/, () => 'Le dépôt a changé. Une nouvelle analyse est nécessaire'],
+  [/^only a merged change/, () => 'Seule une modification fusionnée dans le dépôt initial peut être activée une fois'],
+  [/^the original pull request could not be confirmed as merged/, () => 'Fusion de la PR initiale non confirmée. Vérifie son état et la connexion à GitHub'],
+  [/^activate the change before/, () => 'Confirme la mise en service avant de dresser le bilan'],
+  [/^evidence must be closed work/, () => 'Cite des ordres terminés sur les projets et dépôts à l’origine du constat, commencés après la mise en service'],
+  [/^give a finding and cite/, () => 'Décris ton constat et cite au plus dix ordres distincts'],
+  [/^give a different, positive follow-up/, () => 'Indique le numéro de la PR de suivi, distincte de la PR initiale'],
+  [/^a restart must follow/, () => 'La reprise doit suivre l’abandon dans le même projet et le même dépôt'],
+  [/^only a closed order/, () => 'Seul un ordre terminé peut recevoir un bilan'],
+  [/^record the incident before/, () => 'Indique l’incident avant sa cause ou la PR de suivi'],
+  [/^an abandoned order cannot/, () => 'Un ordre abandonné n’a pas été livré'],
+  [/^import a replay first/, () => 'Importe d’abord un résultat d’essai'],
+  [/^an improvement must start its own work$/, () => 'Une amélioration doit lancer son propre ordre'],
+  [/^no such improvement/, () => 'Cette amélioration est introuvable'],
   [/^order study refused: one runs already$/, () => 'Une analyse est déjà en cours'],
   [/^order study refused: every closed order was read$/, () => 'Tous les ordres terminés ont été lus'],
   [/^order study refused: Etabli has no /, () => 'La version d’Etabli installée ne sait pas analyser. Mets-la à jour'],

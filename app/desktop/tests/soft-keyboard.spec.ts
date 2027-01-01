@@ -100,43 +100,49 @@ test('a talk read to its end leaves nothing under its message as the keyboard of
   const up = await top(field(page));
   await tell(page, left, full);
   await page.setViewportSize({ width, height: full });
+  await afterWorkspaceResize(page);
   await expect(page.locator('[data-compact]')).toHaveCount(1);
   await draw(page, 0);
-  await expect.poll(() => top(field(page))).toBe(up);
+  // The keyboard transform can round to a neighboring pixel at the resize boundary.
+  await expect.poll(async () => Math.abs(await top(field(page)) - up)).toBeLessThanOrEqual(1);
   await draw(page, 1);
   await expect.poll(() => top(field(page))).toBe(before);
 });
 
-test('back during the rise and a second tap during the fall continue from the part already travelled', { tag: '@flow' }, async ({ page }) => {
-  await talk(page);
-  const { full, left, width } = upright;
-  const before = await top(field(page));
-  await tell(page, full, left, time, 0.5);
-  await draw(page, 0.5);
-  const half = await top(field(page));
-  await tell(page, left, full);
-  await draw(page, 0);
-  await expect.poll(async () => Math.abs(await top(field(page)) - half)).toBeLessThan(3);
-  await draw(page, 1);
-  await expect.poll(() => top(field(page))).toBe(before);
-  await tell(page, full, left);
-  await draw(page, 1);
-  await page.setViewportSize({ width, height: left });
-  await expect(page.locator('[data-clips]')).toHaveCount(0);
-  await whole(send(page));
-  const up = await top(field(page));
-  await tell(page, left, full, time, 0.5);
-  await page.setViewportSize({ width, height: full });
-  await afterWorkspaceResize(page);
-  await draw(page, 0.5);
-  const down = await top(field(page));
-  await expect.poll(() => top(field(page))).toBeGreaterThan(up);
-  await tell(page, full, left);
-  await draw(page, 0);
-  await expect.poll(async () => Math.abs(await top(field(page)) - down)).toBeLessThan(3);
-  await draw(page, 1);
-  await expect.poll(() => top(field(page))).toBe(up);
-});
+for (const phone of [upright, sideways]) {
+  test(`back during the rise and a second tap during the fall continue from the part already travelled at ${phone.width}px`, { tag: '@flow' }, async ({ page }) => {
+    await talk(page, phone);
+    const { full, left, width } = phone;
+    const before = await top(field(page));
+    await tell(page, full, left, time, 0.5);
+    await draw(page, 0.5);
+    const half = await top(field(page));
+    await tell(page, left, full);
+    await draw(page, 0);
+    await expect.poll(async () => Math.abs(await top(field(page)) - half)).toBeLessThan(3);
+    await draw(page, 1);
+    await expect.poll(() => top(field(page))).toBe(before);
+    await tell(page, full, left);
+    await draw(page, 1);
+    await page.setViewportSize({ width, height: left });
+    await expect(page.locator('[data-clips]')).toHaveCount(0);
+    await whole(send(page));
+    const up = await top(field(page));
+    await tell(page, left, full, time, 0.5);
+    await page.setViewportSize({ width, height: full });
+    await afterWorkspaceResize(page);
+    await draw(page, 0.5);
+    const down = await top(field(page));
+    await expect.poll(() => top(field(page))).toBeGreaterThan(up);
+    await field(page).tap();
+    await expect(field(page)).toBeFocused();
+    await tell(page, full, left);
+    await draw(page, 0);
+    await expect.poll(async () => Math.abs(await top(field(page)) - down)).toBeLessThan(3);
+    await draw(page, 1);
+    await expect.poll(() => top(field(page))).toBe(up);
+  });
+}
 
 test('a finger leads the field and the slash list, even over an earlier message', { tag: '@flow' }, async ({ page }) => {
   await talk(page);
@@ -148,6 +154,7 @@ test('a finger leads the field and the slash list, even over an earlier message'
   // The list slides into place as it opens.
   await settled(page);
   const input = await field(page).elementHandle();
+  if (!input) throw new Error('The composer must exist to measure the gap');
   const readGap = () => list.evaluate((menu, input) =>
     input.getBoundingClientRect().top - menu.getBoundingClientRect().bottom, input);
   const gap = await readGap();

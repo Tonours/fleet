@@ -35,7 +35,8 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.scope.outputs.window == 'false' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Ten more than the tests have in playwright.config.ts, for what runs before them and to keep what they left.
+    timeout-minutes: 35
     outputs:
       Linux: ${{ steps.passed.outputs.Linux }}
       macOS: ${{ steps.passed.outputs.macOS }}
@@ -196,7 +197,8 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.scope.outputs.daemon == 'false' && needs.scope.outputs.window == 'false' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Ten more than the tests have in playwright.config.ts, for what runs before them and to keep what they left.
+    timeout-minutes: 35
     outputs:
       Linux: ${{ steps.passed.outputs.Linux }}
       macOS: ${{ steps.passed.outputs.macOS }}

@@ -138,27 +138,42 @@ test('settledLine describes only what decided actually holds', () => {
 });
 
 test('willHalt selects questions, blocks, and blocking objections, never ready merges or reviews', () => {
-  assert.equal(willHalt(work({ gesture: 'answer', act: 'Répondre' })), true);
-  assert.equal(willHalt(work({ gesture: 'free', act: 'Voir ce qui bloque' })), true);
-  assert.equal(willHalt(work({ gesture: 'merge', act: 'Lire et trancher' })), true);
-  assert.equal(willHalt(work({ gesture: 'merge', act: 'Lire et fusionner' })), false);
-  assert.equal(willHalt(work({ gesture: 'read', act: 'Relire la PR' })), false);
+  const orders = [
+    orderRow('obj', { hold: contested, action: contested }),
+    orderRow('aside', { hold: contested, action: contested, setAside: true }),
+    orderRow('ready', { phase: 'ready', hold: null, action: 'merge PR #61 on GitHub' }),
+  ];
+  assert.equal(willHalt(work({ gesture: 'answer', act: 'Répondre' }), orders), true);
+  assert.equal(willHalt(work({ gesture: 'free', act: 'Voir ce qui bloque' }), orders), true);
+  assert.equal(willHalt(work({ gesture: 'merge', act: 'Lire et trancher', order: 'obj' }), orders), true);
+  // H1: objection with unsent correction (act rewritten to Relire les corrections) still halts.
+  assert.equal(willHalt(work({ gesture: 'merge', act: 'Relire les corrections', order: 'obj' }), orders), true);
+  assert.equal(willHalt(work({ gesture: 'merge', act: 'Relire les corrections', order: 'aside' }), orders), false);
+  assert.equal(willHalt(work({ gesture: 'merge', act: 'Lire et fusionner', order: 'ready' }), orders), false);
+  assert.equal(willHalt(work({ gesture: 'read', act: 'Relire la PR' }), orders), false);
 });
 
-test('eveningTitle counts halting works and handles outage and incomplete readings truthfully', () => {
+test('eveningTitle counts halting works and handles outage, pause, and incomplete readings truthfully', () => {
   assert.equal(eveningTitle(0, false), 'Rien ne s’arrêtera cette nuit sans toi');
   assert.equal(eveningTitle(0, false, false), 'Rien ne s’arrêtera cette nuit sans toi dans ce relevé');
   assert.equal(eveningTitle(1, false), 'Un travail s’arrêtera cette nuit sans toi');
   assert.equal(eveningTitle(2, false), 'Deux travaux s’arrêteront cette nuit sans toi');
   assert.equal(eveningTitle(0, true), 'La commande de Fleet est à l’arrêt');
-  assert.equal(eveningTitle(2, true), 'Une panne et deux travaux s’arrêteront cette nuit sans toi');
+  // L1: a breakdown never "stops" alongside works.
+  assert.equal(eveningTitle(1, true), 'La commande de Fleet est à l’arrêt, et un travail s’arrêtera aussi sans toi');
+  assert.equal(eveningTitle(2, true), 'La commande de Fleet est à l’arrêt, et deux travaux s’arrêteront aussi sans toi');
+  // H2: with Fleet paused, never say nothing stops.
+  assert.equal(eveningTitle(0, false, true, true), 'Les travaux sont à l’arrêt tant que Fleet est en pause');
+  assert.equal(eveningTitle(1, false, true, true), 'Les travaux sont à l’arrêt tant que Fleet est en pause, et un travail t’attend');
+  assert.equal(eveningTitle(2, false, true, true), 'Les travaux sont à l’arrêt tant que Fleet est en pause, et deux travaux t’attendent');
 });
 
-test('eveningAct picks direct retry only when retryable, otherwise opens with truthful verb', () => {
-  assert.deepEqual(eveningAct(work({ gesture: 'free' }), true), { kind: 'retry', label: 'Relancer' });
-  assert.deepEqual(eveningAct(work({ gesture: 'free' }), false), { kind: 'open', label: 'Débloquer' });
-  assert.deepEqual(eveningAct(work({ gesture: 'merge', act: 'Lire et trancher' }), false), { kind: 'open', label: 'Trancher' });
-  assert.deepEqual(eveningAct(work({ gesture: 'answer', act: 'Répondre' }), false), { kind: 'open', label: 'Répondre' });
+test('eveningAct picks direct retry only when retryable, otherwise opens with truthful verb from order state', () => {
+  const orders = [orderRow('obj', { hold: contested, action: contested })];
+  assert.deepEqual(eveningAct(work({ gesture: 'free' }), true, orders), { kind: 'retry', label: 'Relancer' });
+  assert.deepEqual(eveningAct(work({ gesture: 'free' }), false, orders), { kind: 'open', label: 'Débloquer' });
+  assert.deepEqual(eveningAct(work({ gesture: 'merge', act: 'Relire les corrections', order: 'obj' }), false, orders), { kind: 'open', label: 'Trancher' });
+  assert.deepEqual(eveningAct(work({ gesture: 'answer', act: 'Répondre' }), false, orders), { kind: 'open', label: 'Répondre' });
 });
 
 test('doneToday keeps only orders closed on the local calendar day and flags possible truncation', () => {

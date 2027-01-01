@@ -101,25 +101,38 @@ export function settledLine(decided: Decided | null | undefined): string | null 
 }
 
 /** Whether a waiting work will stop overnight without the owner's input (questions, blocks, blocking objections). */
-export const willHalt = (work: Pick<Mine, 'gesture' | 'act'>) =>
-  work.gesture === 'answer' || work.gesture === 'free' || (work.gesture === 'merge' && work.act === 'Lire et trancher');
+export function willHalt(work: Pick<Mine, 'gesture' | 'order'>, orders?: OrdersById): boolean {
+  if (work.gesture === 'answer' || work.gesture === 'free') return true;
+  return isObjection(work, indexOrders(orders));
+}
 
 /** Headline of « Ce soir »: counts the exact halting works that still need input before leaving. */
-export function eveningTitle(stops: number, outage: boolean, whole = true): string {
+export function eveningTitle(stops: number, outage: boolean, whole = true, paused = false): string {
   if (outage) {
-    return stops
-      ? `Une panne et ${worksOf(stops)} s’arrêteront cette nuit sans toi`
-      : 'La commande de Fleet est à l’arrêt';
+    if (!stops) return 'La commande de Fleet est à l’arrêt';
+    return stops === 1
+      ? 'La commande de Fleet est à l’arrêt, et un travail s’arrêtera aussi sans toi'
+      : `La commande de Fleet est à l’arrêt, et ${inWords(stops)} travaux s’arrêteront aussi sans toi`;
+  }
+  if (paused) {
+    if (!stops) return 'Les travaux sont à l’arrêt tant que Fleet est en pause';
+    return stops === 1
+      ? 'Les travaux sont à l’arrêt tant que Fleet est en pause, et un travail t’attend'
+      : `Les travaux sont à l’arrêt tant que Fleet est en pause, et ${inWords(stops)} travaux t’attendent`;
   }
   if (!stops) return `Rien ne s’arrêtera cette nuit sans toi${whole ? '' : ' dans ce relevé'}`;
   if (stops === 1) return 'Un travail s’arrêtera cette nuit sans toi';
   return capital(`${inWords(stops)} travaux s’arrêteront cette nuit sans toi`);
 }
 
-/** The act offered beside a halting work on « Ce soir ». */
-export function eveningAct(work: Pick<Mine, 'gesture' | 'act'>, retryable: boolean): { kind: 'retry' | 'open'; label: string } {
+/** The act offered beside a halting work on « Ce soir », decided strictly from order state. */
+export function eveningAct(
+  work: Pick<Mine, 'gesture' | 'order'>,
+  retryable: boolean,
+  orders?: OrdersById,
+): { kind: 'retry' | 'open'; label: string } {
   if (retryable) return { kind: 'retry', label: 'Relancer' };
-  if (work.gesture === 'merge' && work.act === 'Lire et trancher') return { kind: 'open', label: 'Trancher' };
+  if (isObjection(work, indexOrders(orders))) return { kind: 'open', label: 'Trancher' };
   if (work.gesture === 'answer') return { kind: 'open', label: 'Répondre' };
   return { kind: 'open', label: 'Débloquer' };
 }

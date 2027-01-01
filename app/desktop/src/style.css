@@ -1547,9 +1547,20 @@
       &[data-left] { opacity: 0.55 }
       > [data-variant], > div > [data-variant] { min-width: min(100%, 8rem) }
     }
+    .evening-open {
+      margin: -0.25rem -0.375rem;
+      padding: 0.25rem 0.375rem;
+      border: 0;
+      border-radius: var(--radius-sm);
+      background-color: transparent;
+      cursor: pointer;
+      @variant hover { background-color: var(--accent) }
+      &:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
+    }
     .evening-way + .evening-way { border-top: 1px solid var(--border) }
     @media (pointer: coarse) {
       .evening-way :is(> [data-variant], > div > [data-variant]) { min-height: 2.75rem }
+      .evening-open { min-height: 2.75rem }
     }
     @container day (width < 30rem) {
       .evening-way {

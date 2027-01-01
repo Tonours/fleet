@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { Go } from '#components/request';
 import { StatusMark } from '#components/status-label';
@@ -14,12 +14,14 @@ import { Since } from './OrderFlow';
 import { usePoll } from './pollClock';
 import { Ring } from './Ring';
 import { WaitingLine } from './waiting-line';
-import { haltOf, holding, worksIn, worksOf, type Day, type Held, type Kept, type Mine, type Work } from './works';
+import { haltOf, holding, worksIn, worksOf, type Day, type Halted, type Held, type Kept, type Mine, type Work } from './works';
 
 interface Props {
   scope: Scope;
   day: Day;
   acts: WorkActs;
+  hasOrders: boolean;
+  ordersLoaded: boolean;
   closed: readonly OrderRow[];
   hasMoreClosed: boolean;
   skew: number;
@@ -38,20 +40,23 @@ interface Props {
   write?: () => void;
 }
 
-const canRetryOrder = (scope: Scope, order: OrderRow | undefined, offline: boolean) =>
+/** Structural eligibility for direct retry (independent of transient offline/paused so an in-flight retry stays mounted). */
+const canRetryOrder = (scope: Scope, order: OrderRow | undefined) =>
   !!order &&
-  !offline &&
-  !scope.board.paused &&
   !!scope.board.desktop.lines &&
   order.closedAt === null &&
   order.who === 'owner' &&
   objections(order) === 0 &&
   !!order.hold?.includes('`fleet order retry ');
 
+const sameWork = (a: Pick<Work, 'key' | 'order'>, b: Pick<Work, 'key' | 'order'>) =>
+  a.key === b.key || (!!a.order && a.order === b.order);
+
 /** Direct retry button wired to `useAct` so it shares cross-page receipts, never double-sends, and shows wait/failure inline. */
 function RetryButton({
   scope,
   order,
+  workName,
   offline,
   acted,
   primary,
@@ -59,6 +64,7 @@ function RetryButton({
 }: {
   scope: Scope;
   order: OrderRow;
+  workName: string;
   offline: boolean;
   acted: () => void;
   primary: boolean;
@@ -71,10 +77,15 @@ function RetryButton({
       <Button
         variant={primary ? 'default' : 'outline'}
         data-item
+        data-act=""
+        aria-label={`Relancer — ${workName}`}
         atOnce
         disabled={off}
         waiting={busy && 'Relance…'}
         wait={wait}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && e.repeat) e.preventDefault();
+        }}
         onClick={firstClick(() => {
           onStart();
           void send({ act: 'retry', id: order.id });
@@ -95,6 +106,8 @@ export function Evening({
   scope,
   day,
   acts,
+  hasOrders,
+  ordersLoaded,
   closed,
   hasMoreClosed,
   skew,
@@ -117,6 +130,7 @@ export function Evening({
   const over = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const ghosts = useRef<HTMLDivElement>(null);
+  const focusedStopKey = useRef<string | null>(null);
   const names = useId();
   const hand = useHand(visit);
   const [drawn, draw] = useState(day);
@@ -124,39 +138,51 @@ export function Evening({
   const seen: Held = hand.on ? holding(drawn, day) : { ...day, more: 0, came: [] };
   const [groups, unfold] = useState(unfolded.current);
 
+  const openById = useMemo(() => new Map((acts.orders ?? []).map((o) => [o.id, o])), [acts.orders]);
+  const liveHaltsList = useMemo(() => day.waits.filter((w) => willHalt(w, openById)), [day.waits, openById]);
+
   // Remember every halting work seen on this visit so one that restarts or is settled stays in place showing its new state.
-  const [tracked, setTracked] = useState<readonly Mine[]>(() => day.waits.filter(willHalt));
+  const [tracked, setTracked] = useState<readonly Mine[]>(() => liveHaltsList);
   const [trackedVisit, setTrackedVisit] = useState(visit);
   if (trackedVisit !== visit) {
     setTrackedVisit(visit);
-    setTracked(day.waits.filter(willHalt));
+    setTracked(liveHaltsList);
   } else if (!hand.on) {
-    const liveHalts = day.waits.filter(willHalt);
-    const missing = liveHalts.filter((w) => !tracked.some((t) => t.key === w.key));
+    const missing = liveHaltsList.filter((w) => !tracked.some((t) => sameWork(t, w)));
     if (missing.length) setTracked([...tracked, ...missing]);
   }
 
-  const liveAll = useMemo(() => new Map(worksIn(day).map((w) => [w.key, w])), [day]);
-  const liveHalts = useMemo(() => new Map(day.waits.filter(willHalt).map((w) => [w.key, w])), [day]);
-  const openById = useMemo(() => new Map((acts.orders ?? []).map((o) => [o.id, o])), [acts.orders]);
+  const allLive = useMemo(() => worksIn(day), [day]);
+  const liveByKey = useMemo(() => new Map(allLive.map((w) => [w.key, w])), [allLive]);
+  const liveByOrder = useMemo(() => new Map(allLive.flatMap((w) => (w.order ? [[w.order, w] as const] : []))), [allLive]);
+  const liveByPr = useMemo(() => new Map(allLive.flatMap((w) => (w.pr ? [[w.pr, w] as const] : []))), [allLive]);
+  const liveHaltsByKey = useMemo(() => new Map(liveHaltsList.map((w) => [w.key, w])), [liveHaltsList]);
+  const liveHaltsByOrder = useMemo(
+    () => new Map(liveHaltsList.flatMap((w) => (w.order ? [[w.order, w] as const] : []))),
+    [liveHaltsList],
+  );
 
   const beforeRows = useMemo(
     () =>
       tracked.map((initial) => {
-        const active = liveHalts.get(initial.key);
-        const nowWork = active ?? liveAll.get(initial.key);
+        const active = liveHaltsByKey.get(initial.key) ?? (initial.order ? liveHaltsByOrder.get(initial.order) : undefined);
+        const nowWork =
+          active ??
+          (initial.order ? liveByOrder.get(initial.order) : undefined) ??
+          liveByKey.get(initial.key) ??
+          (initial.pr ? liveByPr.get(initial.pr) : undefined);
+        const fallback: Work = { ...initial, mark: 'resting', word: 'Ne s’arrête plus' };
         return {
           key: initial.key,
-          work: active ?? nowWork ?? initial,
+          work: active ?? nowWork ?? fallback,
           active,
           stops: !!active,
           order: initial.order ? openById.get(initial.order) : undefined,
         };
       }),
-    [tracked, liveHalts, liveAll, openById],
+    [tracked, liveHaltsByKey, liveHaltsByOrder, liveByKey, liveByOrder, liveByPr, openById],
   );
 
-  const activeStopCount = beforeRows.filter(({ stops }) => stops).length;
   const firstActiveKey = beforeRows.find(({ stops }) => stops)?.key;
 
   const allBefore = groups.includes('evening-before') || beforeRows.length <= many + 1;
@@ -166,8 +192,28 @@ export function Evening({
   const allDone = groups.includes('evening-done') || todayDone.rows.length <= many + 1;
   const shownDone = allDone ? todayDone.rows : todayDone.rows.slice(0, many);
 
+  const paused = !!scope.board.paused;
   const ended = (id?: string) => seen.aside.some(({ order }) => order === id);
-  const halted = seen.halted.map((work) => ({ ...work, says: '', end: ended(work.order) ? work.word : '' }));
+  // When Fleet is paused, orders waiting on Fleet (such as review.logic waiting for a reviewer) do not run tonight.
+  const waitingForFleet = (work: Work) => paused && !!work.order && openById.get(work.order)?.who === 'fleet';
+  const tonightGoing = useMemo(() => seen.going.filter((w) => !waitingForFleet(w)), [seen.going, paused, openById]);
+  const haltedFromGoing: (Kept<Halted> & { end: string })[] = useMemo(
+    () =>
+      seen.going
+        .filter((w) => waitingForFleet(w))
+        .map((work) => ({ ...work, mark: 'muted' as const, says: '', paused: true, end: ended(work.order) ? work.word : '' })),
+    [seen.going, seen.aside, paused, openById],
+  );
+  const halted = [
+    ...seen.halted.map((work) => ({ ...work, says: '', end: ended(work.order) ? work.word : '' })),
+    ...haltedFromGoing,
+  ];
+
+  const moreStops = liveHaltsList.filter((w) => !tracked.some((t) => sameWork(t, w))).length;
+  const came = [
+    !!day.outage && !seen.outage && '1 panne',
+    moreStops > 0 && `${moreStops} ${moreStops > 1 ? 'travaux' : 'travail'}`,
+  ].filter(Boolean).join(' et ');
 
   const press = (work: Work) => {
     hand.release();
@@ -175,6 +221,16 @@ export function Evening({
   };
   const shown: Kept<Work | Mine>[] = [...seen.waits, ...seen.going, ...seen.halted];
   const row = useRowMenu(shown, hand, press, acts);
+
+  // When a row's act button unmounts after retrying, keep keyboard focus on that row's title instead of jumping to h1.
+  useLayoutEffect(() => {
+    if (!focusedStopKey.current || document.activeElement !== document.body) return;
+    const titleBtn = page.current?.querySelector<HTMLElement>(
+      `[data-evening-stop="${CSS.escape(focusedStopKey.current)}"] [data-title]`,
+    );
+    if (titleBtn) titleBtn.focus({ preventScroll: true });
+  });
+
   const walk = useRows(page);
   const falls = useFalls(beforeRows.map(({ key, stops }) => `${key}:${stops ? 1 : 0}`).join(','));
 
@@ -189,13 +245,35 @@ export function Evening({
       data-sheet-page=""
       data-hand={hand.on || undefined}
       className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none]"
+      onFocusCapture={({ target }) => {
+        const stop = (target as Element).closest<HTMLElement>('[data-evening-stop]')?.dataset.eveningStop;
+        focusedStopKey.current = stop ?? null;
+      }}
       {...walk}
     >
       {strip && <div data-part="strip">{strip}</div>}
       <div ref={over} data-part="top">
         <header>
           <p className="fact">
-            <span>{dayAndHour(now)}</span>
+            <span className="flex flex-wrap gap-x-4">
+              <span>{dayAndHour(now)}</span>
+              {hand.on && came && (
+                <button
+                  type="button"
+                  data-part="more"
+                  className="-mx-2 -my-0.75 inline-flex min-h-6 cursor-pointer items-center gap-1.5 rounded-sm px-2 font-medium text-foreground hover:bg-secondary phone:-my-3.25 phone:min-h-11"
+                  onPointerMove={hand.list.onPointerMove}
+                  onPointerLeave={hand.list.onPointerLeave}
+                  onClick={({ currentTarget }) => {
+                    currentTarget.focus({ preventScroll: true });
+                    hand.release();
+                  }}
+                >
+                  <StatusMark tone="attention" className="size-3.5" />
+                  {came} de plus
+                </button>
+              )}
+            </span>
           </p>
           <h1
             ref={heading}
@@ -203,12 +281,12 @@ export function Evening({
             tabIndex={-1}
             className="outline-none"
             onKeyDown={(e) => {
-              if (e.key !== 'Enter' || !write) return;
+              if (e.key !== 'Enter' || e.repeat || !write) return;
               e.preventDefault();
               write();
             }}
           >
-            {reading ? 'Lecture de la soirée…' : eveningTitle(activeStopCount, !!seen.outage && !seen.outage.left, whole)}
+            {reading ? 'Lecture de la soirée…' : eveningTitle(liveHaltsList.length, !!day.outage, whole && !offline, paused)}
           </h1>
         </header>
         {notes}
@@ -251,8 +329,8 @@ export function Evening({
                 <div className="min-w-0">
                   <ul>
                     {shownBefore.map(({ key, work, active, stops, order }) => {
-                      const retryable = stops && canRetryOrder(scope, order, offline);
-                      const act = active ? eveningAct(active, retryable) : null;
+                      const retryable = stops && canRetryOrder(scope, order);
+                      const act = active ? eveningAct(active, retryable, openById) : null;
                       const primary = key === firstActiveKey;
                       const tone = offline && work.mark === 'running' ? 'resting' : work.mark;
                       const since = active?.since;
@@ -260,17 +338,27 @@ export function Evening({
                         <li
                           key={key}
                           data-evening-stop={key}
+                          data-work={key}
                           data-left={!stops || undefined}
                           className="evening-way"
                         >
-                          <div className="flex min-w-0 items-start gap-3">
+                          <button
+                            type="button"
+                            data-title=""
+                            data-item={!stops ? '' : undefined}
+                            className="evening-open flex min-w-0 items-start gap-3 text-left"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && e.repeat) e.preventDefault();
+                            }}
+                            onClick={() => press(work)}
+                          >
                             {work.at === undefined ? (
-                              <StatusMark tone={stops ? tone : 'running'} className="h-lh w-4.5 shrink-0" />
+                              <StatusMark tone={tone} className="h-lh w-4.5 shrink-0" />
                             ) : (
-                              <Ring at={work.at} tone={stops ? tone : 'running'} className="h-lh shrink-0" />
+                              <Ring at={work.at} tone={tone} className="h-lh shrink-0" />
                             )}
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-baseline gap-x-2">
+                            <span className="min-w-0 flex-1">
+                              <span className="flex flex-wrap items-baseline gap-x-2">
                                 <span title={work.whole} className="font-medium text-foreground wrap-break-word">
                                   {work.name}
                                 </span>
@@ -279,8 +367,8 @@ export function Evening({
                                     {[work.project, work.pull && `#${work.pull}`].filter(Boolean).join('\u00a0')}
                                   </span>
                                 )}
-                              </div>
-                              <p className="mt-0.5 mb-0 text-sm/5 text-muted-foreground">
+                              </span>
+                              <span className="mt-0.5 block text-sm/5 text-muted-foreground">
                                 {stops ? (
                                   <>
                                     {work.says}
@@ -293,14 +381,15 @@ export function Evening({
                                 ) : (
                                   work.word || 'Ne s’arrête plus'
                                 )}
-                              </p>
-                            </div>
-                          </div>
+                              </span>
+                            </span>
+                          </button>
                           {stops && act ? (
                             act.kind === 'retry' && order ? (
                               <RetryButton
                                 scope={scope}
                                 order={order}
+                                workName={work.name}
                                 offline={offline}
                                 acted={acts.acted}
                                 primary={primary}
@@ -310,14 +399,19 @@ export function Evening({
                               <Button
                                 variant={primary ? 'default' : 'outline'}
                                 data-item
+                                data-act=""
+                                aria-label={`${act.label} — ${work.name}`}
                                 className="shrink-0"
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' && e.repeat) e.preventDefault();
+                                }}
                                 onClick={() => press(work)}
                               >
                                 {act.label}
                               </Button>
                             )
                           ) : (
-                            <StatusMark tone="running" className="h-lh w-4.5 shrink-0 justify-self-end" />
+                            <StatusMark tone={tone} className="h-lh w-4.5 shrink-0 justify-self-end" />
                           )}
                         </li>
                       );
@@ -343,9 +437,9 @@ export function Evening({
             <section data-group="tonight" aria-labelledby={names + 'tonight'}>
               <h2 id={names + 'tonight'}>Cette nuit</h2>
               <div className="min-w-0">
-                {seen.going.length > 0 ? (
+                {tonightGoing.length > 0 ? (
                   <Rows
-                    works={seen.going}
+                    works={tonightGoing}
                     most={many}
                     all={groups.includes('evening-tonight')}
                     unfold={() => unfold((unfolded.current = [...groups, 'evening-tonight']))}
@@ -355,7 +449,11 @@ export function Evening({
                     press={press}
                   />
                 ) : (
-                  <p>Aucun travail ne continue sans toi ce soir.</p>
+                  <p>
+                    {paused
+                      ? 'Aucun travail ne continue sans toi tant que Fleet est en pause.'
+                      : 'Aucun travail ne continue sans toi ce soir.'}
+                  </p>
                 )}
               </div>
             </section>
@@ -392,7 +490,7 @@ export function Evening({
                         const name = order.title || order.slug;
                         const label = [order.project, order.pr && `#${order.pr.number}`].filter(Boolean).join('\u00a0');
                         return (
-                          <li key={order.id} data-done-order={order.id}>
+                          <li key={order.id} data-done-order={order.id} data-work={`order:${order.id}`}>
                             <button
                               type="button"
                               data-item
@@ -453,6 +551,10 @@ export function Evening({
                       </p>
                     )}
                   </>
+                ) : !hasOrders ? (
+                  <p>Les travaux finis ne sont pas détaillés sur ce Fleet.</p>
+                ) : !ordersLoaded ? (
+                  <p>Les travaux finis aujourd’hui ne sont pas dans ce relevé.</p>
                 ) : (
                   <p>Rien de fini aujourd’hui pour l’instant.</p>
                 )}

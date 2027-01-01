@@ -1436,8 +1436,10 @@ export const Workspace = memo(function Workspace(props: Props) {
         // The day and the Chief's page are drawn again each time: their rows are other elements.
         const row = sheet && left?.focus?.closest<HTMLElement>('[data-work]')?.dataset.work;
         const settledRow = sheet && !row && left?.focus?.closest<HTMLElement>('[data-decided]')?.dataset.decided;
+        const pick = left?.focus?.hasAttribute('data-act') ? '[data-act]' : left?.focus?.hasAttribute('data-title') ? '[data-title]' : 'button';
         const last = row
-          ? page.querySelector<HTMLElement>(`[data-work="${CSS.escape(row)}"] button`)
+          ? (page.querySelector<HTMLElement>(`[data-work="${CSS.escape(row)}"] ${pick}`) ??
+            page.querySelector<HTMLElement>(`[data-work="${CSS.escape(row)}"] button`))
           : settledRow
             ? page.querySelector<HTMLElement>(`[data-decided="${CSS.escape(settledRow)}"] button`)
             : left?.focus;
@@ -2089,7 +2091,9 @@ export const Workspace = memo(function Workspace(props: Props) {
       scope={props}
       day={works}
       acts={ofOrders}
-      closed={closedOrders}
+      hasOrders={!!orders}
+      ordersLoaded={!!factory.page}
+      closed={factory.past.rows}
       hasMoreClosed={!!factory.past.next}
       skew={factory.skew}
       offline={!connection}

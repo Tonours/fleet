@@ -88,6 +88,8 @@ export interface OrderRow {
   remarks?: number;
   /** Left out when its owner said nothing at the start. */
   expectations?: Expectation[];
+  /** Set aside on this device for this exact version and review round. Never sent to the daemon. */
+  setAside?: boolean;
   createdAt: number;
   closedAt: number | null;
   movedAt: number | null;

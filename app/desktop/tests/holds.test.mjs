@@ -123,6 +123,16 @@ test('the proof of a stop is what lacks and when its agent was woken, since its 
   const said = page(mine(stall, 'reviewing', { evidence: evidence({ 'review.logic': blocks('logic', 1) }), facts: [{ kind: 'review_end', by: 'daemon', at: now - 90 * minute, axis: 'logic', status: 'complete', round: 1, blocking: 1 }] }));
   assert.match(said.why, /^Le tour 1 de la relecture de la logique a 1 point bloquant à corriger ou à réfuter\. /);
   assert.deepEqual(said.seen, { says: 'Dit par la relecture à 08:30', step: 'reviewing' });
+  const otherAxis = page(mine(stall, 'reviewing', {
+    evidence: evidence({ 'review.logic': blocks('logic', 1) }),
+    facts: [
+      { kind: 'review_end', by: 'daemon', at: now - 90 * minute, axis: 'logic', status: 'complete', round: 1, blocking: 1 },
+      { kind: 'review_end', by: 'daemon', at: now - 20 * minute, axis: 'threat', status: 'complete', round: 1, blocking: 0 },
+    ],
+  }));
+  assert.deepEqual(otherAxis.seen, { says: 'Dit par la relecture à 08:30', step: 'reviewing' });
+  const noPr = page(mine(stall, 'planning', { evidence: missing('plan.ready', 'checks.required'), pr: null }));
+  assert.doesNotMatch(noPr.why, /contrôles exigés/);
   assert.match(page(mine(stall), { ...desk, by: 'Son agent' }).why, /^Fleet a réveillé son agent trois fois/);
 });
 
@@ -172,16 +182,22 @@ test('what stopped a review is told from its words alone, and no tool is named f
   }
   assert.match(fails('no login', desk, { evidence: missing('review.threat', 'review.spec') }).why, /^Au dernier essai, /, 'something else lacks');
   const end = (ago, own) => ({ kind: 'review_end', by: 'daemon', at: now - ago * minute, axis: 'threat', status: 'void', round: 1, ...own });
-  const facts = [end(90), { kind: 'retry', by: 'owner', at: now - 80 * minute }, end(60, { axis: 'logic' }), end(50), end(44)];
-  assert.deepEqual(fails('no login', desk, { facts }).proofs.map(({ name, says }) => `${name}: ${says}`), ['Essai 1: sans résultat, à 09:10', 'Essai 2: sans résultat, à 09:16']);
+  const facts = [end(90), { kind: 'retry', by: 'owner', at: now - 80 * minute }, end(60, { axis: 'logic' }), end(50), end(44), end(10, { axis: 'logic', status: 'complete' })];
+  const failedThreat = fails('no login', desk, { facts });
+  assert.deepEqual(failedThreat.proofs.map(({ name, says }) => `${name}: ${says}`), ['Essai 1: sans résultat, à 09:10', 'Essai 2: sans résultat, à 09:16']);
+  assert.equal(failedThreat.seen.says, 'Vu par Fleet à 09:16');
 });
 
 test('the reviews of a change that goes on moving are told one by one', () => {
-  const facts = [2, 1, 0].map((blocking, i) => ({ kind: 'review_end', by: 'daemon', at: now - (60 - i) * minute, axis: 'logic', status: 'complete', round: i + 1, blocking }));
+  const facts = [
+    ...[2, 1, 0].map((blocking, i) => ({ kind: 'review_end', by: 'daemon', at: now - (60 - i) * minute, axis: 'logic', status: 'complete', round: i + 1, blocking })),
+    { kind: 'review_end', by: 'daemon', at: now - 10 * minute, axis: 'threat', status: 'complete', round: 1, blocking: 0 },
+  ];
   const hold = page(mine('the change still moves after 5 logic reviews. Mend it, then `fleet order retry <id>`', 'reviewing', { facts }));
   assert.deepEqual(hold.proofs.map(({ tone, name, says }) => [tone, name, says]), [
     ['destructive', 'Relecture 1', '2 objections graves, à 09:00'], ['destructive', 'Relecture 2', '1 objection grave, à 09:01'], ['success', 'Relecture 3', 'rien de bloquant, à 09:02'],
   ]);
+  assert.equal(hold.seen.says, 'Dit par la relecture à 09:02');
   assert.deepEqual(names(hold), ['Donner un indice et relancer', 'La relire toi-même', 'Laisser tomber']);
 });
 

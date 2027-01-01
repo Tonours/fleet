@@ -13,7 +13,7 @@ import { inWords, some, sorted } from './waiting';
 const step = 5;
 const words = 'm-0 text-base whitespace-pre-wrap text-foreground';
 
-const authors: Record<DecidedItem['by'], string> = {
+export const authors: Record<DecidedItem['by'], string> = {
   chief: '',
   coordinator: ' Son coordinateur a répondu.',
   specialist: ' Un spécialiste a répondu.',

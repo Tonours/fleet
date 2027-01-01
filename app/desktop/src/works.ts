@@ -421,8 +421,8 @@ export function holding(drawn: Day, now: Day, open = ''): Held {
       const work = become.get(row.key);
       const here = still.find((one) => one === work);
       if (here) return { ...here, key: row.key, ...('gesture' in row && { gesture: row.gesture }) };
-      const { name, whole, project, pull, pr, at, mark, says, word, leads } = work ?? { ...row, mark: 'resting', says: over };
-      return { ...row, name, whole, project, pull, pr, at, mark, says: row.says && says, word, leads, left: true };
+      const { name, whole, project, pull, pr, order, at, mark, says, word, leads } = work ?? { ...row, mark: 'resting', says: over };
+      return { ...row, name, whole, project, pull, pr, order, at, mark, says: row.says && says, word, leads, left: true };
     });
   return {
     waits: keep(drawn.waits, now.waits, 'N’attend plus'),
@@ -461,6 +461,7 @@ export function aloneOf({ waits, going }: Pick<Day, 'waits' | 'going'>): string 
 
 /** Why nothing of these goes on, and what makes them start again: each cause has its own way out. Under a hand, some have since. */
 export function haltOf(works: readonly Kept<Halted>[]): string {
+  if (!works.length) return '';
   const still = works.filter(({ left }) => !left);
   if (!still.length) return `${capital(worksOf(works.length))} ${works.length > 1 ? 'sont repartis' : 'est reparti'}.`;
   const says = (n: number, who: string, waits: string, it: string) =>

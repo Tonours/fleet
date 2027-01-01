@@ -46,8 +46,10 @@ const lacking = ({ name, state }: Piece) => /^(?:checks\.required|review\.(?:log
 /** No reviewer reads what answers the last round of a review: its owner does. */
 const ofOwner = (piece: Piece) => isContested(piece) || /, which gives for each a test /.test(piece.why ?? '');
 
-/** The daemon says that only the merge is left. The phase is not enough: it can be the one of a moment before. */
-const merges = (order: OrderRow) => order.phase === 'ready' && order.who === 'owner' && !aside(order) && /^merge /.test(order.action);
+/** Its owner set the objection aside on this device, for this exact version and review round. */
+const setAside = (order: OrderRow) => !!order.setAside && order.who === 'owner' && !aside(order) && !asks(order) && objections(order) > 0 && !!order.pr;
+/** The daemon says that only the merge is left, or the owner set aside the objection on this device. */
+const merges = (order: OrderRow) => (order.phase === 'ready' && order.who === 'owner' && !aside(order) && /^merge /.test(order.action)) || setAside(order);
 /** Its owner decides of the change now: to merge it, or of an objection to it. */
 const decides = (order: OrderRow) => merges(order) || (order.who === 'owner' && !aside(order) && !asks(order) && objections(order) > 0);
 
@@ -62,7 +64,7 @@ const weaker: [RegExp, string, (files: string, n: number) => string, (n: number,
 ];
 const others = (n: string) => `${n} ${Number(n) > 1 ? 'autres points' : 'autre point'} de ce genre`;
 /** The same, one for each kind. */
-function weakens(found: string[]) {
+export function weakens(found: string[]) {
   const kinds = found.map((what) => weaker.findIndex(([form]) => form.test(what)));
   return weaker.flatMap(([form, kept, tell, brief], kind) => {
     const files = found.filter((_, i) => kinds[i] === kind).map((what) => what.replace(form, kept));
@@ -146,7 +148,7 @@ export function flowOf(order: OrderRow): Flow {
     ),
   }));
   const open = order.closedAt === null;
-  const reached = places[order.phase] ?? Math.max(0, ...steps.map(({ ms }, i) => (ms === undefined ? 0 : i)));
+  const reached = setAside(order) ? 4 : places[order.phase] ?? Math.max(0, ...steps.map(({ ms }, i) => (ms === undefined ? 0 : i)));
   const failed = steps[2].pieces.some(fails) ? 'checking' : steps[3].pieces.some(fails) ? 'reviewing' : undefined;
   /** Put aside, nobody holds it: what is to mend says that it was back at the code. */
   const back = open && (reached === 2 || reached === 3) && (held(order) || (aside(order) && !!failed));
@@ -239,11 +241,19 @@ export function leftOf(order: OrderRow, files?: Files): Left[] {
   const lifted = waived(order);
   const optional = optionalOf(order);
   const base = /^(\S+) requires no check on GitHub/.exec(caution ?? '')?.[1];
+  const off = expectations.some(({ state }) => state === 'contradicted');
+  const dismissed = setAside(order);
+  const lacks = (name: string) => order.evidence.some((piece) => piece.name === name && !isGiven(piece));
   const all: (Left | false | undefined | 0)[] = [
     ...expected('contradicted', 'Contredit par la relecture', 'contredite', 'contredites'),
+    dismissed && (off
+      ? { says: 'Écart accepté ici', brief: 'écart accepté ici', to: 'reviewing', tone: 'warning' }
+      : { says: objections(order) > 1 ? 'Objections écartées ici' : 'Objection écartée ici', brief: objections(order) > 1 ? 'objections écartées ici' : 'objection écartée ici', to: 'reviewing', tone: 'warning' }),
     refused && { says: `Contrôles exigés, ${checks.length - refused} ${checks.length - refused > 1 ? 'réussis' : 'réussi'} sur ${checks.length}`, brief: `${refused} ${refused > 1 ? 'contrôles exigés' : 'contrôle exigé'} en défaut`, to: 'checking', tone: 'warning' },
     ...weakens(pr?.weakened ?? []).map(({ does, brief }): Left => ({ says: `La PR ${does}`, brief, to: 'building', tone: 'warning' })),
     lifted && { says: `Le Chief a levé ${lifted > 1 ? `${lifted} objections graves` : 'une objection grave'}`, brief: `${lifted > 1 ? `${lifted} objections levées` : 'une objection levée'} par le Chief`, to: 'reviewing', tone: 'warning' },
+    dismissed && lacks('base.current') && { says: 'Branche non mise à jour', brief: 'branche non à jour', to: 'checking', tone: 'warning' },
+    dismissed && lacks('plan.archived') && { says: 'Plan non archivé', brief: 'plan non archivé', to: 'reviewing', tone: 'warning' },
     !!caution && { says: base ? `${base} n’exige aucun contrôle` : say(caution), brief: base ? 'aucun contrôle exigé' : 'une preuve plus faible', to: 'checking', tone: 'warning' },
     ...expected('unchecked', 'Non vérifié', 'non vérifiée', 'non vérifiées'),
     files?.apart && { says: 'Les fichiers affichés sont ceux d’une autre version', brief: 'fichiers d’une autre version', to: 'building', tone: 'warning' },
@@ -300,7 +310,7 @@ export interface State {
 }
 
 /** A count that stays short however far it goes. */
-const few = (n: number, one: string, many: string) => `${['', 'Une', 'Deux'][n] ?? (n < 100 ? n : 'Des')} ${n > 1 ? many : one}`;
+export const few = (n: number, one: string, many: string) => `${['', 'Une', 'Deux'][n] ?? (n < 100 ? n : 'Des')} ${n > 1 ? many : one}`;
 
 /** The end of the way, once no review nor decision is left. A branch that takes its base in is checked again. */
 function endOf(order: OrderRow, agent: string): string {
@@ -364,6 +374,16 @@ export function stateOf(order: OrderRow, by: string, member?: Member): State {
   const more = rest.length ? `${rest.join('. ')}.` : '';
   if (order.who === 'owner') {
     if (asks(order)) return { word: 'Une question', mark: 'attention', act: 'Répondre', now: `${by} attend ta réponse.`, then: 'Le travail reprend dès que tu as répondu.' };
+    if (setAside(order)) {
+      const off = order.expectations?.some(({ state }) => state === 'contradicted');
+      return {
+        word: off ? 'Écart accepté' : 'Objection écartée',
+        mark: 'warning',
+        act: 'Fusionner',
+        now: 'Fleet ne sort pas cette PR du brouillon tant que l’objection tient. La fusion se fait sur GitHub.',
+        then: '',
+      };
+    }
     if (merges(order)) {
       const doubt = leftOf(order).some(({ tone }) => tone);
       return { word: doubt ? 'Prêt, à regarder' : 'Prêt à fusionner', mark: doubt ? 'warning' : 'attention', act: 'Fusionner', now: 'Il ne manque que ta fusion.', then: '' };

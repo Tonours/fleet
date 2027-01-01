@@ -1,6 +1,7 @@
 import { questionLabel } from './Titles';
 import { Command } from 'cmdk';
 import { Search, X } from 'lucide-react';
+import { StatusMark } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { useRef, useState } from 'react';
 import { Dialog } from '#components/ui/dialog';
@@ -10,10 +11,13 @@ import type { Tool } from '#components/tool-menu';
 import { observedAgents, type AgentExactRef } from './agents';
 import { present, type Question, type Target } from './board';
 import { keyOf, pullKey, spaces, spacesOf, type Reading, type Space } from './desktop';
+import { composing } from './dialogue';
 import { pullHeading, shortName, wholeName } from './names';
 import { host } from './phone';
+import { Ring } from './Ring';
 import { useSingleKeys } from './singleKeys';
 import { waitingList } from './waiting';
+import type { Day, Work } from './works';
 
 export interface VerificationGoal {
   /** The check, by its key in the list of what waits. Without one, what this reading leaves out. */
@@ -22,9 +26,11 @@ export interface VerificationGoal {
   epoch: string;
 }
 
-/** Where the palette leads: a space, and the row, card, or dated local view to reach. */
+/** Where the palette leads: a space, a work, and the row, card, or dated local view to reach. */
 export interface Goal {
   space: Space;
+  /** A work of the day, opened on its own page. */
+  work?: Work;
   /** A tool of the menu, by its name. It opens over the page and moves nothing. */
   tool?: string;
   /** The `data-target` of that row. */
@@ -61,6 +67,7 @@ interface Entry extends Goal {
 
 function list(
   board: Reading,
+  works: Day,
   loaded: Loaded[],
   target: Target,
   connection: string | null,
@@ -68,6 +75,15 @@ function list(
   tools: Tool[],
   committed?: readonly string[],
 ): [string, Entry[]][] {
+  const isWork = (work: Work) => !!(work.order || work.thread || work.pr);
+  const ofWork = (work: Work, finished = false): Entry => ({
+    id: 'work:' + work.key,
+    space: 'day',
+    work,
+    name: work.name,
+    detail: finished ? [work.project, work.word.toLowerCase()].filter(Boolean).join(', ') : work.project,
+    also: [work.whole, work.pull && '#' + work.pull, work.pr, work.pr?.replace('#', ' #'), work.order].filter(Boolean).join(' '),
+  });
   const view = present(board, { committed });
   const epoch = board.desktop.feed.cursor.epoch;
   /** The ones that sleep and the ones that have finished have a page too. */
@@ -161,6 +177,9 @@ function list(
   });
 
   return [
+    ['À toi', works.waits.filter(isWork).map((work) => ofWork(work))],
+    ['Sans toi', [...works.going, ...works.halted].filter(isWork).map((work) => ofWork(work))],
+    ['Finis', works.aside.filter(isWork).map((work) => ofWork(work, true))],
     ['Vues', spacesOf(board.desktop).map((space) => ({ id: space, space, name: spaces[space] }))],
     [
       'Décisions',
@@ -219,15 +238,17 @@ const plain = (text: string) =>
     .replace(/\p{Diacritic}/gu, '')
     .toLowerCase();
 
-/** A long list says nothing before a first word: pull requests, agents and the menu wait for it. */
-const brief = new Set(['Vues', 'Décisions', 'À vérifier']);
+/** A long list says nothing before a first word: finished works, pull requests, agents and the menu wait for it. */
+const brief = new Set(['À toi', 'Sans toi', 'Vues', 'Décisions', 'À vérifier']);
+const cap: Record<string, number> = { 'Sans toi': 6, Finis: 5 };
 
 /**
- * Choose a place or a tool of the menu, nothing else: no conversation, no draft. The list is
+ * Choose a place, a work or a tool of the menu, nothing else: no conversation, no draft. The list is
  * the one of the snapshot shown when the palette opened, so no row moves while typing.
  */
 export function Palette({
   board,
+  works,
   target,
   connection,
   offline = false,
@@ -235,9 +256,11 @@ export function Palette({
   loaded,
   tools,
   go,
+  create,
   close,
 }: {
   board: Reading;
+  works: Day;
   target: Target;
   connection: string | null;
   offline?: boolean;
@@ -245,21 +268,32 @@ export function Palette({
   loaded: Loaded[];
   tools: Tool[];
   go: (goal: Goal) => void;
+  create?: (text: string) => void;
   close: () => void;
 }) {
-  const [groups] = useState(() => list(board, loaded, target, connection, offline, tools, committed));
+  const [groups] = useState(() => list(board, works, loaded, target, connection, offline, tools, committed));
   const [query, setQuery] = useState('');
   const letters = useSingleKeys();
   const input = useRef<HTMLInputElement>(null);
   const words = plain(query).split(/\s+/).filter(Boolean);
-  const shown = groups
+  const matched = groups
     .filter(([name]) => words.length > 0 || brief.has(name))
-    .map(([name, entries]): [string, Entry[]] => [
-      name,
-      entries.filter((e) => {
+    .map(([name, entries]): [string, Entry[]] => {
+      const kept = entries.filter((e) => {
         const text = plain([e.name, e.detail, e.also].join(' '));
         return words.every((word) => text.includes(word));
-      }),
+      });
+      return [name, cap[name] ? kept.slice(0, cap[name]) : kept];
+    });
+  const shownPulls = new Set(
+    matched.flatMap(([, entries]) =>
+      entries.flatMap(({ work }) => (work?.leads.to === 'pull' ? [work.leads.target] : [])),
+    ),
+  );
+  const shown = matched
+    .map(([name, entries]): [string, Entry[]] => [
+      name,
+      name === 'PR' ? entries.filter((e) => !e.target || !shownPulls.has(e.target)) : entries,
     ])
     .filter(([, entries]) => entries.length > 0);
   return (
@@ -298,8 +332,13 @@ export function Palette({
                 aria-label="Rechercher une destination"
                 aria-labelledby={undefined}
                 aria-expanded={undefined}
-                placeholder="Espace, décision, PR, vérification ou agent"
+                placeholder="Un travail, un projet, une vue ou un agent"
                 className="h-10 pl-9 text-base phone:h-11"
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' || composing(event.nativeEvent) || shown.length > 0 || !create || !query.trim()) return;
+                  event.preventDefault();
+                  create(query.trim());
+                }}
               />
             </Command.Input>
           </div>
@@ -328,14 +367,24 @@ export function Palette({
                   key={entry.id}
                   value={entry.id}
                   onSelect={() => go(entry)}
-                  className="relative flex cursor-pointer scroll-mt-18 scroll-mb-12 items-baseline gap-3 rounded-sm px-2 py-2 text-sm/5 text-foreground"
+                  className="relative flex cursor-pointer scroll-mt-18 scroll-mb-12 items-center gap-3 rounded-sm px-2 py-2 text-sm/5 text-foreground"
                 >
-                  <span className="line-clamp-2 min-w-0 flex-1">{entry.name}</span>
-                  {entry.detail && (
-                    <span className="max-w-[60%] text-right text-xs/5 text-muted-foreground">
-                      {[entry.detail, entry.leads].filter(Boolean).join(' · ')}
-                    </span>
-                  )}
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    {entry.work &&
+                      (entry.work.at === undefined ? (
+                        <StatusMark tone={entry.work.mark} className="size-4.5 animate-none" />
+                      ) : (
+                        <Ring at={entry.work.at} tone={entry.work.mark} />
+                      ))}
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5">
+                      <span className="line-clamp-2 min-w-0 flex-1 basis-[min(100%,6rem)] wrap-break-word">{entry.name}</span>
+                      {entry.detail && (
+                        <span className="ml-auto max-w-[min(100%,18rem)] text-right text-xs/5 text-muted-foreground wrap-break-word">
+                          {[entry.detail, entry.leads].filter(Boolean).join(' · ')}
+                        </span>
+                      )}
+                    </div>
+                  </div>
                   {entry.id === entry.space && letters && !host && <Kbd aria-hidden>{keyOf(entry.space, spacesOf(board.desktop))}</Kbd>}
                 </Command.Item>
               ))}
@@ -344,8 +393,10 @@ export function Palette({
         </Command.List>
         <p role="status" className="m-0 px-2 py-3 text-sm text-muted-foreground">
           {shown.length === 0
-            ? `Aucun résultat pour « ${query.trim()} ».`
-            : words.length === 0 && 'Écris un mot pour trouver aussi une PR ou un agent.'}
+            ? create && query.trim()
+              ? 'Rien ne porte ce nom. Entrée en fait un nouveau travail.'
+              : `Aucun résultat pour « ${query.trim()} ».`
+            : words.length === 0 && 'Écris un mot pour trouver aussi un travail fini, une PR ou un agent.'}
         </p>
       </Command>
     </Dialog>

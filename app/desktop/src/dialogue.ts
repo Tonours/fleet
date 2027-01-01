@@ -1,4 +1,3 @@
-import { localKeys, localStore } from './localKeys.ts';
 import { invoke } from '@tauri-apps/api/core';
 import type { Delivery } from './decisions';
 import type { Scope, Space, Cursor } from './desktop';
@@ -405,13 +404,3 @@ export const cachePrefix = (scope: Pick<Scope, 'target' | 'board'>) =>
 
 /** What this device refused to keep of the drafts for each agent, for as long as the window is open. */
 export const memory = new Map<string, Writing>();
-
-export function clearDrafts(scope: Scope) {
-  const prefix = cachePrefix(scope);
-  for (const key of memory.keys()) if (key.startsWith(prefix)) memory.delete(key);
-  for (const key of localKeys()) {
-    if (key.startsWith(prefix) && (key.endsWith(':draft') || key.endsWith(':draft-profile'))) {
-      localStore.removeItem(key);
-    }
-  }
-}

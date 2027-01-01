@@ -397,6 +397,19 @@ test('Ctrl with Enter sends from the box that one writes in, once, and Enter in 
   await expect(line(page, 43), 'the box that had the focus is no field any more').toBeFocused();
 });
 
+test('News of another window that comes late takes back nothing of what was written here since', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await corrects(page, line(page, 69), 'Garde');
+  const late = await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((key) => key.includes(':corrections:') && key.endsWith(':draft'))!;
+    return { key, newValue: localStorage.getItem(key) };
+  });
+  await page.keyboard.type(' le jour');
+  await page.evaluate((late) => void dispatchEvent(new StorageEvent('storage', { ...late, storageArea: localStorage })), late);
+  await page.keyboard.type(' dans la clé.');
+  await expect(field(page, 1)).toHaveValue('Garde le jour dans la clé.');
+});
+
 test('While they leave they are read, another line can be corrected, and the page stays where it is', { tag: '@flow' }, async ({ page }) => {
   const rig = await two(page);
   await word(page).fill('Merci.');
@@ -752,11 +765,12 @@ test('The page stays where one has gone while the other commit was read', { tag:
   await section(page).getByRole('heading', { level: 3 }).evaluate((title) => title.scrollIntoView());
   await section(page).getByRole('heading', { level: 3 }).click();
   await expect(section(page)).toContainText('Lecture en cours…');
-  await page.mouse.wheel(0, -200);
+  const before = await section(page).evaluate((el) => el.closest('.scroller')!.scrollTop);
   await expect(section(page).getByRole('heading', { level: 3 })).toBeInViewport();
   go();
   await expect(line(page, 69)).toBeAttached();
   await expect(section(page).getByRole('heading', { level: 3 })).toBeInViewport();
+  expect(await section(page).evaluate((el) => el.closest('.scroller')!.scrollTop)).toBe(before);
 });
 
 test('What leaves while another commit waits leaves with it, and stays under its line until the end of the sentence', { tag: '@flow' }, async ({ page }) => {
@@ -847,6 +861,15 @@ test('A correction whose line is gone is read over the files with its code, goes
   await expect(field(page, 1)).toHaveValue('Compte le jour.');
   await page.keyboard.press('Escape');
   await expect(old).toBeFocused();
+  const { x, y, height } = await place(old);
+  await page.mouse.move(x + 120, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + 220, y + height / 2, { steps: 4 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => String(getSelection()))).not.toBe('');
+  await expect(field(page, 1)).not.toBeFocused();
+  await old.click();
+  await expect(field(page, 1)).not.toBeFocused();
   await old.click();
   await expect(field(page, 1)).toBeFocused();
   await page.keyboard.press('Control+Enter');

@@ -3,6 +3,7 @@ import { command } from '#components/spaces';
 import { Button } from '#components/ui/button';
 import { behindModal } from '../modal';
 import { moving } from '../motion';
+import { useLatest } from '../takes';
 
 /** Something that the owner has just done, and can take back. */
 export interface Undoable {
@@ -40,13 +41,14 @@ export function Undo({ done, over, shown }: {
     over();
     done!.act();
   }
+  const latest = useLatest(shown && done?.of);
   const key = useEffectEvent((e: KeyboardEvent) => {
     if (!shown || e.key.toLowerCase() !== 'z' || e.shiftKey || e.altKey || !(e.ctrlKey || e.metaKey)) return;
     if (e.defaultPrevented || behindModal(e) || (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable=true]'))) return;
     /** Outside a field the browser would undo the last edit in a field that has lost focus. */
     e.preventDefault();
-    if (!done) return;
-    /** One press takes one thing back: a closed tab waits for the next one. */
+    if (!done || !latest()) return;
+    /** One press takes one thing back: what was done before waits for the next one. */
     e.stopImmediatePropagation();
     if (!e.repeat) back();
   });

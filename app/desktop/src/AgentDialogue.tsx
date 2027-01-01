@@ -533,7 +533,7 @@ export function useAgentDialogue({ scope, target, pull, name, moved, shown, read
     const last = desk.failed.get();
     const operation = last?.body === body && last.to === key ? last.operation : operationId();
     /** Never replace another window's receipt, or send on its behalf what it just changed. */
-    const leaving = { operation, to: key, ids, told, head };
+    const leaving = { operation, to: key, ids, words: Object.fromEntries(ids.map((id) => [id, seen.words[id] ?? ''])), told, head };
     desk.kept.change((state) => state.leaving || state !== seen ? state : { ...state, leaving });
     if (desk.kept.get().leaving !== leaving) return;
     if (desk.kept.refused()) {

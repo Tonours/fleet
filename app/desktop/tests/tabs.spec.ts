@@ -2962,6 +2962,11 @@ test.describe('move', () => {
     await start(page, many);
     const list = page.locator('nav [data-part=tabs]');
     await expect(list).toBeVisible();
+    // Read a work and return to the day after the fonts have given the bar its final size.
+    await page.evaluate(() => document.fonts.ready.then(() => {}));
+    await place(page, 'Travail n5.').click();
+    await expect(title(page)).toHaveText('Travail n5.');
+    await visit(page, 'Aujourd’hui');
 
     const measure = (target: string) =>
       page.evaluate((name) => {

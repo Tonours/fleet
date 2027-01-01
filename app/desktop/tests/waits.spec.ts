@@ -799,6 +799,9 @@ test('Each second changes the line alone', { tag: '@flow' }, async ({ page }) =>
   await button(page, 'Relancer').press('Enter');
   await page.clock.runFor(3000);
   await expect(line(page)).toHaveText(/^3 s/);
+  /** The page makes room for the line that has just come. */
+  await page.clock.runFor(1000);
+  await expect(line(page)).toHaveText(/^4 s/);
   await sheet(page).evaluate((order) => {
     const seen = window as Window & { changed?: string[] };
     seen.changed = [];
@@ -810,7 +813,7 @@ test('Each second changes the line alone', { tag: '@flow' }, async ({ page }) =>
     }).observe(order, { subtree: true, childList: true, characterData: true, attributes: true });
   });
   await page.clock.runFor(4000);
-  await expect(line(page)).toHaveText(/^7 s/);
+  await expect(line(page)).toHaveText(/^8 s/);
   const changed = await page.evaluate(() => (window as Window & { changed?: string[] }).changed!);
   expect(changed.length).toBeGreaterThan(3);
   expect(new Set(changed)).toEqual(new Set(['line']));

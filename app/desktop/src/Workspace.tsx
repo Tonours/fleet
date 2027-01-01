@@ -1054,8 +1054,9 @@ export const Workspace = memo(function Workspace(props: Props) {
   function openWork(work: Work, searched = false) {
     const { leads } = work;
     const held = leads.to === 'request' ? undefined : same(inHand.tabs, work);
+    const subSheet = space === 'back' || space === 'evening';
     if (held && !(searched && (leads.to === 'pull' || leads.to === 'agent'))) openTab(held.id, { space, tab });
-    else if (leads.to === 'order') openOrder({ id: leads.id });
+    else if (leads.to === 'order') openOrder({ id: leads.id }, undefined, subSheet);
     else if (leads.to === 'agent') inspectAgent({ exactRef: leads.ref }, searched);
     else if (leads.to === 'pull') follow({ space: leads.space, target: leads.target }, work);
     else {
@@ -1124,7 +1125,11 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (agent) pages.open(agent, false, from, undefined, was?.focus);
       else pages.miss({ id, thread, name }, from);
     }
-    setTrail([...(from.space === 'day' ? [] : [from]), ...(page.to === 'agent' ? [] : [{ space: spaceOf(page), tab: id }])]);
+    const subSheet = from.space === 'back' || from.space === 'evening';
+    setTrail([
+      ...(from.space === 'day' ? [] : [from]),
+      ...(page.to === 'agent' ? [] : [{ space: spaceOf(page), tab: id, ...(subSheet && { linked: true }) }]),
+    ]);
   }
   function leaveTab() {
     if (shownTab.current === undefined) return;
@@ -2133,7 +2138,7 @@ export const Workspace = memo(function Workspace(props: Props) {
         </>
       }
       open={openWork}
-      openOrder={(id) => openOrder({ id })}
+      openOrder={(id) => openOrder({ id }, undefined, true)}
       repair={() => openOrder({})}
       write={d.dialogue ? writeToChief : undefined}
     />,

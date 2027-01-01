@@ -6,7 +6,9 @@ import {
   faint,
   filled,
   focusMark,
+  journal,
   poll,
+  scrolls,
   shapes,
   tinted,
   unmarked,
@@ -26,12 +28,14 @@ async function start(
     orders: extraOrders,
     failOrders = false,
     enabled = true,
+    seeded = 4,
     adjust,
     prepare: morePrepare,
   }: {
     orders?: ReturnType<typeof order>[];
     failOrders?: boolean;
     enabled?: boolean;
+    seeded?: number;
     adjust?: Parameters<typeof day>[1]['adjust'];
     prepare?: Parameters<typeof day>[1]['prepare'];
   } = {},
@@ -99,7 +103,7 @@ async function start(
         orders: extraOrders ?? [objection, retryable, going, done1, doneYesterday],
         ...(failOrders ? { failure: 'timeout' } : {}),
       });
-      seedMessages(chat, 4);
+      seedMessages(chat, seeded);
       morePrepare?.(chat);
     },
   });
@@ -480,6 +484,102 @@ test('L4: holding Enter on Relancer sends once, opens nothing else, and keeps fo
   await expect(navRow.locator('[data-title]')).toBeFocused();
 });
 
+test('Blurring Relancer onto empty space never steals focus back on subsequent polls', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const woken = 'its agent was woken 3 times and brought nothing new: look at its thread, then `fleet order retry <id>`; checks.local: tests fail';
+  await start(page, {
+    orders: [order('nav', 'building', now - 3 * hour, { project: 'portail', title: 'Navigation au clavier', threadId: 't-nav', who: 'owner', hold: woken, action: woken })],
+  });
+  await page.locator('[data-part=day-links]').getByRole('button', { name: 'Ce soir' }).click();
+  const actBtn = eveningPage(page).locator('[data-evening-stop] [data-act]').first();
+  await actBtn.focus();
+  await expect(actBtn).toBeFocused();
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await poll(page);
+  await page.waitForTimeout(400);
+  await poll(page);
+  await page.waitForTimeout(400);
+  expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('BODY');
+  await expect(eveningPage(page)).not.toHaveAttribute('data-hand');
+});
+
+test('Chief conversation stays mounted beside Ce soir with draft, caret, and scroll place intact', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const rig = await start(page, { seeded: 24 });
+  const calls = journal(rig.chat);
+  const field = page.locator('#main-pane [data-part=composer] textarea');
+  const main = page.locator('#main-pane main');
+  await expect(main).toContainText('Tour 23');
+
+  await field.fill('Bonjour le Chief');
+  await field.evaluate((el: HTMLTextAreaElement) => {
+    el.focus();
+    el.setSelectionRange(7, 7);
+    el.dispatchEvent(new Event('select'));
+  });
+  await scrolls(main, 360);
+  const savedTop = await main.evaluate((el) => el.scrollTop);
+  expect(savedTop).toBeGreaterThan(250);
+  const convReadsBefore = calls.filter((q) => q.conversation).length;
+
+  await page.locator('[data-part=day-links]').getByRole('button', { name: 'Ce soir' }).click();
+  await expect(eveningPage(page)).toBeVisible();
+  await expect(field).toHaveValue('Bonjour le Chief');
+  expect(await field.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([7, 7]);
+  expect(Math.abs((await main.evaluate((el) => el.scrollTop)) - savedTop)).toBeLessThanOrEqual(4);
+  expect(calls.filter((q) => q.conversation).length).toBe(convReadsBefore);
+});
+
+test('Desk Back from an order opened from Ce soir restores the same row and scroll place', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 640 });
+  const contested = '1 blocking objection that only its agent answered: `fleet order retry <id>` has the change checked again, or merge its PR on GitHub as it is';
+  const stops = Array.from({ length: 6 }, (_, i) =>
+    order(`obj-${i}`, 'reviewing', now - (i + 1) * hour, {
+      project: 'factures',
+      title: `Objection ${i}`,
+      threadId: `t-obj-${i}`,
+      pr: { number: 60 + i, url: `https://github.com/atelier/factures/pull/${60 + i}`, weakened: [] },
+      who: 'owner',
+      hold: contested,
+      action: contested,
+    }),
+  );
+  const doneList = Array.from({ length: 6 }, (_, i) =>
+    order(`done-${i}`, 'delivered', now - (i + 2) * hour, {
+      project: 'portail',
+      title: `Fini ${i}`,
+      threadId: `t-done-${i}`,
+      pr: { number: 300 + i, url: `https://github.com/atelier/portail/pull/${300 + i}`, weakened: [] },
+      closedAt: now - (i + 1) * minute,
+    }),
+  );
+  await start(page, { orders: [...stops, ...doneList] });
+  await page.locator('[data-part=day-links]').getByRole('button', { name: 'Ce soir' }).click();
+  await expect(eveningPage(page)).toBeVisible();
+
+  // Open from Avant de partir -> Escape returns to Ce soir on that exact button.
+  const stopBtn = eveningPage(page).locator('[data-evening-stop]').filter({ hasText: 'Objection 2' }).locator('[data-act]');
+  await stopBtn.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-part=sheet]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(eveningPage(page)).toBeVisible();
+  await expect(stopBtn).toBeFocused();
+
+  // Scroll down to Fait -> open a closed order -> Escape returns to Ce soir at the same scroll place and row.
+  const doneBtn = eveningPage(page).getByRole('button', { name: /Fini 4/ });
+  await doneBtn.scrollIntoViewIfNeeded();
+  const savedTop = await eveningPage(page).evaluate((el) => el.scrollTop);
+  expect(savedTop).toBeGreaterThan(0);
+  await doneBtn.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 1, name: 'Fini 4' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(eveningPage(page)).toBeVisible();
+  await expect(doneBtn).toBeFocused();
+  expect(Math.abs((await eveningPage(page).evaluate((el) => el.scrollTop)) - savedTop)).toBeLessThanOrEqual(4);
+});
+
 test('Responsive, both themes, keyboard, reduced motion and rig checks hold on Ce soir', { tag: '@component' }, async ({ page }) => {
   await start(page);
   await page.locator('[data-part=day-links]').getByRole('button', { name: 'Ce soir' }).click();
@@ -540,5 +640,39 @@ test.describe('Phone touch targets and back gesture on Ce soir', () => {
 
     await goBack(page);
     await expect(page.locator('[data-part=day]')).toBeVisible();
+  });
+
+  test('phone foot field and Échange cover Ce soir, and Back returns to Ce soir at its place', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const doneList = Array.from({ length: 14 }, (_, i) =>
+      order(`done-${i}`, 'delivered', now - (i + 2) * hour, {
+        project: 'portail',
+        title: `Fini ${i}`,
+        threadId: `t-done-${i}`,
+        pr: { number: 300 + i, url: `https://github.com/atelier/portail/pull/${300 + i}`, weakened: [] },
+        closedAt: now - (i + 1) * minute,
+      }),
+    );
+    await start(page, { orders: doneList, seeded: 16 });
+    await page.locator('[data-part=day-links]').getByRole('button', { name: 'Ce soir' }).tap();
+    await expect(eveningPage(page)).toBeVisible();
+    await eveningPage(page).locator('[data-group=done]').getByRole('button', { name: /autres/ }).tap();
+    await expect(page.locator('#main-pane [data-part=composer] textarea')).toBeVisible();
+    const exchangeBtn = page.locator('#main-pane [data-part=open-exchange]');
+    await expect(exchangeBtn).toBeVisible();
+
+    await scrolls(eveningPage(page), 140);
+    const savedTop = await eveningPage(page).evaluate((el) => el.scrollTop);
+    expect(savedTop).toBeGreaterThan(0);
+
+    await exchangeBtn.tap();
+    await expect(page.locator('#main-pane [data-part=transcript]')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    await expect(page.locator('#day-pane')).toHaveAttribute('inert', '');
+
+    await goBack(page);
+    await expect(eveningPage(page)).toBeVisible();
+    await expect(page.locator('#day-pane')).not.toHaveAttribute('inert', '');
+    expect(Math.abs((await eveningPage(page).evaluate((el) => el.scrollTop)) - savedTop)).toBeLessThanOrEqual(2);
   });
 });

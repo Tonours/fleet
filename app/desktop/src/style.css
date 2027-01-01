@@ -956,7 +956,8 @@
     padding-inline: 0;
   }
   #main-pane:has([data-part=workspace][data-personal-sheet]) [data-part=workspace],
-  #main-pane:has([data-part=workspace][data-personal-sheet]) section[aria-label="Mes PR"] {
+  #main-pane:has([data-part=workspace][data-personal-sheet]) section[aria-label="Mes PR"],
+  #main-pane:has([data-part=workspace][data-personal-sheet]) section[aria-label="Reviews"] {
     height: 100%;
   }
   @media (min-width: 75rem) {

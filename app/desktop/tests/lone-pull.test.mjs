@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canMergePull, checkLabel, checkLook, githubStaleAt, groupOfPull, isFullHead, pullFoot, pullSteps } from '../src/lonePull.ts';
+import { canMergePull, checkLabel, checkLook, githubStaleAt, groupOfPull, isFullHead, pullFoot, pullSteps, reviewFoot, reviewSteps } from '../src/lonePull.ts';
 
 function boardWith({ group = 'merge', fact = 'Ready to merge', githubStale = false, githubAt = '2026-07-16T06:10:00Z' } = {}) {
   return {
@@ -268,4 +268,122 @@ test('pullSteps puts Le retour first on feedback and tracks unread files and che
   assert.equal(checkLook('FAILURE'), 'destructive');
   assert.equal(checkLook('IN_PROGRESS'), 'running');
   assert.equal(checkLabel('TIMED_OUT'), 'Délai dépassé');
+});
+
+test('reviewFoot never offers merge, states what is owed or to check, and dates stale GitHub readings', () => {
+  const freshBoard = boardWith({ group: 'merge', githubStale: false });
+  const detail = {
+    body: 'Corriger les exemples.',
+    author: 'lea',
+    branch: 'docs/examples',
+    baseBranch: 'main',
+    changed: 2,
+    comments: { partial: false, items: [] },
+    threads: [{ path: 'exemples/connexion.md', line: 5, resolved: false, outdated: false, discussion: { partial: false, items: [] } }],
+    partial: false,
+    checks: {
+      partial: false,
+      summary: 'SUCCESS',
+      items: [
+        { name: 'build', status: 'SUCCESS', url: null },
+        { name: 'tests', status: 'SUCCESS', url: null },
+      ],
+    },
+  };
+  const owed = reviewFoot({
+    requested: { title: 'Corriger les exemples', author: 'lea' },
+    causes: [],
+    failed: false,
+    done: false,
+    board: freshBoard,
+    detail,
+    unread: 2,
+    offline: false,
+  });
+  assert.equal(owed.canMerge, false);
+  assert.equal(owed.word, 'À relire');
+  assert.equal(owed.mark, 'attention');
+  assert.equal(owed.datedAt, undefined);
+  assert.deepEqual(owed.proved, ['Contrôles, 2 réussis']);
+  assert.ok(owed.left.some(({ says, to }) => says === '2 fichiers à lire' && to === 'building'));
+  assert.ok(owed.left.some(({ says, to }) => says === '1 fil de review ouvert' && to === 'reviewing'));
+
+  const incident = reviewFoot({
+    requested: undefined,
+    causes: ['Échec de la relecture', 'Réactions indisponibles'],
+    failed: true,
+    done: false,
+    board: boardWith({ githubStale: true }),
+    unread: 0,
+    offline: false,
+  });
+  assert.equal(incident.canMerge, false);
+  assert.equal(incident.word, 'À vérifier');
+  assert.equal(incident.mark, 'destructive');
+  assert.equal(incident.datedAt, '2026-07-16T06:10:00Z');
+  assert.ok(incident.left.some(({ says, to, tone }) => says === 'Échec de la relecture' && to === 'ask' && tone === 'warning'));
+  assert.ok(incident.left.some(({ says, to, tone }) => says === 'Réactions indisponibles' && to === 'ask' && tone === 'warning'));
+
+  const done = reviewFoot({
+    requested: undefined,
+    causes: [],
+    failed: false,
+    done: true,
+    board: freshBoard,
+    offline: false,
+  });
+  assert.equal(done.canMerge, false);
+  assert.equal(done.word, 'Relue');
+  assert.equal(done.mark, 'success');
+});
+
+test('reviewSteps starts with La demande, tracks unread files and checks, and never includes Fusion', () => {
+  const steps = reviewSteps({
+    requested: true,
+    causes: [],
+    failed: false,
+    done: false,
+    detail: {
+      body: 'Corriger les exemples.',
+      author: 'lea',
+      branch: 'docs/examples',
+      baseBranch: 'main',
+      changed: 2,
+      comments: { partial: false, items: [{ text: 'Bon point', author: 'tom', at: '2026-07-16T06:00:00Z', url: null }] },
+      threads: [],
+      partial: false,
+      checks: { partial: false, summary: 'SUCCESS', items: [{ name: 'build', status: 'SUCCESS', url: null }] },
+    },
+    trackingCount: 1,
+    unread: 2,
+    stale: false,
+  });
+  assert.deepEqual(
+    steps.map(({ id, name }) => [id, name]),
+    [
+      ['ask', 'La demande'],
+      ['building', 'Changement'],
+      ['checking', 'Contrôles'],
+      ['reviewing', 'Relecture'],
+      ['description', 'Description'],
+      ['ready', 'Ta relecture'],
+    ],
+  );
+  assert.equal(steps.some((s) => s.name === 'Fusion'), false);
+  assert.equal(steps[0].look, 'attention');
+  assert.equal(steps[1].count, '2 à lire');
+  assert.equal(steps[1].look, 'read');
+  assert.equal(steps[2].look, 'success');
+
+  const withoutDetail = reviewSteps({
+    requested: false,
+    causes: ['Ordre inconnu'],
+    failed: false,
+    done: false,
+    trackingCount: 2,
+    stale: true,
+  });
+  assert.equal(withoutDetail.some((s) => s.id === 'description'), false);
+  assert.equal(withoutDetail[0].look, 'muted');
+  assert.equal(withoutDetail[0].says, 'lecture datée');
 });

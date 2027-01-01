@@ -212,3 +212,122 @@ export function pullSteps({
     ? [reviewStep, ...headSteps, checksStep, descriptionStep, demoStep, mergeStep]
     : [...headSteps, checksStep, reviewStep, descriptionStep, demoStep, mergeStep];
 }
+
+/** What is proved, what is left, and what the foot of a colleague's PR offers. Never offers a merge. */
+export function reviewFoot({
+  requested,
+  causes,
+  failed,
+  done,
+  board,
+  detail,
+  unread,
+  offline,
+}: {
+  requested?: { title?: string; author?: string };
+  causes: readonly string[];
+  failed: boolean;
+  done: boolean;
+  board: Snapshot;
+  detail?: PullDetail;
+  unread?: number;
+  offline: boolean;
+}) {
+  const datedAt = githubStaleAt(board) ?? (offline ? board.at : undefined);
+  const proved: string[] = [];
+  const left: LoneLeft[] = [];
+
+  for (const cause of causes) {
+    left.push({ says: cause, brief: cause, to: 'ask', tone: 'warning' });
+  }
+  if (detail) {
+    const items = detail.checks.items;
+    const active = items.filter((c) => c.status !== 'SKIPPED');
+    const failedChecks = active.filter((c) => checkRank(c.status) === 0).length;
+    const running = active.filter((c) => checkRank(c.status) === 1).length;
+    const passed = active.filter((c) => c.status === 'SUCCESS').length;
+    if (failedChecks > 0) left.push({ says: plural(failedChecks, 'contrôle en échec', 'contrôles en échec'), brief: `${plural(failedChecks, 'contrôle', 'contrôles')} en échec`, to: 'checking', tone: 'warning' });
+    else if (running > 0) left.push({ says: plural(running, 'contrôle en cours', 'contrôles en cours'), brief: `${plural(running, 'contrôle', 'contrôles')} en cours`, to: 'checking' });
+    else if (passed > 0 && !detail.checks.partial) proved.push(`Contrôles, ${plural(passed, 'réussi', 'réussis')}`);
+    else if (!items.length) left.push({ says: 'Aucun contrôle reçu', brief: 'aucun contrôle', to: 'checking' });
+    if (detail.checks.partial) left.push({ says: 'Contrôles partiels', brief: 'contrôles partiels', to: 'checking', tone: 'warning' });
+
+    const openThreads = detail.threads.filter((t) => t.resolved === false).length;
+    if (openThreads > 0) left.push({ says: plural(openThreads, 'fil de review ouvert', 'fils de review ouverts'), brief: plural(openThreads, 'fil ouvert', 'fils ouverts'), to: 'reviewing', tone: 'attention' });
+    if (detail.partial || detail.comments.partial || detail.threads.some((t) => t.discussion.partial))
+      left.push({ says: 'Discussions partielles', brief: 'discussions partielles', to: 'reviewing' });
+  }
+  if (unread === 0) proved.push('Plus aucun fichier à lire');
+  else if (unread !== undefined && unread > 0) left.push({ says: `${figure(unread)} ${unread > 1 ? 'fichiers à lire' : 'fichier à lire'}`, brief: `${figure(unread)} ${unread > 1 ? 'fichiers' : 'fichier'} à lire`, to: 'building' });
+
+  const word = causes.length > 0 ? 'À vérifier' : requested ? 'À relire' : done ? 'Relue' : 'Suivie par Fleet';
+  const mark: Tone = failed ? 'destructive' : causes.length > 0 ? 'warning' : requested ? 'attention' : done ? 'success' : 'resting';
+  return { word, mark, datedAt, canMerge: false as const, proved, left };
+}
+
+/** The steps row (state + table of contents) of a colleague's PR sheet. Never includes Fusion. */
+export function reviewSteps({
+  requested,
+  causes,
+  failed,
+  done,
+  detail,
+  trackingCount,
+  unread,
+  stale,
+}: {
+  requested: boolean;
+  causes: readonly string[];
+  failed: boolean;
+  done: boolean;
+  detail?: PullDetail;
+  trackingCount: number;
+  unread?: number;
+  stale: boolean;
+}): LoneStep[] {
+  const openThreads = detail?.threads.filter((t) => t.resolved === false).length ?? 0;
+  const commentsTotal = (detail?.comments.items.length ?? 0) + (detail?.threads.length ?? 0);
+  const checks = detail?.checks.items.filter((c) => c.status !== 'SKIPPED') ?? [];
+  const hasFailed = checks.some((c) => checkRank(c.status) === 0);
+  const hasRunning = checks.some((c) => checkRank(c.status) === 1);
+  const allPassed = checks.length > 0 && !hasFailed && !hasRunning && !detail?.checks.partial;
+  const checkLookStep: Look = stale ? 'muted' : hasFailed ? 'destructive' : hasRunning ? 'running' : allPassed ? 'success' : detail?.checks.partial ? 'warning' : 'next';
+  const checkSays = stale ? 'lecture datée' : hasFailed ? 'en échec' : hasRunning ? 'en cours' : allPassed ? 'fait' : 'à vérifier';
+
+  const askStep: LoneStep = {
+    id: 'ask',
+    name: 'La demande',
+    look: stale ? 'muted' : failed ? 'destructive' : causes.length > 0 ? 'warning' : requested ? 'attention' : done ? 'success' : 'resting',
+    says: stale ? 'lecture datée' : causes.length > 0 ? 'à vérifier' : requested ? 'à toi' : done ? 'fait' : 'suivie',
+  };
+  const changeStep: LoneStep = {
+    id: 'building',
+    name: 'Changement',
+    count: unread !== undefined ? (unread ? `${figure(unread)} à lire` : 'tout lu') : undefined,
+    look: stale ? 'muted' : unread ? 'read' : unread === 0 ? 'success' : 'next',
+    says: stale ? 'lecture datée' : unread === 0 ? 'fait' : 'à lire',
+  };
+  const checksStep: LoneStep = { id: 'checking', name: 'Contrôles', look: checkLookStep, says: checkSays };
+  const reviewCount = openThreads
+    ? plural(openThreads, 'ouvert', 'ouverts')
+    : commentsTotal
+      ? plural(commentsTotal, 'commentaire', 'commentaires')
+      : trackingCount > 0
+        ? plural(trackingCount, 'passage', 'passages')
+        : undefined;
+  const reviewStep: LoneStep = {
+    id: 'reviewing',
+    name: 'Relecture',
+    count: reviewCount,
+    look: stale ? 'muted' : failed ? 'destructive' : causes.length > 0 ? 'warning' : done ? 'success' : 'next',
+    says: stale ? 'lecture datée' : causes.length > 0 ? 'à vérifier' : done ? 'fait' : 'en cours',
+  };
+  const descriptionStep: LoneStep | undefined = detail ? { id: 'description', name: 'Description', look: 'next', says: '' } : undefined;
+  const actStep: LoneStep = {
+    id: 'ready',
+    name: 'Ta relecture',
+    look: stale ? 'muted' : requested ? 'attention' : done ? 'success' : 'next',
+    says: stale ? 'lecture datée' : requested ? 'à toi' : done ? 'fait' : 'suivie',
+  };
+  return [askStep, changeStep, checksStep, reviewStep, ...(descriptionStep ? [descriptionStep] : []), actStep];
+}

@@ -1,21 +1,23 @@
 import { Component, createRef, type ReactNode } from 'react';
 
-const begins = (main: HTMLElement) =>
-  main.querySelector<HTMLElement>('[data-part=workspace] > :not([hidden]) [data-part=review-tracking]');
+const begins = (host: HTMLElement) =>
+  host.matches('[data-part=sheet]')
+    ? host.querySelector<HTMLElement>('[data-part=review-tracking]')
+    : host.querySelector<HTMLElement>('[data-part=workspace] > :not([hidden]) [data-part=review-tracking]');
 
-const place = (el: HTMLElement, main: HTMLElement) => el.getBoundingClientRect().top - main.getBoundingClientRect().top;
+const place = (el: HTMLElement, host: HTMLElement) => el.getBoundingClientRect().top - host.getBoundingClientRect().top;
 
 /** Where the tracking begins, once the reader has it in view. */
-export function trackingPlace(main: HTMLElement) {
-  const tracking = begins(main);
-  if (!tracking || main.scrollTop === 0) return undefined;
-  const top = place(tracking, main);
-  return top < main.clientHeight ? top : undefined;
+export function trackingPlace(host: HTMLElement) {
+  const tracking = begins(host);
+  if (!tracking || host.scrollTop === 0) return undefined;
+  const top = place(tracking, host);
+  return top < host.clientHeight ? top : undefined;
 }
 
-export function holdTracking(main: HTMLElement, top: number) {
-  const tracking = begins(main);
-  if (tracking) main.scrollTop += place(tracking, main) - top;
+export function holdTracking(host: HTMLElement, top: number) {
+  const tracking = begins(host);
+  if (tracking) host.scrollTop += place(tracking, host) - top;
 }
 
 /**
@@ -28,13 +30,15 @@ export class ReviewTracking extends Component<{ children: ReactNode }> {
   private readonly root = createRef<HTMLDivElement>();
 
   getSnapshotBeforeUpdate() {
-    const main = this.root.current?.closest('main');
-    return main ? (trackingPlace(main) ?? null) : null;
+    if (this.root.current?.closest('[data-part=sheet]')) return null;
+    const host = this.root.current?.closest<HTMLElement>('main');
+    return host ? (trackingPlace(host) ?? null) : null;
   }
 
   componentDidUpdate(_props: unknown, _state: unknown, top: number | null) {
-    const main = this.root.current?.closest('main');
-    if (main && top !== null) holdTracking(main, top);
+    if (top === null) return;
+    const host = this.root.current?.closest<HTMLElement>('main');
+    if (host) holdTracking(host, top);
   }
 
   render() {

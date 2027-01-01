@@ -58,9 +58,9 @@ export const choose = async (page: Page, name: string) =>
 /** The page of a machine, from the menu. The menu closes before it acts, and keeps the keys until then. */
 export async function machine(page: Page, name = 'Ce poste') {
   await choose(page, name);
-  const opened = page.getByRole('region', { name, exact: true });
-  await opened.waitFor();
-  return opened;
+  const region = page.getByRole('region', { name, exact: true });
+  await region.waitFor();
+  return region;
 }
 
 /** The « + » of the field, open: a file, and the ways to start again. */

@@ -379,3 +379,29 @@ test('Mes PR space retires from the bar, with or without Usine, while old manife
     assert.equal(comparisonExitCode(result), 2);
   }
 });
+
+test('Usine space retires from the bar into day-pulls while old manifests keep working', () => {
+  for (const [from, expectedRetired] of [
+    ['day-pulls-factory', ['factory']],
+    ['no-personal-factory', ['reviews', 'factory']],
+    ['chief-beside-factory', ['personal', 'reviews', 'factory']],
+  ]) {
+    const baseManifest = MANIFESTS[from];
+    const headManifest = MANIFESTS['day-pulls'];
+    const baseScenes = expectedManifestScenes(baseManifest, SIZES, THEMES);
+    const headScenes = expectedManifestScenes(headManifest, SIZES, THEMES);
+    const plan = planComparison({ baseManifest, headManifest, baseScenes, headScenes });
+    assert.equal(plan.kind, 'manifest-transition');
+    assert.equal(plan.reviewRequired, true);
+    assert.deepEqual(Object.keys(plan.retired).sort(), [...expectedRetired].sort());
+    assert.deepEqual(plan.retired.factory.replacedBy, ['day']);
+    assert.deepEqual(Object.keys(plan.added), []);
+    const result = evaluateComparison({
+      plan,
+      repeatCounts: zeroCounts(baseScenes),
+      headRepeatCounts: zeroCounts(headScenes),
+      changeCounts: zeroCounts(plan.comparable),
+    });
+    assert.equal(comparisonExitCode(result), 2);
+  }
+});

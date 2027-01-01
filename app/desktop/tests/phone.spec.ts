@@ -66,8 +66,7 @@ const orders = (page: Page, hold?: string, today = false) =>
 
 async function factory(page: Page, hold?: string) {
   const rig = await orders(page, hold);
-  await visit(page, 'Usine');
-  return { rig, view: page.getByRole('region', { name: 'Usine', exact: true }) };
+  return { rig, view: page.locator('[data-part=new-work-page]') };
 }
 
 /** What is read again and again while it shows, with the request that reads it. */
@@ -187,7 +186,7 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
   },
   async 'a new order'(page) {
     const { rig, view } = await factory(page);
-    await view.getByRole('button', { name: 'Nouveau travail' }).tap();
+    await page.getByRole('button', { name: 'Nouveau travail' }).tap();
     const text = view.getByLabel('Demande');
     await text.fill('Réparer la redirection');
     return {
@@ -295,7 +294,7 @@ interface Lasting {
 const lasting: Record<string, (page: Page) => Promise<Lasting>> = {
   async 'the launch of an order'(page) {
     const { rig, view } = await factory(page);
-    await view.getByRole('button', { name: 'Nouveau travail' }).tap();
+    await page.getByRole('button', { name: 'Nouveau travail' }).tap();
     await view.getByLabel('Demande').fill('Réparer la redirection');
     const row = view.locator('[data-part=sends]');
     return { rig, asks: 'order', row, act: row.getByRole('button') };

@@ -1,11 +1,11 @@
 import { hand } from './loop';
 
-/** What changes under the pointer. The name of an order gives its press to its line. */
-const shown = 'button:not(.order-pick), a, summary, select, .tab, .choice-row, .order-row, [role=option], [role^=menuitem], [role=separator]';
+/** What changes under the pointer. */
+const shown = 'button, a, summary, select, .tab, .choice-row, [role=option], [role^=menuitem], [role=separator]';
 const pressable = 'button, a, summary, select, .choice-row:not(:has(textarea)), [role=option], [role^=menuitem]';
 const off = ':disabled, [aria-disabled=true], :has(> [aria-disabled=true])';
 /** A scroll starts on one of these too: a finger holds it this long before it is a press. */
-const lines = 'summary, .bleed, .order-pick, [data-item], [role=option], [role^=menuitem]';
+const lines = 'summary, .bleed, [data-item], [role=option], [role^=menuitem]';
 const hold = 70;
 /** A wheel leads the page under the pointer: what comes there meanwhile is pointed at. */
 const roll = 200;
@@ -58,7 +58,7 @@ export function answerTheHand() {
     const el = near(from, pressable);
     if (!el || el.matches(off)) return;
     keyed = by === 'key';
-    const box = (held = el.matches('.order-pick') ? el.closest<HTMLElement>('.order-row')! : el.matches('.word > select') ? el.closest<HTMLElement>('.word')! : el);
+    const box = (held = el.matches('.word > select') ? el.closest<HTMLElement>('.word')! : el);
     const show = () => {
       box.removeAttribute('data-back');
       box.dataset.press = '';

@@ -36,9 +36,8 @@ let html = """
             <div data-part="tabs">
               <div class="tab" data-marked="true"><button data-tab="work"><svg class="size-4.5 shrink-0"></svg><span data-part="tab-name">Thème sombre</span><span data-part="tab-word" class="fact">Écrit le code</span></button><button data-part="close-tab"></button></div>
             </div>
-            <div class="tab"><button data-tab="work"><span data-part="tab-name">Usine</span></button><button data-part="close-tab"></button></div>
+            <div class="tab"><button data-tab="apart"><span data-part="tab-name">web</span></button><button data-part="close-tab"></button></div>
             <button data-part="new-work" class="\(tool) mr-2 ml-2.5 max-w-[calc(2.1875rem+var(--words))] justify-start overflow-hidden"><svg class="size-3.75 shrink-0"></svg><span>Nouveau travail</span></button>
-            <button data-part="views" class="\(tool) ml-auto max-w-[calc(2.1875rem+var(--views))] justify-start overflow-hidden"><svg class="size-3.75 shrink-0"></svg><span class="\(words)">Autres vues</span></button>
           </div>
         </nav>
         <button id="find" data-part="find" class="\(tool)"><svg class="size-3.75 shrink-0"></svg><span class="\(words)">Chercher</span></button>
@@ -64,7 +63,7 @@ let html = """
       </div></main>
     </div>
     <div id="side-pane"></div>
-    <div id="factory-pane"></div>
+    <div id="order-pane"></div>
     <div id="day-pane">
       <section data-part="day" class="column scroller"><h2>Aujourd’hui</h2><p>La confiance se donne dans Claude Code.</p></section>
     </div>

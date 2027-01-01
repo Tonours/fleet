@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { order } from './factory';
 import { small } from './phone';
 import { entries } from './queue';
-import { find, open, poll, stopped, visit, projectPage, toProject } from './rig';
+import { find, open, poll, stopped, projectPage, toProject } from './rig';
 import { act, look, other, sheet, up } from './sheet';
 import type { FullOrder, Improvement, Study } from '../src/factory';
 
@@ -10,7 +10,7 @@ test.use({ timezoneId: 'Europe/Paris' });
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 const why = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry export`';
-const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true }).or(projectPage(page));
+const view = (page: Page) => page.locator('[data-part=day], [data-part=project], [data-part=new-work-page]');
 /** The button whose own press is on its way. */
 const waits = (page: Page) => page.locator('button[data-waiting]');
 /** The mark on a button. What goes on has its own, beside its words, as a step of an order does. */
@@ -23,7 +23,6 @@ async function factory(page: Page, orders: FullOrder[] = [order('export', 'revie
       Object.assign(chat.factory, { enabled: true, acts: true, orders, study });
     },
   });
-  await visit(page, 'Usine');
   return rig;
 }
 
@@ -42,16 +41,17 @@ test('What goes on turns beside its words, as long as Fleet can say so', { tag: 
   await page.clock.install({ time: now });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const { state } = await factory(page, [order('asks', 'reviewing', now, { who: 'owner', hold: why, action: why }), order('starts', 'admitted', now, { who: 'fleet', action: 'starts its agent' })]);
-  const marks = (id: string) => view(page).locator(`[data-order=${id}]`).locator('[data-part=turning]');
   const turns = async (mark: Locator) => {
     await expect(mark).toHaveCSS('animation-name', 'turn');
     await expect(mark).toHaveCSS('animation-duration', '3s');
   };
-  await turns(marks('starts'));
-  await expect(marks('asks')).toHaveCount(0);
+  await toProject(page);
+  await expect(projectPage(page).locator('[data-work=starts] [data-part=ring]')).toHaveAttribute('data-tone', 'running');
+  await expect(projectPage(page).locator('[data-work=asks] [data-part=ring]')).toHaveAttribute('data-tone', 'destructive');
   await look(page, 'Ordre asks');
   await expect(sheet(page)).toContainText('La relecture n’a pas pu se faire, deux fois');
   await expect(sheet(page).locator('[data-part=turning]')).toHaveCount(0);
+  await up(page);
   await look(page, 'Ordre starts');
   await expect(act(page)).toContainText('Son agent démarre.');
   const own = sheet(page).getByRole('complementary').locator('[data-part=turning]');
@@ -61,7 +61,7 @@ test('What goes on turns beside its words, as long as Fleet can say so', { tag: 
   await expect(sheet(page)).toContainText('Hors connexion');
   for (const mark of await sheet(page).locator('[data-part=turning]').all()) await expect(mark).toHaveCSS('animation-name', 'none');
   await up(page);
-  await expect(marks('starts')).toHaveCSS('animation-name', 'none');
+  await expect(projectPage(page).locator('[data-work=starts] [data-part=ring]')).toHaveAttribute('data-tone', 'resting');
 });
 
 /** Presses with the keyboard, then reads the page two frames later: long before an answer is late. */
@@ -161,8 +161,8 @@ test('The word of a wait shows where it has room beside its mark, and nowhere el
   await expect(view(page).getByRole('alert')).toHaveText('Pas parti : Fleet ne répond pas. Rien n’a changé.');
   await expect(waits(page)).toHaveCount(0);
 
-  await projectPage(page).getByRole('button', { name: 'Usine' }).click();
-  await view(page).getByRole('button', { name: 'Nouveau travail' }).click();
+  await projectPage(page).getByRole('button', { name: 'Aujourd’hui' }).click();
+  await page.getByRole('button', { name: 'Nouveau travail' }).click();
   const form = view(page).getByRole('form', { name: 'Nouveau travail' });
   await form.getByLabel('Demande').fill('Réparer la redirection après la connexion');
   holdRequest('order');

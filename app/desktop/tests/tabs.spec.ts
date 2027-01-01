@@ -3,7 +3,7 @@ import type { FullOrder, OrderPhase } from '../src/factory';
 import { beside, day, every, guests, list as third, name, night, now, portal, search, subjects } from './beside';
 import { blocks, evidence, order } from './factory';
 import { bars, enlarge, goBack, pocket, small, unfit } from './phone';
-import { choose, find, here as lit, otherViews, places as bar, poll, shapes, source, visit } from './rig';
+import { choose, find, here as lit, otherViews, places as bar, poll, projectPage, shapes, source, toProject, visit } from './rig';
 import { act, agent, look, other, part, pr, sheet, step, steps, title, worker, works } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -119,7 +119,7 @@ const several = () => [
   one('session', 'reviewing', 'Garder la session', { who: 'fleet', action: 'review.logic: round 1 runs', pr: pull(94) }),
   one('csv', 'planning', 'Exporter les factures en CSV'),
 ];
-const inUsine = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
+const newWorkPage = (page: Page) => page.locator('[data-part=new-work-page]');
 const merge = (number = 97) => one('mail', 'ready', 'Notifications par mail', { who: 'owner', action: `merge https://github.com/atelier/portail/pull/${number} on GitHub`, pr: pull(number) });
 /** The cross of a work in hand. */
 const cross = (page: Page, name: string) => bar(page).getByRole('button', { name: `Fermer l’onglet ${name}` });
@@ -152,14 +152,14 @@ const shares = (page: Page) =>
     const open = header.querySelector('.tab[data-lit]')!;
     const lit = box(open);
     const view = box(list);
-    const [day, ...others] = [header.querySelector('.tab')!, list, ...header.querySelectorAll('[data-part=hands] > .tab, [data-part=new-work], [data-part=views], [data-part=find], [data-part=machines]')].map(box);
+    const [day, ...others] = [header.querySelector('.tab')!, list, ...header.querySelectorAll('[data-part=hands] > .tab, [data-part=new-work], [data-part=find], [data-part=machines]')].map(box);
     /** Whether the words of a button show whole, not at all, or cut. */
     const worded = (part: string) => {
       const button = header.querySelector(`[data-part=${part}]`)!;
       const [words, own] = [button.querySelector('span')!, button].map((el) => el.getBoundingClientRect());
       return words.width > 0 && (words.right <= own.right ? true : words.left < own.right - 12 ? 'cut' : false);
     };
-    const [words, views] = [worded('new-work'), worded('views')];
+    const words = worded('new-work');
     const names = (all: typeof tabs) => all.map(({ name, width }) => `${name} ${Math.round(width)}`);
     return {
       smallest: Math.min(...tabs.map(({ width }) => width)),
@@ -168,9 +168,8 @@ const shares = (page: Page) =>
       wide: names(tabs.filter(({ width }) => width > 340.1)),
       over: [...names(tabs.slice(1).filter(({ left }, i) => left < tabs[i].right - 0.5)), ...names(others.filter(({ left }, i) => left < (others[i - 1] ?? day).right - 0.5))],
       outside: names([...others.filter(({ right }) => right > innerWidth), ...(list.contains(open) && (lit.left < view.left - 0.5 || lit.right > view.right + 0.5) ? [lit] : [])]),
-      cut: [words, views].filter((shows) => shows === 'cut'),
+      cut: [words].filter((shows) => shows === 'cut'),
       words,
-      views,
       scrolls: list.scrollWidth > list.clientWidth + 1,
     };
   });
@@ -232,7 +231,7 @@ test('A launch read in the background leaves the active agent tab alone', { tag:
   await expect(field).toBeFocused();
   await expect(lit(page)).toContainText('Filtres de recherche');
   read();
-  await expect(page.locator('[data-part=factory] [data-order]')).toHaveCount(1);
+  await expect(place(page, 'Trier la liste de portail')).toBeVisible();
   await expect(lit(page)).toContainText('Filtres de recherche');
   await expect(field).toBeFocused();
 });
@@ -280,7 +279,7 @@ test('A launch read before the page that was left is drawn again leaves the work
   await expect.poll(() => answered).toBeGreaterThan(0);
   await page.evaluate(() => new Promise((done) => setTimeout(done, 200)));
   await page.evaluate(() => void dispatchEvent(new Event('test:free')));
-  await expect(page.locator('[data-part=factory] [data-order]')).toHaveCount(1);
+  await expect(place(page, 'Trier la liste de portail')).toBeVisible();
   await expect(lit(page)).toContainText('Filtres de recherche');
   await expect(field).toBeFocused();
 });
@@ -372,11 +371,10 @@ test.describe('bar', () => {
         await place(page, at).last().dispatchEvent('click');
         await expect(lit(page)).toContainText(at);
         await page.evaluate(() => document.fonts.ready);
-        /** The other views give their words up before a work loses any width, then a new work does, then the list scrolls. */
+        /** A new work gives its words up before a work loses any width, then the list scrolls. */
         const fair = async (said: string) => {
           await expect.poll(() => shares(page), said).toMatchObject({ narrow: [], wide: [], over: [], outside: [], cut: [] });
-          const { smallest, largest, words, views, scrolls } = await shares(page);
-          if (views) expect(smallest, said).toBeGreaterThanOrEqual(223.9);
+          const { smallest, largest, words, scrolls } = await shares(page);
           if (words) expect(smallest, said).toBeGreaterThanOrEqual(175.9);
           if (scrolls) expect(largest, said).toBeCloseTo(136, 0);
           return { words, scrolls };
@@ -384,8 +382,8 @@ test.describe('bar', () => {
         const { words, scrolls } = await fair(`${n} at ${width} px`);
         if (n < 4) expect(words, `${n} at ${width} px`).toBe(true);
         expect(scrolls, `${n} at ${width} px`).toBe(n === 40 || (n === 6 && width < 1440));
-        await page.keyboard.press('u');
-        await expect(lit(page)).toContainText('Usine');
+        await page.keyboard.press('f');
+        await expect(lit(page)).toContainText('Le Chief');
         expect((await fair(`${n} and a view at ${width} px`)).scrolls, `${n} and a view at ${width} px`).toBe(n === 40 || (n === 6 && width < 2200));
       }
     });
@@ -605,9 +603,9 @@ test.describe('bar', () => {
   test('A page that is no work has its own place after them, and its cross leads back to the day', { tag: '@flow' }, async ({ page }) => {
     await start(page, [...several(), merge()]);
     await hold(page, 'Thème sombre', 'Garder la session');
-    await visit(page, 'Usine');
-    await expect(lit(page)).toHaveText('Usine1 pour toi');
-    expect(await bar(page).locator('[data-part=tab-name]').allTextContents()).toEqual(['Aujourd’hui', 'Thème sombre', 'Garder la session', 'Usine']);
+    await page.keyboard.press('f');
+    await expect(lit(page)).toContainText('Le Chief');
+    expect(await bar(page).locator('[data-part=tab-name]').allTextContents()).toEqual(['Aujourd’hui', 'Thème sombre', 'Garder la session', 'Le Chief']);
     await bar(page).getByRole('button', { name: 'Nouveau travail' }).click();
     await expect(lit(page)).toHaveText('Nouveau travailpas encore lancé');
     await expect(bar(page).getByRole('button', { name: 'Nouveau travail', exact: true })).toHaveCount(0);
@@ -615,26 +613,6 @@ test.describe('bar', () => {
     await expect(pane(page)).toBeVisible();
     await expect(lit(page)).toContainText('Aujourd’hui');
     expect(await names(page)).toEqual(['Thème sombre', 'Garder la session']);
-  });
-
-  test('The keys that go over the orders of Usine take none in hand, the one that opens them does', { tag: '@flow' }, async ({ page }) => {
-    await start(page, several());
-    await hold(page, 'Garder la session');
-    await visit(page, 'Usine');
-    const rows = inUsine(page).locator('[data-order] [data-item]');
-    await expect(rows.first()).toBeFocused();
-    await page.keyboard.press('ArrowDown');
-    await page.keyboard.press('j');
-    await expect(rows.nth(2)).toBeFocused();
-    await expect(lit(page)).toContainText('Usine');
-    expect(await names(page)).toEqual(['Garder la session']);
-    await inUsine(page).locator('[data-order=csv] [data-item]').press('ArrowRight');
-    await expect(title(page)).toHaveText('Exporter les factures en CSV');
-    await expect(lit(page)).toContainText('Exporter les factures en CSV');
-    expect(await names(page)).toEqual(['Garder la session', 'Exporter les factures en CSV']);
-    await place(page, 'Garder la session').click();
-    await expect(title(page)).toHaveText('Garder la session');
-    await expect(lit(page)).toContainText('Garder la session');
   });
 
   test('The step that one reads there is kept with the place of its order', { tag: '@flow' }, async ({ page }) => {
@@ -673,7 +651,7 @@ test.describe('bar', () => {
     const asked = ['Relire le guide', 'Traduire la page'];
     for (const asks of asked) {
       await bar(page).getByRole('button', { name: 'Nouveau travail' }).click();
-      const form = inUsine(page).getByRole('form', { name: 'Nouveau travail' });
+      const form = newWorkPage(page).getByRole('form', { name: 'Nouveau travail' });
       await form.getByLabel('Demande').fill(asks);
       await form.getByRole('button', { name: 'Lancer sur portail' }).click();
       await expect(lit(page)).toHaveText(`${asks}Démarre`);
@@ -686,7 +664,7 @@ test.describe('bar', () => {
     const { holdRequest, chat } = await start(page, several());
     await hold(page, 'Thème sombre');
     await bar(page).getByRole('button', { name: 'Nouveau travail' }).click();
-    const form = inUsine(page).getByRole('form', { name: 'Nouveau travail' });
+    const form = newWorkPage(page).getByRole('form', { name: 'Nouveau travail' });
     await form.getByLabel('Demande').fill('Relire le guide de mise en route');
     const orders = holdRequest('orders');
     await form.getByRole('button', { name: 'Lancer sur portail' }).click();
@@ -705,30 +683,32 @@ test.describe('bar', () => {
       const { holdRequest } = await start(page, several());
       await hold(page, 'Thème sombre');
       await bar(page).getByRole('button', { name: 'Nouveau travail' }).click();
-      const form = inUsine(page).getByRole('form', { name: 'Nouveau travail' });
+      const form = newWorkPage(page).getByRole('form', { name: 'Nouveau travail' });
       await form.getByLabel('Demande').fill('Relire le guide de mise en route');
       const act = holdRequest('order');
       await form.getByRole('button', { name: 'Lancer sur portail' }).click();
       await expect.poll(act.waiting).toBe(true);
-      if (elsewhere === 'another view') await visit(page, 'Usine');
-      else {
-        await inUsine(page).getByRole('button', { name: 'En cours' }).click();
-        await look(page, 'Garder la session');
+      if (elsewhere === 'another view') {
+        await page.getByRole('button', { name: 'Ce poste' }).click();
+        await page.getByRole('menuitem', { name: /^Ce poste/ }).click();
+      } else {
+        await place(page, 'Aujourd’hui').click();
+        await row(page, 'Garder la session').click();
       }
-      const reads = elsewhere === 'another view' ? 'Usine' : 'Garder la session';
+      const reads = elsewhere === 'another view' ? 'Ce poste' : 'Garder la session';
       act.pass();
       await expect(place(page, 'Relire le guide')).toBeVisible();
       expect(await names(page)).toEqual(['Thème sombre', ...(elsewhere === 'another view' ? [] : [reads]), 'Relire le guide de mise en route']);
       await expect(lit(page)).toContainText(reads);
       if (elsewhere === 'another order') return expect(title(page)).toHaveText(reads);
-      await expect(inUsine(page).locator('[data-item]').filter({ hasText: 'Relire le guide de mise en route' })).toBeVisible();
+      await expect(page.locator('[data-part=machine]')).toBeVisible();
     });
 
   /** Launches a work, and opens its order from the day before its launch is confirmed. Returns what confirms it. */
   async function unconfirmed(page: Page) {
     const { holdRequest, chat } = await start(page, several());
     await bar(page).getByRole('button', { name: 'Nouveau travail' }).click();
-    const form = inUsine(page).getByRole('form', { name: 'Nouveau travail' });
+    const form = newWorkPage(page).getByRole('form', { name: 'Nouveau travail' });
     await form.getByLabel('Demande').fill('Relire le guide');
     const act = holdRequest('order');
     await form.getByRole('button', { name: 'Lancer sur portail' }).click();
@@ -751,7 +731,7 @@ test.describe('bar', () => {
       await expect.poll(() => names(page)).toEqual([]);
       if (next === 'a new work') {
         await bar(page).getByRole('button', { name: 'Nouveau travail' }).click();
-        await expect(inUsine(page).getByRole('button', { name: 'Lancement…' })).toBeVisible();
+        await expect(newWorkPage(page).getByRole('button', { name: 'Lancement…' })).toBeVisible();
       }
       await confirm();
       expect(await names(page)).toEqual([]);
@@ -888,9 +868,12 @@ test.describe('place', () => {
     const field = beside(page).getByRole('textbox', { name: 'Message direct à Nora' });
     await field.fill('Une moitié de phrase');
     await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(4, 10));
-    for (const elsewhere of ['Thème sombre', 'Reparer la ci', 'Aujourd’hui', 'Usine'] as const) {
-      if (elsewhere === 'Usine') await visit(page, elsewhere);
-      else await place(page, elsewhere).click();
+    for (const elsewhere of ['Thème sombre', 'Reparer la ci', 'Aujourd’hui', 'Le Chief'] as const) {
+      if (elsewhere === 'Le Chief') {
+        await page.keyboard.press('Control+k');
+        await page.getByRole('dialog', { name: 'Rechercher' }).getByRole('searchbox').fill('Ce qu’il fait pour toi');
+        await page.getByRole('dialog', { name: 'Rechercher' }).getByRole('option', { name: /Ce qu’il fait pour toi/ }).click();
+      } else await place(page, elsewhere).click();
       await expect(field, elsewhere).toHaveCount(0);
       await place(page, 'Filtres de recherche').click();
       await expect(field, elsewhere).toBeFocused();
@@ -986,13 +969,12 @@ test.describe('place', () => {
       await expect(sheet(page).getByRole('article')).toHaveAccessibleName('Ordre introuvable');
       await expect(sheet(page).getByRole('article')).toContainText('Introuvable à la dernière lecture');
       for (const act of ['Lire à nouveau', 'Chercher dans les travaux finis']) await expect(sheet(page).getByRole('button', { name: act })).toBeInViewport({ ratio: 1 });
-      await expect(inUsine(page)).toBeHidden();
       await expect(page.getByRole('textbox', { name: 'Message au Chief' }), 'nor the Chief beside it').toBeHidden();
     };
     await missing();
     await expect(lit(page)).toHaveText('Retirer l’ancien menuIntrouvable');
-    await visit(page, 'Usine');
-    await expect(inUsine(page).locator('[data-order]')).toHaveCount(4);
+    await place(page, 'Aujourd’hui').click();
+    await expect(pane(page)).toBeVisible();
     await expect(sheet(page)).toHaveCount(0);
 
     await look(page, 'Exporter les factures en CSV');
@@ -1169,8 +1151,8 @@ test.describe('place', () => {
 
     // The list that they come from is longer by now: their own lines stay where they were.
     chat.factory.orders = [one('new', 'planning', 'Lire les traces'), one('other', 'planning', 'Relire le guide'), ...long()];
-    await expect(page.locator('[data-part=factory] [data-order]')).toHaveCount(6);
     await place(page, 'Aujourd’hui').click();
+    await expect(row(page, 'Lire les traces')).toBeVisible();
     await place(page, 'Garder la session').click();
     await expect(checks).toBeFocused();
     await expect.poll(() => stands(article(page, 'Garder la session'))).toBe(session);
@@ -1213,20 +1195,22 @@ test.describe('place', () => {
     expect(await stands(article(page, 'Thème sombre'))).toBe(at);
   });
 
-  test('An order keeps the keyboard where one left it, whatever one presses in Usine meanwhile', { tag: '@flow' }, async ({ page }) => {
+  test('An order keeps the keyboard where one left it, whatever one opens meanwhile', { tag: '@flow' }, async ({ page }) => {
     await start(page, several());
     await row(page, 'Thème sombre').click();
-    const button = (name: string) => inUsine(page).getByRole('button', { name, exact: true });
-    for (const [what, press] of [['a view', button('Projets')], ['a new work', button('Nouveau travail')], ['another order', inUsine(page).locator('[data-order=csv] [data-item]')]] as const) {
+    for (const what of ['a project', 'a new work', 'another order'] as const) {
       await expect(title(page), what).toHaveText('Thème sombre');
       await step(page, 'Contrôles').focus();
-      await visit(page, 'Usine');
-      if (what === 'another order') await button('En cours').click();
-      await press.click();
-      if (what === 'a view') {
-        await page.getByRole('menuitem', { name: 'portail' }).click();
+      if (what === 'a project') {
+        await place(page, 'Aujourd’hui').click();
+        await toProject(page, 'portail');
         await expect(lit(page)).toHaveText('portail');
-        await page.locator('[data-part=project]').getByRole('button', { name: 'Usine' }).click();
+        await projectPage(page).getByRole('button', { name: 'Aujourd’hui' }).click();
+      } else if (what === 'a new work') {
+        await bar(page).getByRole('button', { name: 'Nouveau travail' }).click();
+      } else {
+        await place(page, 'Aujourd’hui').click();
+        await row(page, 'Exporter les factures en CSV').click();
       }
       await expect(lit(page), what).not.toContainText('Thème sombre');
       await place(page, 'Thème sombre').click();
@@ -1283,8 +1267,8 @@ test.describe('place', () => {
   test('A control that has left meanwhile leaves the keyboard to its page, and not to another one', { tag: '@flow' }, async ({ page }) => {
     const { chat } = await start(page, several().map((order) => ({ ...order, ...halted })));
     const restarts = sheet(page).getByRole('button', { name: 'Relancer' });
-    await visit(page, 'Usine');
     await look(page, 'Garder la session');
+    await visit(page, 'Aujourd’hui');
     await look(page, 'Thème sombre');
     await expect(title(page)).toHaveText('Thème sombre');
     await restarts.focus();
@@ -1297,13 +1281,14 @@ test.describe('place', () => {
     await expect(restarts).toHaveCount(0);
   });
 
-  for (const from of ['Aujourd’hui', 'Usine'] as const)
+  for (const from of ['Aujourd’hui', 'Ce qu’il fait pour toi'] as const)
     test(`A link that names a step leads to it, wherever one left its order, pressed from ${from}`, { tag: '@flow' }, async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 560 });
       await start(page, long(), { prepare: said('Regarde `dark:checking`.') });
       await row(page, 'Thème sombre').click();
       await reads(sheet(page), 9999);
-      await visit(page, from);
+      if (from === 'Ce qu’il fait pour toi') await page.keyboard.press('f');
+      else await visit(page, from);
       await page.getByRole('link', { name: 'Ouvrir l’ordre Thème sombre, Contrôles' }).click();
       await expect(title(page)).toHaveText('Thème sombre');
       await expect(step(page, 'Contrôles')).toHaveAttribute('aria-current', 'true');
@@ -1312,7 +1297,7 @@ test.describe('place', () => {
       await expect(head).toBeInViewport({ ratio: 1 });
     });
 
-  test('A link pressed beside the list leaves nothing of the conversation, and its order has the keyboard once it is read', { tag: '@flow' }, async ({ page }) => {
+  test('A link pressed beside a sheet leaves nothing of the conversation, and its order has the keyboard once it is read', { tag: '@flow' }, async ({ page }) => {
     const old = one('oabcdefgh1', 'abandoned', 'Retirer l’ancien menu', { closedAt: now - 9e6 });
     const recent = Array.from({ length: 8 }, (_, i) => one(`d${i}`, 'delivered', `Livré ${i}`, { closedAt: now - i * 60_000 }));
     const { holdRequest } = await start(page, [...several(), ...recent, old], {
@@ -1322,11 +1307,11 @@ test.describe('place', () => {
       },
     });
     const link = page.getByRole('link', { name: 'Ouvrir l’ordre oabcdefgh1' });
-    await visit(page, 'Usine');
+    await page.keyboard.press('f');
     await expect(link).toBeVisible();
     const orders = holdRequest('orders');
     await link.click();
-    await expect(inUsine(page)).toContainText('Lecture de l’ordre…');
+    await expect(sheet(page)).toContainText('Lecture de l’ordre…');
     await expect(link).toBeHidden();
     // The day has the conversation too: pressed again there, it leads to the same order.
     await place(page, 'Aujourd’hui').click();
@@ -1360,9 +1345,12 @@ test.describe('place', () => {
     const field = agent(page).getByRole('textbox');
     await field.fill('Et le mode sombre des graphiques ?');
     await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(3, 10));
-    for (const elsewhere of ['Garder la session', 'Aujourd’hui', 'Usine'] as const) {
-      if (elsewhere === 'Usine') await visit(page, elsewhere);
-      else await place(page, elsewhere).click();
+    for (const elsewhere of ['Garder la session', 'Aujourd’hui', 'Le Chief'] as const) {
+      if (elsewhere === 'Le Chief') {
+        await page.keyboard.press('Control+k');
+        await page.getByRole('dialog', { name: 'Rechercher' }).getByRole('searchbox').fill('Ce qu’il fait pour toi');
+        await page.getByRole('dialog', { name: 'Rechercher' }).getByRole('option', { name: /Ce qu’il fait pour toi/ }).click();
+      } else await place(page, elsewhere).click();
       await expect(article(page, 'Thème sombre'), elsewhere).toHaveCount(0);
       await place(page, 'Thème sombre').click();
       await expect(field, elsewhere).toBeFocused();
@@ -1440,8 +1428,8 @@ test.describe('place', () => {
     await expect(file).toBeFocused();
     await expect(detail.locator('[data-row] details[open]')).toHaveCount(nowOpen);
     expect(read, 'nothing is read again').toBe(before);
-    await visit(page, 'Usine');
-    await expect(inUsine(page)).toBeVisible();
+    await page.keyboard.press('f');
+    await expect(page.locator('[data-part=chief-page]')).toBeVisible();
     expect(await page.getByRole('main').evaluate((el) => el.scrollTop), 'the line of another work is none of this one').toBe(0);
   });
 
@@ -1553,12 +1541,12 @@ test.describe('place', () => {
     await expect(detail).toContainText('PR 239');
     expect(await detail.evaluate((el) => el.scrollTop)).toBe(0);
 
-    // Its tab goes while « Usine » shows the list: closing it stays on the list.
-    await visit(page, 'Usine');
-    await expect(inUsine(page)).toBeVisible();
+    // Its tab goes while another view shows: closing it stays on that view.
+    await page.keyboard.press('f');
+    await expect(page.locator('[data-part=chief-page]')).toBeVisible();
     await cross(page, 'Affiner les droits').click();
     await expect(cross(page, 'Affiner les droits')).toHaveCount(0);
-    await expect(inUsine(page)).toBeVisible();
+    await expect(page.locator('[data-part=chief-page]')).toBeVisible();
   });
 
   test('An agent, a pull request and a review that one takes back are as one left them', { tag: '@flow' }, async ({ page }) => {
@@ -1901,8 +1889,8 @@ test.describe('place', () => {
     await place(page, 'Corriger les exemples').click();
     const older = review.locator('summary', { hasText: 'Essais précédents' });
     await older.focus();
-    await visit(page, 'Usine');
-    await expect(lit(page)).toContainText('Usine');
+    await page.keyboard.press('f');
+    await expect(lit(page)).toContainText('Le Chief');
     await place(page, 'Corriger les exemples').click();
     await expect(review).toContainText('orriger les exemples');
     await expect(older).toBeFocused();
@@ -1912,7 +1900,7 @@ test.describe('place', () => {
     await expect(detail).toContainText('PR 239');
     const demo = detail.getByRole('button', { name: 'Chercher une démo' });
     await demo.focus();
-    await visit(page, 'Usine');
+    await page.keyboard.press('f');
     await place(page, 'Aujourd’hui').click();
     await place(page, 'Affiner les droits').click();
     await expect(demo).toBeFocused();
@@ -2053,7 +2041,7 @@ test.describe('place', () => {
     await beside(page).locator('[data-target=fold]').click();
     const before = beside(page).getByRole('button', { name: 'Messages précédents' });
     await before.focus();
-    await visit(page, 'Usine');
+    await visit(page, 'Aujourd’hui');
     await look(page, 'Garder la session');
     const restarts = sheet(page).getByRole('button', { name: 'Relancer' });
     await restarts.focus();
@@ -2348,7 +2336,7 @@ test.describe('keys', () => {
     await page.keyboard.press('Escape');
     await page.keyboard.press('n');
     await expect(lit(page)).toHaveText('Nouveau travailpas encore lancé');
-    await expect(inUsine(page).getByLabel('Demande')).toBeFocused();
+    await expect(newWorkPage(page).getByLabel('Demande')).toBeFocused();
     // From a step of an order too: Tab goes over the steps.
     await place(page, 'Thème sombre').click();
     await steps(page).nth(1).focus();
@@ -2363,9 +2351,9 @@ test.describe('keys', () => {
     await page.reload();
     await expect(place(page, 'Aujourd’hui')).toContainText('lecture…');
     await page.keyboard.press('n');
-    await expect(inUsine(page)).toContainText('Lecture des ordres…');
+    await expect(newWorkPage(page)).toContainText('Lecture des ordres…');
     orders.pass();
-    await expect(inUsine(page).getByRole('form', { name: 'Nouveau travail' }).getByLabel('Demande')).toBeFocused();
+    await expect(newWorkPage(page).getByRole('form', { name: 'Nouveau travail' }).getByLabel('Demande')).toBeFocused();
   });
 
   test('What one scrolls sideways with the keyboard keeps its arrows', { tag: '@flow' }, async ({ page }) => {
@@ -2481,7 +2469,7 @@ test.describe('thumb', () => {
       expect(await unfit(page)).toEqual([]);
       expect(await shapes(page)).toEqual([]);
       expect((await pane(page).boundingBox())!.y, 'nothing is left of the bar over the page').toBe(32);
-      await visit(page, 'Usine');
+      await page.locator('[data-project-link=portail]').tap();
       await expect.poll(async () => (await stands(page)).holds).toContain('Fermer, revenir à la journée');
       const view = await stands(page);
       expect(view).toEqual({ ...fine, holds: view.holds });
@@ -2517,13 +2505,13 @@ test.describe('thumb', () => {
     const { holdRequest } = await phone(page, undefined, [one('guide', 'building', 'Guide')]);
     await visit(page, 'Aujourd’hui');
     await bar(page).getByRole('button', { name: 'Nouveau travail' }).tap();
-    const form = inUsine(page).getByRole('form', { name: 'Nouveau travail' });
+    const form = newWorkPage(page).getByRole('form', { name: 'Nouveau travail' });
     await form.getByLabel('Demande').fill('Garder la session');
     const act = holdRequest('order');
     await form.getByRole('button', { name: 'Lancer sur portail' }).tap();
     await expect.poll(act.waiting).toBe(true);
     await place(page, 'Aujourd’hui').tap();
-    await visit(page, 'Usine');
+    await bar(page).getByRole('button', { name: 'Nouveau travail' }).tap();
     act.pass();
     await expect(lit(page)).toContainText('Garder la session');
     await goBack(page);
@@ -2669,7 +2657,7 @@ test.describe('thumb', () => {
       await expect(create).toHaveCount(width < 380 ? 1 : 0);
       expect(await unfit(page)).toEqual([]);
       await page.keyboard.press('Escape');
-      await visit(page, 'Usine');
+      await page.locator('[data-project-link=portail]').tap();
       const leave = bar(page).getByRole('button', { name: 'Fermer, revenir à la journée' });
       await expect(leave).toBeInViewport({ ratio: 1 });
       expect(await stands(page)).toMatchObject({ over: [], outside: [], small: [] });
@@ -2679,7 +2667,7 @@ test.describe('thumb', () => {
       await leave.tap();
       await others(page).tap();
       await create.tap();
-      await expect(inUsine(page).getByRole('form', { name: 'Nouveau travail' })).toBeVisible();
+      await expect(newWorkPage(page).getByRole('form', { name: 'Nouveau travail' })).toBeVisible();
     });
 
   test('It leaves its room to the keyboard until the keyboard has gone, not until the field has', { tag: '@flow' }, async ({ page }) => {
@@ -2710,9 +2698,10 @@ test.describe('thumb', () => {
     }
   });
 
-  test('The search, the other views and the computer stand in the head of the day', { tag: '@flow' }, async ({ page }) => {
+  test('The search and the computer stand in the head of the day', { tag: '@flow' }, async ({ page }) => {
     await phone(page);
-    const tools = [page.getByRole('button', { name: 'Chercher' }), otherViews(page), source(page)];
+    await expect(otherViews(page)).toHaveCount(0);
+    const tools = [page.getByRole('button', { name: 'Chercher' }), source(page)];
     for (const tool of tools) {
       await expect(pane(page).locator(tool)).toBeInViewport({ ratio: 1 });
       const { width, height } = (await tool.boundingBox())!;

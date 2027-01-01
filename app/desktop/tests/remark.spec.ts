@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ChangedFile } from '../src/pull';
 import { beside, day, name, now, portal, says as speaks, search, type Ask } from './beside';
@@ -548,6 +549,43 @@ test('When nobody knows whether they left, the act verifies it and sends nothing
   await act(page, 'Renvoyer 2 corrections').click();
   await expect(gone(page)).toHaveCount(2);
   expect(rig.chat.direct.map(({ operation, message }) => [operation, message])).toEqual([[operation, both]]);
+});
+
+test('After its agent started again Fleet is asked what the one before it got, and nothing leaves twice', { tag: '@flow' }, async ({ page }) => {
+  const rig = await two(page);
+  const iris = rig.subjects.find(({ agent }) => agent === 'Iris')!;
+  const restarts = async (run: string) => {
+    iris.run = run;
+    await page.reload();
+    await expect(boxes(page)).toHaveCount(2);
+  };
+  const first = await lost(page, rig, () => act(page, 'Renvoyer 2 corrections').click(), 'offline');
+  await restarts('2');
+  await expect(says(page)).toHaveText('Pas parti : Fleet ne l’a pas reçu. Tes corrections restent ici.');
+  expect(await pending(page)).toBeUndefined();
+
+  const sent = rig.holdRequest('agent-message');
+  await page.clock.runFor(300);
+  await act(page, 'Renvoyer 2 corrections').click();
+  await expect.poll(sent.calls).toBe(1);
+  const second = await pending(page);
+  expect(second).not.toBe(first);
+  sent.pass();
+  await expect(gone(page)).toHaveCount(2);
+  expect(rig.chat.direct.map(({ operation }) => operation)).toEqual([second]);
+});
+
+test('What the agent got before it started again counts as sent', { tag: '@flow' }, async ({ page }) => {
+  const rig = await two(page);
+  const iris = rig.subjects.find(({ agent }) => agent === 'Iris')!;
+  const operation = (await lost(page, rig, () => act(page, 'Renvoyer 2 corrections').click(), 'offline'))!;
+  const generation = createHash('sha256').update(iris.id).digest('hex');
+  rig.chat.direct.push({ seq: 1, operation, mission: 'parent', thread: iris.id, generation, message: both, sent: now, received: null, answered: null, reply: null });
+  iris.run = '2';
+  await page.reload();
+  await expect(gone(page)).toHaveCount(2);
+  await expect(says(page)).toBeHidden();
+  expect(has(rig)).toEqual([both]);
 });
 
 test('A correction that is too long keeps the others here, and the act leads to it', { tag: '@flow' }, async ({ page }) => {

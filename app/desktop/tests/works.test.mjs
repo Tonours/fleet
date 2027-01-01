@@ -81,6 +81,10 @@ test('the day and the tab count only corrections waiting on this PR', () => {
     assert.equal(going[0].says, says);
     assert.equal(going[1].word, 'Écrit le code');
   }
+  // The question of its agent is what the owner has to read.
+  const asks = mine('answer its question: `fleet context --question q1`', { pr: { number: 7, url: url(7), weakened: [] } });
+  const { waits } = read({ orders: [order('a', asks)], corrections: new Map([['personal:atelier/portail#7', 1]]) });
+  assert.deepEqual([waits[0].gesture, waits[0].says], ['answer', 'Son agent attend ta réponse.']);
 });
 
 test('two orders of one project are two works', () => {

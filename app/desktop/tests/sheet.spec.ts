@@ -289,16 +289,19 @@ test('In one column L does nothing under the talk', { tag: '@flow' }, async ({ p
 });
 
 test('The round of a review is told of the version that it read, and of no other', { tag: '@flow' }, async ({ page }) => {
-  const { chat } = await read(page, ready());
+  const { chat, pull } = await read(page, ready());
   const logic = part(page, 'Relecture').getByRole('list', { name: 'Relectures' }).getByRole('listitem').first();
   await expect(logic).toHaveText('Logiquetour 1, rien de bloquant');
   chat.factory.lost = 'redirection';
+  pull.head = '2'.repeat(40);
   chat.factory.orders = [ready({ movedAt: Date.now(), pr: { ...pr, checks: passed('build', 'types', 'tests'), head: '2'.repeat(40) } })];
   await next(page, 'Un nouveau commit est là').click();
   await expect(logic).toHaveText('Logiqueacquis');
+  await poll(page);
   /** Nor when it was given since that reading. */
   const before = reviewing({ movedAt: Date.now() + 1, reviews: ready().reviews });
   chat.factory.lost = undefined;
+  pull.head = pr.head;
   chat.factory.orders = [before];
   await next(page, 'Un nouveau commit est là').click();
   await expect(part(page, 'Relecture').getByRole('region', { name: 'Logique' })).toContainText('La fin de l’adresse');
@@ -389,6 +392,36 @@ for (const [how, one, then, reads, says] of [
     await decide.press('Enter');
     await expect.poll(() => opens.calls() + chat.factory.acted.length).toBe(1);
   });
+
+test('Files that Fleet has not checked yet are not merged, and are not read twice once it has', { tag: '@flow' }, async ({ page }) => {
+  const { chat, pull } = await read(page, ready());
+  const merge = act(page).getByRole('link', { name: 'Fusionner #241' });
+  await expect(merge).toBeVisible();
+  pull.head = '2'.repeat(40);
+  pull.files = [changed('src/auth/returnTo.ts', {}, 'return')];
+  await poll(page);
+  await next(page, 'Un nouveau commit est là').click();
+  await expect(part(page, 'Changement')).toContainText('returnTo.ts');
+  await expect(act(page)).toContainText('Fleet n’a pas encore contrôlé ce commit.');
+  await expect(merge).toHaveCount(0);
+
+  chat.factory.orders = [second(ready())];
+  await expect(merge).toBeVisible();
+  await expect(version(page)).toHaveText(/^Version 2/);
+  await expect(version(page).getByRole('button')).toHaveCount(0);
+});
+
+test('A review of the commit before is not shown under the next one', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await read(page, contested());
+  const found = part(page, 'Relecture').getByText('Une adresse d’un autre site est suivie après la connexion.');
+  await expect(found).toBeVisible();
+  chat.factory.lost = 'redirection';
+  chat.factory.orders = [second(contested({ reviews: [] }))];
+  await next(page).click();
+  await expect(version(page)).toHaveText(/^Version 2/);
+  await expect(found).toHaveCount(0);
+  await expect(part(page, 'Relecture')).toBeVisible();
+});
 
 test('A later version leaves the warning where it was read', { tag: '@flow' }, async ({ page }) => {
   const caution = 'main requires no check on GitHub, so every one that reports on the PR counts instead. This proves less.';

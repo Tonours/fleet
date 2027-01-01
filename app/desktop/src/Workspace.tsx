@@ -1760,7 +1760,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             onAnswered={confirm}
             headingId={askedId}
             keys={keys}
-            idle={space !== 'chief' && !day}
+            idle={space !== 'chief' && (!day || exchangeOpen)}
             refresh={retry}
             {...ways}
           />

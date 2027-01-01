@@ -362,6 +362,10 @@ test.describe('Phone', () => {
     await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
     await expect(page.locator('#day-pane')).toHaveAttribute('inert', '');
 
+    // Pressing `1` while focus is in Échange must never select the hidden day decision.
+    await page.keyboard.press('1');
+    await expect(page.locator('#day-pane input[type=radio]:checked')).toHaveCount(0);
+
     // Open soft keyboard inside Échange and send a message: it must stay inside Échange (not jump to Fleet).
     await field(page).tap();
     await field(page).fill('Point rapide depuis Échange');

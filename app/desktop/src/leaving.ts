@@ -44,6 +44,9 @@ export const leaveSteps = (from: number, edge: 1 | -1, wide: number, speed: numb
 /** Critically damped return spring for a sheet returning from `sheetDrop(p)` to `0`. */
 export const sheetCancelSteps = (p: number) => spring(sheetDrop(p), 0, 0, 0.03);
 
+/** Where Android starts a back gesture, in pixels from each side. */
+const edgeWidth = 30;
+
 /** Damped resistance at the first or last work in the bar, shared with `drag.ts` (`stiff = 1.6`). */
 export const swipeResist = resists;
 
@@ -585,6 +588,37 @@ export function listenToLeaving() {
       releasePendingCommit();
     },
   });
+
+  /**
+   * A finger that rests at an edge before it swipes would select the nearest text, and the menu of that text takes the
+   * end of the gesture. A field keeps the selection of its words.
+   */
+  let atEdge = false;
+  const quiet = { capture: true, passive: true };
+  window.addEventListener('touchstart', ({ touches }) => {
+    atEdge = touches.length === 1 && (touches[0].clientX <= edgeWidth || touches[0].clientX >= innerWidth - edgeWidth);
+  }, quiet);
+  for (const end of ['touchend', 'touchcancel']) window.addEventListener(end, () => (atEdge = false), quiet);
+  window.addEventListener('selectstart', (event) => {
+    const at = event.target instanceof Element ? event.target : (event.target as Node | null)?.parentElement;
+    if (atEdge && !at?.closest('input, textarea')) event.preventDefault();
+  }, true);
+
+  /**
+   * Android can lose the end of a gesture, as when its own menu opens on a text held under the finger: the page would
+   * stay halfway. The next touch puts it back, once it has pressed what the owner saw under it. The touch that began
+   * the gesture is older than it.
+   */
+  let stuck: Session | undefined;
+  window.addEventListener('pointerdown', (event) => {
+    stuck = active && event.timeStamp > active.points[0].at ? active : undefined;
+  }, quiet);
+  for (const end of ['pointerup', 'pointercancel'])
+    window.addEventListener(end, () => {
+      const session = stuck;
+      stuck = undefined;
+      if (session) window.setTimeout(() => active === session && cancel());
+    }, quiet);
 
   window.addEventListener('fleet:back', (event: Event) => {
     const detail = (event as CustomEvent<BackDetail>).detail;

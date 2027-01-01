@@ -19,6 +19,7 @@ jobs:
     outputs:
       daemon: ${{ steps.scope.outputs.daemon }}
       window: ${{ steps.scope.outputs.window }}
+      android: ${{ steps.android.outputs.android }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -26,6 +27,13 @@ jobs:
           persist-credentials: false
       - id: scope
         run: sh scripts/mac-scope.sh >> "$GITHUB_OUTPUT"
+      - id: android
+        run: |
+          if [ "${{ steps.scope.outputs.daemon }}" = "true" ] || [ "${{ steps.scope.outputs.window }}" = "true" ]; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "android=false" >> "$GITHUB_OUTPUT"
+          fi
 
   interface:
     needs: scope
@@ -114,6 +122,8 @@ jobs:
 
   # The APK of a phone, without the key of the owner: this job runs the code of any pull request.
   android:
+    needs: scope
+    if: ${{ needs.scope.outputs.android != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -320,7 +330,12 @@ jobs:
       # The Macs do not sign for what a change leaves alone.
       - name: Require both jobs on both systems, and the APK
         run: |
-          test "${{ needs.scope.result }} ${{ needs.interface.result }} ${{ needs.native.result }} ${{ needs.android.result }}" = "success success success success"
+          test "${{ needs.scope.result }} ${{ needs.interface.result }} ${{ needs.native.result }}" = "success success success"
+          if test "${{ needs.scope.outputs.android }}" != "false"; then
+            test "${{ needs.android.result }}" = "success"
+          else
+            test "${{ needs.android.result }}" = "skipped"
+          fi
           test "${{ needs.interface.outputs.Linux }} ${{ needs.native.outputs.Linux }}" = "passed passed"
           if test "${{ needs.scope.outputs.window }}" != false; then
             test "${{ needs.interface.outputs.macOS }}" = passed

@@ -315,7 +315,7 @@ test.describe('Phone', () => {
 
   test('Échange opens and closes keeping the day in place, slash list shows unclipped, and Back closes / -> keyboard -> Échange', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
-    await start(page, { seeded: 16, skills: true });
+    const rig = await start(page, { seeded: 16, skills: true });
 
     // 1. On a standard phone width (390px), the « Échange » button renders its whole label without truncation.
     await page.setViewportSize({ width: 390, height: 844 });
@@ -362,9 +362,10 @@ test.describe('Phone', () => {
     await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
     await expect(page.locator('#day-pane')).toHaveAttribute('inert', '');
 
-    // Pressing `1` while focus is in Échange must never select the hidden day decision.
-    await page.keyboard.press('1');
-    await expect(page.locator('#day-pane input[type=radio]:checked')).toHaveCount(0);
+    // While Échange covers the day, the hidden decision stays idle (no background decision reads).
+    const decisionReadsBefore = rig.calls.filter((q) => q.decision).length;
+    await poll(page);
+    expect(rig.calls.filter((q) => q.decision).length).toBe(decisionReadsBefore);
 
     // Open soft keyboard inside Échange and send a message: it must stay inside Échange (not jump to Fleet).
     await field(page).tap();

@@ -85,10 +85,12 @@ export function hand() {
     if (up && repeat && risen < 1) return;
     acts();
     pressed = up ? performance.now() : -Infinity;
+    /** An older wheel says nothing of this act, even by a step told after it. */
+    rose = pressed;
+    awaits = -Infinity;
     cancelAnimationFrame(next);
     due = up ? frames : 0;
     if (up) {
-      rose = pressed;
       next = requestAnimationFrame(draws);
     }
     risen = up ? 0 : Math.min(0, risen);

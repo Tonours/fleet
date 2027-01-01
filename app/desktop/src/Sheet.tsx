@@ -11,15 +11,15 @@ import type { DiscussionAction } from './Conversation';
 import { correctionsOf, useLeftToSend } from './corrections';
 import { hears, isFinished, pullAt, type Member, type Scope } from './desktop';
 import { composing } from './dialogue';
-import { costIn, costOf, isContested, isGiven, isStarting, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
+import { costIn, costOf, isGiven, isStarting, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
 import { useActs } from './FactoryLine';
-import { asks, briefly, cautionOf, flowOf, heardOf, leftOf, markSays, objections, owedOf, rereads, sameVersion, type Mark, type Place, type State, type Step, type StepPhase } from './flow';
+import { asks, briefly, cautionOf, flowOf, heardOf, leftOf, markSays, objections, rereads, sameVersion, type Mark, type Place, type State, type Step, type StepPhase } from './flow';
 import { blocks } from './holds';
-import { Choose, heldBy, Holding, Silent } from './Holding';
+import { agentOf, Choose, heldBy, Holding, Silent } from './Holding';
 import { Act, actOf, addressOf, adrift, Margin, type Onward } from './Margin';
 import { beside, folded, useMedia } from './media';
 import { fixDraftAt, Objection } from './Objection';
-import { objectionStamp } from './settle';
+import { fixWent, objectionModeOf, objectionStamp } from './settle';
 import { Change, Checks, Course, Plan, planAt, Result, Reviews, Sigil, standOf, type Look } from './OrderFlow';
 import { moving, rise } from './motion';
 import { onToField } from './phone';
@@ -350,17 +350,12 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const started = !!pr || tally.versions > 0;
   const starts = isStarting(order);
   const objected = objections(version.order);
-  const objectionMode: 'settle' | 'checking' | null =
-    !closed && version.order.suspended == null
-      ? version.order.who === 'owner' && !asks(version.order) && objected > 0
-        ? 'settle'
-        : version.order.who === 'github' && owedOf(version.order) === 'decision' && version.order.evidence.some(isContested)
-          ? 'checking'
-          : null
-      : null;
-  const sameFull = version.full && sameVersion(version.full, version.order) ? version.full : undefined;
+  const objectionMode = objectionModeOf(version.order);
+  const sameObjection = version.full && objectionStamp(version.full) === objectionStamp(version.order) ? version.full : undefined;
+  const fixTarget = agentOf(scope, member);
+  const fixTo = fixTarget ? JSON.stringify(fixTarget) : undefined;
   const fix = fixDraftAt(scope, order.id).use();
-  const fixSent = !!fix?.sent && fix.stamp === objectionStamp(order);
+  const fixSent = !!fix?.sent && fixWent(fix, objectionStamp(order), fixTo);
   const [objectionSeen, seeObjection] = useState(false);
   useLayoutEffect(() => {
     if (objectionMode !== 'settle' || whole) {
@@ -373,14 +368,16 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
       seeObjection(false);
       return;
     }
+    const stickyTop = (root: HTMLElement) => {
+      const bar = root.querySelector<HTMLElement>(sided ? '.order-who' : '.order-steps');
+      return bar && getComputedStyle(bar).position === 'sticky' ? bar.getBoundingClientRect().bottom : root.getBoundingClientRect().top;
+    };
     const check = () => {
       const r = root.getBoundingClientRect();
       const focus = card.querySelector<HTMLElement>('.order-choices') ?? card;
       const c = focus.getBoundingClientRect();
-      const topBar = root.querySelector<HTMLElement>(sided ? '.order-who' : '.order-steps')?.getBoundingClientRect().bottom ?? r.top;
-      const footTop = root.querySelector<HTMLElement>('.order-foot')?.getBoundingClientRect().top ?? r.bottom;
-      const top = Math.max(r.top, topBar);
-      const bottom = Math.min(r.bottom, footTop);
+      const top = Math.max(r.top, stickyTop(root));
+      const bottom = Math.min(r.bottom, root.querySelector<HTMLElement>('.order-foot')?.getBoundingClientRect().top ?? r.bottom);
       const visible = Math.min(c.bottom, bottom) - Math.max(c.top, top);
       seeObjection(visible >= Math.min(c.height * 0.6, Math.max(24, (bottom - top) * 0.5)));
     };
@@ -397,11 +394,25 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const toObjection = () => {
     if (whole) flushSync(() => open(false));
     if (told) flushSync(() => tell(false));
-    const card = box.current?.querySelector<HTMLElement>('[data-part=objection]');
-    if (!card) return;
+    const root = box.current;
+    const card = root?.querySelector<HTMLElement>('[data-part=objection]');
+    if (!root || !card) return;
     /** Focus leaves `.order-foot` first so `--end` restores its full foot height before scrolling. */
     card.focus({ preventScroll: true });
-    (card.querySelector<HTMLElement>('.order-choices') ?? card).scrollIntoView({ block: 'end' });
+    const choices = card.querySelector<HTMLElement>('.order-choices') ?? card;
+    const r = root.getBoundingClientRect();
+    const bar = root.querySelector<HTMLElement>(sided ? '.order-who' : '.order-steps');
+    const topBar = Math.max(r.top, bar && getComputedStyle(bar).position === 'sticky' ? bar.getBoundingClientRect().bottom : r.top);
+    const footTop = root.querySelector<HTMLElement>('.order-foot')?.getBoundingClientRect().top ?? r.bottom;
+    const pad = 8;
+    const cr = card.getBoundingClientRect();
+    const ch = choices.getBoundingClientRect();
+    if (cr.height + pad * 2 <= footTop - topBar) {
+      if (cr.top < topBar + pad) root.scrollTop += cr.top - (topBar + pad);
+      else if (cr.bottom > footTop - pad) root.scrollTop += cr.bottom - (footTop - pad);
+    } else {
+      root.scrollTop += ch.bottom - (footTop - pad);
+    }
     still.hold();
   };
   const afterAside = () => {
@@ -695,7 +706,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
               <Reviews
                 step={review}
                 order={version.order}
-                full={decides && version.full && !sameVersion(version.full, version.order) ? undefined : version.full}
+                full={objectionMode ? sameObjection : decides && version.full && !sameVersion(version.full, version.order) ? undefined : version.full}
                 inCard={!!objectionMode}
               />
             </div>
@@ -736,7 +747,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
               <Objection
                 scope={scope}
                 order={version.order}
-                full={sameFull}
+                full={sameObjection}
                 lost={lost}
                 mode={objectionMode}
                 member={member}
@@ -773,6 +784,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
               unfold={tell}
               go={goNow}
               write={write}
+              inCard={objectionMode === 'settle' && !whole}
             />
           )}
         </Margin>

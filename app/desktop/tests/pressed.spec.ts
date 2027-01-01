@@ -185,7 +185,9 @@ for (const [where, screen] of [['a desk', {}], ['a phone', small]] as const)
         const { holdRequest } = await factory(page, [order('export', 'reviewing', now, { title: 'Exporter', ...own })]);
         await look(page, 'Exporter');
         if (name === 'Faire vérifier') {
-          await sheet(page).locator('[data-part=objection]').getByRole('button', { name: /Faire vérifier par un autre modèle/ }).click();
+          const card = sheet(page).locator('[data-part=objection]');
+          await card.getByRole('button', { name: /Faire vérifier par un autre modèle/ }).click();
+          await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
         }
         holdRequest('order');
         await sheet(page).getByRole('button', { name, exact: true }).click();

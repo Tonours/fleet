@@ -804,6 +804,7 @@ test('An order to arbitrate shows what its owner needs, then has its version che
   await card(page).getByRole('button', { name: /Faire vérifier par un autre modèle/ }).click();
   await expect(card(page)).toContainText(/une relecture de plus, sur la version actuelle, par un autre modèle que celui de son agent/);
   expect(chat.factory.acted, 'nothing leaves on the first press').toEqual([]);
+  await expect(card(page).locator('.order-choice')).toHaveAttribute('data-awake', '');
   await card(page).getByRole('button', { name: 'Faire vérifier', exact: true }).click();
   await expect(act(page)).toContainText('Un autre agent relit le changement.');
   await expect(act(page).getByRole('button')).toHaveCount(0);

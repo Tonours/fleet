@@ -252,8 +252,8 @@ export function leftOf(order: OrderRow, files?: Files): Left[] {
     refused && { says: `Contrôles exigés, ${checks.length - refused} ${checks.length - refused > 1 ? 'réussis' : 'réussi'} sur ${checks.length}`, brief: `${refused} ${refused > 1 ? 'contrôles exigés' : 'contrôle exigé'} en défaut`, to: 'checking', tone: 'warning' },
     ...weakens(pr?.weakened ?? []).map(({ does, brief }): Left => ({ says: `La PR ${does}`, brief, to: 'building', tone: 'warning' })),
     lifted && { says: `Le Chief a levé ${lifted > 1 ? `${lifted} objections graves` : 'une objection grave'}`, brief: `${lifted > 1 ? `${lifted} objections levées` : 'une objection levée'} par le Chief`, to: 'reviewing', tone: 'warning' },
-    dismissed && lacks('base.current') && { says: 'Branche pas encore à jour', brief: 'branche pas à jour', to: 'checking', tone: 'warning' },
-    dismissed && lacks('plan.archived') && { says: 'Plan pas encore archivé', brief: 'plan non archivé', to: 'reviewing', tone: 'warning' },
+    dismissed && lacks('base.current') && { says: 'Branche non mise à jour', brief: 'branche non à jour', to: 'checking', tone: 'warning' },
+    dismissed && lacks('plan.archived') && { says: 'Plan non archivé', brief: 'plan non archivé', to: 'reviewing', tone: 'warning' },
     !!caution && { says: base ? `${base} n’exige aucun contrôle` : say(caution), brief: base ? 'aucun contrôle exigé' : 'une preuve plus faible', to: 'checking', tone: 'warning' },
     ...expected('unchecked', 'Non vérifié', 'non vérifiée', 'non vérifiées'),
     files?.apart && { says: 'Les fichiers affichés sont ceux d’une autre version', brief: 'fichiers d’une autre version', to: 'building', tone: 'warning' },
@@ -310,7 +310,7 @@ export interface State {
 }
 
 /** A count that stays short however far it goes. */
-const few = (n: number, one: string, many: string) => `${['', 'Une', 'Deux'][n] ?? (n < 100 ? n : 'Des')} ${n > 1 ? many : one}`;
+export const few = (n: number, one: string, many: string) => `${['', 'Une', 'Deux'][n] ?? (n < 100 ? n : 'Des')} ${n > 1 ? many : one}`;
 
 /** The end of the way, once no review nor decision is left. A branch that takes its base in is checked again. */
 function endOf(order: OrderRow, agent: string): string {
@@ -374,6 +374,16 @@ export function stateOf(order: OrderRow, by: string, member?: Member): State {
   const more = rest.length ? `${rest.join('. ')}.` : '';
   if (order.who === 'owner') {
     if (asks(order)) return { word: 'Une question', mark: 'attention', act: 'Répondre', now: `${by} attend ta réponse.`, then: 'Le travail reprend dès que tu as répondu.' };
+    if (setAside(order)) {
+      const off = order.expectations?.some(({ state }) => state === 'contradicted');
+      return {
+        word: off ? 'Écart accepté' : 'Objection écartée',
+        mark: 'warning',
+        act: 'Fusionner',
+        now: 'Fleet laisse cette PR en brouillon tant que l’objection tient. La fusion se fait sur GitHub.',
+        then: '',
+      };
+    }
     if (merges(order)) {
       const doubt = leftOf(order).some(({ tone }) => tone);
       return { word: doubt ? 'Prêt, à regarder' : 'Prêt à fusionner', mark: doubt ? 'warning' : 'attention', act: 'Fusionner', now: 'Il ne manque que ta fusion.', then: '' };

@@ -1,24 +1,24 @@
-import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { StatusLabel } from '#components/status-label';
-import { Button, useFollowed, type Wait } from '#components/ui/button';
+import { Button, firstClick, useFalls, type Wait } from '#components/ui/button';
 import { Textarea } from '#components/ui/textarea';
-import { matches, targetOf } from './AgentDialogue';
 import { inSentence, unsent } from './board';
-import { hears, isFinished, type Member, type Scope } from './desktop';
-import { cachePrefix, composing, exchange, operationId } from './dialogue';
+import type { Member, Scope } from './desktop';
+import { cachePrefix, composing, launches, operationId } from './dialogue';
 import { draftAt, Unkept } from './draft';
 import { isContested, type FullOrder, type OrderRow } from './factory';
-import { refusedBeforeSending, type OrderActs } from './FactoryLine';
-import { objections, weakens } from './flow';
+import type { OrderActs } from './FactoryLine';
+import { few, objections, weakens } from './flow';
+import { agentOf, deliverAgentMessage } from './Holding';
 import { saved } from './kept';
+import { Answer, Changed, Found, Sigil } from './OrderFlow';
 import {
-  canSetAside, contradicted, fixBody, forgetsAside, objectionStamp, readAside, withAside, writeAside,
+  canSetAside, contradicted, fixBody, fixWent, forgetsAside, objectionStamp, readAside, withAside, writeAside,
   type AsideMap, type FixDraft,
 } from './settle';
-import { Answer, Changed, Found, Sigil } from './OrderFlow';
 import type { Orders } from './useOrders';
-import { until, WaitingLine, whyNot } from './waiting-line';
+import { WaitingLine, whyNot } from './waiting-line';
 import { limited } from './writing';
 
 type AsideStore = ReturnType<typeof createAsideStore>;
@@ -92,14 +92,33 @@ export function useWithAside(scope: Scope, orders: Orders): Orders {
 export const fixDraftAt = (scope: Scope, id: string) =>
   draftAt<FixDraft>(`${cachePrefix(scope)}order:${id}:objection:fix:draft`);
 
-type Choice = 'fix' | 'verify' | 'aside';
+/** In-flight or failed fix sends outlive the card (e.g. when opening and closing « Échange »). */
+interface FixSend {
+  stamp: string;
+  to: string;
+  operation: string;
+  sending: boolean;
+  wait?: Wait;
+  problem: string;
+}
+const fixSends = new Map<string, FixSend>();
+const fixWatchers = new Set<() => void>();
+const watchFix = (fn: () => void) => {
+  fixWatchers.add(fn);
+  return () => void fixWatchers.delete(fn);
+};
+const setFixSend = (key: string, next?: FixSend) => {
+  if (next) fixSends.set(key, next);
+  else fixSends.delete(key);
+  for (const fn of fixWatchers) fn();
+};
 
-const few = (n: number) => (n === 1 ? 'Une objection' : n === 2 ? 'Deux objections' : `${n} objections`);
+type Choice = 'fix' | 'verify' | 'aside';
 
 interface Props {
   scope: Scope;
   order: OrderRow;
-  /** Full reading of the same version as `order`, or undefined while loading / stale. */
+  /** Full reading of the exact same version and review round as `order`, or undefined while loading / stale. */
   full?: FullOrder;
   /** Reading `full` failed. */
   lost?: boolean;
@@ -129,23 +148,40 @@ export function Objection({
   const card = useRef<HTMLElement>(null);
   const firstChoice = useRef<HTMLButtonElement>(null);
   const undoRef = useRef<HTMLButtonElement>(null);
+  const pin = useRef<{ el: HTMLElement; top: number } | null>(null);
+  const onSentRef = useRef(onSent);
+  useEffect(() => void (onSentRef.current = onSent));
 
   const stamp = objectionStamp(order);
   const [picked, pick] = useState<{ stamp: string; value: Choice | null }>({ stamp, value: null });
   if (picked.stamp !== stamp) pick({ stamp, value: null });
+
+  const target = agentOf(scope, member);
+  const to = target ? JSON.stringify(target) : undefined;
+  const sendKey = `${cachePrefix(scope)}${order.id}`;
 
   const aside = asideOf(scope);
   const asideMap = aside.use();
   const isSetAside = !!order.setAside && asideMap[order.id] === stamp;
   const fixDraft = fixDraftAt(scope, order.id);
   const draft = fixDraft.use();
-  const fixSent = draft?.sent && draft.stamp === stamp ? (draft.queued ?? 'now') : undefined;
-  const verifyAccepted = acts.about === 'retry' && acts.waits && !acts.wait?.since;
+  const fixSent = fixWent(draft, stamp, to) && draft?.sent ? (draft.queued ?? 'now') : undefined;
 
-  /** Forget an old fix receipt once the order moves to another version or round. */
+  const savedSend = useSyncExternalStore(watchFix, () => fixSends.get(sendKey));
+  const fixState = savedSend && savedSend.stamp === stamp && savedSend.to === to ? savedSend : undefined;
+  const fixSending = !!fixState?.sending;
+  const fixWait = fixState?.wait;
+  const fixProblem = fixState?.problem ?? '';
+
+  const verifyAccepted = acts.about === 'retry' && acts.done;
+
+  /** Forget an old fix receipt or stale non-sending error once the order moves to another version, round or agent. */
   useEffect(() => {
     if (draft?.sent && draft.stamp && draft.stamp !== stamp) fixDraft.set(null);
   }, [draft?.sent, draft?.stamp, stamp, fixDraft]);
+  useEffect(() => {
+    if (savedSend && !savedSend.sending && (savedSend.stamp !== stamp || savedSend.to !== to)) setFixSend(sendKey, undefined);
+  }, [savedSend, sendKey, stamp, to]);
 
   /** Keep focus from dropping to `document.body` if the card or its active choices leave while focused. */
   const leave = useEffectEvent(onLeave);
@@ -156,87 +192,119 @@ export function Objection({
     [],
   );
 
-  const [fixSending, followFix] = useFollowed();
-  const [fixWait, setFixWait] = useState<Wait>();
-  const [fixProblem, failFix] = useState('');
-
   const off = contradicted(order);
-  const contested = full ? full.reviews.filter(({ axis }) => full.evidence.some((piece) => piece.name === `review.${axis}` && isContested(piece))) : [];
+  const matchesStamp = !!full && objectionStamp(full) === stamp;
+  const contested = matchesStamp ? full.reviews.filter(({ axis }) => full.evidence.some((piece) => piece.name === `review.${axis}` && isContested(piece))) : [];
+  const hasDetail = matchesStamp && contested.length > 0;
   const heads = [...new Set(contested.map(({ head }) => head))];
   const weakTests = weakens((order.pr?.weakened ?? []).filter((what) => !what.endsWith(' (CI)')));
   const count = objections(order) || contested.length || 1;
   const roundNum = Math.max(0, ...contested.map(({ round }) => round ?? 0)) || undefined;
 
   const settled = mode === 'settle' ? (isSetAside ? 'aside' : fixSent ? 'fix' : verifyAccepted ? 'verify' : undefined) : undefined;
-  const retryActive = acts.about === 'retry' && (acts.waits || !!acts.problem);
-  const openChoice: Choice | null = mode === 'settle' && !settled && !waits && !ahead ? (retryActive ? 'verify' : picked.value) : null;
-
-  const target =
-    scope.board.desktop.agentSend && member?.generation && !isFinished(member) && hears(member)
-      ? targetOf(scope, { memberId: member.id, generation: member.generation, privateRoot: member.privateRoot ?? null })
+  const retryActive = acts.about === 'retry' && (acts.waits || !!acts.problem) && !verifyAccepted;
+  const fixActive = fixSending || !!fixProblem || !!fixWait;
+  const openChoice: Choice | null =
+    mode === 'settle' && !settled && !waits && !ahead
+      ? retryActive
+        ? 'verify'
+        : fixActive
+          ? 'fix'
+          : picked.value
       : null;
+
+  /** Keep a pressed choice row still on screen when switching away from an open choice above it. */
+  useLayoutEffect(() => {
+    const held = pin.current;
+    if (!held) return;
+    pin.current = null;
+    const scroller = held.el.closest<HTMLElement>('.scroller');
+    if (!scroller || !held.el.isConnected) return;
+    const delta = held.el.getBoundingClientRect().top - held.top;
+    if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
+  }, [openChoice]);
+
+  /** Pointer presses within 300 ms and keyboard confirms within 400 ms cannot trigger a choice that just opened. */
+  const falls = useFalls(openChoice);
+  const [awakeChoice, setAwakeChoice] = useState<Choice | null>(null);
+  useEffect(() => {
+    setAwakeChoice(null);
+    if (!openChoice) return;
+    const timer = setTimeout(() => setAwakeChoice(openChoice), 400);
+    return () => clearTimeout(timer);
+  }, [openChoice]);
+  const awake = openChoice !== null && awakeChoice === openChoice;
+
   const paused = scope.board.paused || scope.disabled;
   const later = member?.pane?.state === 'working' && member.pane.harness.toLowerCase() !== 'claude';
   const agentName = by === 'Son agent' ? 'son agent' : by;
 
-  const fixText = draft && !draft.sent ? draft.text : '';
+  const fixText = draft && (!draft.sent || !fixWent(draft, stamp, to)) ? draft.text : '';
   const body = fixBody(contested, fixText);
   const fixLimit = limited(body, { bytes: 8192 });
-  const canSend = !!target && !offline && !recalled && !paused && !fixLimit.past;
-  const canAside = canSetAside(order) && !!full && !recalled && !waits && !ahead;
+  const canSend = !!target && hasDetail && !offline && !recalled && !paused && !fixLimit.past;
+  const canAside = canSetAside(order) && hasDetail && !recalled && !waits && !ahead;
 
-  const choose = (next: Choice | null) => {
+  const choose = (next: Choice | null, row?: HTMLElement) => {
+    if (row) pin.current = { el: row, top: row.getBoundingClientRect().top };
     if (next !== 'verify' && acts.about === 'retry' && acts.problem) acts.forget();
-    if (next !== 'fix') failFix('');
+    if (next !== 'fix' && fixProblem && !fixSending) setFixSend(sendKey, undefined);
     pick({ stamp, value: openChoice === next ? null : next });
   };
 
   async function sendFix() {
-    if (!target || !canSend || fixSending) return;
-    failFix('');
+    if (!target || !to || !canSend || fixSends.get(sendKey)?.sending) return;
     const current = fixDraft.get();
-    const same = current && !current.sent && current.operation && current.stamp === stamp && current.text === fixText;
-    const operation = same ? current.operation! : operationId();
-    fixDraft.set({ text: fixText, operation, stamp });
-    const request = { target, epoch: scope.board.desktop.feed.cursor.epoch, operation };
+    const sentText = fixText;
+    const same = fixWent(current, stamp, to) && !current?.sent && current?.text === sentText;
+    const operation = same ? current!.operation! : operationId();
+    fixDraft.set({ text: sentText, operation, to, stamp });
+    setFixSend(sendKey, { stamp, to, operation, sending: true, problem: '' });
     try {
-      const { message } = await until(exchange(scope, 'agent-message', { ...request, message: body }), {
+      await deliverAgentMessage({
+        scope,
+        target,
+        operation,
+        message: body,
         says: 'Fleet transmet ta demande à l’agent. Tu peux aller ailleurs.',
-        told: setFixWait,
-        certain: refusedBeforeSending,
-        async receipt() {
-          const found = await exchange(scope, 'agent-message', request);
-          return found.message ? found : undefined;
-        },
+        told: (wait) => setFixSend(sendKey, { stamp, to, operation, sending: true, wait, problem: '' }),
       });
-      if (!message || !matches(target, message) || message.operation !== operation || message.message !== body) throw new Error();
       const queued = member?.pane?.state === 'working' && member.pane.harness.toLowerCase() !== 'claude' ? 'later' : 'now';
+      const latest = fixDraft.get();
+      const keepText = latest && !latest.sent && latest.text !== sentText ? latest.text : '';
+      const inside = !!card.current?.isConnected && (card.current.contains(document.activeElement) || document.activeElement === document.body);
       flushSync(() => {
-        fixDraft.set({ text: '', operation, stamp, sent: true, queued });
+        setFixSend(sendKey, undefined);
+        fixDraft.set({ text: keepText, operation, to, stamp, sent: true, queued });
         pick({ stamp, value: null });
       });
-      onSent();
-      undoRef.current?.focus({ preventScroll: true });
+      onSentRef.current();
+      if (inside) undoRef.current?.focus({ preventScroll: true });
     } catch (error) {
-      failFix(unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. Ton message reste ici.`);
-    } finally {
-      setFixWait(undefined);
+      setFixSend(sendKey, {
+        stamp,
+        to,
+        operation,
+        sending: false,
+        problem: unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. Ton message reste ici.`,
+      });
     }
   }
 
   function confirmAside() {
     if (!canAside) return;
+    const inside = !!card.current?.contains(document.activeElement);
     flushSync(() => {
       aside.set(order);
       pick({ stamp, value: null });
     });
-    afterAside();
+    if (inside) afterAside();
   }
 
   function undo() {
     flushSync(() => {
       if (isSetAside) aside.clear(order.id);
-      if (fixSent) fixDraft.set(null);
+      if (fixSent) fixDraft.set(draft?.text ? { text: draft.text, stamp } : null);
       pick({ stamp, value: null });
     });
     firstChoice.current?.focus({ preventScroll: true });
@@ -249,14 +317,34 @@ export function Objection({
 
   const heading =
     mode === 'checking'
-      ? `${few(count)}${roundNum ? `, du tour ${roundNum}` : ''}`
+      ? `${few(count, 'objection', 'objections')}${roundNum ? `, du tour ${roundNum}` : ''}`
       : settled
         ? count > 1
           ? 'Objections tranchées'
           : 'Objection tranchée'
-        : `${few(count)} à trancher`;
+        : `${few(count, 'objection', 'objections')} à trancher`;
 
   const retryPress = acts.during('retry', 'Demande…');
+  const guardChoice = {
+    'data-awake': awake ? '' : undefined,
+    onClickCapture: (e: React.MouseEvent<HTMLDivElement>) => {
+      if ((e.target as Element).closest('button') && falls(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },
+    onKeyDownCapture: (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (!/^(Enter| )$/.test(e.key) || composing(e.nativeEvent)) return;
+      if (!(e.target as Element).closest('button')) return;
+      if (e.repeat || !awake) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },
+  };
+  const noRepeatKey = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.repeat && /^(Enter| )$/.test(e.key)) e.preventDefault();
+  };
 
   return (
     <section
@@ -269,6 +357,15 @@ export function Objection({
       tabIndex={-1}
       aria-labelledby={titleId}
       className="order-slip"
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent) || !openChoice) return;
+        if ((openChoice === 'verify' && acts.waits) || (openChoice === 'fix' && fixSending)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const was = openChoice;
+        choose(null);
+        queueMicrotask(() => card.current?.querySelector<HTMLButtonElement>(`[data-choice="${was}"]`)?.focus({ preventScroll: true }));
+      }}
     >
       <h3 id={titleId}>{heading}</h3>
 
@@ -280,7 +377,7 @@ export function Objection({
 
       {contested.length > 0 ? (
         contested.map((one) => <Found key={one.axis} {...one} notReviewed={null} refused pr={full?.pr} inCard />)
-      ) : !full ? (
+      ) : !matchesStamp ? (
         <p className="text-muted-foreground">
           {lost ? 'Le détail de l’objection n’a pas pu être lu.' : 'Lecture de l’objection…'}
         </p>
@@ -296,7 +393,7 @@ export function Objection({
         <Changed key={head} head={head} pr={full?.pr} />
       ))}
 
-      {mode === 'settle' && contested.length > 0 && full?.answer && <Answer text={full.answer} by={by} />}
+      {mode === 'settle' && hasDetail && full?.answer && <Answer text={full.answer} by={by} />}
 
       {mode === 'checking' && (
         <p className="text-muted-foreground">
@@ -367,13 +464,14 @@ export function Objection({
               type="button"
               data-choice="fix"
               aria-expanded={openChoice === 'fix'}
-              onClick={() => choose('fix')}
+              onKeyDown={noRepeatKey}
+              onClick={firstClick((e) => choose('fix', e.currentTarget as HTMLElement))}
             >
               <b>Faire corriger</b> <span>dans une autre version</span>
               {openChoice !== 'fix' && fixText.trim() && <em className="ml-auto not-italic text-[0.78125rem] text-muted-foreground">brouillon</em>}
             </button>
             {openChoice === 'fix' && (
-              <div className="order-choice">
+              <div className="order-choice" {...guardChoice}>
                 <p className="text-muted-foreground">
                   {offline || scope.disabled
                     ? `${scope.lost ?? 'Hors connexion'} : rien ne peut partir.`
@@ -381,9 +479,11 @@ export function Objection({
                       ? 'Fleet est en pause : rien ne peut partir.'
                       : !target
                         ? `Impossible d’écrire à ${agentName} depuis cette fenêtre.`
-                        : later
-                          ? `${by} travaille encore : il recevra ta demande à la fin de son tour et préparera une autre version.`
-                          : `${by} reçoit ta demande tout de suite et prépare une autre version.`}
+                        : !hasDetail
+                          ? 'Attends que le détail de l’objection soit affiché avant d’envoyer.'
+                          : later
+                            ? `${by} travaille encore : il recevra ta demande à la fin de son tour et préparera une autre version.`
+                            : `${by} reçoit ta demande tout de suite et prépare une autre version.`}
                 </p>
                 <Textarea
                   rows={2}
@@ -394,15 +494,22 @@ export function Objection({
                   value={fixText}
                   onChange={(e) => {
                     const value = e.currentTarget.value;
+                    if (fixProblem && !fixSending) setFixSend(sendKey, undefined);
                     fixDraft.set(value ? { text: value, stamp } : null);
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !composing(e.nativeEvent)) {
+                    if (launches(e.nativeEvent)) {
                       e.preventDefault();
-                      if (canSend && !fixSending) void followFix(sendFix());
+                      if (!e.repeat && awake && canSend && !fixSending) void sendFix();
                     }
                   }}
                 />
+                {hasDetail && (
+                  <details className="order-preview">
+                    <summary>Voir le message complet</summary>
+                    <pre>{body}</pre>
+                  </details>
+                )}
                 {fixDraft.refused() && <Unkept />}
                 <WaitingLine wait={fixWait} problem={fixProblem} />
                 <div className="flex flex-wrap gap-2">
@@ -411,7 +518,7 @@ export function Objection({
                     disabled={!canSend || fixSending}
                     wait={fixWait}
                     waiting={fixSending && 'Envoi…'}
-                    onClick={() => void followFix(sendFix())}
+                    onClick={firstClick(() => void sendFix())}
                   >
                     {fixLimit.past ? 'Message trop long' : `Envoyer à ${agentName}`}
                   </Button>
@@ -428,12 +535,13 @@ export function Objection({
               type="button"
               data-choice="verify"
               aria-expanded={openChoice === 'verify'}
-              onClick={() => choose('verify')}
+              onKeyDown={noRepeatKey}
+              onClick={firstClick((e) => choose('verify', e.currentTarget as HTMLElement))}
             >
               <b>Faire vérifier</b> <span>par un autre modèle</span>
             </button>
             {openChoice === 'verify' && (
-              <div className="order-choice">
+              <div className="order-choice" {...guardChoice}>
                 <p className="text-muted-foreground">
                   {!acts.canRetry
                     ? 'Cette version de Fleet ne permet pas de demander une relecture ici.'
@@ -449,18 +557,11 @@ export function Objection({
                     atOnce
                     {...retryPress}
                     disabled={!acts.canRetry || retryPress.disabled}
-                    onClick={() => void acts.send({ act: 'retry', id: order.id }, 'Fleet demande une relecture de plus. Tu peux aller ailleurs.')}
+                    onClick={firstClick(() => void acts.send({ act: 'retry', id: order.id }, 'Fleet demande une relecture de plus. Tu peux aller ailleurs.'))}
                   >
                     Faire vérifier
                   </Button>
-                  <Button
-                    variant="ghost"
-                    disabled={acts.waits}
-                    onClick={() => {
-                      if (acts.about === 'retry' && acts.problem) acts.forget();
-                      choose(null);
-                    }}
-                  >
+                  <Button variant="ghost" disabled={acts.waits} onClick={() => choose(null)}>
                     Annuler
                   </Button>
                 </div>
@@ -473,24 +574,23 @@ export function Objection({
               type="button"
               data-choice="aside"
               aria-expanded={openChoice === 'aside'}
-              onClick={() => choose('aside')}
+              onKeyDown={noRepeatKey}
+              onClick={firstClick((e) => choose('aside', e.currentTarget as HTMLElement))}
             >
               <b>{off ? 'Accepter cet écart' : 'Écarter l’objection'}</b> <span>et pouvoir fusionner</span>
             </button>
             {openChoice === 'aside' && (
-              <div className="order-choice">
+              <div className="order-choice" {...guardChoice}>
                 <p className="text-muted-foreground">
                   {off
-                    ? 'Cet écart est accepté sur cet appareil seulement, pour cette version et ce tour. La fusion sur GitHub devient accessible ici ; Fleet ne le considère pas levé avant ta fusion.'
-                    : 'Cette objection est écartée sur cet appareil seulement, pour cette version et ce tour. La fusion sur GitHub devient accessible ici ; Fleet ne la considère pas levée avant ta fusion.'}
+                    ? 'Cet écart est accepté sur cet appareil seulement, pour cette version et ce tour.'
+                    : 'Cette objection est écartée sur cet appareil seulement, pour cette version et ce tour.'}{' '}
+                  Fleet laisse cette PR en brouillon tant que l’objection tient. La fusion se fait sur GitHub.
                 </p>
-                <p className="text-muted-foreground">
-                  Si la PR est encore en brouillon sur GitHub, passe-la prête avant de fusionner.
-                </p>
-                {!full && <p className="text-muted-foreground">Attends que le détail de l’objection soit affiché avant d’écarter.</p>}
+                {!hasDetail && <p className="text-muted-foreground">Attends que le détail de l’objection soit affiché avant d’écarter.</p>}
                 {recalled && <p className="text-muted-foreground">Attends la fin de la lecture avant d’écarter.</p>}
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="default" disabled={!canAside} onClick={confirmAside}>
+                  <Button variant="default" disabled={!canAside} onClick={firstClick(confirmAside)}>
                     {off ? 'Accepter cet écart' : 'Écarter l’objection'}
                   </Button>
                   <Button variant="ghost" onClick={() => choose(null)}>

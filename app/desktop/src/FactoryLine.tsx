@@ -201,7 +201,7 @@ export function useActs({ scope, order, listed, offline, recalled, shown = true,
       : act.act === 'resume'
         ? 'Reprendre'
         : stops.find((one) => one.act === act.act)?.name;
-  const { wait, busy, problem, row = order, send, of, forget } = useAct(scope, acted, { row: order, listed, shows: shown, label, seen });
+  const { wait, busy, done, problem, row = order, send, of, forget } = useAct(scope, acted, { row: order, listed, shows: shown, label, seen });
   /** What is asked about, and the `problem` that the page told then: behind its question the page stays as it was. `over` once it was done there, until the list is read again. */
   const [asked, put] = useState<{ act: Stop | 'over'; problem?: string }>();
   /** With the `reason` that its page gives, or for a work that goes on `alone`. A question keeps its words as it leaves. */
@@ -243,6 +243,7 @@ export function useActs({ scope, order, listed, offline, recalled, shown = true,
     wait,
     problem: asked ? asked.problem : problem,
     waits,
+    done: !!done,
     canRetry: stuck,
     forget,
     send,
@@ -255,22 +256,10 @@ export function useActs({ scope, order, listed, offline, recalled, shown = true,
       <Button key={stop.act} ref={stopping} variant="outline" atOnce {...during(stop.act, stop.during)}>
         {stop.name}…
       </Button>
-    ) : stuck ? (
-      contested ? (
-        waits && !wait?.since ? (
-          <Button key="verify" variant="outline" disabled>
-            Attend l’autre relecture
-          </Button>
-        ) : (
-          <Button key="verify" variant="outline" atOnce {...during('retry', 'Demande…')} onClick={() => send({ act: 'retry', id: order.id }, 'Fleet demande une relecture de plus. Tu peux aller ailleurs.')}>
-            Faire vérifier
-          </Button>
-        )
-      ) : (
-        <Button key="retry" variant="default" atOnce {...during('retry', 'Relance…')} onClick={() => send({ act: 'retry', id: order.id })}>
-          Relancer
-        </Button>
-      )
+    ) : stuck && !contested ? (
+      <Button key="retry" variant="default" atOnce {...during('retry', 'Relance…')} onClick={() => send({ act: 'retry', id: order.id })}>
+        Relancer
+      </Button>
     ) : can('resume') ? (
       <Button key="resume" variant="default" atOnce {...during('resume', 'Reprise…')} onClick={() => send({ act: 'resume', id: order.id })}>
         Reprendre

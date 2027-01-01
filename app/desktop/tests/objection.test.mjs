@@ -85,8 +85,11 @@ test('a set-aside objection unlocks merge truthfully in stateOf, flowOf, leftOf 
 
   const state = stateOf(enriched, 'Claude');
   assert.equal(state.act, 'Fusionner');
-  assert.equal(state.word, 'Prêt, à regarder');
+  assert.equal(state.word, 'Objection écartée');
   assert.equal(state.mark, 'warning');
+  assert.ok(!/Prêt|Il ne manque que ta fusion|pas encore/i.test(`${state.word} ${state.now} ${state.then}`));
+  assert.match(state.now, /brouillon/);
+  assert.match(state.now, /GitHub/);
 
   const flow = flowOf(enriched);
   assert.equal(flow.at, 4);
@@ -95,19 +98,63 @@ test('a set-aside objection unlocks merge truthfully in stateOf, flowOf, leftOf 
 
   const left = leftOf(enriched);
   assert.ok(left.some(({ says, tone }) => says === 'Objection écartée ici' && tone === 'warning'));
-  assert.ok(left.some(({ says, to, tone }) => says === 'Branche pas encore à jour' && to === 'checking' && tone === 'warning'));
-  assert.ok(left.some(({ says, to, tone }) => says === 'Plan pas encore archivé' && to === 'reviewing' && tone === 'warning'));
+  assert.ok(left.some(({ says, to, tone }) => says === 'Branche non mise à jour' && to === 'checking' && tone === 'warning'));
+  assert.ok(left.some(({ says, to, tone }) => says === 'Plan non archivé' && to === 'reviewing' && tone === 'warning'));
+  assert.ok(!left.some(({ says, brief }) => /pas encore/i.test(`${says} ${brief}`)));
 
   const proved = provedOf(enriched);
   assert.ok(!proved.some((line) => line.includes('rien de bloquant')), 'never claims the review passed');
 
-  // Contradicted expectation uses "Écart accepté ici".
+  // Contradicted expectation uses "Écart accepté" and "Écart accepté ici".
   const off = withAside(
     contested({ expectations: [{ name: 'expected', text: 'Le total suit les lignes.', state: 'contradicted', place: 'total.ts:22' }] }),
     { [base.id]: stamp },
   );
   assert.equal(contradicted(off), true);
+  assert.equal(stateOf(off, 'Claude').word, 'Écart accepté');
   assert.ok(leftOf(off).some(({ says, tone }) => says === 'Écart accepté ici' && tone === 'warning'));
+});
+
+test('fixBody preserves the owner note and counts abbreviated objections without exceeding 8192 bytes', () => {
+  const bytes = (text) => new TextEncoder().encode(text).length;
+  const ownerNote = 'Garde exactement ma consigne de test sur les redirections internes.';
+  const reviews = [
+    {
+      axis: 'logic',
+      round: 2,
+      head: headA,
+      omitted: 0,
+      notReviewed: [],
+      findings: [
+        { severity: 'high', text: 'Courte objection gardée entière.' },
+        { severity: 'high', text: `Très longue objection logique : ${'é'.repeat(3000)}` },
+        { severity: 'high', text: `Deuxième longue objection logique : ${'à'.repeat(3000)}` },
+      ],
+      questions: [],
+    },
+  ];
+  const body = fixBody(reviews, ownerNote);
+  assert.ok(bytes(body) <= 8192, `expected <= 8192 bytes, got ${bytes(body)}`);
+  assert.ok(body.includes(ownerNote), 'owner note must be preserved verbatim');
+  assert.ok(body.includes('Courte objection gardée entière.'), 'short finding stays intact');
+  assert.match(body, /2 objections abrégées/);
+
+  // Even 200 findings stay within 8192 bytes and preserve the owner note.
+  const many = [
+    {
+      axis: 'threat',
+      round: 2,
+      head: headA,
+      omitted: 0,
+      notReviewed: [],
+      findings: Array.from({ length: 200 }, (_, i) => ({ severity: 'high', text: `Objection ${i} : ${'x'.repeat(120)}` })),
+      questions: [],
+    },
+  ];
+  const huge = fixBody(many, ownerNote);
+  assert.ok(bytes(huge) <= 8192, `expected <= 8192 bytes for 200 findings, got ${bytes(huge)}`);
+  assert.ok(huge.includes(ownerNote));
+  assert.match(huge, /\d+ objections abrégées/);
 });
 
 test('everyOtherGiven distinguishes "Prêt, sauf une objection" from "Une objection"', () => {

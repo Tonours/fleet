@@ -12,11 +12,11 @@ import { dated } from './board';
 import { useCall } from './Call';
 import { isFinished, type Member, type Scope } from './desktop';
 import { composing, type AgentTarget } from './dialogue';
-import { asks, briefly, cautionOf, flowOf, leftOf, optionalOf, owedOf, provedOf, type Files, type Left, type Place, type State } from './flow';
-import { isContested, isStarting, lower, pieceName, remarksOf, sinceOf, span, type FullOrder, type OrderRow } from './factory';
+import { asks, briefly, cautionOf, flowOf, leftOf, optionalOf, provedOf, type Files, type Left, type Place, type State } from './flow';
+import { isStarting, lower, pieceName, remarksOf, sinceOf, span, type FullOrder, type OrderRow } from './factory';
 import type { OrderActs } from './FactoryLine';
 import { blocks } from './holds';
-import { contradicted, everyOtherGiven } from './settle';
+import { contradicted, everyOtherGiven, objectionModeOf } from './settle';
 import { Markdown } from './Markdown';
 import { inView } from './inView';
 import { beside, useMedia } from './media';
@@ -47,13 +47,13 @@ export const addressOf = (scope: Scope, member?: Member) =>
 function doing(order: OrderRow, { act, mark, word, cause }: State, by: string, member?: Member): Pick<State, 'mark' | 'word'> & { gave?: 'rests' | 'goes on' } {
   const { phase, who, tally: { ms } } = order;
   if (isStarting(order)) return { mark, word: `Fleet lance ${by === 'Son agent' ? 'son agent' : by}` };
+  if (act === 'Trancher' || order.setAside) return { mark: 'warning', word: 'Attend ta décision' };
   if (phase === 'delivered' || act === 'Fusionner') {
     if (member?.pane?.state === 'working') return { mark: 'running', word: 'Travaille encore', gave: 'goes on' };
     const work = (['planning', 'building', 'checking', 'reviewing'] as const).reduce((sum, step) => sum + (ms[step] ?? 0), 0);
     return { mark: 'success', word: work ? `A fini, ${span(work)} en tout` : 'A fini', gave: 'rests' };
   }
   if (act === 'Répondre') return { mark, word: 'Attend ta réponse' };
-  if (act === 'Trancher') return { mark: 'warning', word: 'Attend ta décision' };
   if (who === 'github') return { mark, word: 'Attend les contrôles' };
   return { mark, word: cause?.head ?? word };
 }
@@ -410,7 +410,7 @@ export interface Onward {
 }
 
 /** The one act that is left to the owner of an order, when this window can do it or leads to it. Its `key` names it. */
-export function actOf({ order: { pr, phase }, order, state: { act }, acts: { frees, waits, about }, recalled, answer, blocked, objection, next }: {
+export function actOf({ order: { pr, phase }, order, state: { act }, acts: { frees, waits, about, done }, recalled, answer, blocked, objection, next }: {
   order: OrderRow;
   state: State;
   acts: OrderActs;
@@ -426,9 +426,13 @@ export function actOf({ order: { pr, phase }, order, state: { act }, acts: { fre
 }): ReactElement | undefined {
   if (waits) {
     if (act === 'Trancher' && objection && about === 'retry')
-      return (
+      return done ? (
         <Button key="verify-wait" variant="outline" disabled>
           Attend l’autre relecture
+        </Button>
+      ) : (
+        <Button key="objection" variant={objection.seen ? 'outline' : 'default'} onClick={objection.go}>
+          Aller à l’objection
         </Button>
       );
     return frees;
@@ -525,7 +529,7 @@ const Names = ({ all, go }: { all: Left[]; go: (to: Place) => void }) =>
  * What is left to the owner of an order: what it stands on, what nothing proves of it, and its `button`. Where the page is
  * small, one line says what is not plain, and opens on the rest.
  */
-export function Act({ order, state: { act, now, then, word, mark }, acts, files, missing, late, at, button, drop, offline, folds, open, unfold, go, write }: {
+export function Act({ order, state: { act, now, then, word, mark }, acts, files, missing, late, at, button, drop, offline, folds, open, unfold, go, write, inCard }: {
   order: OrderRow;
   state: State;
   acts: OrderActs;
@@ -546,6 +550,8 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
   go: (to: Place) => void;
   /** Opens the talk, to write in it. */
   write?: () => void;
+  /** The objection card is visible, so a retry wait or refusal is announced there once. */
+  inCard?: boolean;
 }) {
   const id = useId();
   const pen = useRef<HTMLButtonElement>(null);
@@ -553,20 +559,23 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
   const merged = order.phase === 'delivered';
   const own = useLands(merged);
   const falls = useFalls(button?.key ?? (merged ? 'merged' : undefined));
+  const ownWait = inCard && acts.about === 'retry' ? undefined : acts.wait;
+  const ownProblem = inCard && acts.about === 'retry' ? undefined : acts.problem;
   const named = !!(act || button) || closed;
   /** What comes next is not known without a connection. */
-  if (offline && !named && !acts.problem) return null;
+  if (offline && !named && !ownProblem) return null;
   const brief = named && folds && !open;
   const merges = act === 'Fusionner';
+  const dismissed = !!order.setAside;
   const settles = act === 'Trancher';
   const off = settles && contradicted(order);
   const settleTitle = off ? 'Contraire à ta demande' : everyOtherGiven(order) ? `Prêt, sauf ${lower(word)}` : word;
   const dates = late && (merges || settles) && `, d’après l’état ${dated('de', late, at)}`;
-  const title = dates ? (merges ? 'Prêt' : off ? 'Contraire à ta demande' : word) + dates : settles ? settleTitle : word;
+  const title = dates ? (merges && !dismissed ? 'Prêt' : off ? 'Contraire à ta demande' : word) + dates : settles ? settleTitle : word;
   const left = leftOf(order, files);
   const first = left.filter(({ tone }) => tone);
-  const checkingContested = !closed && order.suspended == null && order.who === 'github' && owedOf(order) === 'decision' && order.evidence.some(isContested);
-  const words = merges || settles ? undefined : brief && act !== 'Débloquer' ? undefined : merged ? then : (named || !offline) && `${now} ${then}`;
+  const checkingContested = objectionModeOf(order) === 'checking';
+  const words = (merges && !dismissed) || settles ? undefined : brief && act !== 'Débloquer' ? undefined : merged ? then : (named || !offline) && [now, then].filter(Boolean).join(' ');
   const settleLeft = off ? left.filter(({ says }) => !says.startsWith('Contredit par la relecture')) : left;
   const settleShort = settleLeft.length ? `${settleTitle}. ${briefly(settleLeft)}` : settleTitle;
   /** Folded, what nothing proves stands in the place of the title: the tab under it says the state. */
@@ -575,7 +584,7 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
   const told = dates ? left : [];
   const optional = closed ? optionalOf(order) : undefined;
   /** What its act waits for takes their place, unless the owner asks for them. */
-  const shows = !!acts.problem || (folds && open);
+  const shows = !!ownProblem || (folds && open);
   const points = (
     <div id={id} data-part="points" data-brief={brief || undefined}>
       {words && <p>{words}</p>}
@@ -630,7 +639,7 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
         </h2>
       )}
       {shows && points}
-      <WaitingLine wait={acts.wait} problem={acts.problem}>{!shows && points}</WaitingLine>
+      <WaitingLine wait={ownWait} problem={ownProblem}>{!shows && points}</WaitingLine>
       {merged && (
         <Button variant="ghost" data-part="drop" className="max-w-none text-nowrap px-2 py-1 text-[0.78125rem]/4.5 font-normal phone:min-h-11" onClick={drop}>
           Fermer l’onglet

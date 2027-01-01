@@ -3893,6 +3893,7 @@ fn done_discussion_with_live_foreign_session_does_not_abort_thread_sweep() {
             one_shot: None,
             intake: None,
             moves: None,
+            status_dir: None,
         });
 
         threads

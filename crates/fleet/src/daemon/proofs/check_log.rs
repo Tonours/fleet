@@ -17,7 +17,7 @@ const MAX_LOG_LINES: usize = 120;
 const MAX_LOG_BYTES: usize = 16 * 1024;
 const MAX_LINE_BYTES: usize = 512;
 const MAX_RAW_LINE_BYTES: usize = 8 * 1024;
-const MAX_DOWNLOAD_BYTES: usize = 2 * 1024 * 1024;
+const MAX_DOWNLOAD_BYTES: usize = 32 * 1024 * 1024;
 const MAX_STDERR_BYTES: usize = 4 * 1024;
 const MAX_FAILED_STEPS: usize = 20;
 const MAX_STEP_NAME_BYTES: usize = 256;
@@ -96,8 +96,8 @@ enum CheckLookup {
 struct StepWindow {
     start_ms: Option<i64>,
     end_ms: Option<i64>,
-    next_start_ms: Option<i64>,
     next_name: Option<String>,
+    ambiguous: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -141,11 +141,15 @@ impl LineBuffer {
         }
     }
 
+    fn has_error(&self) -> bool {
+        self.error_snapshot.is_some()
+    }
+
     fn is_empty(&self) -> bool {
         self.tail.is_empty() && self.error_snapshot.is_none()
     }
 
-    fn finalize(self, download_capped: bool) -> Excerpt {
+    fn finalize(self, ambiguous: bool) -> Excerpt {
         let (source, dropped_before, dropped_after) = match self.error_snapshot {
             Some(snapshot) => (
                 snapshot,
@@ -160,7 +164,7 @@ impl LineBuffer {
         };
         let mut kept_rev: Vec<String> = Vec::new();
         let mut total_bytes: usize = 0;
-        let mut truncated = download_capped || dropped_before || dropped_after;
+        let mut truncated = ambiguous || dropped_before || dropped_after;
         for (line, line_cut) in source.into_iter().rev() {
             let sep = usize::from(!kept_rev.is_empty());
             if kept_rev.len() >= MAX_LOG_LINES || total_bytes + sep + line.len() > MAX_LOG_BYTES {
@@ -187,7 +191,6 @@ struct LogCollector {
     first_line: bool,
     saw_any_ts: bool,
     current_ts: Option<i64>,
-    entered_step: bool,
     stopped_at_step_end: bool,
     step_lines: LineBuffer,
     fallback_lines: LineBuffer,
@@ -202,7 +205,6 @@ impl LogCollector {
             first_line: true,
             saw_any_ts: false,
             current_ts: None,
-            entered_step: false,
             stopped_at_step_end: false,
             step_lines: LineBuffer::default(),
             fallback_lines: LineBuffer::default(),
@@ -280,42 +282,32 @@ impl LogCollector {
             self.stopped_at_step_end = true;
             return;
         }
-        if window.end_ms.is_none() && window.next_start_ms.is_some_and(|next| ts >= next) {
+        if self.step_lines.has_error() && starts_next_step(&clean, window.next_name.as_deref()) {
             self.stopped_at_step_end = true;
             return;
         }
-        if self.entered_step && starts_next_step(&clean, window.next_name.as_deref()) {
-            self.stopped_at_step_end = true;
-            return;
-        }
-        self.entered_step = true;
         self.step_lines.push(clean, line_cut);
     }
 
-    fn finalize(mut self, download_capped: bool) -> Excerpt {
+    fn finalize(mut self) -> Excerpt {
         if !self.stopped_at_step_end && (!self.raw_line.is_empty() || self.raw_line_overflow) {
             self.finish_line();
         }
+        let ambiguous = self.window.as_ref().is_some_and(|w| w.ambiguous);
         let chosen = if self.window.is_some() && !self.saw_any_ts && self.step_lines.is_empty() {
             self.fallback_lines
         } else {
             self.step_lines
         };
-        chosen.finalize(download_capped)
+        chosen.finalize(ambiguous)
     }
 }
 
 fn starts_next_step(clean: &str, next_name: Option<&str>) -> bool {
-    if clean == "Post job cleanup." {
-        return true;
-    }
-    let Some(next) = next_name else {
-        return false;
-    };
-    let Some(group) = clean.strip_prefix("##[group]") else {
-        return false;
-    };
-    group == next || group.strip_prefix("Run ") == Some(next)
+    clean.starts_with("##[group]Run ")
+        || clean == "Post job cleanup."
+        || clean == "Cleaning up orphan processes"
+        || next_name.is_some_and(|next| clean.strip_prefix("##[group]") == Some(next))
 }
 
 /// Strips a leading GitHub Actions UTC ISO-8601 timestamp and optional single
@@ -543,20 +535,47 @@ fn extract_steps(job: &Value) -> (Option<String>, Vec<String>, Option<StepWindow
     let next_started = steps[idx + 1..]
         .iter()
         .find(|step| step["started_at"].as_str().is_some());
-    let next_start_ms =
-        next_started.and_then(|step| step["started_at"].as_str().and_then(parse_ms));
     let next_name = next_started.and_then(|step| {
         step["name"]
             .as_str()
             .map(|name| sanitize_label(name, MAX_STEP_NAME_BYTES))
             .filter(|name| !name.is_empty())
     });
+    let prev_overlap = step_name.as_deref().is_some_and(|name| {
+        steps[..idx].iter().any(|step| {
+            step["name"]
+                .as_str()
+                .map(|n| sanitize_label(n, MAX_STEP_NAME_BYTES))
+                .as_deref()
+                == Some(name)
+                && match (
+                    start_ms,
+                    step["completed_at"].as_str().and_then(parse_step_end_ms),
+                ) {
+                    (Some(start), Some(prev_end)) => prev_end >= start,
+                    _ => true,
+                }
+        })
+    });
+    let next_overlap = step_name.as_deref().is_some_and(|name| {
+        steps[idx + 1..].iter().any(|step| {
+            step["name"]
+                .as_str()
+                .map(|n| sanitize_label(n, MAX_STEP_NAME_BYTES))
+                .as_deref()
+                == Some(name)
+                && match (end_ms, step["started_at"].as_str().and_then(parse_ms)) {
+                    (Some(end), Some(next_start)) => next_start <= end,
+                    _ => true,
+                }
+        })
+    });
     let window = if start_ms.is_some() || end_ms.is_some() {
         Some(StepWindow {
             start_ms,
             end_ms,
-            next_start_ms,
             next_name,
+            ambiguous: prev_overlap || next_overlap,
         })
     } else {
         None
@@ -682,12 +701,12 @@ async fn stream_bounded_log(
                         let take = n.min(remaining);
                         total_bytes += take;
                         collector.push_chunk(&out_buf[..take]);
-                        if take < n || total_bytes >= max_download_bytes {
-                            download_capped = true;
+                        if collector.stopped_at_step_end() {
                             let _ = child.start_kill();
                             break;
                         }
-                        if collector.stopped_at_step_end() {
+                        if take < n || total_bytes >= max_download_bytes {
+                            download_capped = true;
                             let _ = child.start_kill();
                             break;
                         }
@@ -726,11 +745,17 @@ async fn stream_bounded_log(
         }
         return StreamResult::Unavailable;
     }
-    if download_capped || collector.stopped_at_step_end() {
+    if download_capped {
+        if let Some(span) = span {
+            span.finish(crate::health::Outcome::Failed);
+        }
+        return StreamResult::Unavailable;
+    }
+    if collector.stopped_at_step_end() {
         if let Some(span) = span {
             span.finish(crate::health::Outcome::Ok);
         }
-        return StreamResult::Excerpt(collector.finalize(download_capped));
+        return StreamResult::Excerpt(collector.finalize());
     }
     let ok = matches!(status, Some(Ok(exit)) if exit.success());
     if !ok {
@@ -751,7 +776,7 @@ async fn stream_bounded_log(
     if let Some(span) = span {
         span.finish(crate::health::Outcome::Ok);
     }
-    StreamResult::Excerpt(collector.finalize(false))
+    StreamResult::Excerpt(collector.finalize())
 }
 
 impl Proofs {
@@ -1022,46 +1047,42 @@ mod tests {
     }
 
     #[test]
-    fn collector_handles_same_second_next_step_and_missing_timestamps() {
+    fn collector_stops_at_next_step_only_after_error() {
         let window = StepWindow {
             start_ms: parse_ms("2026-12-15T10:00:10Z"),
             end_ms: parse_step_end_ms("2026-12-15T10:00:10Z"),
-            next_start_ms: parse_ms("2026-12-15T10:00:10Z"),
             next_name: Some("Post Checkout".into()),
+            ambiguous: false,
         };
         let mut collector = LogCollector::new(Some(window));
         collector.push_chunk(
             concat!(
                 "2026-12-15T10:00:10.100Z failing step line\n",
-                "2026-12-15T10:00:10.200Z ##[group]Post Checkout\n",
+                "2026-12-15T10:00:10.150Z ##[error]step boom\n",
+                "2026-12-15T10:00:10.200Z ##[group]Run actions/upload-artifact@v4\n",
                 "2026-12-15T10:00:10.300Z ##[error]post error\n",
             )
             .as_bytes(),
         );
         assert!(collector.stopped_at_step_end());
-        let excerpt = collector.finalize(false);
-        assert_eq!(excerpt.lines, vec!["failing step line"]);
+        let excerpt = collector.finalize();
+        assert_eq!(
+            excerpt.lines,
+            vec!["failing step line", "##[error]step boom"]
+        );
         assert!(!excerpt.truncated);
-
-        let mut no_ts = LogCollector::new(Some(StepWindow {
-            start_ms: parse_ms("2026-12-15T10:00:10Z"),
-            end_ms: parse_step_end_ms("2026-12-15T10:00:20Z"),
-            next_start_ms: None,
-            next_name: None,
-        }));
-        no_ts.push_chunk(b"raw line one\nraw line two\n");
-        let fallback = no_ts.finalize(false);
-        assert_eq!(fallback.lines, vec!["raw line one", "raw line two"]);
-        assert!(!fallback.truncated);
     }
 
     #[tokio::test(flavor = "current_thread")]
     async fn stream_bounded_log_stops_reading_infinite_output_and_kills_child() {
-        let args = vec![
-            "-c".into(),
-            "while true; do printf '2026-12-15T10:00:15.0000000Z spam line 0123456789abcdef\\n'; done".into(),
-        ];
-        let StreamResult::Excerpt(excerpt) = stream_bounded_log(
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pid_file = dir.path().join("pid");
+        let script = format!(
+            "echo $$ > '{}'; while true; do printf '2026-12-15T10:00:15.0000000Z spam line 0123456789abcdef\\n'; done",
+            pid_file.display()
+        );
+        let args = vec!["-c".into(), script];
+        let result = stream_bounded_log(
             "/bin/sh",
             &args,
             None,
@@ -1071,17 +1092,18 @@ mod tests {
             Some(StepWindow {
                 start_ms: parse_ms("2026-12-15T10:00:10Z"),
                 end_ms: parse_step_end_ms("2026-12-15T10:00:20Z"),
-                next_start_ms: None,
                 next_name: None,
+                ambiguous: false,
             }),
         )
-        .await
-        else {
-            panic!("bounded excerpt from infinite stream");
-        };
-        assert!(excerpt.truncated);
-        assert_eq!(excerpt.lines.len(), MAX_LOG_LINES);
-        assert!(excerpt.lines.join("\n").len() <= MAX_LOG_BYTES);
+        .await;
+        assert_eq!(result, StreamResult::Unavailable);
+        let pid: i32 = std::fs::read_to_string(&pid_file)
+            .expect("child pid")
+            .trim()
+            .parse()
+            .expect("numeric pid");
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
     }
 
     #[tokio::test(flavor = "current_thread")]

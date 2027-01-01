@@ -1871,7 +1871,7 @@ fn check_log_non_actions_check_keeps_name_and_link_without_error() {
 }
 
 #[test]
-fn check_log_huge_download_is_bounded_and_marked_truncated() {
+fn check_log_late_spanning_and_over_32mib_downloads() {
     run(async {
         let (f, _l, _e, api) = setup().await;
         let get = |q| api.call("desktop-personal", None, Some(q));
@@ -1883,21 +1883,236 @@ fn check_log_huge_download_is_bounded_and_marked_truncated() {
             false,
         );
         write(&f, &pr);
-        fs::write(f.bin.join("log_huge"), "").unwrap();
 
-        let v = get(check_log_req(&f, &pr, "tests")).await.unwrap();
-        assert_eq!(v["state"], "ok", "{v}");
-        assert_eq!(v["log"]["actions"], true);
-        assert_eq!(v["log"]["truncated"], true);
-        let lines = v["log"]["lines"].as_array().unwrap();
-        assert!(!lines.is_empty());
+        fs::write(f.bin.join("log_late_step"), "").unwrap();
+        let late = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(late["state"], "ok", "{late}");
+        assert_eq!(
+            late["log"]["lines"],
+            json!(["late step context", "##[error]late failure"])
+        );
+        assert_eq!(late["log"]["truncated"], false);
+        fs::remove_file(f.bin.join("log_late_step")).unwrap();
+
+        fs::write(f.bin.join("log_spanning_2mib"), "").unwrap();
+        let span = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(span["state"], "ok", "{span}");
+        let lines = span["log"]["lines"].as_array().unwrap();
         assert!(lines.len() <= 120);
+        assert_eq!(lines.last().unwrap(), "##[error]spanning failure");
+        assert_eq!(span["log"]["truncated"], true);
         let joined = lines
             .iter()
             .map(|l| l.as_str().unwrap())
             .collect::<Vec<_>>()
             .join("\n");
         assert!(joined.len() <= 16 * 1024);
+        fs::remove_file(f.bin.join("log_spanning_2mib")).unwrap();
+
+        fs::write(f.bin.join("log_over_32mib"), "").unwrap();
+        let over = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(over["state"], "unavailable", "{over}");
+        assert!(over.get("log").is_none());
+    });
+}
+
+#[test]
+fn check_log_same_second_next_step_keeps_truncated_false_and_excludes_next_error() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        set_checks(
+            &mut pr,
+            json!([actions_check(401, "tests", "FAILURE")]),
+            false,
+        );
+        write(&f, &pr);
+
+        fs::write(
+            f.bin.join("job_401"),
+            json!({
+                "id": 401,
+                "head_sha": pr["headRefOid"],
+                "status": "completed",
+                "conclusion": "failure",
+                "name": "tests",
+                "html_url": "https://github.com/acme/app/actions/runs/10/job/401",
+                "steps": [
+                    {
+                        "name": "Pair, read, decide, revoke",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "number": 1,
+                        "started_at": "2026-12-15T10:00:10Z",
+                        "completed_at": "2026-12-15T10:00:20Z"
+                    },
+                    {
+                        "name": "Upload artifact",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "number": 2,
+                        "started_at": "2026-12-15T10:00:20Z",
+                        "completed_at": "2026-12-15T10:00:21Z"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            f.bin.join("log_401"),
+            concat!(
+                "2026-12-15T10:00:10.100Z ##[group]Run chmod +x test.sh\n",
+                "2026-12-15T10:00:15.000Z assertion failed\n",
+                "2026-12-15T10:00:20.100Z ##[error]Process completed with exit code 1.\n",
+                "2026-12-15T10:00:20.200Z ##[group]Run actions/upload-artifact@v4\n",
+                "2026-12-15T10:00:20.300Z ##[error]No files were found\n",
+            ),
+        )
+        .unwrap();
+
+        let v = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(v["state"], "ok", "{v}");
+        assert_eq!(
+            v["log"]["lines"],
+            json!([
+                "##[group]Run chmod +x test.sh",
+                "assertion failed",
+                "##[error]Process completed with exit code 1."
+            ])
+        );
+        assert_eq!(v["log"]["truncated"], false);
+    });
+}
+
+#[test]
+fn check_log_consecutive_same_name_steps_keep_real_error_and_mark_ambiguous() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        set_checks(
+            &mut pr,
+            json!([actions_check(401, "tests", "FAILURE")]),
+            false,
+        );
+        write(&f, &pr);
+
+        fs::write(
+            f.bin.join("job_401"),
+            json!({
+                "id": 401,
+                "head_sha": pr["headRefOid"],
+                "status": "completed",
+                "conclusion": "failure",
+                "name": "tests",
+                "html_url": "https://github.com/acme/app/actions/runs/10/job/401",
+                "steps": [
+                    {
+                        "name": "Checkout",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "number": 1,
+                        "started_at": "2026-12-15T10:00:08Z",
+                        "completed_at": "2026-12-15T10:00:10Z"
+                    },
+                    {
+                        "name": "Run actions/cache@v4",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "number": 2,
+                        "started_at": "2026-12-15T10:00:10Z",
+                        "completed_at": "2026-12-15T10:00:12Z"
+                    },
+                    {
+                        "name": "Run actions/cache@v4",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "number": 3,
+                        "started_at": "2026-12-15T10:00:12Z",
+                        "completed_at": "2026-12-15T10:00:14Z"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            f.bin.join("log_401"),
+            concat!(
+                "2026-12-15T10:00:10.050Z checkout tail\n",
+                "2026-12-15T10:00:10.100Z ##[group]Run actions/cache@v4\n",
+                "2026-12-15T10:00:11.000Z cache restore failed\n",
+                "2026-12-15T10:00:12.100Z ##[error]Cache failed\n",
+                "2026-12-15T10:00:12.200Z ##[group]Run actions/cache@v4\n",
+                "2026-12-15T10:00:13.000Z second cache ok\n",
+            ),
+        )
+        .unwrap();
+
+        let v = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(v["state"], "ok", "{v}");
+        let lines = v["log"]["lines"].as_array().unwrap();
+        assert_eq!(lines.last().unwrap(), "##[error]Cache failed");
+        assert_eq!(v["log"]["truncated"], true);
+
+        fs::write(
+            f.bin.join("job_401"),
+            json!({
+                "id": 401,
+                "head_sha": pr["headRefOid"],
+                "status": "completed",
+                "conclusion": "failure",
+                "name": "tests",
+                "html_url": "https://github.com/acme/app/actions/runs/10/job/401",
+                "steps": [
+                    {
+                        "name": "Run actions/cache@v4",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "number": 2,
+                        "started_at": "2026-12-15T10:00:10Z",
+                        "completed_at": "2026-12-15T10:00:12Z"
+                    },
+                    {
+                        "name": "Run actions/cache@v4",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "number": 3,
+                        "started_at": "2026-12-15T10:00:15Z",
+                        "completed_at": "2026-12-15T10:00:18Z"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            f.bin.join("log_401"),
+            concat!(
+                "2026-12-15T10:00:10.100Z ##[group]Run actions/cache@v4\n",
+                "2026-12-15T10:00:11.000Z cache restore failed\n",
+                "2026-12-15T10:00:12.100Z ##[error]Cache failed\n",
+                "2026-12-15T10:00:15.200Z ##[group]Run actions/cache@v4\n",
+                "2026-12-15T10:00:16.000Z second cache ok\n",
+            ),
+        )
+        .unwrap();
+
+        let separated = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(separated["state"], "ok", "{separated}");
+        assert_eq!(
+            separated["log"]["lines"],
+            json!([
+                "##[group]Run actions/cache@v4",
+                "cache restore failed",
+                "##[error]Cache failed"
+            ])
+        );
+        assert_eq!(separated["log"]["truncated"], false);
     });
 }
 

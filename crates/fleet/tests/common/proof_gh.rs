@@ -204,12 +204,42 @@ fn job_answer(root: &Path, call: &Call, rest: &str, mut pull: Value) -> Reply {
                 ..Reply::default()
             };
         }
-        if has("log_huge") {
-            let line = "2026-12-15T10:00:15.0000000Z verbose build output line 0123456789abcdef0123456789abcdef\n";
-            let mut out = String::with_capacity(3 * 1024 * 1024);
-            while out.len() < 3 * 1024 * 1024 {
+        if has("log_over_32mib") {
+            return Reply {
+                stdout: "2026-12-15T10:00:15.0000000Z verbose build output line 0123456789abcdef0123456789abcdef\n".into(),
+                repeat: 400_000,
+                ..Reply::default()
+            };
+        }
+        if has("log_late_step") {
+            let line =
+                "2026-12-15T10:00:02.0000000Z setup output line 0123456789abcdef0123456789abcdef\n";
+            let mut out = String::with_capacity(2_600_000);
+            while out.len() < 2_500_000 {
                 out.push_str(line);
             }
+            out.push_str("2026-12-15T10:00:15.0000000Z late step context\n");
+            out.push_str("2026-12-15T10:00:16.0000000Z ##[error]late failure\n");
+            out.push_str("2026-12-15T10:00:26.0000000Z post step\n");
+            return Reply {
+                stdout: out,
+                ..Reply::default()
+            };
+        }
+        if has("log_spanning_2mib") {
+            let setup =
+                "2026-12-15T10:00:02.0000000Z setup output line 0123456789abcdef0123456789abcdef\n";
+            let body = "2026-12-15T10:00:14.0000000Z compiling crate output 0123456789abcdef0123456789abcdef\n";
+            let mut out = String::with_capacity(3_100_000);
+            while out.len() < 1_000_000 {
+                out.push_str(setup);
+            }
+            while out.len() < 3_000_000 {
+                out.push_str(body);
+            }
+            out.push_str("2026-12-15T10:00:18.0000000Z real failing test\n");
+            out.push_str("2026-12-15T10:00:19.0000000Z ##[error]spanning failure\n");
+            out.push_str("2026-12-15T10:00:26.0000000Z post step\n");
             return Reply {
                 stdout: out,
                 ..Reply::default()

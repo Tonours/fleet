@@ -37,6 +37,14 @@ my $call = join("\0", $$, scalar @ARGV, @ARGV, $cwd, $input, map { "$_=$ENV{$_}"
 print $test length($call), "\n", $call;
 while (defined(my $order = <$test>)) {
     my ($what, $size, $more) = split ' ', $order;
+    if ($what eq 'repeat') {
+        read($test, my $chunk, $size);
+        $SIG{PIPE} = 'IGNORE';
+        for (1 .. $more) {
+            print($chunk) or last;
+        }
+        exit 0;
+    }
     read($test, my $text, $size + $more);
     if ($what ne 'spawn') {
         print substr($text, 0, $size);
@@ -152,6 +160,12 @@ impl Call {
         let _ = writer.write_all(first);
         let _ = writer.write_all(second);
     }
+    fn send_repeat(&mut self, chunk: &[u8], count: usize) {
+        let head = format!("repeat {} {count}\n", chunk.len());
+        let writer = self.caller.get_mut();
+        let _ = writer.write_all(head.as_bytes());
+        let _ = writer.write_all(chunk);
+    }
 }
 
 /// What the program prints, and its exit status.
@@ -159,6 +173,7 @@ impl Call {
 pub struct Reply {
     pub stdout: String,
     pub raw_stdout: Option<Vec<u8>>,
+    pub repeat: usize,
     pub stderr: String,
     pub status: u8,
 }
@@ -196,7 +211,15 @@ impl Stub {
                     if let Some(mut call) = Call::receive(stream) {
                         let told = reply(&mut call);
                         let stdout = told.raw_stdout.as_deref().unwrap_or(told.stdout.as_bytes());
-                        call.send_bytes(&told.status.to_string(), stdout, told.stderr.as_bytes());
+                        if told.repeat > 0 {
+                            call.send_repeat(stdout, told.repeat);
+                        } else {
+                            call.send_bytes(
+                                &told.status.to_string(),
+                                stdout,
+                                told.stderr.as_bytes(),
+                            );
+                        }
                     }
                 });
             }

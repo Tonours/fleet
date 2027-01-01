@@ -294,12 +294,20 @@ fn runs(commit: &Value) -> Option<&[Value]> {
     whole(&rollup["contexts"]).map(Vec::as_slice)
 }
 
+/// Where each check of `asked` stands on a commit. On a list cut short only a failure
+/// is known: no run left out can undo it.
 fn checks(asked: Vec<(String, Option<i64>)>, commit: &Value) -> Vec<Check> {
-    let runs = runs(commit);
+    let whole = runs(commit);
+    let listed = commit["statusCheckRollup"]["contexts"]["nodes"].as_array();
+    let listed = whole.or(listed.map(Vec::as_slice)).unwrap_or_default();
     asked
         .into_iter()
         .map(|(name, app)| Check {
-            state: runs.map_or(CheckState::Unread, |runs| state_of(&name, app, runs)),
+            state: match state_of(&name, app, listed) {
+                CheckState::Failed => CheckState::Failed,
+                state if whole.is_some() => state,
+                _ => CheckState::Unread,
+            },
             name,
             app,
         })

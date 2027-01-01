@@ -8096,25 +8096,26 @@ fn a_review_first_in_the_recipe_is_its_agents_only_when_it_is_woken_for_it() {
     });
 }
 
+/// The same with one more check, on a second page that no route answers.
+fn cut_short(line: &Line, required: &[&str], all: &[(&str, i64, &str)]) {
+    let mut page = runs(all);
+    page["totalCount"] = json!(all.len() + 1);
+    page["pageInfo"] = json!({"endCursor": "one"});
+    let mut pull = needs(line, required, &[]);
+    set_runs(&mut pull, page);
+    line.answer(&[pull]);
+    let read = line.gh.state()["stdout"].clone();
+    line.gh.set(&json!({"routes": [
+        {"argv": ["api", "graphql", "-f"], "stdout": read},
+    ]}));
+}
+
 #[test]
 fn required_checks_cut_short_by_a_page_wake_the_agent_once_none_is_known_to_run() {
     run(async {
         let made = handed_to_macos().await;
         let env = &made.line.env;
-        // The second page does not come: no route answers it.
-        let cut = |lint: &str| {
-            let mut all = runs(&[("lint", 15, lint)]);
-            all["totalCount"] = json!(2);
-            all["pageInfo"] = json!({"endCursor": "one"});
-            let mut pull = needs_macos(&made.line, &[]);
-            set_runs(&mut pull, all);
-            made.line.answer(&[pull]);
-            let read = made.line.gh.state()["stdout"].clone();
-            made.line.gh.set(&json!({"routes": [
-                {"argv": ["api", "graphql", "-f"], "stdout": read},
-            ]}));
-        };
-        cut("");
+        cut_short(&made.line, &["macos"], &[("lint", 15, "")]);
         for _ in 0..5 {
             let shown = made.asleep(|_| true).await;
             assert_eq!(shown["pull"]["checks"][0]["state"], "unread", "{shown}");
@@ -8123,7 +8124,7 @@ fn required_checks_cut_short_by_a_page_wake_the_agent_once_none_is_known_to_run(
         }
         assert!(wakes(env).is_empty());
 
-        cut("SUCCESS");
+        cut_short(&made.line, &["macos"], &[("lint", 15, "SUCCESS")]);
         let shown = made.asleep(|_| !wakes(env).is_empty()).await;
         assert_eq!(shown["next"]["who"], "agent", "{shown}");
         assert!(
@@ -8131,6 +8132,48 @@ fn required_checks_cut_short_by_a_page_wake_the_agent_once_none_is_known_to_run(
             "{:?}",
             wakes(env)
         );
+    });
+}
+
+#[test]
+fn a_failed_required_check_on_a_list_cut_short_wakes_the_agent_while_others_run() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        let on = |own: &str, other: &str| {
+            let all = [("lint", 15, own), ("lint", 16, other), ("test", 15, "")];
+            cut_short(&made.line, &["lint", "test", "macos"], &all);
+        };
+        let states = |shown: &Value| {
+            let checks = shown["pull"]["checks"].as_array().expect("checks");
+            let states = checks.iter().map(|check| check["state"].clone());
+            Value::from_iter(states)
+        };
+        // Neither a pass nor the failure of another app says how the check ends.
+        for (own, other) in [
+            ("SUCCESS", "SUCCESS"),
+            ("SKIPPED", "SUCCESS"),
+            ("SUCCESS", "FAILURE"),
+        ] {
+            on(own, other);
+            let shown = made.asleep(|_| true).await;
+            assert_eq!(states(&shown), json!(["unread", "unread", "unread"]));
+            assert_eq!(shown["next"]["who"], "github", "{shown}");
+        }
+        assert!(wakes(env).is_empty());
+
+        on("FAILURE", "SUCCESS");
+        let shown = made.asleep(|_| !wakes(env).is_empty()).await;
+        assert_eq!(states(&shown), json!(["failed", "unread", "unread"]));
+        assert_eq!(shown["next"]["who"], "agent", "{shown}");
+        assert_eq!(shown["pull"]["awaited"]["runs"], json!(["test"]));
+        let status = made.orders.status(&made.line.thread()).expect("status");
+        assert!(action(&status).contains("lint failed"), "{status}");
+        made.orders.sweep().await.expect("sweep");
+        let woken = wakes(env);
+        assert_eq!(woken.len(), 1, "{woken:?}");
+        assert!(woken[0].contains("checks.required: lint failed"));
+        assert!(!woken[0].contains("too many"), "{woken:?}");
     });
 }
 

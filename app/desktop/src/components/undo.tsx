@@ -43,8 +43,11 @@ export function Undo({ done, over, shown }: {
   const key = useEffectEvent((e: KeyboardEvent) => {
     if (!shown || e.key.toLowerCase() !== 'z' || e.shiftKey || e.altKey || !(e.ctrlKey || e.metaKey)) return;
     if (e.defaultPrevented || behindModal(e) || (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable=true]'))) return;
-    if (!done) return;
+    /** Outside a field the browser would undo the last edit in a field that has lost focus. */
     e.preventDefault();
+    if (!done) return;
+    /** One press takes one thing back: a closed tab waits for the next one. */
+    e.stopImmediatePropagation();
     if (!e.repeat) back();
   });
   useLayoutEffect(() => {

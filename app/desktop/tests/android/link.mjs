@@ -152,7 +152,7 @@ async function closeKeyboard(release = false) {
     if (seen.height >= seen.screen * 0.8 && !seen.moving) return true;
     // Let Android finish dismissing the keyboard after a blur. Only
     // press Back if the keyboard still takes room and no resize is moving.
-    if (!back && seen.height < seen.screen * 0.8 && (!release || (!seen.moving && Date.now() - started > 700))) {
+    if (!back && seen.height < seen.screen * 0.8 && !seen.moving && (!release || Date.now() - started > 700)) {
       back = true;
       shell('input keyevent BACK');
     }

@@ -1404,10 +1404,15 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     let boot = super::modes::boot(&options.config_dir, &options.data_dir, &registry)
         .map_err(StartupError)?;
     let config = boot.config;
+    let base_env = options
+        .environment
+        .clone()
+        .unwrap_or_else(|| std::env::vars().collect());
     let mode_configs = Rc::new(super::modes::ModeConfigs::new(&options.config_dir, &config));
     let moves = Rc::new(super::modes::Moves::new(
         Rc::clone(&mode_configs),
         config.mode.clone(),
+        &base_env,
     ));
 
     let socket_path = options.data_dir.join("fleet.sock");
@@ -1509,7 +1514,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     let untrusted = Arc::new(Mutex::new(create_trust_reader(
         Path::new(&claude_home).join(".claude.json"),
     )));
-    let homes_env = super::modes::homes_env(&config.homes);
+    let homes_env = super::modes::homes_env(&config.homes, &base_env);
     storage.set_health_recorder(health.clone())?;
     let core = Rc::new(Core {
         storage: Rc::clone(&storage),
@@ -1522,10 +1527,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         homes,
         bin_dir: bin_dir.clone(),
         socket_path: socket_path.clone(),
-        base_env: options
-            .environment
-            .clone()
-            .unwrap_or_else(|| std::env::vars().collect()),
+        base_env,
         live_turns: Rc::new(RefCell::new(HashMap::new())),
     });
     let native_notifier = options.native_notifier.and_then(|install| {
@@ -1546,6 +1548,9 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         Some(health.clone()),
     );
     let mut pane_env = vec![("PATH".to_string(), core.path_env())];
+    if let Some(home) = super::modes::env_value(&core.base_env, "HOME") {
+        pane_env.push(("HOME".to_string(), home.to_string()));
+    }
     pane_env.extend(core.homes_env.iter().cloned());
     let panes = create_panes(PaneDeps {
         storage: Rc::clone(&storage),
@@ -2371,7 +2376,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                 .iter()
                 .filter(|name| running.as_ref() != Some(*name))
             {
-                let switch = super::modes::Moves::new(Rc::clone(&configs), Some(name.clone()));
+                let switch = super::modes::Moves::new(Rc::clone(&configs), Some(name.clone()), &[]);
                 moving.insert(name.clone(), json!(switch.stale(&storage)?));
             }
             if cacheable && !configs.has_failures() {

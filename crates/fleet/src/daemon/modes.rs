@@ -11,7 +11,7 @@ use crate::config::schema::{
     ConfiguredHomes, FleetConfig, HarnessKind, HarnessProfile, harness_value, is_name,
 };
 use crate::daemon::threads::{SessionThread, session_harness};
-use crate::harness::transcripts::{TranscriptKind, resolve_homes};
+use crate::harness::transcripts::{Homes, TranscriptKind, resolve_homes};
 use crate::storage::db::{SessionKind, SessionRecord, Storage, StorageError};
 use crate::tools::registry::ToolRegistry;
 use std::cell::RefCell;
@@ -129,9 +129,15 @@ pub fn check_next(
     check_start_in(config_dir, registry, None, mode.as_deref())
 }
 
-/// The homes passed to the harness. A mode setting takes precedence over
-/// the value inherited by Fleet.
-pub fn homes_env(homes: &ConfiguredHomes) -> Vec<(String, String)> {
+pub(super) fn env_value<'a>(env: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    env.iter()
+        .rev()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value.as_str())
+}
+
+/// A mode setting takes precedence over the daemon's base environment.
+pub fn homes_env(homes: &ConfiguredHomes, env: &[(String, String)]) -> Vec<(String, String)> {
     [
         (TranscriptKind::Claude, &homes.claude),
         (TranscriptKind::Codex, &homes.codex),
@@ -140,8 +146,8 @@ pub fn homes_env(homes: &ConfiguredHomes) -> Vec<(String, String)> {
     .into_iter()
     .filter_map(|(kind, home)| {
         let key = kind.home_env();
-        let value = home.clone().or_else(|| std::env::var(key).ok())?;
-        Some((key.to_string(), value))
+        let value = home.as_deref().or_else(|| env_value(env, key))?;
+        Some((key.to_string(), value.to_string()))
     })
     .collect()
 }
@@ -233,7 +239,7 @@ fn launch_value((harness, home): &Launch) -> serde_json::Value {
 
 /// Keep the resolved default for later trace discovery. The configured
 /// value is separate so older launches still compare across modes.
-fn launch_text(launch: &Launch) -> String {
+fn launch_text(launch: &Launch, defaults: &Homes) -> String {
     let mut value = launch_value(launch);
     if launch.1.is_none() {
         let kind = match launch.0.kind {
@@ -241,24 +247,21 @@ fn launch_text(launch: &Launch) -> String {
             HarnessKind::Codex => TranscriptKind::Codex,
             HarnessKind::Pi => TranscriptKind::Pi,
         };
-        value["traceHome"] =
-            serde_json::json!(default_trace_home(kind, std::env::var_os(kind.home_env())));
+        value["traceHome"] = serde_json::json!(defaults.of(kind));
     }
     value.to_string()
 }
 
-fn default_trace_home(
-    kind: TranscriptKind,
-    inherited: Option<std::ffi::OsString>,
-) -> Option<String> {
-    match inherited {
-        Some(value) => value.into_string().ok(),
-        None => Some(
-            resolve_homes(&Default::default(), None)
-                .of(kind)
-                .to_string(),
-        ),
-    }
+fn inherited_trace_homes(env: &[(String, String)]) -> Homes {
+    let home = |kind: TranscriptKind| env_value(env, kind.home_env()).map(str::to_string);
+    resolve_homes(
+        &ConfiguredHomes {
+            claude: home(TranscriptKind::Claude),
+            codex: home(TranscriptKind::Codex),
+            pi: home(TranscriptKind::Pi),
+        },
+        env_value(env, "HOME"),
+    )
 }
 
 /// The thread's launch under `config` for a session on `profile`: that
@@ -306,11 +309,16 @@ fn agent_launch(config: &FleetConfig, agent: &str) -> Option<Launch> {
 pub struct Moves {
     configs: Rc<ModeConfigs>,
     active: Option<String>,
+    trace_homes: Homes,
 }
 
 impl Moves {
-    pub fn new(configs: Rc<ModeConfigs>, active: Option<String>) -> Self {
-        Self { configs, active }
+    pub fn new(configs: Rc<ModeConfigs>, active: Option<String>, env: &[(String, String)]) -> Self {
+        Self {
+            configs,
+            active,
+            trace_homes: inherited_trace_homes(env),
+        }
     }
 
     fn differs(
@@ -344,7 +352,9 @@ impl Moves {
     /// config.
     pub fn agent_record(&self, agent: &str) -> Option<String> {
         let active = self.configs.get(self.active.as_deref())?;
-        agent_launch(&active, agent).as_ref().map(launch_text)
+        agent_launch(&active, agent)
+            .as_ref()
+            .map(|one| launch_text(one, &self.trace_homes))
     }
 
     /// The launch a session of `thread` on `profile` records, under the
@@ -359,7 +369,7 @@ impl Moves {
         let active = self.configs.get(self.active.as_deref())?;
         thread_launch(&active, project, profile, follow_up, thread)
             .as_ref()
-            .map(launch_text)
+            .map(|one| launch_text(one, &self.trace_homes))
     }
 
     /// An exchange session of agent `session.agent`.
@@ -446,18 +456,21 @@ mod tests {
             all_homes(&active, Some(&base)),
             [home("away"), home("perso"), home("work")]
         );
-        let passed = homes_env(&active.homes);
-        assert_eq!(passed[0], ("CLAUDE_CONFIG_DIR".to_string(), home("perso")));
-        for kind in [TranscriptKind::Codex, TranscriptKind::Pi] {
-            let key = kind.home_env();
-            assert_eq!(
-                passed
-                    .iter()
-                    .find(|(name, _)| name == key)
-                    .map(|(_, value)| value.clone()),
-                std::env::var(key).ok()
-            );
-        }
+        let env = [
+            ("CLAUDE_CONFIG_DIR".into(), home("away")),
+            ("CODEX_HOME".into(), home("codex")),
+        ];
+        assert_eq!(
+            homes_env(&active.homes, &env),
+            [
+                ("CLAUDE_CONFIG_DIR".into(), home("perso")),
+                ("CODEX_HOME".into(), home("codex")),
+            ]
+        );
+        assert_eq!(
+            homes_env(&active.homes, &[]),
+            [("CLAUDE_CONFIG_DIR".into(), home("perso"))]
+        );
         assert!(configs.get(Some("ghost")).is_none());
     }
 
@@ -589,6 +602,7 @@ mod tests {
         Moves::new(
             Rc::new(ModeConfigs::new(config, &loaded)),
             active.map(str::to_string),
+            &[],
         )
     }
 
@@ -657,16 +671,17 @@ mod tests {
             },
             None,
         );
-        let record: serde_json::Value = serde_json::from_str(&launch_text(&launch)).unwrap();
-        let kind = TranscriptKind::Codex;
-        let inherited = std::env::var_os(kind.home_env());
+        let env = [
+            ("HOME".into(), "/owner".into()),
+            ("CODEX_HOME".into(), "/isolated".into()),
+        ];
+        let record: serde_json::Value =
+            serde_json::from_str(&launch_text(&launch, &inherited_trace_homes(&env))).unwrap();
+        assert_eq!(record["traceHome"], "/isolated");
+        assert_eq!(inherited_trace_homes(&env[..1]).codex, "/owner/.codex");
         assert_eq!(
-            record["traceHome"],
-            serde_json::json!(default_trace_home(kind, inherited))
-        );
-        assert_eq!(
-            default_trace_home(kind, Some("/other/account".into())).as_deref(),
-            Some("/other/account")
+            inherited_trace_homes(&[]),
+            resolve_homes(&Default::default(), None)
         );
         assert!(record["home"].is_null());
         assert!(launch_value(&launch).get("traceHome").is_none());

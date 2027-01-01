@@ -1518,7 +1518,7 @@ fn closing_an_order_keeps_owner_questions_before_either_prune_path() {
             asks(&line, "prior", |q| q.project = Some("p2".into()));
             answered(&line, "prior", 1, [None, Some("prior answer")], "owner");
             if late {
-                asks(&line, "late-owner", |_| {});
+                asks(&line, "late-owner", |q| q.session_id = Some("s1".into()));
                 asks(&line, "late-other", |_| {});
             }
             // Questions from before the upgrade must keep their association too.
@@ -1550,6 +1550,17 @@ fn closing_an_order_keeps_owner_questions_before_either_prune_path() {
             assert!(storage.thread(&order.thread).unwrap().is_none());
             assert_eq!(count(&line.env, "questions"), if late { 2 } else { 0 });
             if late {
+                let question = NewQuestion {
+                    id: "after-prune".into(),
+                    from: QuestionFrom::Thread(order.thread.clone()),
+                    project: Some(order.project.clone()),
+                    chain: order.thread.clone(),
+                    digest: "after-prune".into(),
+                    session_id: Some("s1".into()),
+                    text: "A question asked by the retained session".into(),
+                    options: Vec::new(),
+                    created_at: order.created_at.clone(),
+                };
                 let answer = QuestionAnswer {
                     key: None,
                     text: Some("private answer".into()),
@@ -1570,6 +1581,12 @@ fn closing_an_order_keeps_owner_questions_before_either_prune_path() {
                         .answer_question_by("late-other", &answer, "interlocutor")
                         .unwrap()
                 );
+                assert!(storage.ask_question(&question, false, false).unwrap().1);
+                assert!(
+                    storage
+                        .answer_question_by("after-prune", &answer, "owner")
+                        .unwrap()
+                );
             }
             assert!(
                 storage
@@ -1578,7 +1595,7 @@ fn closing_an_order_keeps_owner_questions_before_either_prune_path() {
             );
             let facts = storage.order_facts(&order.id).unwrap();
             let last = &facts.last().unwrap().body;
-            assert_eq!(last["ownerQuestions"], owners + usize::from(late));
+            assert_eq!(last["ownerQuestions"], owners + 2 * usize::from(late));
             assert!(!last.to_string().contains("private answer"));
         }
     });
@@ -2271,6 +2288,7 @@ fn partial_or_conflicting_trace_coverage_never_counts_as_a_clean_run() {
         assert_eq!(metrics["tool"]["affected"], 0);
         let storage = &made.env.storage;
         let body = storage.last_study().unwrap().unwrap().body;
+        assert_eq!(body["partial"], 2);
         assert_eq!(body["coverage"]["o-n0"]["repeatedReads"], 1);
         assert!(body["coverage"]["o-n3"].is_null());
     });

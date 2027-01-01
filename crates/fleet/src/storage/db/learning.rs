@@ -86,12 +86,15 @@ impl Launch {
 struct Checkout {
     key: String,
     device: u64,
-    created: [Option<SystemTime>; 2],
+    created: [Option<SystemTime>; 3],
 }
 
 impl Checkout {
     fn read(project: &str, repo: &str, route: &str) -> Option<Self> {
-        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        use std::os::unix::{
+            ffi::OsStrExt,
+            fs::{MetadataExt, OpenOptionsExt},
+        };
         let root = std::fs::canonicalize(repo).ok()?;
         let meta = root.metadata().ok()?;
         if !meta.is_dir() {
@@ -109,11 +112,11 @@ impl Checkout {
         };
         let directory = stamp(&meta)?;
         let git_path = root.join(".git");
-        let (git, pointer) = match git_path.metadata() {
-            Ok(m) if m.is_dir() => (Some(stamp(&m)?), None),
+        let (git, pointer, gitdir) = match git_path.metadata() {
+            Ok(m) if m.is_dir() => (Some(stamp(&m)?), None, None),
             Ok(m) if m.is_file() => {
-                // A worktree's .git file can point elsewhere without a
-                // new inode. Read only the small pointer, once.
+                // A linked worktree may lose either the pointer or the
+                // directory it names. Bind both, reading the pointer once.
                 const LIMIT: u64 = 8192;
                 let file = std::fs::OpenOptions::new()
                     .read(true)
@@ -129,12 +132,21 @@ impl Checkout {
                 if bytes.len() as u64 > LIMIT {
                     return None;
                 }
+                let path = bytes.strip_prefix(b"gitdir: ")?;
+                let end = path.iter().rposition(|b| !matches!(b, b'\r' | b'\n'))?;
+                let target = root.join(std::ffi::OsStr::from_bytes(&path[..=end]));
+                let target = std::fs::canonicalize(target).ok()?;
+                let target = target.metadata().ok()?;
+                if !target.is_dir() {
+                    return None;
+                }
                 (
                     Some(stamp(&actual)?),
                     Some(crate::json::sha256_hex_of(&bytes)),
+                    Some((target.dev(), stamp(&target)?)),
                 )
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (None, None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (None, None, None),
             _ => return None,
         };
         // A configured UTF-8 link may resolve to an unrepresentable path.
@@ -148,11 +160,16 @@ impl Checkout {
         ];
         if let Some(pointer) = pointer {
             binding.push(json!(pointer));
+            binding.push(json!(gitdir));
         }
         Some(Self {
             key: crate::json::sha256_hex(&json!(binding).to_string()),
             device: meta.dev(),
-            created: [directory.1, git.and_then(|stamp| stamp.1)],
+            created: [
+                directory.1,
+                git.and_then(|stamp| stamp.1),
+                gitdir.and_then(|(_, stamp)| stamp.1),
+            ],
         })
     }
 }
@@ -163,7 +180,7 @@ fn serializable_creation(created: Option<SystemTime>) -> bool {
 
 /// Reject a known replacement. Some filesystems provide only the canonical
 /// path and inodes, which we can still check after the upgrade.
-fn matches_admission(at: u128, created: [Option<SystemTime>; 2]) -> bool {
+fn matches_admission(at: u128, created: [Option<SystemTime>; 3]) -> bool {
     created.into_iter().flatten().all(|time| {
         time.duration_since(UNIX_EPOCH)
             .is_ok_and(|since| since.as_millis() <= at)
@@ -524,9 +541,17 @@ mod tests {
 
     #[test]
     fn a_rewritten_git_pointer_changes_the_checkout_binding() {
-        let repo = tempfile::tempdir().unwrap();
-        let pointer = repo.path().join(".git");
-        let read = || Launch::checkout("project", repo.path().to_str().unwrap(), "order").unwrap();
+        let parent = tempfile::tempdir().unwrap();
+        let repo = parent.path().join("repo");
+        for dir in [
+            &repo,
+            &parent.path().join("one"),
+            &parent.path().join("two"),
+        ] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        let pointer = repo.join(".git");
+        let read = || Launch::checkout("project", repo.to_str().unwrap(), "order").unwrap();
         std::fs::write(&pointer, b"gitdir: ../one\n").unwrap();
         let first = read();
         std::fs::write(&pointer, b"gitdir: ../two\n").unwrap();
@@ -536,6 +561,14 @@ mod tests {
             first,
             read(),
             "other timestamps do not identify the checkout"
+        );
+        std::fs::rename(parent.path().join("one"), parent.path().join("old")).unwrap();
+        assert!(Launch::checkout("project", repo.to_str().unwrap(), "order").is_none());
+        std::fs::create_dir(parent.path().join("one")).unwrap();
+        assert_ne!(
+            first,
+            read(),
+            "the pointer survives a replacement of its gitdir"
         );
     }
 
@@ -548,10 +581,10 @@ mod tests {
         )));
         let at = Some(UNIX_EPOCH + Duration::from_millis(100));
         let later = Some(UNIX_EPOCH + Duration::from_millis(101));
-        assert!(matches_admission(100, [None, None]));
-        assert!(matches_admission(100, [at, None]));
-        assert!(matches_admission(100, [None, at]));
-        assert!(!matches_admission(100, [later, None]));
-        assert!(!matches_admission(100, [at, later]));
+        assert!(matches_admission(100, [None, None, None]));
+        assert!(matches_admission(100, [at, at, at]));
+        assert!(!matches_admission(100, [later, None, None]));
+        assert!(!matches_admission(100, [None, later, None]));
+        assert!(!matches_admission(100, [None, None, later]));
     }
 }

@@ -1036,7 +1036,7 @@ fn found(
             coverage.insert(id.clone(), row);
         }
     }
-    let partial = coverage.values().filter(|row| !row.complete).count();
+    let partial = orders.len() - coverage.values().filter(|row| row.complete).count();
     let traces = orders
         .iter()
         .map(|id| coverage.get(id).map_or(UNKNOWN, |row| row.read()));

@@ -32,6 +32,7 @@ function withPersonalChecks(
   page: Page,
   {
     checkLog = true,
+    partial = false,
     head = () => headA,
     base = () => baseSha,
     updatedAt,
@@ -43,6 +44,7 @@ function withPersonalChecks(
     onCheck,
   }: {
     checkLog?: boolean;
+    partial?: boolean;
     head?: () => string;
     base?: () => string;
     updatedAt?: () => string | undefined;
@@ -85,7 +87,7 @@ function withPersonalChecks(
               return {
                 ...reply,
                 base: base(),
-                detail: { ...reply.detail, checks: { partial: false, summary: 'FAILURE', items } },
+                detail: { ...reply.detail, checks: { partial, summary: 'FAILURE', items } },
               } as ReturnType<typeof prev>;
             }
             return reply as ReturnType<typeof prev>;
@@ -868,6 +870,243 @@ test('Refused copy of a multiline log preserves line breaks in the fallback', { 
   });
   expect(fallback.ws).toBe('pre-wrap');
   expect(fallback.text).toContain('first line\nsecond line\n##[error]the cause');
+});
+
+test('N1 & N4 · Lone check rerun uses new log link without mismatch; passed namesake does not count', { tag: '@flow' }, async ({ page }) => {
+  const setup = withPersonalChecks(page, {
+    items: [
+      { name: 'alone', status: 'FAILURE', url: 'https://github.com/atelier/portail/actions/runs/77/job/70' },
+      { name: 'build', status: 'SUCCESS', url: 'https://github.com/atelier/portail/actions/runs/77/job/60' },
+      { name: 'build', status: 'FAILURE', url: 'https://github.com/atelier/portail/actions/runs/77/job/80' },
+    ],
+    onCheck: (q) => ({
+      version: 1,
+      state: 'ok',
+      at: new Date().toISOString(),
+      head: q.head,
+      base: baseSha,
+      log: sampleLog({
+        name: q.check,
+        url: q.check === 'alone'
+          ? 'https://github.com/atelier/portail/actions/runs/77/job/99'
+          : 'https://github.com/atelier/portail/actions/runs/77/job/95',
+      }),
+    }),
+  });
+  await setup.start;
+  const browser = await links(page);
+  const detail = await openPersonalSheet(page);
+  const rows = detail.locator('[data-step=checking] [data-part=check-log-row]');
+
+  for (let i = 0; i < 2; i++) {
+    await rows.nth(i).locator('[data-part=check-log-trigger]').click();
+    await expect(rows.nth(i).locator('[data-part=check-log-code]')).toBeVisible();
+    await expect(rows.nth(i)).not.toContainText('autre contrôle du même nom');
+    await rows.nth(i).getByRole('link', { name: 'Ouvrir sur GitHub' }).click();
+  }
+  expect(browser.opened).toEqual([
+    'https://github.com/atelier/portail/actions/runs/77/job/99',
+    'https://github.com/atelier/portail/actions/runs/77/job/95',
+  ]);
+});
+
+test('N1 · Partial check list still warns and keeps row link when addresses differ', { tag: '@flow' }, async ({ page }) => {
+  const setup = withPersonalChecks(page, {
+    partial: true,
+    items: [{ name: 'alone', status: 'FAILURE', url: 'https://github.com/atelier/portail/actions/runs/77/job/70' }],
+    onCheck: (q) => ({
+      version: 1,
+      state: 'ok',
+      at: new Date().toISOString(),
+      head: q.head,
+      base: baseSha,
+      log: sampleLog({ name: q.check, url: 'https://github.com/atelier/portail/actions/runs/77/job/99' }),
+    }),
+  });
+  await setup.start;
+  const browser = await links(page);
+  const detail = await openPersonalSheet(page);
+  const row = detail.locator('[data-step=checking] [data-part=check-log-row]').first();
+  await row.locator('[data-part=check-log-trigger]').click();
+  await expect(row).toContainText('Ce journal est celui d’un autre contrôle du même nom.');
+  await row.getByRole('link', { name: 'Ouvrir sur GitHub' }).click();
+  expect(browser.opened).toEqual(['https://github.com/atelier/portail/actions/runs/77/job/70']);
+});
+
+test('N2 · Reopening after changed or refused rereads once on PR and order sheets, ready does not', { tag: '@flow' }, async ({ page }) => {
+  let prMode: 'changed' | 'refused' | 'ok' = 'changed';
+  const setup = withPersonalChecks(page, {
+    onCheck: (q) =>
+      prMode === 'ok'
+        ? { version: 1, state: 'ok', at: new Date().toISOString(), head: q.head, base: baseSha, log: sampleLog({ name: q.check, lines: ['fresh pr log'] }) }
+        : { version: 1, state: prMode },
+  });
+  await setup.start;
+  const detail = await openPersonalSheet(page);
+  const trigger = detail.locator('[data-part=check-log-trigger]').first();
+  await trigger.click();
+  await expect(detail.locator('[data-part=check-log-panel]')).toHaveAttribute('data-state', 'changed');
+  expect(setup.checkCalls()).toHaveLength(1);
+
+  prMode = 'refused';
+  await trigger.click();
+  await trigger.click();
+  await expect(detail.locator('[data-part=check-log-panel]')).toHaveAttribute('data-state', 'refused');
+  expect(setup.checkCalls()).toHaveLength(2);
+
+  prMode = 'ok';
+  await trigger.click();
+  await trigger.click();
+  await expect(detail.locator('[data-part=check-log-code]')).toContainText('fresh pr log');
+  expect(setup.checkCalls()).toHaveLength(3);
+
+  await trigger.click();
+  await trigger.click();
+  await expect(detail.locator('[data-part=check-log-code]')).toContainText('fresh pr log');
+  expect(setup.checkCalls()).toHaveLength(3);
+});
+
+test('N2 & N3 & N4 · Order sheet rereads after refused, links to PR checks in dead-end states, and ignores passed namesakes', { tag: '@flow' }, async ({ page }) => {
+  let mode: 'loading' | 'unavailable' | 'changed' | 'refused' | 'ok' = 'refused';
+  let releaseLoading: (() => void) | undefined;
+  const calls: PersonalQuery[] = [];
+  const orderChecks = ready({
+    pr: {
+      number: 241,
+      url: 'https://github.com/atelier/portail/pull/241',
+      weakened: [],
+      head: headA,
+      checks: [
+        { name: 'build', state: 'passed' },
+        { name: 'build', state: 'failed' },
+        { name: 'c1', state: 'failed' },
+        { name: 'c2', state: 'failed' },
+        { name: 'c3', state: 'failed' },
+        { name: 'c4', state: 'failed' },
+      ],
+    },
+  });
+  await read(page, orderChecks, {
+    adjust(board) {
+      board.desktop.checkLog = true;
+    },
+    prepare(chat) {
+      const prev = chat.handle;
+      chat.handle = (q) => {
+        if (q.personal?.check !== undefined) {
+          calls.push(q.personal);
+          if (q.personal.check === 'c1' && mode === 'loading') {
+            return new Promise((resolve) => {
+              releaseLoading = () => resolve({ version: 1, state: 'unavailable' });
+            }) as ReturnType<typeof prev>;
+          }
+          if (mode !== 'ok') return { version: 1, state: mode } as ReturnType<typeof prev>;
+          return {
+            version: 1,
+            state: 'ok',
+            at: new Date().toISOString(),
+            head: q.personal.head,
+            base: baseSha,
+            log: sampleLog({ name: q.personal.check, lines: ['order recovered'] }),
+          } as ReturnType<typeof prev>;
+        }
+        return prev(q);
+      };
+    },
+  });
+  const browser = await links(page);
+  const checks = part(page, 'Contrôles');
+  const rows = checks.locator('[data-part=check-log-row]');
+  const prChecksUrl = 'https://github.com/atelier/portail/pull/241/checks';
+
+  const buildRow = rows.nth(0);
+  await buildRow.locator('[data-part=check-log-trigger]').click();
+  await expect(buildRow.locator('[data-part=check-log-panel]')).toHaveAttribute('data-state', 'refused');
+  await buildRow.getByRole('link', { name: 'Ouvrir sur GitHub' }).click();
+  expect(browser.opened.at(-1)).toBe(prChecksUrl);
+
+  mode = 'ok';
+  await buildRow.locator('[data-part=check-log-trigger]').click();
+  await buildRow.locator('[data-part=check-log-trigger]').click();
+  await expect(buildRow.locator('[data-part=check-log-code]')).toContainText('order recovered');
+  await expect(buildRow).not.toContainText('Plusieurs contrôles portent ce nom');
+  await expect(buildRow).not.toContainText('autre contrôle du même nom');
+  await buildRow.getByRole('link', { name: 'Ouvrir sur GitHub' }).click();
+  expect(browser.opened.at(-1)).toBe('https://github.com/atelier/portail/actions/runs/77/job/88');
+  expect(calls).toHaveLength(2);
+
+  mode = 'loading';
+  await rows.nth(1).locator('[data-part=check-log-trigger]').click();
+  await expect(rows.nth(1).locator('[data-part=check-log-panel]')).toHaveAttribute('data-state', 'loading');
+  await rows.nth(1).getByRole('link', { name: 'Ouvrir sur GitHub' }).click();
+  expect(browser.opened.at(-1)).toBe(prChecksUrl);
+  releaseLoading!();
+
+  for (const [idx, st] of [
+    [2, 'unavailable'],
+    [3, 'changed'],
+  ] as const) {
+    mode = st;
+    await rows.nth(idx).locator('[data-part=check-log-trigger]').click();
+    await expect(rows.nth(idx).locator('[data-part=check-log-panel]')).toHaveAttribute('data-state', st);
+    await rows.nth(idx).getByRole('link', { name: 'Ouvrir sur GitHub' }).click();
+    expect(browser.opened.at(-1)).toBe(prChecksUrl);
+  }
+});
+
+test('N5 · Shared-name no-actions rows show no mismatch sentence and link to their own address', { tag: '@flow' }, async ({ page }) => {
+  const setup = withPersonalChecks(page, {
+    items: [
+      { name: 'ext', status: 'FAILURE', url: 'https://ci.example.com/1' },
+      { name: 'ext', status: 'FAILURE', url: 'https://ci.example.com/2' },
+    ],
+    onCheck: (q) => ({
+      version: 1,
+      state: 'ok',
+      at: new Date().toISOString(),
+      head: q.head,
+      base: baseSha,
+      log: { name: q.check, status: 'FAILURE', url: 'https://ci.example.com/2', actions: false, step: null, failedSteps: [], lines: [], truncated: false },
+    }),
+  });
+  await setup.start;
+  const browser = await links(page);
+  const detail = await openPersonalSheet(page);
+  const rows = detail.locator('[data-step=checking] [data-part=check-log-row]');
+
+  for (let i = 0; i < 2; i++) {
+    await rows.nth(i).locator('[data-part=check-log-trigger]').click();
+    await expect(rows.nth(i)).toContainText('Ce contrôle ne vient pas de GitHub Actions');
+    await expect(rows.nth(i)).not.toContainText('autre contrôle du même nom');
+    await expect(rows.nth(i)).not.toContainText('Plusieurs contrôles portent ce nom');
+    await rows.nth(i).getByRole('link', { name: 'Ouvrir sur ci.example.com' }).click();
+  }
+  expect(browser.opened).toEqual(['https://ci.example.com/1', 'https://ci.example.com/2']);
+});
+
+test('N6 · Cut during reading reports offline sentence once Fleet returns', { tag: '@flow' }, async ({ page }) => {
+  let drop: (() => void) | undefined;
+  const setup = withPersonalChecks(page, {
+    onCheck: () =>
+      new Promise((_, reject) => {
+        drop = () => reject('offline');
+      }),
+  });
+  const rig = await setup.start;
+  const detail = await openPersonalSheet(page);
+  await detail.locator('[data-part=check-log-trigger]').first().click();
+  const panel = detail.locator('[data-part=check-log-panel]');
+  await expect(panel).toHaveAttribute('data-state', 'loading');
+
+  rig.options.failure = 'offline';
+  await poll(page);
+  drop!();
+  await expect(panel).toContainText('Fleet ne répond plus : impossible de lire le journal.');
+
+  rig.options.failure = '';
+  await poll(page);
+  await expect(panel).toContainText('Le journal n’a pas pu être lu pendant la coupure.');
+  await expect(panel.getByRole('button', { name: 'Réessayer' })).toBeEnabled();
 });
 
 test('Version changed on an order sheet offers the newer version that already arrived', { tag: '@flow' }, async ({ page }) => {

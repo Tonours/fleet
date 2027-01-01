@@ -123,6 +123,7 @@ function CheckList({
   muted,
   scope,
   target,
+  partial = false,
   newer,
 }: {
   items: Checks['items'];
@@ -130,12 +131,14 @@ function CheckList({
   muted?: boolean;
   scope?: Scope;
   target?: CheckLogTarget | null;
+  partial?: boolean;
   newer?: CheckLogNewer;
 }) {
-  const names = new Map<string, number>();
+  const failedNames = new Map<string, number>();
   for (const check of items) {
+    if (!isFailedCheckStatus(check.status)) continue;
     const raw = check.rawName ?? check.name;
-    names.set(raw, (names.get(raw) ?? 0) + 1);
+    failedNames.set(raw, (failedNames.get(raw) ?? 0) + 1);
   }
   const seen = new Map<string, number>();
   return (
@@ -154,7 +157,7 @@ function CheckList({
             target={target}
             name={raw}
             url={check.url}
-            sharedName={(names.get(raw) ?? 0) > 1}
+            sharedName={partial || (failedNames.get(raw) ?? 0) > 1}
             status={checkLabel(check.status)}
             newer={newer}
           />
@@ -919,6 +922,7 @@ export const PersonalDetail = memo(
                   label="Contrôles GitHub"
                   scope={scope}
                   target={scope.board.desktop.checkLog ? pullCheckTarget(pr) : null}
+                  partial={detail.checks.partial}
                   newer={
                     headChanged
                       ? { label: 'Lire le nouveau commit', act: acknowledgeHead }

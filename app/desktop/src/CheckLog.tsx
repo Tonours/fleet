@@ -1,5 +1,6 @@
 import { ArrowUpRight, ChevronRight } from 'lucide-react';
 import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { edges } from '#components/command';
 import { CopyButton } from '#components/copy-button';
 import { StatusLabel, StatusMark } from '#components/status-label';
 import { Turning } from '#components/turning';
@@ -29,19 +30,7 @@ const idle: CheckLogState = { kind: 'idle' };
 function watchScroll(box: HTMLPreElement | null) {
   if (!box) return;
   box.scrollTop = box.scrollHeight;
-  const read = () => {
-    box.toggleAttribute('data-before', box.scrollLeft > 1);
-    box.toggleAttribute('data-after', box.scrollWidth - box.clientWidth - box.scrollLeft > 1);
-  };
-  read();
-  const resize = new ResizeObserver(read);
-  resize.observe(box);
-  if (box.firstElementChild) resize.observe(box.firstElementChild);
-  box.addEventListener('scroll', read, { passive: true });
-  return () => {
-    resize.disconnect();
-    box.removeEventListener('scroll', read);
-  };
+  return edges(box);
 }
 
 function DaemonLink({ url, name }: { url: string | null; name: string }) {
@@ -92,6 +81,7 @@ export function FailedCheckRow({
   name,
   status,
   url,
+  fallbackUrl,
   sharedName = false,
   newer,
 }: {
@@ -100,11 +90,13 @@ export function FailedCheckRow({
   name: string;
   status: string;
   url?: string | null;
+  fallbackUrl?: string | null;
   sharedName?: boolean;
   newer?: CheckLogNewer;
 }) {
   const panelId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const disabledRef = useRef(scope.disabled);
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const { repo, number, head } = target;
   const key = checkLogKey({ target: scope.target, epoch }, target, name, url);
@@ -113,6 +105,10 @@ export function FailedCheckRow({
   const generation = useRef(0);
   const inFlight = useRef<string | null>(null);
   const lastKey = useRef(key);
+
+  useLayoutEffect(() => {
+    disabledRef.current = scope.disabled;
+  }, [scope.disabled]);
 
   useLayoutEffect(() => {
     if (lastKey.current === key) return;
@@ -126,11 +122,11 @@ export function FailedCheckRow({
   const state = entry.key === key ? entry.state : idle;
   const late = useLate(state.kind === 'loading');
   const displayName = stripBidi(name) || showBidi(name);
-  const { url: panelUrl, mismatch } = resolveCheckLogLink(state, url, sharedName);
+  const { url: panelUrl, mismatch } = resolveCheckLogLink(state, url, sharedName, fallbackUrl);
 
   const fetchLog = useCallback(async () => {
     if (inFlight.current === key) return;
-    if (scope.disabled) {
+    if (disabledRef.current) {
       setEntry({ key, state: { kind: 'unavailable', offline: true } });
       return;
     }
@@ -149,9 +145,10 @@ export function FailedCheckRow({
       setEntry({ key, state: interpretCheckLogReply(reply, { repo, number, head }) });
     } catch (error) {
       if (started !== generation.current) return;
+      const offline = disabledRef.current || error === 'offline';
       setEntry({
         key,
-        state: error === 'refused' ? { kind: 'refused' } : { kind: 'unavailable', offline: scope.disabled },
+        state: error === 'refused' ? { kind: 'refused' } : { kind: 'unavailable', offline },
       });
     } finally {
       if (started === generation.current && inFlight.current === key) {
@@ -166,7 +163,7 @@ export function FailedCheckRow({
       return;
     }
     setOpen(true);
-    if (state.kind === 'idle') void fetchLog();
+    if (state.kind === 'idle' || state.kind === 'changed' || state.kind === 'refused') void fetchLog();
   }
 
   function retry() {

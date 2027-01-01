@@ -345,14 +345,17 @@ export function Checks({
     name,
     key: `${name} ${list.slice(0, i).filter((n) => n === name).length}`,
   }));
-  const nameCounts = new Map<string, number>();
-  for (const { name } of all) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
-  for (const name of optional?.failed ?? []) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  const failedCounts = new Map<string, number>();
+  for (const { name, state } of all) {
+    if (state === 'failed') failedCounts.set(name, (failedCounts.get(name) ?? 0) + 1);
+  }
+  for (const name of optional?.failed ?? []) failedCounts.set(name, (failedCounts.get(name) ?? 0) + 1);
   const again = step.mark === 'done' && order.stale;
   const plain = step.mark === 'done' && checks.length > 0;
   /** Before a version, GitHub has nothing to say of it. */
   const early = step.mark === 'next' && !checks.length && !pieces.some(fails);
   const logTarget = scope?.board.desktop.checkLog ? orderCheckTarget(order) : null;
+  const checksUrl = logTarget && order.pr ? `${order.pr.url.replace(/\/+$/, '')}/checks` : null;
   return (
     <Part step="checking" name={step.name} says={again ? 'Fleet relit la PR, et ses contrôles avec elle.' : plain ? undefined : step.mark === 'done' && order.caution ? 'Les contrôles qui ont tourné sur cette version passent.' : said(step)}>
       {checks.length > 0 && (
@@ -367,7 +370,8 @@ export function Checks({
                   scope={scope}
                   target={logTarget}
                   name={name}
-                  sharedName={(nameCounts.get(name) ?? 0) > 1}
+                  fallbackUrl={checksUrl}
+                  sharedName={(failedCounts.get(name) ?? 0) > 1}
                   status={checkSays.failed}
                   newer={newer}
                 />
@@ -394,7 +398,8 @@ export function Checks({
                   scope={scope}
                   target={logTarget}
                   name={name}
-                  sharedName={(nameCounts.get(name) ?? 0) > 1}
+                  fallbackUrl={checksUrl}
+                  sharedName={(failedCounts.get(name) ?? 0) > 1}
                   status="en échec"
                   newer={newer}
                 />

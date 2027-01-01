@@ -2595,18 +2595,16 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-card);
     background: var(--surface-subtle);
-    font-size: 0.875rem;
-    line-height: 1.25rem;
-    color: var(--foreground);
     > * { min-width: 0 }
   }
-  .check-log-step {
+  .check-log-step,
+  .check-log-cut {
     margin: 0;
     font-size: 0.78125rem;
     line-height: 1.125rem;
     color: var(--muted-foreground);
-    > strong { font-weight: var(--font-weight-medium); color: var(--foreground) }
   }
+  .check-log-step > strong { font-weight: var(--font-weight-medium); color: var(--foreground) }
   .check-log-note {
     margin: 0;
     font-size: 0.875rem;
@@ -2614,15 +2612,8 @@
     color: var(--muted-foreground);
     text-wrap: pretty;
   }
-  .check-log-cut {
-    margin: 0;
-    font-size: 0.78125rem;
-    line-height: 1.125rem;
-    color: var(--muted-foreground);
-  }
   .check-log-scroll {
     position: relative;
-    min-width: 0;
     overflow: hidden;
     border: 1px solid var(--border);
     border-radius: var(--radius-inside);
@@ -2631,14 +2622,21 @@
       outline: 2px solid var(--ring);
       outline-offset: 2px;
     }
+    &:has(> pre[data-before])::before,
     &:has(> pre[data-after])::after {
       content: "";
       position: absolute;
       z-index: 1;
-      inset: 0 0 0 auto;
       width: 2rem;
-      background: linear-gradient(to left, var(--background), transparent);
       pointer-events: none;
+    }
+    &:has(> pre[data-before])::before {
+      inset: 0 auto 0 0;
+      background: linear-gradient(to right, var(--background), transparent);
+    }
+    &:has(> pre[data-after])::after {
+      inset: 0 0 0 auto;
+      background: linear-gradient(to left, var(--background), transparent);
     }
   }
   .check-log-code {
@@ -2655,7 +2653,7 @@
     white-space: pre;
     user-select: text;
     &:focus-visible { outline: none }
-    > code { display: block; width: max-content; min-width: 100%; font: inherit }
+    > code { display: block; width: max-content; min-width: 100% }
     @variant phone { max-height: min(16rem, 45dvh) }
   }
   .check-log-acts {
@@ -2663,7 +2661,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
-    min-width: 0;
     @media (pointer: coarse) {
       [data-variant=ghost] { min-width: 2.75rem; min-height: 2.75rem }
     }

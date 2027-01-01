@@ -137,16 +137,33 @@ test('resolves panel link and mismatch across same-named checks and dead-end sta
 
   const job88 = 'https://github.com/atelier/portail/actions/runs/77/job/88';
   const job80 = 'https://github.com/atelier/portail/actions/runs/76/job/80';
+  const prChecks = 'https://github.com/atelier/portail/pull/241/checks';
   const readyState = {
     kind: 'ready',
-    log: { name: 'build', status: 'FAILURE', url: job88, actions: true, step: 'Test', failedSteps: ['Test'], lines: ['err'], truncated: false },
+    log: { url: job88, actions: true, step: 'Test', failedSteps: ['Test'], lines: ['err'], truncated: false },
+  };
+  const noActionsState = {
+    kind: 'no-actions',
+    log: { url: 'https://ci.example.com/2', actions: false, step: null, failedSteps: [], lines: [], truncated: false },
   };
   assert.deepEqual(resolveCheckLogLink(readyState, job88, true), { url: job88, mismatch: null });
   assert.deepEqual(resolveCheckLogLink(readyState, job80, true), { url: job80, mismatch: 'other' });
-  assert.deepEqual(resolveCheckLogLink(readyState, null, true), { url: job88, mismatch: 'ambiguous' });
+  assert.deepEqual(resolveCheckLogLink(readyState, job80, false), { url: job88, mismatch: null });
+  assert.deepEqual(resolveCheckLogLink(readyState, null, true, prChecks), { url: job88, mismatch: 'ambiguous' });
+  assert.deepEqual(resolveCheckLogLink(readyState, null, false, prChecks), { url: job88, mismatch: null });
+  assert.deepEqual(resolveCheckLogLink(noActionsState, 'https://ci.example.com/1', true), {
+    url: 'https://ci.example.com/1',
+    mismatch: null,
+  });
   assert.deepEqual(resolveCheckLogLink({ kind: 'unavailable', offline: true }, job80, false), { url: job80, mismatch: null });
+  assert.deepEqual(resolveCheckLogLink({ kind: 'unavailable', offline: true }, null, false, prChecks), {
+    url: prChecks,
+    mismatch: null,
+  });
   assert.deepEqual(resolveCheckLogLink({ kind: 'refused' }, job80, false), { url: job80, mismatch: null });
+  assert.deepEqual(resolveCheckLogLink({ kind: 'refused' }, null, false, prChecks), { url: prChecks, mismatch: null });
   assert.deepEqual(resolveCheckLogLink({ kind: 'changed' }, job80, false), { url: job80, mismatch: null });
   assert.deepEqual(resolveCheckLogLink({ kind: 'loading' }, job80, false), { url: job80, mismatch: null });
+  assert.deepEqual(resolveCheckLogLink({ kind: 'loading' }, null, false, prChecks), { url: prChecks, mismatch: null });
   assert.deepEqual(resolveCheckLogLink(readyState, 'javascript:alert(1)', false), { url: job88, mismatch: null });
 });

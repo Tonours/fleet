@@ -14,12 +14,14 @@ export interface CheckLogTarget {
   head: string;
 }
 
+export type CheckLogExcerpt = Omit<CheckLog, 'name' | 'status'>;
+
 export type CheckLogState =
   | { kind: 'idle' }
   | { kind: 'loading' }
-  | { kind: 'ready'; log: CheckLog }
-  | { kind: 'no-actions'; log: CheckLog }
-  | { kind: 'empty'; log: CheckLog }
+  | { kind: 'ready'; log: CheckLogExcerpt }
+  | { kind: 'no-actions'; log: CheckLogExcerpt }
+  | { kind: 'empty'; log: CheckLogExcerpt }
   | { kind: 'unavailable'; offline: boolean }
   | { kind: 'changed' }
   | { kind: 'refused' };
@@ -96,14 +98,11 @@ export function interpretCheckLogReply(
   if (!reply || typeof reply !== 'object') return { kind: 'unavailable', offline: false };
   if (reply.state === 'changed') return { kind: 'changed' };
   if (reply.state === 'refused') return { kind: 'refused' };
-  if (reply.state === 'unavailable') return { kind: 'unavailable', offline: false };
   if (reply.state !== 'ok') return { kind: 'unavailable', offline: false };
   if (reply.head !== target.head) return { kind: 'changed' };
   if (!isCheckLog(reply.log)) return { kind: 'unavailable', offline: false };
 
-  const cleaned: CheckLog = {
-    name: showBidi(reply.log.name),
-    status: showBidi(reply.log.status),
+  const cleaned: CheckLogExcerpt = {
     url: reply.log.url,
     actions: reply.log.actions,
     step: reply.log.step === null ? null : showBidi(reply.log.step),
@@ -121,17 +120,23 @@ export function resolveCheckLogLink(
   state: CheckLogState,
   checkUrl: string | null | undefined,
   sharedName: boolean,
+  fallbackUrl?: string | null,
 ): { url: string | null; mismatch: 'other' | 'ambiguous' | null } {
   const rowUrl = safeCheckUrl(checkUrl);
-  const hasLog = state.kind === 'ready' || state.kind === 'empty' || state.kind === 'no-actions';
+  const fallback = safeCheckUrl(fallbackUrl);
+  if (state.kind === 'no-actions') {
+    const logUrl = safeCheckUrl(state.log.url);
+    return { url: (sharedName && rowUrl ? rowUrl : logUrl ?? rowUrl) ?? fallback, mismatch: null };
+  }
+  const hasLog = state.kind === 'ready' || state.kind === 'empty';
   const logUrl = hasLog ? safeCheckUrl(state.log.url) : null;
-  if (rowUrl && logUrl && rowUrl !== logUrl) {
+  if (hasLog && sharedName && rowUrl && logUrl && rowUrl !== logUrl) {
     return { url: rowUrl, mismatch: 'other' };
   }
   if (hasLog && sharedName && (!rowUrl || !logUrl)) {
-    return { url: logUrl ?? rowUrl, mismatch: 'ambiguous' };
+    return { url: logUrl ?? rowUrl ?? fallback, mismatch: 'ambiguous' };
   }
-  return { url: logUrl ?? rowUrl, mismatch: null };
+  return { url: logUrl ?? rowUrl ?? fallback, mismatch: null };
 }
 
 /** Formats sanitized log lines for plain-text rendering and clipboard copy. */

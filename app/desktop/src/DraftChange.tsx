@@ -20,6 +20,7 @@ import {
   MAX_DRAFT_FILES,
   mergeDraftPage,
   orderDraftOffer,
+  syncDraftOpenRows,
   type DraftChangeFile,
   type DraftChangeOk,
   type DraftMode,
@@ -104,6 +105,7 @@ export function DraftChange({
 }) {
   const headingId = useId();
   const rootRef = useRef<HTMLElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const isTouch = useMedia(phone);
   const initialOpens = isTouch ? 0 : opens;
@@ -122,6 +124,7 @@ export function DraftChange({
   const bindingRef = useRef(binding);
   const disabledRef = useRef(scope.disabled);
   const focusDriftRef = useRef(false);
+  const pendingFocusRef = useRef<{ kind: 'row'; row: string; inPre: boolean } | { kind: 'heading' } | null>(null);
 
   useLayoutEffect(() => {
     disabledRef.current = scope.disabled;
@@ -132,6 +135,7 @@ export function DraftChange({
     bindingRef.current = binding;
     requestGen.current += 1;
     openRef.current = false;
+    pendingFocusRef.current = null;
     setOpen(false);
     setData(null);
     setDrifted(false);
@@ -147,6 +151,23 @@ export function DraftChange({
       rootRef.current?.querySelector<HTMLElement>('[data-part=draft-drift-refresh]')?.focus({ preventScroll: true });
     }
   }, [drifted]);
+
+  useLayoutEffect(() => {
+    const target = pendingFocusRef.current;
+    if (!target || !data) return;
+    pendingFocusRef.current = null;
+    if (document.activeElement !== document.body && rootRef.current?.contains(document.activeElement)) return;
+    if (target.kind === 'row') {
+      const rowEl = rootRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(target.row)}"]`);
+      const nextEl =
+        (target.inPre ? rowEl?.querySelector<HTMLElement>('pre') : null) ??
+        rowEl?.querySelector<HTMLElement>('summary') ??
+        headingRef.current;
+      nextEl?.focus({ preventScroll: true });
+    } else {
+      headingRef.current?.focus({ preventScroll: true });
+    }
+  }, [data, chosen]);
 
   useEffect(() => {
     return () => {
@@ -207,10 +228,23 @@ export function DraftChange({
           if (!interpreted.data.more) break;
         }
         if (stale() || !combined) return;
+        const active = document.activeElement;
+        if (active instanceof Element && rootRef.current?.contains(active)) {
+          const rowEl = active.closest<HTMLElement>('[data-row]');
+          if (rowEl?.dataset.row) {
+            pendingFocusRef.current = {
+              kind: 'row',
+              row: rowEl.dataset.row,
+              inPre: active.tagName === 'PRE' || !!active.closest('pre'),
+            };
+          }
+        }
         setData(combined);
         setDrifted(pageDrifted);
         if (kind === 'open') {
           setChosen(initialOpenRows(combined.files, combined.total, initialOpens));
+        } else {
+          setChosen((prev) => syncDraftOpenRows(prev, combined.files, combined.total));
         }
         setProblem(null);
       } catch (error) {
@@ -452,7 +486,7 @@ export function DraftChange({
     >
       <div data-target="draft-head" className="draft-head">
         <div className="draft-title-row">
-          <h3 id={headingId} className="m-0 text-base font-semibold text-foreground">
+          <h3 ref={headingRef} id={headingId} tabIndex={-1} className="m-0 text-base font-semibold text-foreground outline-none">
             Brouillon
           </h3>
           {data?.uncommitted && (

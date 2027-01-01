@@ -490,6 +490,69 @@ test('worktree drift between pages warns clearly, removes dead Lire la suite and
   await expect(draft.getByRole('button', { name: 'Lire la suite' })).toHaveCount(0);
 });
 
+test('Relire keeps open files unfolded and focused when folder grouping appears (12 -> 13) and disappears (13 -> 12)', { tag: '@flow' }, async ({ page }) => {
+  const base12 = Array.from({ length: 12 }, (_, i) =>
+    draftFile(`src/mod/f-${String(i + 1).padStart(2, '0')}.ts`, {
+      additions: 4,
+      deletions: 0,
+      patch: `@@ -0,0 +1,4 @@\n+const f${i + 1}_1 = 1;\n+const f${i + 1}_2 = 2;\n+const f${i + 1}_3 = 3;\n+const f${i + 1}_4 = 4;`,
+    }),
+  );
+  const file13 = draftFile('src/mod/f-13.ts', {
+    additions: 2,
+    deletions: 0,
+    patch: '@@ -0,0 +1,2 @@\n+const f13_1 = 1;\n+const f13_2 = 2;',
+  });
+  let filesNow = base12;
+  await openOrderDraft(page, building(), {
+    behavior: (query) => ({
+      version: 1,
+      state: 'ok',
+      at: new Date(now).toISOString(),
+      base: baseSha,
+      head: headSha,
+      uncommitted: true,
+      page: query.page ?? 1,
+      total: filesNow.length,
+      more: false,
+      partial: false,
+      files: filesNow,
+    }),
+  });
+
+  const draft = sheet(page).locator('[data-part=draft-change]');
+  await draft.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect(draft.locator('[data-row="src/mod/f-01.ts"] pre')).toBeVisible();
+  await draft.locator('[data-row="src/mod/f-05.ts"] summary').click();
+  await expect(draft.locator('[data-row="src/mod/f-05.ts"] pre')).toBeVisible();
+
+  // Focus inside f-01.ts diff, then grow from 12 to 13 files (folder grouping appears).
+  const pre1 = draft.locator('[data-row="src/mod/f-01.ts"] pre');
+  await pre1.focus();
+  await expect(pre1).toBeFocused();
+  filesNow = [...base12, file13];
+  await draft.getByRole('button', { name: 'Relire' }).evaluate((b) => (b as HTMLButtonElement).click());
+
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('13 fichiers');
+  await expect(draft.locator('[data-row="src/mod/"] details').first()).toHaveAttribute('open', '');
+  await expect(draft.locator('[data-row="src/mod/f-01.ts"] pre')).toBeVisible();
+  await expect(draft.locator('[data-row="src/mod/f-05.ts"] pre')).toBeVisible();
+  await expect(draft.locator('[data-row="src/mod/f-01.ts"] pre')).toBeFocused();
+
+  // Focus inside f-05.ts diff, then shrink from 13 back to 12 files (folder grouping disappears).
+  const pre5 = draft.locator('[data-row="src/mod/f-05.ts"] pre');
+  await pre5.focus();
+  await expect(pre5).toBeFocused();
+  filesNow = base12;
+  await draft.getByRole('button', { name: 'Relire' }).evaluate((b) => (b as HTMLButtonElement).click());
+
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('12 fichiers');
+  await expect(draft.locator('[data-row="src/mod/"]')).toHaveCount(0);
+  await expect(draft.locator('[data-row="src/mod/f-01.ts"] pre')).toBeVisible();
+  await expect(draft.locator('[data-row="src/mod/f-05.ts"] pre')).toBeVisible();
+  await expect(draft.locator('[data-row="src/mod/f-05.ts"] pre')).toBeFocused();
+});
+
 test('per-file notices explain secret (name only), binary, tooLarge, truncated patch and partial list', { tag: '@component' }, async ({ page }) => {
   await openOrderDraft(page, building(), {
     behavior: {

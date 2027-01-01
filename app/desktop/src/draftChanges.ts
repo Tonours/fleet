@@ -1,6 +1,6 @@
 import type { Desktop, Member } from './desktop.ts';
 import type { OrderRow } from './factory.ts';
-import { figure, showBidi } from './pull.ts';
+import { byFolder, figure, folderRow, showBidi, type ChangedFile } from './pull.ts';
 
 /** One file entry returned by `desktop-agent-change`. */
 export interface DraftChangeFile {
@@ -228,6 +228,39 @@ export function mergeDraftPage(
     }
   }
   return merged;
+}
+
+/**
+ * Preserves open files when folder grouping appears or disappears on refresh:
+ * opens any newly introduced folder containing an open file and drops vanished folder keys.
+ */
+export function syncDraftOpenRows(
+  previous: ReadonlyMap<string, boolean>,
+  files: readonly DraftChangeFile[],
+  total: number,
+): Map<string, boolean> {
+  const changed: ChangedFile[] = files.map((file) => ({
+    path: file.path,
+    previousPath: file.previousPath ?? undefined,
+    status: file.status,
+    patch: file.patch,
+    partial: file.partial,
+  }));
+  const groups = byFolder(changed, total);
+  const activeFolders = new Set<string>();
+  const next = new Map(previous);
+  for (const group of groups) {
+    if (group.folder === undefined) continue;
+    const key = folderRow(group);
+    activeFolders.add(key);
+    if (!previous.has(key) && group.files.some((file) => previous.get(file.path) === true)) {
+      next.set(key, true);
+    }
+  }
+  for (const key of previous.keys()) {
+    if (key.endsWith('/') && !activeFolders.has(key)) next.delete(key);
+  }
+  return next;
 }
 
 /** Aggregate line additions and deletions for loaded draft files. */

@@ -12,6 +12,7 @@ import {
   interpretDraftChangeReply,
   mergeDraftPage,
   orderDraftOffer,
+  syncDraftOpenRows,
 } from '../src/draftChanges.ts';
 
 const baseSha = 'a'.repeat(40);
@@ -229,4 +230,30 @@ test('hasDraftPageDrift detects head, base, total, overlap and count mismatches 
   assert.equal(hasDraftPageDrift(current, { base: baseSha, head: headSha, total: 3, more: false, files: [f2] }), true);
   assert.equal(hasDraftPageDrift(current, { base: baseSha, head: headSha, total: 3, more: true, files: [] }), true);
   assert.equal(hasDraftPageDrift(current, { base: baseSha, head: headSha, total: 3, more: false, files: [] }), true);
+});
+
+test('syncDraftOpenRows opens newly created folders containing open files and prunes vanished folders', () => {
+  const flat12 = Array.from({ length: 12 }, (_, i) => sampleFile({ path: `src/mod/f-${String(i + 1).padStart(2, '0')}.ts` }));
+  const grouped13 = [...flat12, sampleFile({ path: 'src/mod/f-13.ts' })];
+  const initial = new Map([
+    ['src/mod/f-01.ts', true],
+    ['src/mod/f-05.ts', true],
+  ]);
+
+  const afterGrow = syncDraftOpenRows(initial, grouped13, 13);
+  assert.equal(afterGrow.get('src/mod/'), true);
+  assert.equal(afterGrow.get('src/mod/f-01.ts'), true);
+  assert.equal(afterGrow.get('src/mod/f-05.ts'), true);
+
+  // Explicit folder collapse by the user is respected while folder grouping remains.
+  const userCollapsed = new Map(afterGrow);
+  userCollapsed.set('src/mod/', false);
+  const stayedCollapsed = syncDraftOpenRows(userCollapsed, grouped13, 13);
+  assert.equal(stayedCollapsed.get('src/mod/'), false);
+
+  // When grouping disappears, stale folder keys are pruned while open files stay open.
+  const afterShrink = syncDraftOpenRows(afterGrow, flat12, 12);
+  assert.equal(afterShrink.has('src/mod/'), false);
+  assert.equal(afterShrink.get('src/mod/f-01.ts'), true);
+  assert.equal(afterShrink.get('src/mod/f-05.ts'), true);
 });

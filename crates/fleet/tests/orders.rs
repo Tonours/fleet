@@ -7082,7 +7082,8 @@ fn ten_closed_orders_are_studied_once_and_nothing_starts_by_itself() {
         let shown = made.sweep().await;
         assert_eq!(shown["last"]["status"], "complete");
         assert_eq!(shown["last"]["orders"], 10);
-        assert_eq!(shown["last"]["partial"], 1);
+        // The script read only part of one order and provided no coverage for the rest.
+        assert_eq!(shown["last"]["partial"], 10);
         assert_eq!(shown["last"]["refused"], 1);
         assert_eq!(shown["unread"], 0);
         let one = &shown["improvements"][0];

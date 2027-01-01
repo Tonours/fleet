@@ -558,7 +558,8 @@ minimal `GIT_DIR` written by Fleet (with its own `objects` directory and the rep
 mounted as an alternate), and patches and counts run in a private `GIT_WORK_TREE`, so no
 repository-configured hook, filter, external diff, textconv, pager, fsmonitor, promisor, alias or
 submodule command can run, and no objects or index updates are written into the repository (Git
-may still freshen the modification time of an existing packfile when expanding a sparse index).
+may still freshen the modification time of an existing object or packfile when expanding a sparse
+index).
 Secret redaction (`secret: true`, `patch: null`) is based on file names (`.env*`, `.dev.vars`,
 `*.tfvars`, `terraform.tfstate*`, `.gitconfig`, `secrets/*`, private keys, credential files,
 `.cargo/credentials*` — not `.cargo/config.toml`) and on files whose blob equals any secret path's

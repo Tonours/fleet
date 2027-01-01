@@ -356,7 +356,8 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
   if (corrections?.size) {
     for (const work of worksIn(day)) {
       const n = work.pr && corrections.get(work.pr);
-      if (!n) continue;
+      /** What its agent asks comes first: the answer is what it waits for. */
+      if (!n || ('gesture' in work && work.gesture === 'answer')) continue;
       work.word = 'À renvoyer';
       work.says = n === 1 ? '1 correction non envoyée' : `${n} corrections non envoyées`;
       if ('gesture' in work && 'act' in work && work.gesture === 'merge') work.act = 'Relire les corrections';

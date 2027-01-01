@@ -86,18 +86,20 @@ test('Before a version, a sheet says who starts it and since when, then what its
 test('A plan that waits for its owner says where it stopped', { tag: '@flow' }, async ({ page }) => {
   const paused = starting({ who: 'owner', action: 'Fleet is paused: `fleet resume` starts its agent' });
   const { chat } = await read(page, paused);
-  const stops = async (step: number, at: number, words: string[]) => {
-    await expect(steps(page).first()).toHaveAccessibleName(`Plan, étape ${step} sur 2, à toi`);
+  const stops = async (step: number, state: string, at: number, words: string[]) => {
+    await expect(steps(page).filter({ hasText: /^Plan/ })).toHaveAccessibleName(`Plan, étape ${step} sur 2, ${state}`);
     await expect(plan(page)).toHaveText(words);
-    await expect(plan(page).nth(at).locator('.text-attention')).toHaveCount(1);
-    await expect(part(page, 'Plan').locator('.text-attention'), 'and nowhere else').toHaveCount(1);
+    /** What holds it says so first, over the plan. */
+    const marks = state === 'à toi' ? 1 : 0;
+    await expect(plan(page).nth(at).locator('.text-attention')).toHaveCount(marks);
+    await expect(part(page, 'Plan').locator('.text-attention'), 'and nowhere else').toHaveCount(marks);
   };
-  await stops(1, 0, ['Lancer Claude', writes]);
+  await stops(1, 'arrêté ici', 0, ['Lancer Claude', writes]);
   chat.factory.orders = [{ ...paused, movedAt: now + 1, thread: 'failed', action: 'its thread failed: `fleet thread resolve t0`, `fleet order abandon redirection --reason <text>`, then start it again' }];
-  await expect(agent(page)).toContainText('Agent perdu');
-  await stops(1, 0, ['Lancer Claude', writes]);
+  await expect(sheet(page)).toContainText('Son agent s’est arrêté sur un échec');
+  await stops(1, 'arrêté ici', 0, ['Lancer Claude', writes]);
   chat.factory.orders = [{ ...paused, movedAt: now + 2, thread: 'blocked', action: 'answer its question: `fleet context --question q1`' }];
-  await stops(2, 1, ['Claude lancé', writes]);
+  await stops(2, 'à toi', 1, ['Claude lancé', writes]);
 });
 
 test('What another agent read, or what waits for its owner, stands in two columns, and a first version in one', { tag: '@flow' }, async ({ page }) => {
@@ -130,8 +132,8 @@ test('What another agent read, or what waits for its owner, stands in two column
     await expect.poll(beside, 'its first checks again').toBe(false);
   }
   show({ ...starting(), who: 'owner', phase: 'planning', action: 'answer its agent', hold: stuck });
-  await expect(sheet(page)).toContainText('pas encore de version');
-  expect(await beside(), 'nothing of it is written').toBe(false);
+  await expect(sheet(page)).toContainText('Son plan n’arrive pas');
+  await expect.poll(beside, 'nothing of it is written').toBe(false);
 });
 
 test('While Fleet reads a PR again, nothing that it had given is told as sure', { tag: '@flow' }, async ({ page }) => {
@@ -864,7 +866,7 @@ test('What held an order is offered to its owner only while it is theirs to lift
 
   const broken = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry redirection`';
   chat.factory.orders = [reviewing({ movedAt: Date.now() + 1, who: 'owner', hold: broken, action: broken })];
-  await expect(act(page).getByRole('button')).toHaveText(['Relancer']);
+  await expect(sheet(page).getByRole('button', { name: 'Relancer la relecture' })).toBeVisible();
   chat.factory.orders = [reviewing({ movedAt: Date.now() + 2, who: 'nobody', hold: broken, suspended: 'Plus tard.', action: 'suspended, `fleet order resume redirection` takes it up again: Plus tard.', acts: ['resume'] })];
   await expect(act(page).getByRole('button')).toHaveText(['Reprendre']);
 });
@@ -1523,7 +1525,8 @@ test.describe('on a phone', () => {
     await expect(agent(page).getByText('Fais vérifier sa réponse')).toHaveCount(0);
 
     show(reviewing({ who: 'owner', hold: stuck, action: stuck }));
-    await seen('Son agent a été réveillé 3 fois sans rien apporter de nouveau.', agent(page).getByRole('button', { name: 'Relancer' }));
+    await expect(sheet(page)).toContainText(/Fleet a réveillé .* trois fois.*rien de nouveau/);
+    await expect(sheet(page).getByRole('button', { name: 'Relancer' })).toBeVisible();
 
     show(merged());
     await expect(line(/^Fusionné/)).toBeInViewport({ ratio: 1 });

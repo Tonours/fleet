@@ -118,7 +118,7 @@ test('A row opens the page of its work, and leaving that page gives it back', { 
   const opens: [string, () => Promise<void>][] = [
     ['Importer les contacts', async () => {
       await expect(chosen(page)).toHaveText(/Importer les contacts/);
-      await expect(act(page)).toContainText(/réveillé 3 fois sans rien apporter de nouveau/);
+      await expect(sheet(page)).toContainText(/Fleet a réveillé .* trois fois.*rien de nouveau/);
     }],
     ['Navigation au clavier', () => expect(name(page)).toHaveText('Navigation au clavier')],
     ['Affiner les droits', () => expect(page.locator('main :focus')).toContainText('affiner les droits')],

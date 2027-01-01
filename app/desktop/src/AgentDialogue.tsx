@@ -126,7 +126,7 @@ function pendingOperation(key: string) {
   return saved(key)?.replace(/^retry:/, '') ?? null;
 }
 
-function matches(target: AgentTarget, m: AgentMessage) {
+export function matches(target: AgentTarget, m: AgentMessage) {
   return m.mission === target.root && m.thread === target.thread && m.generation === target.generation;
 }
 

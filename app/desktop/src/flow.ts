@@ -5,12 +5,14 @@
 import type { Tone } from '#components/status-label';
 import { contestedIn, fails, isContested, isGiven, isHalted, line, lower, objectionsOf, pieceName, remarksOf, say, type Expectation, type OrderPhase, type OrderRow, type Piece } from './factory.ts';
 import { capital } from './names.ts';
+import type { Member } from './desktop';
+import { causeOf, silentSince, type Cause } from './holds.ts';
 
 /** `bad` sent the change back. `again` was done on a version that is being replaced. */
 export type Mark = 'done' | 'now' | 'mine' | 'bad' | 'again' | 'next' | 'stopped';
 export type StepPhase = (typeof line)[number]['phase'];
-/** What a step leads to: what the owner asked to see, or what one of the five steps of an order gives. */
-export type Place = 'result' | StepPhase;
+/** What a step leads to: what holds the order and the ways out, what the owner asked to see, or what one of its five steps gives. */
+export type Place = 'held' | 'ways' | 'result' | StepPhase;
 
 export interface Step {
   phase: StepPhase;
@@ -209,7 +211,7 @@ export interface Files {
 export interface Left {
   says: string;
   brief: string;
-  to: Exclude<Place, 'planning' | 'ready'>;
+  to: Exclude<Place, 'held' | 'ways' | 'planning' | 'ready'>;
   tone?: 'attention' | 'warning';
 }
 
@@ -291,23 +293,14 @@ export interface State {
   /** The same in a sentence, then what comes next. What a merge stands on is told by `provedOf` and `leftOf`. */
   now: string;
   then: string;
+  /** What holds it until its owner does something. */
+  cause?: Cause;
+  /** The last sign of an agent that is still working, past ten minutes. */
+  quiet?: string;
 }
 
 /** A count that stays short however far it goes. */
 const few = (n: number, one: string, many: string) => `${['', 'Une', 'Deux'][n] ?? (n < 100 ? n : 'Des')} ${n > 1 ? many : one}`;
-
-/** What holds an order, by how the daemon says it. Its owner frees it, but for the last three: they do nothing of the order itself. */
-const stops: [RegExp, Partial<State>][] = [
-  [/^PR #\d+ is closed: /, { word: 'PR fermée' }],
-  [/^no check ran on PR |^\S+ requires no status check, so /, { word: 'Sans contrôle' }],
-  [/^the .+\. Mend it, then `fleet order retry /s, { word: 'Relecture en panne' }],
-  [/^its agent was woken /, { word: 'Bloqué' }],
-  [/^its thread (?:is gone|is resolved|failed): /, { word: 'Agent perdu' }],
-  [/^its agent is blocked: /, { word: 'Au terminal' }],
-  [/^Fleet is paused: /, { word: 'En pause', mark: 'resting', act: undefined }],
-  [/^a long wait on GitHub since /, { word: 'Longue attente', mark: 'warning', act: undefined }],
-  [/^its agent is starting; /, { word: 'Démarre', mark: 'running', act: undefined }],
-];
 
 /** The end of the way, once no review nor decision is left. A branch that takes its base in is checked again. */
 function endOf(order: OrderRow, agent: string): string {
@@ -352,19 +345,20 @@ function nextOf(order: OrderRow, { at, from, steps }: Flow, agent: string, decis
 }
 
 /** The state of an order, `by` its agent. Who acts next comes before what sent the change back. */
-export function stateOf(order: OrderRow, by: string): State {
+export function stateOf(order: OrderRow, by: string, member?: Member): State {
   if (order.phase === 'delivered') return { word: 'Fusionné', mark: 'success', now: 'Cet ordre est fusionné.', then: 'Fleet s’arrête là et ne déploie rien.' };
   if (order.closedAt !== null)
     return { word: 'Abandonné', mark: 'muted', now: 'Cet ordre est abandonné.', then: 'Fleet ne le suit plus. Sa branche et sa PR sont restées comme elles étaient.' };
   if (aside(order)) {
-    const why = order.suspended!.replace(/[.\s]+$/, '');
-    return { word: 'Suspendu', mark: 'muted', now: 'Cet ordre est suspendu.', then: `Pourquoi : ${why}. Fleet ne réveille plus son agent et ne lance plus de relecture.` };
+    return { word: 'Suspendu', mark: 'muted', now: 'Cet ordre est suspendu.', then: 'Fleet ne réveille plus son agent et ne lance plus de relecture.' };
   }
   if (isHalted(order)) {
     const why = order.action.split('; its PR was not read: ')[1];
     const back = why ? `Sa PR n’a pas pu être lue non plus : ${why}. Il repartira seul une fois les deux revenues.` : 'Il repartira seul avec elle.';
     return { word: 'À l’arrêt', mark: 'muted', now: 'Cet ordre attend la commande de Fleet.', then: `Elle ne se lance plus. ${back}` };
   }
+  const quiet = order.who === 'agent' && silentSince(member);
+  if (quiet) return { quiet, word: 'Sans activité', mark: 'attention', now: 'Son agent ne donne plus de signe.', then: 'Vérifie son terminal.' };
   const [first, ...rest] = say(order.action).split(/\. (?=[A-ZÀ-Ý])/);
   const now = `${first}.`;
   const more = rest.length ? `${rest.join('. ')}.` : '';
@@ -376,9 +370,9 @@ export function stateOf(order: OrderRow, by: string): State {
     }
     const left = objections(order);
     if (left) return { word: few(left, 'objection', 'objections'), mark: 'attention', act: 'Trancher', now, then: more };
-    const pulls = Number(/^(?:its branch has )?(\d+) open PRs/.exec(order.action)?.[1] ?? 0);
-    const stop = pulls ? { word: few(pulls, 'PR ouverte', 'PR ouvertes') } : stops.find(([says]) => says.test(order.action))?.[1];
-    return { word: 'À débloquer', mark: 'destructive', act: 'Débloquer', now, then: more, ...stop };
+    const cause = causeOf(order);
+    if (!cause) return { word: 'Démarre', mark: 'running', now, then: more };
+    return { word: cause.word, ...(cause.kind === 'paused' ? { mark: 'resting' } : cause.kind === 'slow' ? { mark: 'warning' } : { mark: cause.kind === 'terminal' ? 'attention' : 'destructive', act: 'Débloquer' }), now: `${cause.title}.`, then: '', cause };
   }
 
   const flow = flowOf(order);

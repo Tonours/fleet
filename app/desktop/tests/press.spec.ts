@@ -4,7 +4,7 @@ import { personal } from './personal';
 import { small } from './phone';
 import { entries } from './queue';
 import { find, headline, open, plus, seedMessages, today, tour, visit } from './rig';
-import { act, look, other, sheet, steps } from './sheet';
+import { look, other, sheet, steps } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -73,7 +73,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     // The name of an order has its whole line as a target, and the line says it.
     await pressed(view(page).locator('[data-order=menu] [data-item]'), press, view(page).locator('[data-order=menu]'));
     await look(page, 'Exporter');
-    await pressed(act(page).getByRole('button', { name: 'Relancer' }), main);
+    await pressed(sheet(page).getByRole('button', { name: 'Relancer' }), main);
     await pressed(sheet(page).getByRole('button', { name: 'Autres actions' }));
     await pressed(steps(page).nth(1));
     await page.keyboard.press('Control+k');
@@ -203,7 +203,7 @@ test('What is off says nothing under the pointer, whatever its kind', { tag: '@f
   const list = () => expect(view(page).getByRole('button', { name: 'Nouveau travail' })).toBeVisible();
   const read = async () => {
     await look(page, 'Exporter');
-    await expect(act(page).getByRole('button', { name: 'Relancer' })).toBeVisible();
+    await expect(sheet(page).getByRole('button', { name: 'Relancer' })).toBeVisible();
     /** It comes later and stands before that act, which would leave the places that are counted below. */
     await expect(sheet(page).getByRole('button', { name: 'Échange' })).toBeVisible();
   };

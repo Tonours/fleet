@@ -1,10 +1,12 @@
 import { useState } from 'react';
+import { Command } from '#components/command';
 import { StatusLabel, StatusMark } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { continuesAccess, type AccessPage, type AccessRow, type AccessSelection } from './access';
 import { dated, dateLabel, hostOf } from './board';
 import type { Scope } from './desktop';
 import { exchange } from './dialogue';
+import { quoted } from './holds';
 import { ListSection, Reads, Rest, Unchanged, type ListProps } from './ListSection';
 import { ended, useTraversal } from './traversal';
 
@@ -53,7 +55,7 @@ function Says({ list: { source, counts: { checked, notTrusted, unresolved } }, h
 }
 
 /** Exact, read-only facts and where the owner can look. Nothing here approves or leads anywhere. */
-function Exact({ scope, selection: { row, at }, back }: { scope: Scope; selection: AccessSelection; back: () => void }) {
+function Exact({ scope, selection: { row, at }, back, again }: { scope: Scope; selection: AccessSelection; back: () => void; again: () => Promise<void> }) {
   const host = hostOf(scope.target);
   const facts = [
     ['Projet', source(row)],
@@ -62,7 +64,7 @@ function Exact({ scope, selection: { row, at }, back }: { scope: Scope; selectio
     ['Lu à', dateLabel(at, scope.board.at)],
   ];
   return (
-    <div role="group" aria-label="Détail exact" className="grid gap-3 py-2 *:m-0">
+    <div role="group" aria-label="Détail exact" className="grid grid-cols-1 gap-3 py-2 *:m-0">
       <h3 tabIndex={-1} data-part="exact" className="font-medium text-foreground">
         Confiance non accordée
       </h3>
@@ -80,16 +82,17 @@ function Exact({ scope, selection: { row, at }, back }: { scope: Scope; selectio
       </p>
       {row.project && (
         <>
-          <code className="justify-self-start rounded-md bg-secondary px-3 py-2 select-all">{`fleet config show projects/${row.project}.md`}</code>
+          <Command of="Identifier le dépôt" text={`fleet config show ${quoted(`projects/${row.project}.md`)}`} />
           <p>Les dépôts y figurent dans l’ordre de la configuration. Celui-ci est le n° {row.repository.ordinal}.</p>
         </>
       )}
       <p className="text-muted-foreground">
         La confiance se règle dans Claude Code, ouvert dans ce dépôt. L’état peut avoir changé depuis ce relevé.
       </p>
-      <Button variant="outline" className="justify-self-start" onClick={back}>
-        Retour à la liste
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" onClick={() => { back(); return again(); }}>Vérifier à nouveau</Button>
+        <Button variant="ghost" onClick={back}>Retour à la liste</Button>
+      </div>
     </div>
   );
 }
@@ -164,7 +167,7 @@ export function Access({ scope, connection, offered, asks, led, turn, openQueue 
       says={list && <Says list={list} host={hostOf(target)} />}
       facts={list && (checked ? `${plural(checked, 'accès vérifié', 'accès vérifiés')} · relevé` : 'Relevé') + ` ${dated('de', list.at, board.at)}`}
       openQueue={openQueue}
-      detail={exact && <Exact scope={scope} selection={exact} back={back} />}
+      detail={exact && <Exact scope={scope} selection={exact} back={back} again={first} />}
     >
       {list && list.rows.length > 0 && (
         <ul aria-label="Accès sans confiance" aria-busy={busy}>

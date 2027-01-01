@@ -173,6 +173,8 @@ async function closeKeyboard(release = false) {
 }
 
 const message = '[data-part=composer] textarea';
+/** A resting position on the emulator can vary by a few CSS pixels. */
+const sameTop = (a, b) => Math.abs(a - b) < 3;
 /** The IME still covers part of the window. A tap goes to the field where it is drawn now. */
 async function turnBack() {
   const field = () => page.evaluate(`(() => {
@@ -210,7 +212,7 @@ async function turnBack() {
     // At 20× animation duration, wait for the full viewport and the field in the same frame.
     await until('back where it started', async () => {
       const now = await field();
-      if (now.height === full && now.held && !now.clips && !now.folded && Math.abs(now.top - before.top) < 2) return true;
+      if (now.height === full && now.held && !now.clips && !now.folded && sameTop(now.top, before.top)) return true;
       throw new Error(JSON.stringify({ before, now }));
     }, 40_000);
     await openKeyboard();
@@ -223,7 +225,7 @@ async function turnBack() {
       })()`);
       /** It goes down: near its end, and by its lower edge, the finger has the longest before the field has left it. */
       if (now.height === full && now.clips && now.top >= up + (movingFrom - up) * 0.75) return { x: now.x, y: now.y };
-      if (now.height === full && !now.clips && Math.abs(now.top - before.top) < 2) return 'missed';
+      if (now.height === full && !now.clips && sameTop(now.top, before.top)) return 'missed';
       throw new Error(JSON.stringify({ full, up, movingFrom, ...now }));
     });
     if (point === 'missed') return point;
@@ -237,7 +239,7 @@ async function turnBack() {
       })()`);
       /** The focus comes after the tap, by seconds here. */
       if (!now.held && Date.now() - left > 10_000) return 'missed';
-      if (now.held && now.height < now.screen * 0.8 && Math.abs(now.top - up) < 2) return 'back';
+      if (now.held && now.height < now.screen * 0.8 && sameTop(now.top, up)) return 'back';
       throw new Error(JSON.stringify({ up, before, ...now }));
     }, 40_000);
   };

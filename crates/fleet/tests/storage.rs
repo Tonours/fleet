@@ -5013,7 +5013,10 @@ fn factory_learning_checks_the_subject_revision_in_the_same_transaction() {
     let dir = temp_dir();
     let path = db_path(&dir);
     let store = open(&path);
-    let study = store.begin_study(&["a".into()]).unwrap().unwrap();
+    let study = store
+        .begin_study(&["a".into()], store.study_snapshot().unwrap())
+        .unwrap()
+        .unwrap();
     store
         .end_study(
             study,

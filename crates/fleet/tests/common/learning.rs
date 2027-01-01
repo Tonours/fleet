@@ -3186,7 +3186,10 @@ fn a_failed_study_includes_orders_closed_before_restart_recovery() {
         let made = Studied::new(10, true, None);
         let storage = &made.env.storage;
         let batch = storage.unstudied_orders(10).unwrap();
-        storage.begin_study(&batch).unwrap().unwrap();
+        storage
+            .begin_study(&batch, storage.study_snapshot().unwrap())
+            .unwrap()
+            .unwrap();
         dated(&made, &made.repo, "during", &iso_string(now_ms()), &[]);
         skew_clock(-60_000);
         let recovered = made.sweep().await;
@@ -3198,6 +3201,47 @@ fn a_failed_study_includes_orders_closed_before_restart_recovery() {
         assert_eq!(made.runs(), 1);
         made.sweep().await;
         assert_eq!(made.runs(), 1, "the old timestamp cannot force a retry");
+    });
+}
+
+#[test]
+fn a_closure_between_selecting_and_recording_a_study_earns_a_retry() {
+    run(async {
+        let made = Studied::new(10, true, None);
+        let storage = &made.env.storage;
+        let snapshot = storage.study_snapshot().unwrap();
+        let batch = storage.unstudied_orders(10).unwrap();
+        dated(
+            &made,
+            &made.repo,
+            "during-preparation",
+            &iso_string(now_ms()),
+            &[],
+        );
+        let study = storage.begin_study(&batch, snapshot).unwrap().unwrap();
+        let started = storage.study(study).unwrap().unwrap();
+        assert_eq!(started.body["closedOrders"], 10);
+        assert_ne!(started.body["reference"]["order"], "o-during-preparation");
+        storage
+            .end_study(
+                study,
+                fleet::storage::db::StudyStatus::Failed,
+                &json!({"reason":"no answer"}),
+                &[],
+            )
+            .unwrap();
+        made.sweep().await;
+        assert_eq!(made.runs(), 1);
+        let input: Value =
+            serde_json::from_slice(&std::fs::read(made.scripts.join("asked.json")).unwrap())
+                .unwrap();
+        assert!(
+            input["orders"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|order| order["id"] == "o-during-preparation")
+        );
     });
 }
 
@@ -3362,6 +3406,54 @@ fn rule_health_needs_the_latest_measurement_on_every_submitted_head() {
         );
         assert_eq!(rule()["eligible"], 3);
         assert_eq!(rule()["recurrences"], 1);
+    });
+}
+
+#[test]
+fn blocked_lesson_count_includes_items_beyond_the_display_limit() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        let full: Vec<_> = (0..10).map(|n| format!("Read file {n}")).collect();
+        let revision = line_of(&made.orders)["revision"].clone();
+        set_line(&made.orders, &revision, &json!({"guidance":full})).unwrap();
+        let findings: Vec<_> = (0..21)
+            .map(|n| json!({"severity":"medium","text":format!("file: src/item{n}.rs")}))
+            .collect();
+        let facts = [(
+            "review_end",
+            json!({
+                "axis":"logic", "status":"complete", "findings":findings
+            }),
+        )];
+        for slug in ["first", "second", "third"] {
+            closed(&made.env, &made.repo, slug, None, &facts);
+        }
+        let line = line_of(&made.orders);
+        assert_eq!(line["health"]["blocked"].as_array().unwrap().len(), 20);
+        assert_eq!(made.orders.page(None).unwrap()["blockedLessons"]["p1"], 21);
+    });
+}
+
+#[test]
+fn a_silent_block_counts_in_threat_rule_health() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        let active = json!({"threatAlways": true});
+        let revision = line_of(&made.orders)["revision"].clone();
+        set_line(&made.orders, &revision, &active).unwrap();
+        let end = [(
+            "review_end",
+            json!({
+                "axis":"threat", "status":"complete", "verdict":"BLOCK", "findings":[]
+            }),
+        )];
+        for slug in ["first-block", "second-block"] {
+            closed(&made.env, &made.repo, slug, Some(&active), &end);
+        }
+        let line = line_of(&made.orders);
+        let rule = &line["health"]["rules"][0];
+        assert_eq!(rule["recurrences"], 2, "{rule}");
+        assert_eq!(rule["suggestion"], "promote");
     });
 }
 

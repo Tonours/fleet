@@ -4,6 +4,7 @@
 use super::*;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The work and the decision to launch it share one admission transaction.
@@ -90,7 +91,7 @@ struct Checkout {
 
 impl Checkout {
     fn read(project: &str, repo: &str, route: &str) -> Option<Self> {
-        use std::os::unix::fs::MetadataExt;
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         let root = std::fs::canonicalize(repo).ok()?;
         let meta = root.metadata().ok()?;
         if !meta.is_dir() {
@@ -104,16 +105,49 @@ impl Checkout {
         };
         let stamp = |m: &std::fs::Metadata| (m.ino(), m.created().ok());
         let directory = stamp(&meta);
-        let git = match root.join(".git").metadata() {
-            Ok(m) => Some(stamp(&m)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(_) => return None,
+        let git_path = root.join(".git");
+        let (git, pointer) = match git_path.metadata() {
+            Ok(m) if m.is_dir() => (Some(stamp(&m)), None),
+            Ok(m) if m.is_file() => {
+                // A worktree's .git file can point elsewhere without a
+                // new inode. Read only the small pointer, once.
+                const LIMIT: u64 = 8192;
+                let file = std::fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&git_path)
+                    .ok()?;
+                let actual = file.metadata().ok()?;
+                if !actual.is_file() || actual.ino() != m.ino() || actual.dev() != m.dev() {
+                    return None;
+                }
+                let mut bytes = Vec::new();
+                file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+                if bytes.len() as u64 > LIMIT {
+                    return None;
+                }
+                (
+                    Some(stamp(&actual)),
+                    Some(crate::json::sha256_hex_of(&bytes)),
+                )
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (None, None),
+            _ => return None,
         };
         // A configured UTF-8 link may resolve to an unrepresentable path.
         // Refuse the binding without losing bytes in the checkout identity.
-        let binding = json!([project, root.to_str()?, role, directory, git]);
+        let mut binding = vec![
+            json!(project),
+            json!(root.to_str()?),
+            json!(role),
+            json!(directory),
+            json!(git),
+        ];
+        if let Some(pointer) = pointer {
+            binding.push(json!(pointer));
+        }
         Some(Self {
-            key: crate::json::sha256_hex(&binding.to_string()),
+            key: crate::json::sha256_hex(&json!(binding).to_string()),
             device: meta.dev(),
             created: [directory.1, git.and_then(|stamp| stamp.1)],
         })
@@ -480,6 +514,23 @@ impl Storage {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_rewritten_git_pointer_changes_the_checkout_binding() {
+        let repo = tempfile::tempdir().unwrap();
+        let pointer = repo.path().join(".git");
+        let read = || Launch::checkout("project", repo.path().to_str().unwrap(), "order").unwrap();
+        std::fs::write(&pointer, b"gitdir: ../one\n").unwrap();
+        let first = read();
+        std::fs::write(&pointer, b"gitdir: ../two\n").unwrap();
+        assert_ne!(first, read());
+        std::fs::write(&pointer, b"gitdir: ../one\n").unwrap();
+        assert_eq!(
+            first,
+            read(),
+            "other timestamps do not identify the checkout"
+        );
+    }
 
     #[test]
     fn legacy_checkout_checks_every_available_creation_time() {

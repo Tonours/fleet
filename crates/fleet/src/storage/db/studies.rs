@@ -24,6 +24,12 @@ pub(crate) struct StudyBoundary {
     pub through_fact: Option<i64>,
 }
 
+pub struct StudySnapshot {
+    count: i64,
+    last_order: Option<String>,
+    last_fact: i64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Study {
     pub seq: i64,
@@ -182,21 +188,47 @@ impl Storage {
         })
     }
 
-    /// Capture the closure count in the same write that starts the study.
-    /// A closure while the reader runs can earn a retry if it fails.
-    pub fn begin_study(&self, orders: &[String]) -> Result<Option<i64>, StorageError> {
+    /// Capture the boundary before selecting the reader's orders.
+    pub fn study_snapshot(&self) -> Result<StudySnapshot, StorageError> {
+        self.with("capture the study boundary", |conn| {
+            Ok(conn.query_row(
+                &format!(
+                    "SELECT ({CLOSED_ORDERS}),
+                    (SELECT id FROM factory_orders ORDER BY rowid DESC LIMIT 1),
+                    (SELECT COALESCE(MAX(seq), 0) FROM factory_facts)"
+                ),
+                [],
+                |row| {
+                    Ok(StudySnapshot {
+                        count: row.get(0)?,
+                        last_order: row.get(1)?,
+                        last_fact: row.get(2)?,
+                    })
+                },
+            )?)
+        })
+    }
+
+    /// A closure after the snapshot can earn a retry if its reader fails.
+    pub fn begin_study(
+        &self,
+        orders: &[String],
+        snapshot: StudySnapshot,
+    ) -> Result<Option<i64>, StorageError> {
         self.with("begin study", |conn| {
             let added = execute(
                 conn,
-                &format!(
-                    "INSERT INTO factory_studies (orders, status, body, started_at)
-                     VALUES (?, 'running', json_object('closedOrders', ({CLOSED_ORDERS}),
-                         'reference', json_object(
-                             'order', (SELECT id FROM factory_orders ORDER BY rowid DESC LIMIT 1),
-                             'fact', (SELECT COALESCE(MAX(seq), 0) FROM factory_facts))), ?)
-                     ON CONFLICT DO NOTHING"
-                ),
-                params![js_stringify(&json!(orders)), now()],
+                "INSERT INTO factory_studies (orders, status, body, started_at)
+                 VALUES (?, 'running', json_object('closedOrders', ?,
+                     'reference', json_object('order', ?, 'fact', ?)), ?)
+                 ON CONFLICT DO NOTHING",
+                params![
+                    js_stringify(&json!(orders)),
+                    snapshot.count,
+                    snapshot.last_order,
+                    snapshot.last_fact,
+                    now()
+                ],
             )?;
             Ok((added == 1).then(|| conn.last_insert_rowid()))
         })

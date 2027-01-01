@@ -286,7 +286,7 @@ mod learning;
 pub(crate) use learning::{FactoryWork, Launch, ReplayBinding};
 pub use learning::{Learning, Subject};
 mod studies;
-pub use studies::{Improvement, ImprovementState, Study, StudyStatus};
+pub use studies::{Improvement, ImprovementState, Study, StudySnapshot, StudyStatus};
 pub(crate) mod proposals;
 mod questions;
 mod queue;

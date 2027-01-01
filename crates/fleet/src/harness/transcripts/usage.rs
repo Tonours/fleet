@@ -221,16 +221,31 @@ fn files(
                 let folder = join(&[home, "projects", &claude_folder(form)]);
                 match fs::read_dir(&folder) {
                     Ok(entries) => {
-                        for entry in entries.flatten() {
-                            if entry
-                                .file_type()
-                                .is_ok_and(|kind| !kind.is_dir() && !kind.is_symlink())
-                            {
+                        for entry in entries {
+                            let Ok(entry) = entry else {
+                                unlisted = true;
                                 continue;
+                            };
+                            match entry.file_type() {
+                                Ok(kind) if kind.is_dir() || kind.is_symlink() => {}
+                                Ok(_) => continue,
+                                Err(_) => {
+                                    unlisted = true;
+                                    continue;
+                                }
                             }
                             let agents = entry.path().join("subagents");
-                            if fs::metadata(&agents).is_ok_and(|m| m.is_dir()) {
-                                dirs.push(agents.to_string_lossy().into_owned());
+                            match fs::metadata(&agents) {
+                                Ok(m) if m.is_dir() => {
+                                    if let Ok(path) = agents.into_os_string().into_string() {
+                                        dirs.push(path);
+                                    } else {
+                                        unlisted = true;
+                                    }
+                                }
+                                Ok(_) => {}
+                                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                                Err(_) => unlisted = true,
                             }
                         }
                     }
@@ -1051,6 +1066,38 @@ fn pi_usage(entry: &UsageLine<'_>, at_ms: i64) -> Option<UsageEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_study_discovery_cannot_ignore_an_unreadable_subagent_directory() {
+        use std::os::unix::fs::symlink;
+
+        let home = tempfile::tempdir().unwrap();
+        let dir = home
+            .path()
+            .join("projects")
+            .join(claude_folder("/work"))
+            .join("session");
+        fs::create_dir_all(&dir).unwrap();
+        symlink("subagents", dir.join("subagents")).unwrap();
+        let end = parse_ms("2020-06-05T00:00:00.000Z").unwrap();
+        let mut budget = Budget {
+            file_bytes: 4096,
+            left: 4096,
+        };
+        let discover = |budget: &mut Budget| {
+            study_files(
+                TranscriptKind::Claude,
+                "/work",
+                home.path().to_str().unwrap(),
+                end,
+                end,
+                budget,
+            )
+        };
+        assert!(discover(&mut budget).is_none());
+        fs::remove_file(dir.join("subagents")).unwrap();
+        assert_eq!(discover(&mut budget), Some(Vec::new()));
+    }
 
     #[test]
     fn study_discovery_spends_nothing_on_files_known_to_be_later() {

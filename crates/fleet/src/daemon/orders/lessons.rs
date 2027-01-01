@@ -54,7 +54,7 @@ pub enum Trouble {
     Check(String),
     /// The change removed a test, or kept one from running.
     Tests,
-    /// The Threat review found something high.
+    /// The Threat review left a blocking objection.
     Threat,
     /// The agent was woken until the owner had to look.
     Stall,
@@ -205,11 +205,11 @@ fn troubles(facts: &[OrderFact]) -> Evidence {
     for end in of("review_end").filter(|end| end.body["status"] == "complete") {
         if end.body["axis"] == "threat" {
             measured.insert(Trouble::Threat);
-        }
-        for one in end.body["findings"].as_array().into_iter().flatten() {
-            if one["severity"] == "high" && end.body["axis"] == "threat" {
+            if super::review::blocking(&end.body) > 0 {
                 found.insert(Trouble::Threat);
             }
+        }
+        for one in end.body["findings"].as_array().into_iter().flatten() {
             let text = one["text"].as_str().unwrap_or_default();
             if one["severity"] != "low"
                 && let Some(path) = file_of(text)
@@ -336,7 +336,6 @@ impl Orders {
         }
         lessons.truncate(MAX_SHOWN);
         effects.truncate(MAX_SHOWN);
-        blocked.truncate(MAX_SHOWN);
         Ok((
             json!(lessons),
             json!(effects),
@@ -438,7 +437,8 @@ fn rule_health(line: &Workflow, started: &[&Told], blocked: &[Value]) -> Value {
     for family in &line.reviewers {
         show("reviewers", family, &|l| l.reviewers.contains(family), None);
     }
-    json!({"capacity":capacity,"rules":rules,"blocked":blocked,"sample":started.len(),"limit":READ})
+    json!({"capacity":capacity,"rules":rules,"blocked":&blocked[..blocked.len().min(MAX_SHOWN)],
+        "blockedCount":blocked.len(),"sample":started.len(),"limit":READ})
 }
 
 #[cfg(test)]

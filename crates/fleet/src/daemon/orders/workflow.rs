@@ -366,7 +366,7 @@ impl Orders {
         let (lessons, _, health) = self.lessons(project, &line)?;
         Ok((
             lessons.as_array().map_or(0, Vec::len),
-            health["blocked"].as_array().map_or(0, Vec::len),
+            health["blockedCount"].as_u64().unwrap_or(0) as usize,
         ))
     }
 

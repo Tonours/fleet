@@ -12,7 +12,9 @@ use crate::daemon::socket::{CallError, CallResult};
 use crate::daemon::threads::Recorded;
 use crate::harness::run::read_command;
 use crate::storage::db::{FactoryWork, Launch};
-use crate::storage::db::{Improvement, ImprovementState, SessionOutcome, Study, StudyStatus};
+use crate::storage::db::{
+    Improvement, ImprovementState, SessionOutcome, Study, StudySnapshot, StudyStatus,
+};
 use crate::storage::db::{Learning, Subject};
 use crate::time::parse_ms;
 use serde::{Deserialize, Serialize};
@@ -332,15 +334,16 @@ impl Orders {
         {
             return Ok(());
         }
+        let snapshot = self.storage.study_snapshot()?;
         let unread = self.storage.unstudied_orders(EVERY)?;
         if unread.len() < EVERY {
             return Ok(());
         }
-        self.study(&unread).map(|_| ())
+        self.study(&unread, snapshot).map(|_| ())
     }
 
     /// Starts a study of `orders`, on record before it runs.
-    fn study(self: &Rc<Self>, orders: &[String]) -> CallResult<i64> {
+    fn study(self: &Rc<Self>, orders: &[String], snapshot: StudySnapshot) -> CallResult<i64> {
         let StudyInput {
             input,
             bindings,
@@ -367,7 +370,7 @@ impl Orders {
                 script.display()
             )));
         }
-        let Some(seq) = self.storage.begin_study(orders)? else {
+        let Some(seq) = self.storage.begin_study(orders, snapshot)? else {
             return Err(CallError::refused(
                 "order study refused: one runs already".to_string(),
             ));
@@ -686,13 +689,14 @@ impl Orders {
                 "order study refused: Fleet is paused".to_string(),
             ));
         }
+        let snapshot = self.storage.study_snapshot()?;
         let unread = self.storage.unstudied_orders(EVERY)?;
         if unread.is_empty() {
             return Err(CallError::refused(
                 "order study refused: every closed order was read".to_string(),
             ));
         }
-        Ok(json!({ "id": named(self.study(&unread)?) }))
+        Ok(json!({ "id": named(self.study(&unread, snapshot)?) }))
     }
 
     fn waiting(&self, id: &str) -> CallResult<Improvement> {

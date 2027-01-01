@@ -30,7 +30,7 @@ import {
 } from './desktop';
 import { composing } from './dialogue';
 import type { Tabs } from './inHand';
-import { isFullHead } from './lonePull';
+import { githubStaleAt, isFullHead, reconcileSheets } from './lonePull';
 import { behindModal } from './modal';
 import type { Loaded } from './Palette';
 import type { DiscussionAction } from './Conversation';
@@ -394,9 +394,12 @@ export function Reviews({
   if (lastJump !== jump) {
     setLastJump(jump);
     if (jump?.target?.startsWith('reviews:')) pick(jump.target);
-    setQuery('');
-    setOnlyCheck(false);
+    if (!jump?.here) {
+      setQuery('');
+      setOnlyCheck(false);
+    }
   }
+  const knownRequests = useRef(new Map<string, { requested: NonNullable<ReviewGroup['requested']>; at: string }>());
   const listRef = useRef<HTMLDivElement>(null);
   const missingRef = useRef<HTMLParagraphElement>(null);
   const pending = useRef(false);
@@ -410,6 +413,13 @@ export function Reviews({
   const archive = previous.current === key ? pages : [];
   const next = (archive.at(-1) ?? d.history).next;
   const requests = board.prs?.requests;
+  const requestsUnavailable = !requests;
+  if (requests) {
+    const at = board.prs?.readAt ?? board.at;
+    knownRequests.current = new Map(
+      requests.map((r) => [pullKey('reviews', r), { requested: { title: r.title, author: r.author }, at }]),
+    );
+  }
   const items = useMemo(() => grouped(
     board,
     archive.flatMap((page) => page.items),
@@ -499,34 +509,25 @@ export function Reviews({
   const chosen = picked ? items.find((item) => pullKey('reviews', item.group) === picked) : undefined;
   const known = drawn.map(({ item }) => item).find((item) => pullKey('reviews', item.group) === picked);
   const sheetOpen = !!d.dialogue && !!tab;
-  const selected = !tab ? undefined : chosen;
+  // An unavailable requests poll cannot establish that an open review left the list.
+  const selected = !tab ? undefined : (chosen ?? (requestsUnavailable ? known : undefined));
   const selection = selected && pullKey('reviews', selected.group);
-  const removed = sheetOpen && !!picked && !chosen;
+  const removed = sheetOpen && !!picked && !selected;
   const showing = sheetOpen && selected ? pullKey('personal', selected.group) : undefined;
   useLayoutEffect(() => {
     if (active) onReading(showing);
   }, [active, onReading, showing]);
 
-  const workOf = (one: (typeof drawn)[number]) => held.find(({ id }) => id === one.tab);
-  const left = drawn.filter((one) => !one.tab || workOf(one) || (visible && !tab && pullKey('reviews', one.item.group) === selection));
-  let page =
-    left.find((one) => pullKey('reviews', one.item.group) === selection && one.tab === tab) ??
-    left.find((one) => pullKey('reviews', one.item.group) === selection && !(one.tab && tab));
-  const kept = left.flatMap((one) => {
-    if (one !== page) {
-      const w = workOf(one);
-      if (w?.pr !== pullKey('personal', one.item.group)) return [];
-      const fresh = items.find((item) => pullKey('reviews', item.group) === pullKey('reviews', one.item.group));
-      return fresh && fresh !== one.item ? { ...one, item: fresh } : one;
-    }
-    const owner = one.tab ? workOf(one)?.id : tab;
-    return owner === one.tab && selected === one.item ? one : { ...one, tab: owner, item: selected! };
+  const { kept, page, changed } = reconcileSheets(drawn, {
+    held,
+    tab,
+    visible,
+    selected,
+    keyOf: (item) => pullKey('reviews', item.group),
+    pullOf: (item) => pullKey('personal', item.group),
+    fresh: (item) => items.find((next) => pullKey('reviews', next.group) === pullKey('reviews', item.group)),
   });
-  if (selected && !page) {
-    page = { key: Math.max(0, ...drawn.map(({ key }) => key)) + 1, tab, item: selected };
-    kept.push(page);
-  }
-  if (kept.length !== drawn.length || kept.some((one, i) => one !== drawn[i])) draw(kept);
+  if (changed) draw(kept);
 
   const backToList = () => {
     const targetPull = selection ?? picked;
@@ -572,9 +573,13 @@ export function Reviews({
 
   function buildReviewProps(item: (typeof items)[number]): { pr: PersonalPull; info: ReviewSheetInfo } {
     const { group } = item;
+    const cached = requestsUnavailable ? knownRequests.current.get(pullKey('reviews', group)) : undefined;
+    const requested = group.requested ?? cached?.requested;
+    const requestsAt = requestsUnavailable ? (board.prs?.readAt ?? cached?.at ?? githubStaleAt(board) ?? board.at) : undefined;
     const latestSha = item.candidates.length === 1 && isFullHead(item.candidates[0]) ? item.candidates[0] : null;
     const failed = item.observationFailed || item.current.some((r) => r.failed);
     const done =
+      !requestsUnavailable &&
       !failed &&
       (item.current.some((r) => r.approved || (!!r.verdict && r.verdict !== 'failed')) ||
         group.observations.some((w) => w.state === 'done' || w.state === 'reviewed'));
@@ -582,11 +587,11 @@ export function Reviews({
     const pr: PersonalPull = {
       repo: group.repo,
       number: group.number,
-      title: group.requested?.title ?? '',
+      title: requested?.title ?? '',
       fact: item.headline,
       head: latestSha,
       updatedAt: item.latest?.at ?? null,
-      forYou: !!group.requested || item.causes.length > 0,
+      forYou: !!requested || item.causes.length > 0,
     };
     const tracking = (
       <ReviewTracking>
@@ -633,7 +638,9 @@ export function Reviews({
     return {
       pr,
       info: {
-        requested: group.requested,
+        requested,
+        requestsUnavailable,
+        requestsAt,
         causes: item.causes,
         failed,
         done,
@@ -844,6 +851,11 @@ export function Reviews({
       {gaps.length > 0 && (
         <p data-anchor data-part="gaps" className="text-sm/5">
           Relevé incomplet · {gaps.join(' · ')}
+        </p>
+      )}
+      {picked && !chosen && (
+        <p role="status" className="my-2 text-sm/5">
+          Review absente du dernier relevé.
         </p>
       )}
       {(items.length > 6 || query.length > 0 || onlyCheck) && (

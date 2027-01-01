@@ -36,15 +36,21 @@ import { Withdrawn } from './Withdrawn';
 import { limited, type ChatReference } from './writing';
 
 const command = /Mac|iP/.test(navigator.userAgent) ? '⌘' : 'Ctrl';
-const problems = {
-  changed: 'La révision a changé. Actualise Mes PR.',
-  unavailable: 'Lecture GitHub incomplète. Actualise le détail avant de poursuivre.',
+const problemText = (isReview: boolean) => ({
+  changed: isReview ? 'La révision a changé. Actualise Reviews.' : 'La révision a changé. Actualise Mes PR.',
+  unavailable: isReview
+    ? 'Lecture GitHub incomplète. Réessaie pour actualiser le détail.'
+    : 'Lecture GitHub incomplète. Actualise le détail avant de poursuivre.',
   failed: 'Lecture GitHub incomplète. Actualise le détail avant de poursuivre.',
-};
+});
 
 export interface ReviewSheetInfo {
-  /** Request metadata from GitHub (`board.prs.requests`), when the owner owes a review. */
+  /** Request metadata from GitHub (`board.prs.requests`), when the owner owes a review (or last known before requests became unavailable). */
   requested?: { title?: string; author?: string };
+  /** True when `board.prs.requests` could not be read on this snapshot. */
+  requestsUnavailable?: boolean;
+  /** Last known hour for `board.prs.requests`, used to date the sheet when requests are unavailable. */
+  requestsAt?: string;
   /** Alert causes from `assess()` (`Échec de la relecture`, `Réactions indisponibles`, etc.). */
   causes: readonly string[];
   /** Whether any current run or observation failed. */
@@ -249,9 +255,11 @@ export const PersonalDetail = memo(
     const still = useStill(box, false, () => contents.current?.asked);
     useLayoutEffect(() => contents.current?.track(true));
 
+    const isReview = !!review;
     const sided = useMedia(beside);
     const folds = useMedia(folded);
-    const [whole, open] = useState(false);
+    const [talkingOpen, open] = useState(false);
+    const whole = !isReview && talkingOpen;
     const [told, tell] = useState(false);
     const [slot, hold] = useState<HTMLElement | null>(null);
     const [levels, level] = useState<HTMLElement | null>(null);
@@ -272,15 +280,15 @@ export const PersonalDetail = memo(
     }, [hidden, pr.head, seenHead]);
     const handDraft = draftAt<string>(`${cachePrefix(scope)}pull:${identity(pr)}:hand:draft`).use();
 
-    const isReview = !!review;
     const now = scope.board.at;
     const pull = usePull(scope, pr, omitted || (isReview && !scope.board.desktop.personalDetail));
     const { page, detail, fileTime, demo, busy, stale, valid, unread: detailUnread } = pull;
     const unread = detail && unreadState.head === pr.head ? unreadState.left : undefined;
     const count = useCallback((left?: number) => setUnreadState({ head: pr.head ?? undefined, left }), [pr.head]);
-    const quietUnavailable = isReview && pull.problem === 'unavailable';
+    // Calm fallback only when the colleague PR has never been read yet; after a good reading, keep it dated and warn.
+    const quietUnavailable = isReview && pull.problem === 'unavailable' && !detail;
     const visibleProblem = quietUnavailable ? undefined : pull.problem;
-    const problem = visibleProblem && problems[visibleProblem];
+    const problem = visibleProblem && problemText(isReview)[visibleProblem];
     const blocked = busy || stale || !!visibleProblem;
     const readsPull = valid && !!scope.board.desktop.personalDetail && !quietUnavailable;
     useLayoutEffect(() => {
@@ -304,8 +312,9 @@ export const PersonalDetail = memo(
     const rawHeld = useLeftToSend(scope, prUrl);
     const held = isReview ? 0 : rawHeld;
 
+    // In review mode, cut agent ownership and corrections at one place so the margin never gets an agent, field, correction, or send key.
     const holds = (m: Member) => { const mp = memberPull(m); return !!mp && identity(mp) === identity(pr); };
-    const matches = scope.board.desktop.missions.filter((mission) => mission.members.some(holds));
+    const matches = isReview ? [] : scope.board.desktop.missions.filter((mission) => mission.members.some(holds));
     const holderCount = matches.length;
     const linkedMission = matches.length === 1 ? matches[0] : undefined;
     const linked = linkedMission && foremost(linkedMission.members.filter(holds), scope.board);
@@ -371,6 +380,10 @@ export const PersonalDetail = memo(
           detail,
           unread,
           offline: scope.disabled,
+          requestsUnavailable: review.requestsUnavailable,
+          requestsAt: review.requestsAt,
+          detailFailed: !!detail && !!visibleProblem,
+          detailAt: page?.at,
         })
       : undefined;
     const foot = colleagueFoot
@@ -386,6 +399,7 @@ export const PersonalDetail = memo(
           trackingCount: review.trackingCount,
           unread,
           stale: !!foot.datedAt,
+          requestsUnavailable: review.requestsUnavailable,
         })
       : pullSteps({ group, detail, unread, canMerge: foot.canMerge, stale: !!foot.datedAt, result: resultStatus });
     const acknowledgeHead = () => {
@@ -526,13 +540,9 @@ export const PersonalDetail = memo(
     const headState = isReview
       ? foot.datedAt
         ? `état ${dated('de', foot.datedAt, now)}`
-        : review.requested?.author
-          ? `demandé par ${review.requested.author}`
-          : review.requested
-            ? 'demandé sur GitHub'
-            : page?.at
-              ? `lue ${dated('à', page.at, now)}`
-              : undefined
+        : !review.requested && page?.at
+          ? `lue ${dated('à', page.at, now)}`
+          : undefined
       : foot.datedAt
         ? `état ${dated('de', foot.datedAt, now)}`
         : group === 'announce'
@@ -677,11 +687,6 @@ export const PersonalDetail = memo(
 
     const marginNotes = (
       <>
-        {isReview && review.requested?.author && (
-          <p className="m-0 text-sm text-muted-foreground under:hidden">
-            Auteur de la PR · <strong className="font-medium text-foreground">{review.requested.author}</strong>
-          </p>
-        )}
         {holderCount === 0 && (hasFeedback || isReview) && firstComment && (
           <div className="rounded-lg border border-border bg-popover p-3 text-sm text-foreground under:hidden">
             <p className="m-0"><strong className="font-semibold">{firstComment.author ?? 'Relecteur'}.</strong> {firstComment.text}</p>
@@ -718,10 +723,25 @@ export const PersonalDetail = memo(
     const mainColumn = (
       <div key="main" className="lone-main">
         {isReview ? (
-          <Part step="ask" name="La demande" says={review.requested?.author ? `Auteur · ${review.requested.author}` : undefined}>
+          <Part step="ask" name="La demande">
+            {review.requestsUnavailable && (
+              <StatusLabel as="p" tone="warning" className="m-0 text-sm">
+                Demandes GitHub indisponibles · état {dated('de', review.requestsAt ?? now, now)}
+              </StatusLabel>
+            )}
+            {review.requested && (
+              <>
+                <p className="m-0 text-sm text-foreground">Une relecture t’est demandée.</p>
+                <p className="m-0 text-sm text-muted-foreground">
+                  {detail
+                    ? 'Lis les changements ici, puis publie ton avis sur GitHub.'
+                    : 'Ouvre la PR sur GitHub pour lire ses changements et publier ton avis.'}
+                </p>
+              </>
+            )}
             {review.causes.length > 0 ? (
               <>
-                <h3 className="m-0 text-base/6 font-semibold text-foreground">{review.headline}</h3>
+                {review.trackingCount === 0 && <h3 className="m-0 text-base/6 font-semibold text-foreground">{review.headline}</h3>}
                 {review.advice && <p className="m-0 text-sm text-foreground">{review.advice}</p>}
                 <div className="flex flex-wrap gap-2">
                   {review.causes.map((cause) => (
@@ -731,24 +751,11 @@ export const PersonalDetail = memo(
                   ))}
                 </div>
               </>
-            ) : review.requested ? (
-              <>
-                <p className="m-0 text-sm text-foreground">
-                  {review.requested.author
-                    ? `${review.requested.author} te demande une relecture sur cette PR.`
-                    : 'Une relecture t’est demandée sur cette PR.'}
-                </p>
-                <p className="m-0 text-sm text-muted-foreground">Lis les changements ici, puis publie ton avis sur GitHub.</p>
-                {review.headline && review.headline !== 'Suivi automatique' && (
-                  <h3 className="m-0 text-sm font-semibold text-foreground">{review.headline}</h3>
-                )}
-              </>
-            ) : (
-              <>
-                <h3 className="m-0 text-base/6 font-semibold text-foreground">{review.headline}</h3>
-                <p className="m-0 text-sm text-muted-foreground">Aucune alerte dans ce relevé.</p>
-              </>
-            )}
+            ) : !review.requested && !review.requestsUnavailable ? (
+              <p className="m-0 text-sm text-muted-foreground">
+                {review.trackingCount > 0 ? 'PR suivie par Fleet · aucune alerte dans ce relevé.' : review.headline}
+              </p>
+            ) : null}
           </Part>
         ) : (
           <ResultSection
@@ -772,6 +779,7 @@ export const PersonalDetail = memo(
               opens={sided ? Infinity : 0}
               active={active && (sided || !whole)}
               corrects={corrects}
+              noCorrections={isReview}
               title={heading}
               holder={{ said: slot, left: count, margin: sided && !whole ? levels : null, handled }}
               source={pull}
@@ -918,12 +926,15 @@ export const PersonalDetail = memo(
                 {detail && page?.at ? (
                   <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
                     <GitBranch aria-hidden className="size-3.5 shrink-0" />
-                    <span className="font-medium text-foreground">{detail.author}</span>
+                    <span>
+                      {isReview && 'Auteur de la PR : '}
+                      <span className="font-medium text-foreground">{detail.author}</span>
+                    </span>
                     <code className="rounded-xs bg-secondary px-1 text-xs text-foreground">{detail.branch} → {detail.baseBranch}</code>
                     <span>· GitHub lu {dated('à', page.at, now)}</span>
                   </span>
                 ) : isReview && review.requested?.author ? (
-                  <span>Auteur de la PR · <strong className="font-medium text-foreground">{review.requested.author}</strong></span>
+                  <span>Auteur de la PR : <strong className="font-medium text-foreground">{review.requested.author}</strong></span>
                 ) : readsPull && (busy || detailUnread) ? <span role="status">Lecture en cours…</span> : null}
                 {pr.head ? <Revision head={pr.head} peers={peers} /> : isReview && review.revisionLabel && <span className="font-mono">{review.revisionLabel}</span>}
               </div>
@@ -931,11 +942,18 @@ export const PersonalDetail = memo(
               {!isReview && !valid && <p className="mt-2 text-sm">Lecture détaillée indisponible sans révision complète.</p>}
               {busy && detail && <p role="status" className="mt-2 text-xs text-muted-foreground">Lecture en cours…</p>}
               {(problem || (stale && (!isReview || detail))) && (
-                <StatusLabel as="p" tone="warning" className="mt-2 text-sm">
-                  {problem || (detail
-                    ? omitted && scope.board.prs ? 'Dernière lecture disponible · PR absente du relevé partiel' : `Dernière lecture disponible · ${scope.lost ?? 'Données anciennes'}`
-                    : 'Aucune lecture disponible pour cette PR.')}
-                </StatusLabel>
+                <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <StatusLabel as="p" tone="warning" className="text-sm">
+                    {problem || (detail
+                      ? omitted && scope.board.prs ? 'Dernière lecture disponible · PR absente du relevé partiel' : `Dernière lecture disponible · ${scope.lost ?? 'Données anciennes'}`
+                      : 'Aucune lecture disponible pour cette PR.')}
+                  </StatusLabel>
+                  {visibleProblem && pull.problem !== 'changed' && (
+                    <Button variant="link" className="h-auto border-0 p-0 text-sm text-foreground" disabled={busy || stale} during="Lecture…" onClick={refreshDetail}>
+                      Réessayer
+                    </Button>
+                  )}
+                </div>
               )}
             </header>
 
@@ -960,14 +978,24 @@ export const PersonalDetail = memo(
             title={displayTitle}
             lone={{
               mark: foot.mark,
-              word: isReview ? review.headline : pullState(pr.fact, scope.board),
+              word: isReview
+                ? review.requested
+                  ? 'Relecture demandée'
+                  : review.requestsUnavailable
+                    ? 'Demandes indisponibles'
+                    : review.causes.length > 0
+                      ? 'Suivi à vérifier'
+                      : review.done
+                        ? 'Suivi terminé'
+                        : 'Suivi automatique'
+                : pullState(pr.fact, scope.board),
               sub: marginSub,
               label: isReview ? 'PR d’un collègue' : 'État de la PR',
               notes: marginNotes,
             }}
             member={member}
-            pull={seenPullObj}
-            seenHead={pr.head ?? undefined}
+            pull={isReview ? null : seenPullObj}
+            seenHead={isReview ? undefined : (pr.head ?? undefined)}
             held={foot.canMerge}
             by={by}
             skew={0}

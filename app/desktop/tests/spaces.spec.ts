@@ -537,7 +537,9 @@ test('a review chosen while its space settles leaves its filter', { tag: '@flow'
     option.click();
   });
   await expect(here(page)).toContainText('Avis 5');
-  await expect(page.getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 1 })).toHaveText('Avis 5');
+  const heading = page.getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 1 });
+  await expect(heading).toHaveText('Avis 5');
+  await expect(heading).toBeFocused();
   await expect(page.getByText('Absent du dernier relevé')).toHaveCount(0);
   await page.keyboard.press('3');
   await expect(filter).toHaveValue('');

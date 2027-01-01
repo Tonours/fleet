@@ -438,7 +438,7 @@ test('I1 · review heading and thread state are independent of Slack reactions',
   const detail = panel.getByRole('region', { name: 'Détail de la review' });
   // What the PR is, then where it stands, then what to do.
   await expect(detail.getByRole('heading', { level: 1 })).toHaveText('atelier/docs #1');
-  await expect(detail.locator('[data-step=ask]').getByRole('heading', { level: 3 })).toContainText('Commentaire', { timeout: 1500 });
+  await expect(detail.locator('[data-part=outcome]')).toContainText('Commentaire', { timeout: 1500 });
   await expect(detail.locator('[data-part=outcome]')).toContainText('Fil de travail · En cours');
   await expect(detail).toContainText('Vérifier la présence du message dans Slack');
   await expect(detail.getByText(/Vérifier la présence du message dans Slack/)).toHaveCount(1);
@@ -523,6 +523,8 @@ test('I1 · filtering to another review shows it from its title', { tag: '@flow'
   await expect(title).toHaveText('atelier/docs #8');
   expect(await detail.evaluate((el) => (el.scrollTop = 850))).toBe(850);
   await detail.locator('[data-part=up]').click();
+  await expect(filter).toHaveValue('#8');
+  await expect(panel.locator('button[data-item]')).toHaveCount(1);
   await filter.fill('#3');
   await expect(filter).toBeFocused();
   await panel.locator('button[data-item]').first().click();

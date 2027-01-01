@@ -755,11 +755,12 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [unknown, lose] = useState<string>();
   /** The older attempts that « Reviews » was asked for. */
   const [attempts, setAttempts] = useState<HistoryPage[]>([]);
-  /** The pull requests of « Reviews », and whether the last review of each one came to its end. */
+  /** The pull requests of « Reviews », and whether the last review of each one came to its end (only on a complete requests read). */
+  const completeRequests = !!board.prs?.requests;
   const followed = useMemo(() => new Map([
-    ...[d.history, ...attempts].flatMap(({ items }) => items).reverse().map((run) => [pullKey('personal', run), run.approved || (!!run.verdict && run.verdict !== 'failed')] as const),
-    ...d.watch.map((pr) => [pullKey('personal', pr), ['done', 'reviewed'].includes(pr.state)] as const),
-  ]), [d.watch, d.history, attempts]);
+    ...[d.history, ...attempts].flatMap(({ items }) => items).reverse().map((run) => [pullKey('personal', run), completeRequests && (run.approved || (!!run.verdict && run.verdict !== 'failed'))] as const),
+    ...d.watch.map((pr) => [pullKey('personal', pr), completeRequests && ['done', 'reviewed'].includes(pr.state)] as const),
+  ]), [d.watch, d.history, attempts, completeRequests]);
   const [personalRead, readPersonal] = useState<string>();
   const [reviewRead, readReview] = useState<string>();
   const pull = space === 'personal' ? personalRead : space === 'reviews' ? reviewRead : undefined;

@@ -1385,4 +1385,171 @@ test.describe('predictive back gesture', () => {
     await commitBack(page);
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
   });
+
+  test('P1: a second swipe starting before the first popstate never reveals the left page and both back steps land in order', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const exporter = order('export', 'building', now, { title: 'Exporter les factures', threadId: 't-export' });
+    await day(page, {
+      today: true,
+      asks: [],
+      subjects: [{ ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'En cours.' }],
+      prepare(chat) {
+        Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: [exporter] });
+      },
+    });
+
+    // Two steps deep: Aujourd'hui -> Machine -> Order.
+    await (await menu(page)).getByRole('menuitem', { name: /^atelier/ }).tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'atelier' })).toBeVisible();
+    await page.locator('[data-part=machine] [data-work]').filter({ hasText: 'Exporter les factures' }).getByRole('button').first().tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
+
+    // First swipe commits, but its popstate has not arrived yet.
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'progress', progress: 0.55, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'commit' });
+
+    // Second swipe starts while first commit is still waiting for popstate.
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'progress', progress: 0.4, edge: 1, y: 280 });
+
+    const duringSecond = await page.evaluate(() => {
+      const front = document.getElementById('factory-pane')!;
+      return {
+        frontVisibility: getComputedStyle(front).visibility,
+        frontLayer: front.getAttribute('data-layer'),
+      };
+    });
+    expect(duringSecond.frontVisibility).toBe('hidden');
+    expect(duringSecond.frontLayer).toBe('gone');
+
+    // Second swipe commits too; deliver both popstates in order.
+    await backEvent(page, { phase: 'commit' });
+    await page.evaluate(async () => {
+      const first = new Promise((heard) => addEventListener('popstate', heard, { once: true }));
+      history.back();
+      await first;
+    });
+    await expect(page.getByRole('heading', { level: 1, name: 'atelier' })).toBeVisible();
+
+    await page.evaluate(async () => {
+      const second = new Promise((heard) => addEventListener('popstate', heard, { once: true }));
+      history.back();
+      await second;
+    });
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
+    await expect(page.locator('[data-back-leave]')).toHaveCount(0);
+    await expect(page.locator('[data-layer]')).toHaveCount(0);
+  });
+
+  test('P2: an agent opened over « Tous les sujets » on a narrow phone shows the mounted list behind the gesture', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await pocket(page);
+    await day(page, { ...afternoon(), today: true });
+
+    await (await menu(page)).getByRole('menuitem', { name: 'Tous les sujets' }).tap();
+    const listAside = page.locator('#side-pane > aside[data-list]');
+    await expect(listAside).toBeVisible();
+    await listAside.getByRole('button', { name: /Nora/ }).tap();
+    await expect(name(page)).toHaveText('Nora');
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 300 });
+    const mid = await page.evaluate(() => {
+      const under = document.querySelector<HTMLElement>('[data-layer=under]');
+      const front = document.querySelector<HTMLElement>('[data-layer=front]');
+      return {
+        frontText: front?.querySelector('h2')?.textContent?.trim(),
+        underIsList: under?.hasAttribute('data-list') ?? false,
+        underDisplay: under ? getComputedStyle(under).display : null,
+        underHeight: under ? Math.round(under.getBoundingClientRect().height) : 0,
+        underText: under?.textContent ?? '',
+        shade: document.querySelectorAll('[data-back-shade]').length,
+      };
+    });
+    expect(mid.frontText).toBe('Nora');
+    expect(mid.underIsList).toBe(true);
+    expect(mid.underDisplay).toBe('flex');
+    expect(mid.underHeight).toBeGreaterThan(200);
+    expect(mid.underText).toContain('Tous les sujets');
+    expect(mid.shade).toBe(1);
+
+    await backEvent(page, { phase: 'cancel' });
+    await expect(name(page)).toHaveText('Nora');
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.55, edge: 1, y: 300 });
+    await commitBack(page);
+    await expect(listAside).toBeVisible();
+    await expect(page.locator('[data-back-leave]')).toHaveCount(0);
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
+  });
+
+  test('P3: « Ce qu’il fait pour toi » opened from « Échange » shows full #main-pane behind the gesture', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await pocket(page);
+    await day(page, {
+      today: true,
+      asks: [],
+      subjects: [search],
+      decided: { proposals: 0, items: [] },
+      prepare(chat) {
+        seedMessages(chat, 14);
+      },
+    });
+
+    await page.locator('#main-pane [data-part=open-exchange]').tap();
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    const targetTurn = page.locator('#main-pane [data-part=transcript] [data-part=message][data-turn-seq="7"]');
+    await page.locator('#main-pane > main').evaluate(
+      (el) =>
+        new Promise<void>((done) => {
+          const target = el.querySelector<HTMLElement>('[data-part=message][data-turn-seq="7"]')!;
+          el.addEventListener('scroll', () => requestAnimationFrame(() => done()), { once: true });
+          target.scrollIntoView({ block: 'center' });
+        }),
+    );
+    await expect(targetTurn).toBeInViewport();
+
+    await page.locator('#main-pane [data-part=open-chief-page]').tap();
+    await expect(page.locator('[data-part=chief-page]')).toBeVisible();
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 300 });
+    const mid = await page.evaluate(() => {
+      const front = document.querySelector<HTMLElement>('[data-layer=front]');
+      const under = document.querySelector<HTMLElement>('[data-layer=under]');
+      const tx = under?.querySelector<HTMLElement>('[data-part=transcript]');
+      return {
+        frontId: front?.id ?? null,
+        underId: under?.id ?? null,
+        underHeight: under ? Math.round(under.getBoundingClientRect().height) : 0,
+        txDisplay: tx ? getComputedStyle(tx).display : null,
+        txHeight: tx ? Math.round(tx.getBoundingClientRect().height) : 0,
+        shade: document.querySelectorAll('[data-back-shade]').length,
+      };
+    });
+    expect(mid.frontId).toBe('day-pane');
+    expect(mid.underId).toBe('main-pane');
+    expect(mid.underHeight).toBeGreaterThan(500);
+    expect(mid.txDisplay).not.toBe('none');
+    expect(mid.txHeight).toBeGreaterThan(200);
+    expect(mid.shade).toBe(1);
+
+    await backEvent(page, { phase: 'cancel' });
+    await expect(page.locator('[data-part=chief-page]')).toBeVisible();
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
+    expect(await page.locator('#main-pane [data-part=transcript]').evaluate((el) => getComputedStyle(el).display)).toBe('none');
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.55, edge: 1, y: 300 });
+    await commitBack(page);
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    await expect(page.locator('#main-pane [data-part=workspace]')).toHaveAttribute('data-exchange', 'true');
+    await expect(targetTurn).toBeInViewport();
+    await expect(page.locator('[data-back-leave]')).toHaveCount(0);
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
+  });
 });

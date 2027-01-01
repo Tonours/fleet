@@ -4,7 +4,7 @@ import { beside, day, every, guests, list as third, name, night, now, portal, se
 import { blocks, evidence, order } from './factory';
 import { bars, enlarge, goBack, pocket, small, unfit } from './phone';
 import { choose, find, here as lit, otherViews, places as bar, poll, shapes, source, visit } from './rig';
-import { act, agent, look, other, part, sheet, step, steps, title } from './sheet';
+import { act, agent, look, other, part, pr, sheet, step, steps, title, worker, works } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -1155,12 +1155,15 @@ test.describe('place', () => {
 
   test('An order that one takes back is at its place, on its lines, with what one unfolded', { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 560 });
-    await start(page, long());
+    await works(page, long().map((order) => (order.id === 'dark' ? { ...order, pr, threadId: worker.id } : order)), { today: true });
     await hold(page, 'Garder la session', 'Thème sombre', 'Importer les contacts');
     await place(page, 'Thème sombre').click();
     await shows(page, 'Thème sombre');
-    const older = article(page, 'Thème sombre').locator('summary', { hasText: 'Plus ancien' });
-    await older.click();
+    const file = article(page, 'Thème sombre').locator('[data-row="src/routes.ts"]');
+    const unfolded = () => file.locator('details').evaluate((el: HTMLDetailsElement) => el.open);
+    const before = await unfolded();
+    await file.locator('summary').click();
+    await expect.poll(unfolded).toBe(!before);
     await reads(sheet(page), 420);
     const at = await stands(article(page, 'Thème sombre'));
     for (const how of ['keys', 'pointer']) {
@@ -1173,8 +1176,8 @@ test.describe('place', () => {
       else await takeBack(page).click();
       await expect(lit(page), how).toContainText('Thème sombre');
       await expect.poll(() => names(page), how).toEqual(['Garder la session', 'Thème sombre', 'Importer les contacts']);
-      await expect(older, how).toBeFocused();
-      await expect(article(page, 'Thème sombre').locator('details[open]'), how).toHaveCount(1);
+      await expect(file.locator('summary'), how).toBeFocused();
+      await expect.poll(unfolded, how).toBe(!before);
       await expect.poll(() => stands(article(page, 'Thème sombre')), how).toBe(at);
       await expect(told(page), how).toHaveText('Remis comme avant');
     }

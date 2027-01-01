@@ -1094,6 +1094,8 @@ async function called(page: Page, goes?: (page: Page) => Promise<unknown>, other
     prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders }),
   });
   await goes?.(page);
+  /** What the first reading finds calls for nothing: the window has it once it asks for what comes after. */
+  await expect.poll(() => rig.chat.factory.calls.some((q) => 'after' in q)).toBe(true);
   rig.chat.factory.orders = orders.map((one) => (one.id === 'csv' ? { ...one, phase: 'ready', who: 'owner', action: 'merge https://github.com/atelier/portail/pull/97 on GitHub' } : one));
   await poll(page);
   await expect(call(page)).toHaveCount(1);

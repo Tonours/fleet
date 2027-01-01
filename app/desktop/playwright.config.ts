@@ -20,7 +20,7 @@ export default defineConfig({
   // A window that no longer opens fails everything: these are enough to see it.
   maxFailures: ci ? 30 : 0,
   // Before the job runs out of time, so that what the tests left is still kept.
-  globalTimeout: ci ? 20 * 60_000 : 0,
+  globalTimeout: ci ? 26 * 60_000 : 0,
   reporter: ci ? [['dot'], ['github']] : 'list',
   use: {
     trace: ci ? { mode: 'retain-on-failure-and-retries', screenshots: false } : 'off',

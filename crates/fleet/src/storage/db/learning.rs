@@ -343,10 +343,25 @@ pub(super) fn decide_on(
 // Admission writes the first fact and closure the last one before cost
 // accounting. Their global sequence excludes work already in flight even
 // if the clock jumps. Only legacy records without facts need the dates.
+// For a migrated order we can also use its owner's explicit confirmation.
 const FOLLOW_UPS: &str = "
     FROM factory_orders original
     JOIN factory_orders later ON later.project = original.project
-        AND later.checkout = original.checkout
+        AND later.checkout = COALESCE(original.checkout, (
+            SELECT MIN(json_extract(c.body, '$.binding'))
+            FROM factory_improvements i
+            JOIN factory_learning l ON l.improvement = i.id AND l.kind = 'launch'
+            JOIN factory_learning c ON c.improvement = i.id AND c.kind = 'confirm'
+            WHERE i.work = original.id AND i.state = 'started'
+              AND json_extract(l.body, '$.kind') = 'order'
+              AND json_extract(l.body, '$.id') = original.id
+              AND json_extract(l.body, '$.project') = original.project
+              AND json_extract(l.body, '$.createdAt') = original.created_at
+              AND json_extract(l.body, '$.legacyRepo') = original.repo
+              AND json_extract(c.body, '$.id') = original.id
+              AND json_extract(c.body, '$.binding') = json_extract(i.body, '$.binding')
+            HAVING COUNT(DISTINCT json_extract(c.body, '$.binding')) = 1
+        ))
     WHERE original.id = ?1 AND later.rowid > original.rowid
       AND original.closed_at IS NOT NULL
       AND COALESCE(

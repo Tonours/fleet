@@ -80,7 +80,7 @@ Once ten closed orders have new evidence, a model reads what their agents did an
 ## Check whether an improvement helped
 
 1. **Record what happened.** On a closed order in **Usine**, use **Noter le résultat**. If a later PR corrects or reverts the change, give its number, the cause and, for an abandonment, any order that took over. A later PR or another order with the same request is a lead. Confirm the link yourself. An unevaluated delivery stays unknown.
-2. **Check the proposal.** Open **Améliorer**. Read the quotes alongside the trace coverage, the proposed remedy and the measure it should change. A quote can be accurate while the explanation is wrong. If you have a repeatable failure, ask for a test or a check in the brief. If you set a proposal aside, say why. Future studies see the decision in context.
+2. **Check the proposal.** In **Usine**, open **Projets**, select the project, and find **Analyse des traces**. Read the quotes alongside the trace coverage, the proposed remedy and the measure it should change. A quote can be accurate while the explanation is wrong. If you have a repeatable failure, ask for a test or a check in the brief. If you set a proposal aside, say why. Future studies see the decision in context.
 3. **Try the idea.** Optionally [compare variants on a synthetic task](cli.md#test-a-proposal). Inspect the failures and the independent control. This can suggest a variant to try. Keep a test of the actual failure in the affected repository. Edit the brief and start it when you are ready.
 4. **Distinguish merge from use.** A new rule may take effect days after its PR merges. Once you know it is in use, choose **Confirmer la mise en service**. If the agent stopped while its PR was open, Fleet can check the original PR on GitHub when you confirm. Only a verified merge can proceed. This records a date. It deploys nothing.
 5. **Come back to the result.** Compare later orders and cite the ones that support your conclusion. Look for more rework or weakened tests, even when the change saves tokens. If the evidence is thin, record an inconclusive finding. You can revise a finding. If it shows harm, decide whether to undo the change in its repository. Fleet never reverts it on its own.
@@ -150,7 +150,7 @@ agent asks it. If the thread is pruned before the order closes, Fleet keeps
 the number of questions the owner answered. If the thread was already gone
 at upgrade, the count is unknown.
 
-Under **Lignes**, **Suivi des règles** shows which rules the orders actually
+Under **Appris** on the project page, **Suivi des règles** shows which rules the orders actually
 carried. The first and last dates come from observed use. They cannot date
 an installation. A finding can name a file without telling us how often
 it was reviewed. Fleet shows those recurrences without a rate. On a full

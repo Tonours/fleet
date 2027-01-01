@@ -396,6 +396,7 @@ pub(super) struct Core {
     pub(super) stopping: Cell<bool>,
     homes_env: Vec<(String, String)>,
     pub(super) homes: Homes,
+    pub(super) claude_trust: PathBuf,
     bin_dir: PathBuf,
     pub(super) socket_path: PathBuf,
     base_env: Vec<(String, String)>,
@@ -1510,10 +1511,8 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         log("ahead: unreaped process identities retained; shadow execution waits");
     }
     let homes = super::modes::transcript_homes(&config.homes, &base_env);
-    let claude_home = config.homes.claude.clone().unwrap_or_else(homedir);
-    let untrusted = Arc::new(Mutex::new(create_trust_reader(
-        Path::new(&claude_home).join(".claude.json"),
-    )));
+    let trust_file = super::modes::claude_trust_file(&config.homes, &base_env);
+    let untrusted = Arc::new(Mutex::new(create_trust_reader(trust_file.clone())));
     let homes_env = super::modes::homes_env(&config.homes, &base_env);
     storage.set_health_recorder(health.clone())?;
     let core = Rc::new(Core {
@@ -1525,6 +1524,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         stopping: Cell::new(false),
         homes_env,
         homes,
+        claude_trust: trust_file,
         bin_dir: bin_dir.clone(),
         socket_path: socket_path.clone(),
         base_env,
@@ -2402,7 +2402,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         storage: Rc::clone(&storage),
         worker: Some(BoardWorker::new(
             options.data_dir.join("fleet.sqlite"),
-            Path::new(&claude_home).join(".claude.json"),
+            core.claude_trust.clone(),
             reviewer.is_some(),
         )),
         fleet: fleet.clone(),
@@ -2520,7 +2520,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         git: config.binaries.git.clone(),
         proc: proc.to_path_buf(),
         data: options.data_dir.clone(),
-        trust: create_trust_reader(Path::new(&claude_home).join(".claude.json")),
+        trust: create_trust_reader(core.claude_trust.clone()),
         pane_state: Rc::clone(&pane_observe),
         blocked_since: {
             let interruptions = Rc::clone(&interruptions);

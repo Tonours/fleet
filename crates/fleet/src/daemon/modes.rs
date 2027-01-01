@@ -11,7 +11,7 @@ use crate::config::schema::{
     ConfiguredHomes, FleetConfig, HarnessKind, HarnessProfile, harness_value, is_name,
 };
 use crate::daemon::threads::{SessionThread, session_harness};
-use crate::harness::transcripts::{Homes, TranscriptKind, resolve_homes};
+use crate::harness::transcripts::{Homes, TranscriptKind, homedir, resolve_homes};
 use crate::storage::db::{SessionKind, SessionRecord, Storage, StorageError};
 use crate::tools::registry::ToolRegistry;
 use std::cell::RefCell;
@@ -272,6 +272,14 @@ pub(super) fn transcript_homes(homes: &ConfiguredHomes, env: &[(String, String)]
         },
         env_value(env, "HOME"),
     )
+}
+
+pub(super) fn claude_trust_file(homes: &ConfiguredHomes, env: &[(String, String)]) -> PathBuf {
+    // Claude stores its trust file at HOME unless it has a config directory.
+    let home = home_setting(TranscriptKind::Claude, &homes.claude, env)
+        .or_else(|| env_value(env, "HOME"))
+        .map_or_else(homedir, str::to_string);
+    Path::new(&home).join(".claude.json")
 }
 
 /// The thread's launch under `config` for a session on `profile`: that
@@ -700,6 +708,28 @@ mod tests {
         );
         assert!(record["home"].is_null());
         assert!(launch_value(&launch).get("traceHome").is_none());
+    }
+
+    #[test]
+    fn claude_trust_uses_the_configuration_directory_before_the_account_home() {
+        let env = [
+            ("HOME".into(), "/owner".into()),
+            ("CLAUDE_CONFIG_DIR".into(), "/isolated".into()),
+        ];
+        let mut homes = ConfiguredHomes::default();
+        assert_eq!(
+            claude_trust_file(&homes, &env[..1]),
+            Path::new("/owner/.claude.json")
+        );
+        assert_eq!(
+            claude_trust_file(&homes, &env),
+            Path::new("/isolated/.claude.json")
+        );
+        homes.claude = Some("/configured".into());
+        assert_eq!(
+            claude_trust_file(&homes, &env),
+            Path::new("/configured/.claude.json")
+        );
     }
 
     #[test]

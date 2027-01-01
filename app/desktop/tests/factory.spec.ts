@@ -2265,6 +2265,30 @@ test('Factory learning opens a verified order beyond the first page of history',
   expect(chat.factory.calls.some(call => 'before' in call && call.before)).toBe(false);
 });
 
+test('Factory learning guards a click when a review becomes due', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { chat } = await factory(page, [], (peer) => {
+    learned(peer);
+    peer.follows = true;
+    peer.study!.improvements.at(-1)!.learning!.stage = 'working';
+  });
+  await enter(page);
+  await toProject(page);
+  const review = studyPage(page).getByRole('button', { name: 'Voir le suivi' });
+  await expect(review).toHaveCount(0);
+  const dismiss = proposals(page).first().getByRole('button', { name: 'Écarter…' });
+  await expect(dismiss).toBeVisible();
+  await page.clock.pauseAt(now + 60_000);
+  chat.factory.study!.improvements.at(-1)!.learning!.stage = 'merged';
+  await expect(review).toBeVisible();
+  await dismiss.dispatchEvent('click', { detail: 1 });
+  const reason = proposals(page).first().getByLabel('Motif de la décision');
+  await expect(reason).toHaveCount(0);
+  await page.clock.runFor(300);
+  await dismiss.dispatchEvent('click', { detail: 1 });
+  await expect(reason).toBeVisible();
+});
+
 test('Factory learning activates only a confirmed change on its original target once', { tag: '@component' }, () => {
   const peer = factoryPeer(now);
   learned(peer);
@@ -2743,6 +2767,7 @@ test('Factory learning follows activation and lets the owner correct an evidence
   await expect(item).toContainText('Ordres témoins · ouvrir-le-menu (web)');
   await expect(item).toContainText('Effet négatif · noté');
   expect(chat.factory.acted.at(-1)).toMatchObject({ change: { orders: ['o7'] } });
+  await page.clock.runFor(300);
   await item.getByRole('button', { name: 'Revoir le bilan' }).click();
   await expect(item.getByLabel('Ton constat')).toHaveValue('La règle a ralenti la revue.');
   await item.getByLabel('Effet constaté').selectOption('inconclusive');
@@ -3000,7 +3025,7 @@ test('Factory learning compares the full request and expectations when an order 
     expect(await read()).toMatchObject({ order: { learning: { restart: null } } });
     abandon();
   }
-  start(request);
+  start({ ...request, slug: 'menu-again', repo: '/work/api-alias' });
   expect(peer.orders[0].id).not.toBe('menu');
   expect(await read()).toMatchObject({ order: { learning: { restart: peer.orders[0].id, restartSource: 'request' } } });
 });

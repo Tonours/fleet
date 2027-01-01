@@ -690,6 +690,74 @@ fn confirm_work(one: &Value, repo: &Path) -> Value {
 }
 
 #[test]
+fn a_confirmed_legacy_order_matches_only_follow_ups_on_its_confirmed_checkout() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));
+        let id = work(&made).await;
+        upgrade_learning(&made.env);
+        let storage = &made.env.storage;
+        let original = storage.order(&id).unwrap().unwrap();
+        assert!(
+            storage
+                .move_order(&original, OrderPhase::Abandoned, "owner", "retry")
+                .unwrap()
+        );
+        let alias = Path::new(&made.repo).with_extension("alias");
+        std::os::unix::fs::symlink(&made.repo, &alias).unwrap();
+        let conn = db(&made.env);
+        let request: String = conn
+            .query_row(
+                "SELECT request FROM factory_orders WHERE id=?",
+                [&id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let other = repos();
+        for (slug, repo, number) in [
+            ("other", Path::new(&other.clone), 42),
+            ("same", alias.as_path(), 43),
+        ] {
+            let next = admit_request(
+                &made.env,
+                slug,
+                slug,
+                repo.to_str().unwrap(),
+                "p1",
+                &request,
+            );
+            assert!(
+                storage
+                    .move_order(&next, OrderPhase::Abandoned, "owner", "retry")
+                    .unwrap()
+            );
+            conn.execute(
+                "UPDATE factory_orders SET seen=json_object('number',?) WHERE id=?",
+                rusqlite::params![number, next.id],
+            )
+            .unwrap();
+        }
+        assert!(storage.resumed_as(&original).unwrap().is_none());
+        assert!(storage.later_pulls(&original).unwrap().is_empty());
+        let offer = proposal(&made).await;
+        made.call(confirm_work(&offer, &alias)).await.unwrap();
+        assert_eq!(
+            storage.resumed_as(&original).unwrap().as_deref(),
+            Some("o-same")
+        );
+        assert_eq!(storage.later_pulls(&original).unwrap(), [43]);
+        let restart = |id| {
+            record(
+                &original.id,
+                0,
+                json!({"kind":"outcome","outcome":"unknown","cause":"base","restart":id}),
+            )
+        };
+        assert!(why(made.call(restart("o-other")).await).contains("restart"));
+        made.call(restart("o-same")).await.unwrap();
+    });
+}
+
+#[test]
 fn an_older_replacement_at_upgrade_cannot_inherit_a_launch() {
     use std::os::unix::fs::symlink;
 

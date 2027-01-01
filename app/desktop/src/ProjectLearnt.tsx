@@ -131,7 +131,7 @@ export function ProjectLearnt({
     first.querySelector('summary')?.focus({ preventScroll: true });
     first.scrollIntoView({ block: 'center' });
   };
-  const falls = useFalls(`${running} ${waiting.map(({ id }) => id)}`);
+  const falls = useFalls(JSON.stringify([running, due, waiting.map(({ id }) => id), decided.map(({ id }) => id)]));
   const state = (run: StudyRun | null) => studyState({ ...study, last: run }, (at) => dated('à', at, now));
   return (
     <article aria-label="Analyse des traces" className="grid content-start gap-6" onClickCapture={(e) => falls(e) && e.stopPropagation()}>

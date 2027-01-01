@@ -1185,8 +1185,11 @@ for (const [how, what] of [
     await (await other(page, 'Suspendre…')).click();
     await expect(question.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
     await question.getByRole('button', { name: 'Suspendre' }).click();
-    await act(page).getByRole('button', { name: 'Reprendre' }).press('Enter');
-    await expect(act(page).getByRole('button', { name: 'Reprendre' })).toHaveCount(0);
+    const resume = act(page).getByRole('button', { name: 'Reprendre' });
+    // Wait until the list enables Resume and the closing dialog uncovers it.
+    await resume.click({ trial: true });
+    await resume.press('Enter');
+    await expect(resume).toHaveCount(0);
     await (await other(page, 'Suspendre…')).click();
     await expect(question.getByLabel('Pourquoi')).toHaveValue('');
   });

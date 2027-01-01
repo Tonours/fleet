@@ -82,14 +82,16 @@ pub struct Limit {
 
 impl Limit {
     /// When one of two APIs can answer again: the first one back, unless GitHub
-    /// asked for no call at all.
+    /// asked for no call at all. Once that ends, the API with no limit of its own can.
     pub fn or(self, other: Self) -> Self {
-        let secondary = self.secondary || other.secondary;
         let known = self.back.into_iter().chain(other.back);
-        Self {
-            back: if secondary { known.max() } else { known.min() },
-            secondary,
-        }
+        let back = match (self.secondary, other.secondary) {
+            (true, false) => return self,
+            (false, true) => return other,
+            (true, true) => known.max(),
+            (false, false) => known.min(),
+        };
+        Self { back, ..self }
     }
 }
 
@@ -224,6 +226,9 @@ mod tests {
             of(Some(5), false)
         );
         assert_eq!(of(Some(5), false).or(of(Some(9), true)), of(Some(9), true));
+        assert_eq!(of(Some(9), false).or(of(Some(5), true)), of(Some(5), true));
+        assert_eq!(of(Some(5), true).or(of(Some(9), false)), of(Some(5), true));
+        assert_eq!(of(Some(5), true).or(of(Some(9), true)), of(Some(9), true));
         assert_eq!(of(Some(5), false).or(Limit::default()), of(Some(5), false));
     }
 

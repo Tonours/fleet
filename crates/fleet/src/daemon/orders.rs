@@ -1230,8 +1230,8 @@ impl Orders {
             let order = self.carried(thread, "order submit")?;
             let facts = self.storage.order_facts(&order.id)?;
             if let Some(kept) = kept {
-                // Its agent handed over another one meanwhile.
-                if pending::kept(&facts) != Some(kept) {
+                // Its agent handed over another one meanwhile, or its owner put it aside.
+                if pending::kept(&facts) != Some(kept) || drive::suspended(&facts).is_some() {
                     return self.status(thread);
                 }
                 if let Some(why) = pending::outdated(kept, &facts) {

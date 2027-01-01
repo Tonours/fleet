@@ -4,7 +4,7 @@
 
 use super::limits::HORIZON_MS;
 use super::look::Unread;
-use super::{Orders, plan_digest};
+use super::{Orders, drive, plan_digest};
 use crate::daemon::gh::Limit;
 use crate::daemon::socket::{CallError, CallResult};
 use crate::storage::db::{Order, OrderFact};
@@ -134,6 +134,10 @@ impl Orders {
                 continue;
             }
             let facts = self.storage.order_facts(&order.id)?;
+            // Fleet starts nothing for an order put aside: it waits to be taken up.
+            if drive::suspended(&facts).is_some() {
+                continue;
+            }
             let Some(kept) = kept(&facts) else {
                 self.tell_dropped(&order, &facts)?;
                 continue;
@@ -165,8 +169,12 @@ impl Orders {
     fn give_back(&self, id: &str, dropped: &OrderFact, why: &str) -> CallResult<()> {
         let order = self.known(id)?;
         let facts = self.storage.order_facts(id)?;
-        // A merge closed it, or its agent handed over another meanwhile.
-        if order.closed_at.is_some() || kept(&facts) != Some(dropped) {
+        // A merge closed it, its owner put it aside, or its agent handed over another
+        // meanwhile.
+        if order.closed_at.is_some()
+            || drive::suspended(&facts).is_some()
+            || kept(&facts) != Some(dropped)
+        {
             return Ok(());
         }
         let head = &dropped.body["head"];

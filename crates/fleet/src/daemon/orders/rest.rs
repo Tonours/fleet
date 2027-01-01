@@ -338,7 +338,7 @@ impl<'a> Rest<'a> {
 /// APIs at the same moment, less the fields that are not read here.
 #[cfg(test)]
 mod tests {
-    use super::{Turns, rule, run, turn};
+    use super::{Turns, protection, rule, run, turn};
     use serde_json::{Value, json};
 
     /// The `main` of `grafana/grafana`: `policy-bot` must come from one app, and
@@ -354,6 +354,22 @@ mod tests {
             {"context": "license/cla", "integrationId": null}]);
         let read = rule(&rest).expect("a rule");
         assert_eq!(read["parameters"]["requiredStatusChecks"], graph);
+    }
+
+    /// The `main` of `Tonours/fleet`, which rulesets alone protect, and the one of
+    /// `grafana/grafana`, which has a classic protection too. Both say `protected`.
+    #[test]
+    fn a_branch_says_whether_it_has_a_classic_protection() {
+        for (enabled, names) in [
+            (false, Value::Null),
+            (true, json!({"requiredStatusCheckContexts": []})),
+        ] {
+            let rest = json!({"protected": true, "protection": {"enabled": enabled,
+                "required_status_checks":
+                    {"enforcement_level": "off", "contexts": [], "checks": []}}});
+            let read = protection(&rest["protection"], false);
+            assert_eq!(read, Some((Value::Null, names)));
+        }
     }
 
     /// `vercel/next.js` at `421ead18dfc9766c7f235262f57fbeb2cfa4ec8e`, the head of a PR to

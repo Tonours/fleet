@@ -2,20 +2,18 @@
 //! opens the PR for its owner's merge, and tells them when an order waits.
 
 use super::judge::BASE;
-use super::limits::Api;
 use super::look::{Pull, Unread};
 use super::{Orders, drive};
-use crate::daemon::gh;
 use crate::daemon::socket::CallResult;
-use crate::daemon::threads::env_with_gh;
-use crate::harness::run::{ReadCommandOptions, read_command};
 use crate::storage::db::{EventChanges, EventKind, NewEvent, ORDER_SUBJECT, OrderPhase};
 use crate::time::{iso_string, now_ms};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-const TIMEOUT_MS: u64 = 60_000;
+const ID: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id}}}";
+const OPEN: &str =
+    "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){clientMutationId}}";
 /// How long GitHub may take to show the commit an update made.
 const SHOWN_IN: Duration = Duration::from_secs(600);
 
@@ -66,34 +64,11 @@ impl Orders {
         let (Some(owner), Some(name)) = (parts.next(), parts.next()) else {
             return Ok(false);
         };
-        let (slug, number) = (format!("{owner}/{name}"), pull.number.to_string());
-        let ready = order.phase == OrderPhase::Ready && pull.draft;
-        let args = if judgement.missing() == [BASE] {
-            let place = format!("repos/{slug}/pulls/{number}/update-branch");
-            let head = format!("expected_head_sha={}", pull.head);
-            vec![
-                "api".into(),
-                "-X".into(),
-                "PUT".into(),
-                "--hostname".into(),
-                "github.com".into(),
-                place,
-                "-f".into(),
-                head,
-            ]
-        } else if ready && judgement.missing().is_empty() {
-            [
-                "pr",
-                "ready",
-                &number,
-                "--repo",
-                &format!("github.com/{slug}"),
-            ]
-            .map(String::from)
-            .to_vec()
-        } else {
+        let missing = judgement.missing();
+        let ready = missing.is_empty() && order.phase == OrderPhase::Ready && pull.draft;
+        if !ready && missing != [BASE] {
             return Ok(false);
-        };
+        }
         // Once per commit: a base that conflicts is its agent's to merge, and a
         // PR put back in draft is its owner's choice.
         let step = (id.to_string(), ready);
@@ -110,25 +85,20 @@ impl Orders {
         let Some(binary) = self.gh.as_deref() else {
             return Ok(false);
         };
-        // Another order can have met a limit since this one was read. `gh pr ready` goes
-        // through GraphQL. A later sweep does it.
-        let api = if ready { Api::Graph } else { Api::Rest };
-        if self.limits.held(api).is_some() {
+        let ran = if ready {
+            self.open_pr(binary, (owner, name), pull.number).await
+        } else {
+            let place = format!("repos/{owner}/{name}/pulls/{}/update-branch", pull.number);
+            let head = format!("expected_head_sha={}", pull.head);
+            let args = ["-X", "PUT", &place, "-f", &head].map(String::from);
+            self.api(binary, args.to_vec()).await.map(drop)
+        };
+        // A limit says nothing of the PR, and another order can have met it: a sweep
+        // does this once it ends.
+        if ran.as_ref().is_err_and(|unread| unread.wait.is_some()) {
             return Ok(true);
         }
-        let options = ReadCommandOptions {
-            env: Some(env_with_gh()),
-            ..ReadCommandOptions::default()
-        };
-        let ran = read_command(binary, &args, TIMEOUT_MS, Some(&options)).await;
         let done = ran.is_ok();
-        if let Err(why) = &ran {
-            let unread = Unread {
-                wait: gh::limit(why, ""),
-                ..why.clone().into()
-            };
-            self.met(api, &unread);
-        }
         let last = self.finished.borrow_mut().insert(
             step,
             Asked {
@@ -147,15 +117,32 @@ impl Orders {
                     &json!({ "number": pull.number, "head": pull.head }),
                 )?;
             }
-            Err(why) if last.is_none_or(|last| last.done || last.head != pull.head) => {
-                (self.log)(&format!(
-                    "orders: {id}: `gh {}` failed: {why}",
-                    args.join(" ")
-                ));
+            Err(unread) if last.is_none_or(|last| last.done || last.head != pull.head) => {
+                (self.log)(&format!("orders: {id}: {}", unread.why));
             }
             Err(_) => {}
         }
         Ok(done)
+    }
+
+    /// Takes a PR out of draft, as `gh pr ready` does, whose failure does not say when a
+    /// limit ends.
+    async fn open_pr(
+        &self,
+        gh: &str,
+        (owner, name): (&str, &str),
+        number: i64,
+    ) -> Result<(), Unread> {
+        let [number, owner, name] = [
+            format!("number={number}"),
+            format!("owner={owner}"),
+            format!("name={name}"),
+        ];
+        let fields = ["-F", &number, "-f", &owner, "-f", &name];
+        let found = self.ask(gh, ID, &fields).await?;
+        let id = found["data"]["repository"]["pullRequest"]["id"].as_str();
+        let id = format!("id={}", id.ok_or("GitHub gave no id of the PR")?);
+        self.ask(gh, OPEN, &["-f", &id]).await.map(drop)
     }
 
     /// Tells the owner of each order that waits for them, and takes it back

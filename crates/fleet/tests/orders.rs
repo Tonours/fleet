@@ -4705,15 +4705,30 @@ fn writes(line: &Line) -> Vec<String> {
         let args = call["argv"].as_array().expect("arguments").iter();
         args.filter_map(Value::as_str).collect::<Vec<_>>().join(" ")
     });
-    said.filter(|call| !call.starts_with("api graphql"))
-        .collect()
+    said.filter_map(|call| {
+        if let Some((_, id)) = call.split_once("graphql -f id=PR_") {
+            return Some(format!("ready {}", id.split(' ').next()?));
+        }
+        let reads = ["api graphql", "api repos/"];
+        (!reads.iter().any(|read| call.starts_with(read))).then_some(call)
+    })
+    .collect()
+}
+
+/// What GitHub answers when Fleet takes the PR `number` out of draft.
+fn opens(number: i64, exit: u8) -> [Value; 2] {
+    let id = json!({"data": {"repository": {"pullRequest": {"id": format!("PR_{number}")}}}});
+    [
+        json!({"argv": ["api", "graphql", "-F", format!("number={number}")], "stdout": id.to_string()}),
+        json!({"argv": ["api", "graphql", "-f", format!("id=PR_{number}")], "stdout": "{}", "exit": exit}),
+    ]
 }
 
 fn github(line: &Line, pull: Value, writes: &[Value]) {
     line.answer(&[pull]);
     let read = line.gh.state();
-    let mut routes = vec![json!({"argv": ["api", "graphql"], "stdout": read["stdout"]})];
-    routes.extend(writes.iter().cloned());
+    let mut routes = writes.to_vec();
+    routes.push(json!({"argv": ["api", "graphql"], "stdout": read["stdout"]}));
     line.gh.set(&json!({ "routes": routes }));
 }
 
@@ -4752,7 +4767,7 @@ fn fleet_brings_the_base_in_and_opens_the_pr_without_its_agent() {
         assert_eq!(
             writes(&line),
             [format!(
-                "api -X PUT --hostname github.com repos/acme/web/pulls/7/update-branch -f expected_head_sha={head}"
+                "api -X PUT repos/acme/web/pulls/7/update-branch -f expected_head_sha={head} -i --hostname github.com"
             )]
         );
         assert!(wakes(&line.env).is_empty(), "its agent has nothing to do");
@@ -4760,17 +4775,16 @@ fn fleet_brings_the_base_in_and_opens_the_pr_without_its_agent() {
         // As GitHub leaves the branch, then the PR.
         git(&line.dir, &["fetch", "--quiet", "origin", "main"]);
         git(&line.dir, &["merge", "--quiet", "--no-edit", "FETCH_HEAD"]);
-        let ready = |exit: u8| json!({"argv": ["pr", "ready"], "stdout": "", "exit": exit});
-        github(&line, line.pull(|_| {}), &[ready(1)]);
+        github(&line, line.pull(|_| {}), &opens(7, 1));
         orders.sweep().await.expect("sweep");
         let next = show(&orders, &line.id)["next"].clone();
         assert_eq!(next["who"], "fleet", "nobody merges a draft: {next}");
-        github(&line, line.pull(|_| {}), &[ready(0)]);
+        github(&line, line.pull(|_| {}), &opens(7, 0));
         line.gh.forget_calls();
         for _ in 0..2 {
             orders.sweep().await.expect("sweep");
         }
-        assert_eq!(writes(&line), ["pr ready 7 --repo github.com/acme/web"]);
+        assert_eq!(writes(&line), ["ready 7"]);
         let shown = show(&orders, &line.id);
         assert_eq!(
             (&shown["phase"], &shown["next"]["who"]),
@@ -4779,10 +4793,10 @@ fn fleet_brings_the_base_in_and_opens_the_pr_without_its_agent() {
 
         // Another PR takes its place on the same commit.
         let other = line.pull(|pull| pull["number"] = json!(8));
-        github(&line, other, &[ready(0)]);
+        github(&line, other, &opens(8, 0));
         line.gh.forget_calls();
         orders.sweep().await.expect("sweep");
-        assert_eq!(writes(&line), ["pr ready 8 --repo github.com/acme/web"]);
+        assert_eq!(writes(&line), ["ready 8"]);
     });
 }
 
@@ -4794,8 +4808,8 @@ fn a_contested_pr_moves_only_once_its_owner_decided() {
         line.made.commit("other");
         let hold = made.contest(&["logic"]).await["hold"].clone();
         let update = json!({"argv": ["api", "-X", "PUT"], "stdout": "{}", "exit": 0});
-        let ready = json!({"argv": ["pr", "ready"], "stdout": "", "exit": 0});
-        github(line, line.pull(|_| {}), &[update.clone(), ready.clone()]);
+        let [id, ready] = opens(7, 0);
+        github(line, line.pull(|_| {}), &[update, id, ready]);
         for _ in 0..3 {
             made.sweep().await;
             assert_eq!(told(&line.env), [hold.as_str().expect("hold")], "told once");
@@ -4964,8 +4978,8 @@ fn an_order_waits_since_its_record_left_it_to_its_owner() {
         let look = async |pull: Value, opens: u8| {
             skew_clock(60_000);
             let update = json!({"argv": ["api", "-X", "PUT"], "stdout": "{}"});
-            let opened = json!({"argv": ["pr", "ready"], "stdout": "", "exit": opens});
-            github(&line, pull, &[update, opened]);
+            let [id, opened] = self::opens(7, opens);
+            github(&line, pull, &[update, id, opened]);
             orders.sweep().await.expect("sweep");
             waits_since(&orders)
         };
@@ -9336,7 +9350,7 @@ fn fleet_opens_no_pr_during_a_secondary_limit_that_another_order_met() {
 
             line.answer(&[line.pull(|_| {})]);
             let read = line.gh.state()["stdout"].clone();
-            let ready = json!({"argv": ["pr", "ready"], "stdout": "", "exit": 0});
+            let [id, ready] = opens(7, 0);
             // Each order reads the PRs of its own branch.
             let branch = format!("branch={}", line.branch);
             let graph = json!({"argv": ["api", "graphql", "-f", branch], "stdout": read});
@@ -9350,7 +9364,7 @@ fn fleet_opens_no_pr_during_a_secondary_limit_that_another_order_met() {
             } else {
                 none.clone()
             };
-            line.gh.set(&json!({"routes": [slow, next, ready]}));
+            line.gh.set(&json!({"routes": [slow, id, ready, next]}));
             let submit = async {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 let said = json!({"checks": "pass", "spec": "done"});
@@ -9360,17 +9374,110 @@ fn fleet_opens_no_pr_during_a_secondary_limit_that_another_order_met() {
             swept.expect("sweep");
             assert_eq!(told.is_ok(), limits, "{told:?}");
             let opened = |line: &Line| {
-                let of = |call: &&String| call.starts_with("pr ready 7");
+                let of = |call: &&String| *call == "ready 7";
                 writes(line).iter().filter(of).count()
             };
             assert_eq!(opened(&line), usize::from(!limits), "limits {limits}");
             if limits {
                 // The pause of background reads outlasts the limit.
                 skew_clock(16 * MINUTE);
-                line.gh.set(&json!({"routes": [graph, none, ready]}));
+                line.gh.set(&json!({"routes": [graph, id, ready, none]}));
                 orders.sweep().await.expect("sweep");
                 assert_eq!(opened(&line), 1, "a later sweep opens it");
             }
+        }
+    });
+}
+
+#[test]
+fn a_limit_on_the_last_steps_is_waited_for_as_long_as_github_says() {
+    run(async {
+        for ready in [false, true] {
+            // The pause of background reads that the case before met.
+            skew_clock(16 * MINUTE);
+            let line = Line::new(PROVEN).await;
+            line.hand_plan();
+            let orders = line.orders();
+            if !ready {
+                line.made.commit("other");
+            }
+            let thread = line.thread().id;
+            line.env
+                .storage
+                .set_thread_state(&thread, ThreadState::Sleeping, &ThreadFields::default())
+                .expect("asleep");
+            let [id, opened] = opens(7, 0);
+            let (act, done) = if ready {
+                (vec!["api", "graphql", "-f", "id=PR_7"], opened)
+            } else {
+                let done = json!({"argv": ["api", "-X", "PUT"], "stdout": "{}"});
+                (vec!["api", "-X", "PUT"], done)
+            };
+            let answer = |act: Value| {
+                github(&line, line.pull(|_| {}), &[id.clone(), act]);
+                let mut routes = line.gh.state()["routes"].clone();
+                let all = routes.as_array_mut().expect("routes");
+                all.extend(rest_routes(&line.rest()));
+                line.gh.set(&json!({ "routes": routes }));
+            };
+            answer(limited(&act, now_ms() + 30 * MINUTE));
+            orders.sweep().await.expect("sweep");
+            assert_eq!(writes(&line).len(), 1, "ready {ready}");
+            assert!(wakes(&line.env).is_empty(), "its agent has nothing to do");
+
+            answer(done);
+            skew_clock(16 * MINUTE);
+            orders.sweep().await.expect("sweep");
+            assert_eq!(writes(&line).len(), 1, "ready {ready}: before its time");
+            skew_clock(15 * MINUTE);
+            orders.sweep().await.expect("sweep");
+            assert_eq!(writes(&line).len(), 2, "ready {ready}: once it is over");
+        }
+    });
+}
+
+#[test]
+fn a_kept_submission_waits_while_its_order_is_put_aside() {
+    run(async {
+        for when in ["before", "meanwhile", "by hand"] {
+            skew_clock(16 * MINUTE);
+            let line = Line::new(HANDED).await;
+            line.hand_plan();
+            let orders = line.orders();
+            line.no_api(now_ms() + MINUTE);
+            line.hand(&orders, "all pass").await.expect("kept");
+            skew_clock(16 * MINUTE);
+            line.answer(&[line.pull(|_| {})]);
+            let suspend = || {
+                let aside = json!({"id": line.id, "reason": "later"});
+                orders.suspend(Some(&aside)).expect("suspended");
+            };
+            if when == "meanwhile" {
+                let read = line.gh.state()["stdout"].clone();
+                let slow = json!({"argv": ["api"], "stdout": read, "delayMs": 1000});
+                line.gh.set(&json!({ "routes": [slow] }));
+                let later = async {
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    suspend();
+                };
+                let (swept, ()) = tokio::join!(orders.sweep_soon(), later);
+                swept.expect("sweep");
+            } else {
+                suspend();
+                orders.sweep_soon().await.expect("sweep");
+            }
+            assert!(line.facts("submit").is_empty(), "{when}");
+            assert!(line.facts("dropped").is_empty(), "{when}");
+            let status = orders.status(&line.thread()).expect("status");
+            assert_eq!(status["submission"]["state"], "pending", "{when}");
+            if when == "by hand" {
+                line.hand(&orders, "all pass").await.expect("its last turn");
+            } else {
+                let id = json!({"id": line.id});
+                orders.resume(Some(&id)).await.expect("taken up");
+                orders.sweep_soon().await.expect("sweep");
+            }
+            assert_eq!(line.facts("submit").len(), 1, "{when}");
         }
     });
 }

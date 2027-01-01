@@ -41,6 +41,11 @@ mod phone {
     pub fn phone_forget() -> Result<(), Failure> {
         Err(Failure::Unavailable)
     }
+
+    #[tauri::command]
+    pub fn phone_vibrate() -> Result<(), Failure> {
+        Err(Failure::Unavailable)
+    }
 }
 
 #[tauri::command]
@@ -112,7 +117,8 @@ pub fn run() -> tauri::Result<()> {
         phone::phone_pair_start,
         phone::phone_pair_wait,
         phone::phone_pair_cancel,
-        phone::phone_forget
+        phone::phone_forget,
+        phone::phone_vibrate
     ])
     .build(tauri::generate_context!())?
     .run(|_, event| {

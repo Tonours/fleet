@@ -18,7 +18,8 @@ export const FOLD_CHARACTERS = 1500;
 const figures = new Intl.NumberFormat('fr-FR');
 const encoder = new TextEncoder();
 
-export const normalizePaste = (raw: string) => raw.replace(/\r\n?/g, '\n');
+/** A field holds no NUL: a text that kept one could not go back into it. */
+export const normalizePaste = (raw: string) => raw.replace(/\r\n?/g, '\n').replaceAll('\0', '');
 
 /** Counts lines without letting a single trailing newline add an empty line. */
 export function lineCount(text: string) {

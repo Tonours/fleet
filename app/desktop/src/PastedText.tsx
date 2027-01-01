@@ -201,9 +201,14 @@ export function usePasted({
     el.setSelectionRange(at, at);
     let ok = false;
     muted(() => {
-      document.execCommand('insertHTML', false, `<pre>\n${escapeHtml(paste.text)}\n</pre>`);
-      ok = el.value === expected;
-      if (!ok && el.value !== wordsBefore) document.execCommand('undo');
+      // At the end of a field, WebKit drops one of the blank lines that end a text.
+      for (const end of ['\n', '\n\n']) {
+        document.execCommand('insertHTML', false, `<pre>\n${escapeHtml(paste.text)}${end}</pre>`);
+        ok = el.value === expected;
+        if (ok) break;
+        if (el.value !== wordsBefore) document.execCommand('undo');
+        el.setSelectionRange(at, at);
+      }
     });
     if (!ok) return;
     setRemoved(undefined);

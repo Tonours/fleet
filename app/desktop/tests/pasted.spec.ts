@@ -145,7 +145,7 @@ test('attached folded paste lifecycle: thresholds, order, unfold at caret, remov
   await field.fill('Quelques mots');
   await pasteText(field, chars1500);
   await expect(chips).toHaveCount(1);
-  await field.press('Control+a');
+  await field.press('ControlOrMeta+a');
   await field.press('Backspace');
   await expect(field).toHaveValue('');
   await expect(chips).toHaveCount(1);
@@ -175,10 +175,10 @@ test('H5 and last-act chip undo: typed words before a paste never vanish with on
   await expect(chips).toHaveCount(1);
   await page.keyboard.type(' apres');
   await expect(field).toHaveValue('avant apres');
-  await page.keyboard.press('Control+z');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(field).toHaveValue('avant');
   await expect(chips).toHaveCount(1);
-  await page.keyboard.press('Control+z');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(field).toHaveValue('');
   await expect(chips).toHaveCount(1);
 
@@ -188,14 +188,14 @@ test('H5 and last-act chip undo: typed words before a paste never vanish with on
   await pasteText(field, chars1500);
   await expect(chips).toHaveCount(2);
   await expect(field).toHaveValue('Avant  après');
-  await page.keyboard.press('Control+z');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(chips).toHaveCount(1);
   await expect(field).toHaveValue('Avant milieu après');
 
   // Immediate Ctrl+Z after remove (x) restores the chip.
   await chips.getByRole('button', { name: /Retirer/ }).click();
   await expect(chips).toHaveCount(0);
-  await page.keyboard.press('Control+z');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(chips).toHaveCount(1);
 
   // Immediate Ctrl+Z after "Remettre dans le message" removes the inserted text and restores the chip.
@@ -205,7 +205,7 @@ test('H5 and last-act chip undo: typed words before a paste never vanish with on
   await page.getByRole('dialog', { name: 'Texte collé' }).getByRole('button', { name: 'Remettre dans le message' }).click();
   await expect(chips).toHaveCount(0);
   await expect(field).toHaveValue(`Avant ${lines25}`);
-  await page.keyboard.press('Control+z');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(chips).toHaveCount(1);
   await expect(field).toHaveValue('Avant ');
 });
@@ -613,22 +613,41 @@ test('N1: unfolding via insertHTML preserves exact value and clean 3x undo/redo 
     await expect(field).toHaveValue(expected);
     // 3 cycles of (3x Ctrl+Z, 3x Ctrl+Shift+Z): exact words every time, never duplicated.
     for (let cycle = 0; cycle < 3; cycle++) {
-      await page.keyboard.press('Control+z');
+      await page.keyboard.press('ControlOrMeta+z');
       await expect(field).toHaveValue('Bonjour, regarde.');
-      await page.keyboard.press('Control+z');
+      await page.keyboard.press('ControlOrMeta+z');
       await expect(field).toHaveValue('Bonjour, ');
-      await page.keyboard.press('Control+z');
+      await page.keyboard.press('ControlOrMeta+z');
       const afterThreeUndo = await field.inputValue();
       expect(afterThreeUndo === '' || afterThreeUndo === 'B').toBe(true);
-      await page.keyboard.press('Control+Shift+z');
+      await page.keyboard.press('ControlOrMeta+Shift+z');
       await expect(field).toHaveValue('Bonjour, ');
-      await page.keyboard.press('Control+Shift+z');
+      await page.keyboard.press('ControlOrMeta+Shift+z');
       await expect(field).toHaveValue('Bonjour, regarde.');
-      await page.keyboard.press('Control+Shift+z');
+      await page.keyboard.press('ControlOrMeta+Shift+z');
       await expect(field).toHaveValue(expected);
     }
     await page.evaluate(() => localStorage.clear());
     await page.close();
+  }
+});
+
+test('A folded text goes back whole into the message when blank lines or a NUL end it', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const box = page.locator('[data-part=composer] .composer-box');
+  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const chips = box.locator('[data-part=pasted-chip]');
+  for (const text of [`\n\n${lines25}\n\n\n`, '\n'.repeat(40), `${lines25}\0\n\n`]) {
+    await field.fill('Avant ');
+    await pasteText(field, text);
+    await chips.getByRole('button', { name: /Lire le texte collé/ }).click();
+    await page.getByRole('dialog', { name: 'Texte collé' }).getByRole('button', { name: 'Remettre dans le message' }).click();
+    await expect(chips).toHaveCount(0);
+    expect(await field.inputValue()).toBe(`Avant ${text.replace('\0', '')}`);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(chips).toHaveCount(1);
+    await expect(field).toHaveValue('Avant ');
+    await chips.getByRole('button', { name: /Retirer/ }).click();
   }
 });
 
@@ -651,7 +670,7 @@ test('N2: Ctrl+Z after a chip act is forgotten when another window changed the f
   await fieldB.fill(`Un ${lines25} suite de B`);
   await expect(fieldA).toHaveValue(`Un ${lines25} suite de B`);
   await fieldA.focus();
-  await page.keyboard.press('Control+z');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(fieldA).toHaveValue(/suite de B/);
   await expect(fieldB).toHaveValue(/suite de B/);
 
@@ -663,7 +682,7 @@ test('N2: Ctrl+Z after a chip act is forgotten when another window changed the f
   await fieldB.fill('Écrit par B');
   await expect(fieldA).toHaveValue('Écrit par B');
   await fieldA.focus();
-  await page.keyboard.press('Control+z');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(fieldA).toHaveValue('Écrit par B');
   await second.close();
 });
@@ -679,7 +698,6 @@ test('N3: two windows on the same agent never double ahead text or show verify b
   await fieldB.or(wakeB).first().waitFor();
   if (!(await fieldB.count())) await wakeB.click();
 
-  let doubled = 0;
   for (let i = 0; i < 30; i++) {
     const held = rig.holdRequest('agent-message');
     await fieldA.fill(`Msg ${i}`);
@@ -689,14 +707,9 @@ test('N3: two windows on the same agent never double ahead text or show verify b
     await expect(beside(second).locator('[data-part=stopped]')).toHaveCount(0);
     await fieldA.fill(`suite-${i}`);
     held.pass();
-    await expect.poll(async () => await fieldA.inputValue()).toContain(`suite-${i}`);
-    await page.waitForTimeout(25);
-    const valA = await fieldA.inputValue();
-    const valB = await fieldB.inputValue();
-    if (valA !== `suite-${i}` || valB !== `suite-${i}`) doubled++;
+    for (const one of [fieldA, fieldB]) await expect(one).toHaveValue(`suite-${i}`);
     await fieldA.fill('');
   }
-  expect(doubled).toBe(0);
   await second.close();
 });
 
@@ -741,7 +754,7 @@ test('N5: unfolding inserts at selectionEnd without replacing selected text', { 
   await pasteText(field, lines25);
   await expect(chips).toHaveCount(1);
   await field.focus();
-  await field.press('Control+a');
+  await field.press('ControlOrMeta+a');
   await chips.getByRole('button', { name: /Lire le texte collé/ }).click();
   await page.getByRole('dialog', { name: 'Texte collé' }).getByRole('button', { name: 'Remettre dans le message' }).click();
   await expect(chips).toHaveCount(0);
@@ -768,7 +781,7 @@ test('N6: UndoLine after removing an ahead chip stays when the send receipt arri
   held.pass();
   await expect(undoStatus).toBeVisible();
   await field.focus();
-  await page.keyboard.press('Control+z');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(chips).toHaveCount(1);
 });
 
@@ -824,10 +837,10 @@ test('LOW: two removals in a row restore both chips in reverse order on two Ctrl
   await expect(chips).toHaveCount(0);
 
   // Two Ctrl+Z bring both back, last removed first, without removing "Mes mots".
-  await page.keyboard.press('Control+z');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(chips).toHaveCount(1);
   await expect(field).toHaveValue('Mes mots');
-  await page.keyboard.press('Control+z');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(chips).toHaveCount(2);
   await expect(field).toHaveValue('Mes mots');
   // Verify original order preserved: chip 0 is lines25, chip 1 is lines25b.

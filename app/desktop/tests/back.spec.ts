@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { afternoon, day, every, name, subjects } from './beside';
+import { afternoon, day, every, name, portal, search, subjects } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
 import { confirm, find, here, invitation, menu, open, result, seedMessages, visit } from './rig';
@@ -187,5 +187,54 @@ test('what closes by its own button leaves nothing to go back to', { tag: '@flow
   await (await menu(page)).getByRole('menuitem', { name: 'Oublier cet ordinateur' }).tap();
   await confirm(page, 'Annuler');
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await leaves(page, 'Aujourd’hui');
+});
+
+test('a link to an order keeps the way back from an agent and from another order, while the bar leads to the day', { tag: '@flow' }, async ({ page }) => {
+  await pocket(page);
+  const dark = order('dark', 'building', now, { title: 'Thème sombre', threadId: 't-dark' });
+  const exporter = order('export', 'building', now, { title: 'Exporter', threadId: 't-export' });
+  await day(page, {
+    today: true,
+    asks: [],
+    subjects: [
+      { ...search, said: 'Regarde `dark` avant de fusionner.' },
+      { ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'Dépend de `dark`.' },
+    ],
+    prepare(chat) {
+      Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: [dark, exporter] });
+    },
+  });
+
+  // From an agent page -> link to an order -> Back returns to the agent -> Back returns to the day.
+  await find(page, 'Nora');
+  await expect(name(page)).toHaveText('Nora');
+  await page.getByRole('link', { name: 'Ouvrir l’ordre Thème sombre' }).tap();
+  await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
+  await goBack(page);
+  await expect(name(page)).toHaveText('Nora');
+  await goBack(page);
+  await expect(here(page)).toHaveText(/^Aujourd’hui/);
+
+  // From an order -> link to another order -> Back returns to the first order -> Back returns to the day.
+  await page.locator('[data-work]').filter({ hasText: 'Exporter' }).getByRole('button').first().tap();
+  await expect(page.getByRole('heading', { level: 1, name: 'Exporter' })).toBeVisible();
+  await page.getByRole('button', { name: 'Échange', exact: true }).tap();
+  await page.getByRole('link', { name: 'Ouvrir l’ordre Thème sombre' }).tap();
+  await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
+  await goBack(page);
+  await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+  await goBack(page);
+  await expect(page.getByRole('heading', { level: 1, name: 'Exporter' })).toBeVisible();
+  await goBack(page);
+  await expect(here(page)).toHaveText(/^Aujourd’hui/);
+
+  // Opening from the bar while on another order still leads to the day at once.
+  await page.locator('[data-work]').filter({ hasText: 'Exporter' }).getByRole('button').first().tap();
+  await expect(page.getByRole('heading', { level: 1, name: 'Exporter' })).toBeVisible();
+  await page.locator('nav [data-tab=others]').tap();
+  await page.getByRole('dialog', { name: 'Travaux ouverts' }).getByRole('button', { name: /^Thème sombre/ }).tap();
+  await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
+  await goBack(page);
   await leaves(page, 'Aujourd’hui');
 });

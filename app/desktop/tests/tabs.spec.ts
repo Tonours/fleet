@@ -721,6 +721,37 @@ test.describe('bar', () => {
     await expect(lit(page)).toContainText('Thème sombre');
   });
 
+  test('A link to an order keeps the way back from an agent and from another order, while the bar leads to the day', { tag: '@flow' }, async ({ page }) => {
+    const dark = one('dark', 'building', 'Thème sombre', { threadId: 't-dark' });
+    const exporter = one('export', 'building', 'Exporter', { threadId: 't-export' });
+    await start(page, [dark, exporter], {
+      subjects: [
+        { ...search, said: 'Regarde `dark` avant de fusionner.' },
+        { ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'Dépend de `dark`.' },
+      ],
+    });
+    await row(page, 'Filtres de recherche').click();
+    await expect(name(page)).toHaveText('Nora');
+    await beside(page).getByRole('link', { name: 'Ouvrir l’ordre Thème sombre' }).click();
+    await expect(title(page)).toHaveText('Thème sombre');
+    await page.keyboard.press('Escape');
+    await expect(name(page)).toHaveText('Nora');
+    await page.keyboard.press('Escape');
+    await expect(lit(page)).toContainText('Aujourd’hui');
+
+    await row(page, 'Exporter').click();
+    await expect(title(page)).toHaveText('Exporter');
+    await agent(page).getByRole('button', { name: 'Échange', exact: true }).click();
+    await agent(page).getByRole('link', { name: 'Ouvrir l’ordre Thème sombre' }).click();
+    await expect(title(page)).toHaveText('Thème sombre');
+    await page.keyboard.press('Escape');
+    await expect(title(page)).toHaveText('Exporter');
+    await place(page, 'Thème sombre').click();
+    await expect(title(page)).toHaveText('Thème sombre');
+    await page.keyboard.press('Escape');
+    await expect(lit(page)).toContainText('Aujourd’hui');
+  });
+
   test('A name of Fleet, a list and the search take their work in hand, and the keys that go over names do not', { tag: '@flow' }, async ({ page }) => {
     await start(page, several(), { subjects: [{ ...search }, { ...portal, state: 'working' }] });
     await visit(page, 'Fleet');
@@ -2683,3 +2714,92 @@ for (const [held, use, size] of [
       await expect(pane(page)).toBeVisible();
     });
   });
+
+test.describe('move', () => {
+  const running = (page: Page, selector: string) =>
+    page.evaluate((selector) => {
+      const root = document.querySelector(selector);
+      return root
+        ? root
+            .getAnimations({ subtree: true })
+            .filter((a) => !(a instanceof CSSTransition))
+            .map((a) => {
+              const effect = a.effect as KeyframeEffect;
+              const timing = effect.getTiming();
+              return {
+                duration: Number(timing.duration),
+                delay: Number(timing.delay),
+                keys: effect.getKeyframes().map((frame) => Object.keys(frame).filter((k) => !['offset', 'computedOffset', 'easing', 'composite'].includes(k))),
+              };
+            })
+        : [];
+    }, selector);
+
+  test('Closing and taking back a tab animates only while the page stays the same, and nothing moves when the page changes', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await start(page, several());
+    await hold(page, 'Thème sombre', 'Garder la session', 'Importer les contacts');
+    await place(page, 'Thème sombre').click();
+    await expect(title(page)).toHaveText('Thème sombre');
+
+    // Closing another tab while staying on Thème sombre: ghost fades out (120 ms), neighbour glides (180 ms).
+    await place(page, 'Garder la session').hover();
+    await cross(page, 'Garder la session').click();
+    const onClose = await running(page, 'nav[aria-label="Travaux ouverts"]');
+    expect(onClose).toContainEqual(expect.objectContaining({ duration: 120, keys: expect.arrayContaining([expect.arrayContaining(['opacity'])]) }));
+    expect(onClose).toContainEqual(expect.objectContaining({ duration: 180, keys: expect.arrayContaining([expect.arrayContaining(['translate'])]) }));
+
+    // Taking it back while staying on Thème sombre: restored tab fades in (180 ms), neighbour glides (180 ms).
+    await page.getByRole('button', { name: 'Annuler' }).click();
+    const onRestore = await running(page, 'nav[aria-label="Travaux ouverts"]');
+    expect(onRestore).toContainEqual(expect.objectContaining({ duration: 180, keys: expect.arrayContaining([expect.arrayContaining(['opacity'])]) }));
+    expect(onRestore).toContainEqual(expect.objectContaining({ duration: 180, keys: expect.arrayContaining([expect.arrayContaining(['translate'])]) }));
+
+    // Switching tabs changes the page: the bar is at its new places in the first frame.
+    await place(page, 'Importer les contacts').click();
+    expect(await running(page, 'nav[aria-label="Travaux ouverts"]')).toEqual([]);
+
+    // Closing the open tab changes the page to the day: nothing in the bar moves.
+    await cross(page, 'Importer les contacts').click();
+    expect(await running(page, 'nav[aria-label="Travaux ouverts"]')).toEqual([]);
+  });
+
+  test('The bead walks along its ring when a step passes, then closes on a check at the merge', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const [dark, ...others] = several();
+    const { chat } = await start(page, [one('dark', 'building', 'Thème sombre'), ...others]);
+    await row(page, 'Thème sombre').click();
+    await expect(title(page)).toHaveText('Thème sombre');
+
+    // Step advances from building (1) to checking (2): bead and arcs animate over pass (240 ms).
+    chat.factory.orders = [one('dark', 'checking', 'Thème sombre', { who: 'github', movedAt: now + 1 }), ...others];
+    await expect(place(page, 'Thème sombre')).toContainText('Contrôles');
+    const onStep = await running(page, 'nav [data-lit] svg[data-part=ring]');
+    expect(onStep.length).toBeGreaterThanOrEqual(2);
+    expect(onStep).toContainEqual(expect.objectContaining({ duration: 240, keys: expect.arrayContaining([expect.arrayContaining(['transform'])]) }));
+    expect(onStep).toContainEqual(expect.objectContaining({ duration: 240, keys: expect.arrayContaining([expect.arrayContaining(['strokeDasharray'])]) }));
+
+    // Merge: ring closes (240 ms) and check draws (180 ms, delayed 192 ms).
+    chat.factory.orders = [one('dark', 'delivered', 'Thème sombre', { movedAt: now + 2 }), ...others];
+    await expect(place(page, 'Thème sombre')).toContainText('Fusionné');
+    const onMerge = await running(page, 'nav [data-lit] svg[data-part=ring]');
+    expect(onMerge).toContainEqual(expect.objectContaining({ duration: 240 }));
+    expect(onMerge).toContainEqual(expect.objectContaining({ duration: 180, delay: 192 }));
+  });
+
+  test('With reduced motion neither the tabs nor the ring travel', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const [, ...others] = several();
+    const { chat } = await start(page, [one('dark', 'building', 'Thème sombre'), ...others]);
+    await hold(page, 'Thème sombre', 'Garder la session', 'Importer les contacts');
+    await place(page, 'Thème sombre').click();
+    await place(page, 'Garder la session').hover();
+    await cross(page, 'Garder la session').click();
+    expect(await running(page, 'nav[aria-label="Travaux ouverts"]')).toEqual([]);
+    await page.getByRole('button', { name: 'Annuler' }).click();
+    expect(await running(page, 'nav[aria-label="Travaux ouverts"]')).toEqual([]);
+    chat.factory.orders = [one('dark', 'checking', 'Thème sombre', { who: 'github', movedAt: now + 1 }), ...others];
+    await expect(place(page, 'Thème sombre')).toContainText('Contrôles');
+    expect(await running(page, 'nav [data-lit] svg[data-part=ring]')).toEqual([]);
+  });
+});

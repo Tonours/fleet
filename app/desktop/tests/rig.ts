@@ -1156,8 +1156,8 @@ export function shapes(page: Page) {
           .filter((shadow) => shadow !== 'none' && !shadow.includes('inset'))
           .some((shadow) => {
             const [x, y, blur, spread] = shadow.replace(/^\s*\w+\([^)]*\)/, '').trim().split(/\s+/).map(parseFloat);
-            // The ground of a line goes on past its two sides, by 12 px at most.
-            return Math.abs(x) > (el.matches('.bleed') ? 12 * root : 1) || Math.abs(y) > 1 || blur > 2 || spread > 1;
+            // The ground of a line goes on past its two sides, by min(0.75rem, 3.5vw) at most.
+            return Math.abs(x) > (el.matches('.bleed') ? Math.min(12 * root, 0.035 * innerWidth) + 0.05 : 1) || Math.abs(y) > 1 || blur > 2 || spread > 1;
           });
         return [
           ...(writes(el) && !sizes(el).includes(style.fontSize) ? [name + ' · texte ' + style.fontSize] : []),

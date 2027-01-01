@@ -19,6 +19,11 @@ import { inOne, limited } from './writing';
 type Typed = { task: string; expected?: string; mustNotChange?: string; slug?: string; chosen?: string };
 
 const writtenAt = (scope: Scope) => draftAt<Typed>(`${cachePrefix(scope)}order:draft`);
+/** Starts the form with words that the search did not find. */
+export function seedNewWork(scope: Scope, task: string) {
+  const draft = writtenAt(scope);
+  draft.set({ ...draft.get(), task });
+}
 /** A name that Fleet takes stays as it was written. */
 const nameOf = (text = '') => (/^[a-z0-9][a-z0-9-]{0,29}$/.test(text) ? text : slugOf(text));
 const list = new Intl.ListFormat('fr');

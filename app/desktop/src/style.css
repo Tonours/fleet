@@ -992,7 +992,7 @@
     align-self: stretch;
     border-bottom: 1px solid transparent;
     background-clip: padding-box;
-    > [data-tab] {
+    > :is([data-tab], [data-ghost]) {
       display: grid;
       flex: 1;
       align-content: center;
@@ -1004,12 +1004,13 @@
     }
     [data-part=tab-name] { overflow: hidden; font-weight: var(--font-weight-medium); text-overflow: ellipsis; white-space: nowrap }
     [data-part=tab-word] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-    &[data-marked] > [data-tab] { grid-template-columns: 1.125rem minmax(0, 1fr); column-gap: 0.625rem }
+    &[data-marked] > :is([data-tab], [data-ghost]) { grid-template-columns: 1.125rem minmax(0, 1fr); column-gap: 0.625rem }
     &[data-marked] :is([data-part=tab-name], [data-part=tab-word]) { grid-column: 2 }
-    > [data-tab] > svg { grid-row: span 2; align-self: center }
+    > :is([data-tab], [data-ghost]) > svg { grid-row: span 2; align-self: center }
     /* Between two places at rest. */
     &[data-line]::after { content: ""; position: absolute; inset: 0 0 -1px auto; width: 1px; height: 1.375rem; margin-block: auto; background: var(--border) }
-    &[data-lit] { border-inline: 1px solid var(--border); border-bottom-color: var(--background); background: var(--background) }
+    &[data-moving]:not([data-lit]) { z-index: 1; background: var(--surface-subtle) }
+    &[data-lit] { z-index: 1; border-inline: 1px solid var(--border); border-bottom-color: var(--background); background: var(--background) }
     @variant hover {
       &:not([data-lit]) { background-color: var(--accent) }
       > [data-part=close-tab] { opacity: 1 }
@@ -1028,8 +1029,8 @@
     min-width: var(--tab);
     max-width: 21.25rem;
     &[data-lit] { min-width: max(11.5rem, var(--tab)) }
-    > [data-tab] { padding-right: clamp(0.75rem, (var(--tab) - 13.99rem) * 999, 2.25rem) }
-    &[data-lit] > [data-tab] { padding-right: 2.25rem }
+    > :is([data-tab], [data-ghost]) { padding-right: clamp(0.75rem, (var(--tab) - 13.99rem) * 999, 2.25rem) }
+    &[data-lit] > :is([data-tab], [data-ghost]) { padding-right: 2.25rem }
     /* The name alone gives its width: a tab stays as it is when its word changes. */
     [data-part=tab-word] { width: 0; min-width: 100% }
   }
@@ -1054,6 +1055,7 @@
     display: flex;
     flex: 1 1 0;
     min-width: 0;
+    .tab > :is([data-tab], [data-ghost]) { min-height: 3.625rem; padding: 0.25rem 0.625rem }
     > .tab {
       flex: 1 1 0;
       min-width: 0;
@@ -1061,18 +1063,17 @@
       &::after { bottom: 0 }
       &:has(> :is([data-tab=day], [data-tab=others])) { flex: none }
       &:first-of-type + :has(> [data-tab=others]) { flex: 1 1 0 }
-      > [data-tab] { min-height: 3.625rem; padding: 0.25rem 0.625rem }
       &:first-of-type { border-left: 0; &[data-lit] { box-shadow: calc(-1 * env(safe-area-inset-left, 0px)) 0 var(--background) } }
-      &:has(> [data-part=close-tab]) { min-width: 2.75rem; > [data-tab] { padding-right: 2.75rem } }
+      &:has(> [data-part=close-tab]) { min-width: 2.75rem; > :is([data-tab], [data-ghost]) { padding-right: 2.75rem } }
     }
     [data-part=close-tab] { inset: 0 0 0 auto; width: 2.75rem; height: auto; border-radius: 0; outline-offset: -2px }
     [data-part=new-work] { width: 2.875rem }
     /* A larger text leaves its page the cross alone. */
-    @media (width < 40rem) { &[data-large] > .tab:has(> [data-part=close-tab]) > [data-tab] { padding: 0; > * { @apply sr-only } } }
+    @media (width < 40rem) { &[data-large] .tab:has(> [data-part=close-tab]) > :is([data-tab], [data-ghost]) { padding: 0; > * { @apply sr-only } } }
     @media (height < 35rem) {
-      > .tab > [data-tab] { min-height: 2.75rem; padding-block: 0; > span { font-size: 0.78125rem; line-height: 1.0625rem } }
+      .tab > :is([data-tab], [data-ghost]) { min-height: 2.75rem; padding-block: 0; > span { font-size: 0.78125rem; line-height: 1.0625rem } }
       &:not([data-large]) > .tab { max-width: 14.5rem; &:first-of-type { min-width: 5.5rem } }
-      &[data-large] > .tab > [data-tab] { min-height: 3rem; > [data-part=tab-word] { display: none } > svg { grid-row: auto } }
+      &[data-large] .tab > :is([data-tab], [data-ghost]) { min-height: 3rem; > [data-part=tab-word] { display: none } > svg { grid-row: auto } }
       [data-part=new-work] { width: 3rem }
     }
   }

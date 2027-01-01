@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { blocks, cases, evidence, halts, only, order, plain, said, factoryPeer } from './factory';
 import { enlarge, pocket, small, unfit } from './phone';
-import { here, offered, open, places, viewSays, visit } from './rig';
+import { here, offered, open, places, projectPage, toProject, viewSays, visit } from './rig';
 import { act, agent, look, other, part, sheet, step, steps, stepsAre, title, up } from './sheet';
 import { learningStudy, outcome, after as observed } from './factory-learning';
 import type { FullOrder, Improvement, OrderPage, OrderPhase } from '../src/factory';
@@ -1257,11 +1257,15 @@ const factory = (page: Page, orders: FullOrder[], more: (peer: Factory) => void 
       more(chat.factory);
     },
   });
-const editor = (page: Page) => view(page).getByRole('article', { name: 'Ligne de web' });
+const editor = projectPage;
+const fields = async (page: Page) => {
+  for (const name of ['Code', 'Réservé']) await editor(page).getByRole('button', { name: 'Changer · ' + name }).click();
+};
 const edit = async (page: Page) => {
   await enter(page);
-  await show(page, /^Lignes/);
-  await expect(editor(page).getByRole('list', { name: 'Étapes de la ligne' }).locator(':scope > li')).toHaveCount(5);
+  await toProject(page);
+  await expect(editor(page).getByRole('list', { name: 'Étapes' }).locator(':scope > li')).toHaveCount(6);
+  await fields(page);
 };
 
 test('A project asks for more, reviewed part by part before it is saved', { tag: '@flow' }, async ({ page }) => {
@@ -1276,11 +1280,12 @@ test('A project asks for more, reviewed part by part before it is saved', { tag:
   await expect(editor(page).getByRole('alert')).toContainText('minuscules, chiffres et tirets : « Journal »');
   await expect(editor(page).getByRole('button', { name: /Revoir/ })).toBeDisabled();
   await editor(page).getByLabel('Nom de l’étape 1').fill('journal');
-  await editor(page).getByLabel('Relecture de sécurité à chaque changement').check();
+  await editor(page).getByRole('button', { name: 'Changer · Relecture' }).click();
+  await page.getByRole('menuitemradio', { name: 'À chaque changement' }).click();
   await editor(page).getByRole('button', { name: 'Revoir les 3 changements' }).click();
   await expect(editor(page).getByLabel('Changements')).toContainText('journal : ajoute une ligne à CHANGELOG.md');
   await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
-  await expect(editor(page).getByRole('status')).toContainText('Les prochains ordres suivront cette ligne');
+  await expect(editor(page).locator('form > [role=status]')).toContainText('Les prochains travaux suivront ces étapes');
   expect(chat.factory.lines.web.workflow).toEqual({
     threatAlways: true, keep: [], reviewers: [], wakes: null,
     steps: [{ name: 'journal', ask: 'ajoute une ligne à CHANGELOG.md' }], guidance: ['Utilise npm.', 'Écris en anglais.'], dismissed: [],
@@ -1292,6 +1297,7 @@ test('A line that changed elsewhere is never written over unseen, and a draft ou
   const { chat } = await factory(page, []);
   await edit(page);
   await editor(page).getByLabel('Fichiers et dossiers réservés').fill('migrations');
+  await editor(page).getByRole('button', { name: 'Usine' }).click();
   await visit(page, 'Fleet');
   await expect(view(page)).toBeHidden();
   await edit(page);
@@ -1299,12 +1305,13 @@ test('A line that changed elsewhere is never written over unseen, and a draft ou
   chat.factory.lines.web = { revision: 'r9', workflow: { ...plain, guidance: ['Utilise pnpm.'] } };
   await editor(page).getByRole('button', { name: 'Revoir le changement' }).click();
   await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
-  await expect(editor(page).getByRole('alert')).toContainText('a changé depuis ton brouillon');
+  await expect(editor(page).getByRole('alert')).toContainText('ont changé depuis ton brouillon');
   expect(chat.factory.lines.web.revision).toBe('r9');
   // What it would undo is shown first.
   await editor(page).getByRole('button', { name: 'Revoir les 2 changements' }).click();
   await expect(editor(page).getByLabel('Changements')).toContainText('Utilise pnpm.');
   await editor(page).getByRole('button', { name: 'Repartir de la version actuelle' }).click();
+  await fields(page);
   await expect(editor(page).getByLabel('Consignes pour l’agent')).toHaveValue('Utilise pnpm.');
   await expect(editor(page).getByLabel('Fichiers et dossiers réservés')).toHaveValue('');
 });
@@ -1333,11 +1340,12 @@ test('A line saved by an editor that was left leaves the next one open to write'
   await review.click();
   await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
   await expect.poll(() => !!save).toBe(true);
-  await show(page, 'En cours');
-  await show(page, /^Lignes/);
+  await editor(page).getByRole('button', { name: 'Usine' }).click();
+  await toProject(page);
   await review.click();
   await expect(guidance).toHaveCount(0);
   save!();
+  await fields(page);
   await expect(guidance).toHaveValue('');
   await guidance.pressSequentially('Utilise npm.');
   await expect(guidance).toHaveValue('Utilise npm.');
@@ -1346,18 +1354,13 @@ test('A line saved by an editor that was left leaves the next one open to write'
 test('A line that was saved without an answer does not undo what the line becomes', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await factory(page, []);
   const { handle } = chat;
-  let silent = false;
-  chat.handle = (q) => {
-    if (q.line?.workflow) handle(q);
-    silent ||= !!q.line?.workflow;
-    return q.line && silent ? 'timeout' : handle(q);
-  };
   await edit(page);
+  chat.handle = (q) => q.line?.workflow ? (handle(q), 'timeout') : q.line ? 'timeout' : handle(q);
   await editor(page).getByLabel('Consignes pour l’agent').fill('Utilise pnpm.');
   await editor(page).getByRole('button', { name: 'Revoir le changement' }).click();
   await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
   await expect(editor(page).getByRole('alert')).toBeVisible();
-  silent = false;
+  chat.handle = handle;
   for (const guidance of ['Utilise pnpm.', 'Utilise npm.']) {
     chat.factory.lines.web = { revision: 'r9', workflow: { ...plain, guidance: [guidance] } };
     await page.reload();
@@ -1372,7 +1375,7 @@ test('A line that cannot be read is mended as it shows', { tag: '@flow' }, async
   await edit(page);
   await editor(page).getByRole('button', { name: 'Revoir le changement' }).click();
   await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
-  await expect(editor(page).getByRole('status')).toContainText('Enregistré');
+  await expect(editor(page).locator('form > [role=status]')).toContainText('Enregistré');
   expect(chat.factory.lines.web).toMatchObject({ revision: 'r2', workflow: plain });
 });
 
@@ -1666,35 +1669,39 @@ test('What came back in the last orders is proposed, and only the owner adds it'
     peer.effects = [{ id: 'threat', kind: 'threat', value: null, before: { seen: 3, of: 10 }, after: { seen: 1, of: 4 } }];
   });
   await enter(page);
-  await show(page, 'Lignes 2 propositions');
-  const proposed = editor(page).getByRole('region', { name: 'Propositions' }).getByRole('listitem');
+  await expect(view(page).getByRole('button', { name: 'Projets 2 propositions' })).toBeVisible();
+  await toProject(page);
+  const proposed = editor(page).getByRole('region', { name: 'Propositions du projet' }).getByRole('listitem');
   await expect(proposed).toHaveCount(2);
-  await expect(proposed.first()).toContainText('2 des 6 derniers ordres : export, menu');
+  await expect(proposed.first()).toContainText('2 des 6 derniers travaux : export, menu');
   // Another window changed the line: that is said, and nothing is left stuck.
   chat.factory.lines.web = { revision: 'r7', workflow: { ...plain, keep: ['db'] } };
   await proposed.last().getByRole('button', { name: 'Écarter' }).click();
-  await expect(editor(page).getByRole('alert')).toContainText('Cette ligne a changé entre-temps');
+  await expect(editor(page).getByRole('alert')).toContainText('Ces étapes ont changé entre-temps');
   await expect(proposed.last().getByRole('button', { name: 'Écarter' })).toBeEnabled();
-  await proposed.first().getByRole('button', { name: 'Ajouter à la ligne' }).click();
-  await expect(proposed).toHaveCount(1);
+  await proposed.first().getByRole('button', { name: 'Ajouter' }).click();
+  await expect(proposed.first().getByRole('button', { name: 'Revoir' })).toBeVisible();
+  await expect(proposed.getByRole('button', { name: 'Ajouter' })).toHaveCount(1);
+  await fields(page);
   await expect(editor(page).getByLabel('Consignes pour l’agent')).toHaveValue(guidance);
   expect(chat.factory.lines.web.revision).toBe('r7');
   // Putting one aside sends no part of the draft, and keeps it.
   await proposed.getByRole('button', { name: 'Écarter' }).click();
-  await expect(proposed).toHaveCount(0);
-  await expect(editor(page).getByRole('status')).toContainText('Proposition écartée');
+  await expect(proposed.getByRole('button', { name: 'Ajouter' })).toHaveCount(0);
+  await expect(editor(page).locator('form > [role=status]')).toContainText('Proposition écartée');
   expect(chat.factory.lines.web.workflow).toEqual({ ...plain, keep: ['db'], dismissed: ['stall'] });
   await editor(page).getByRole('button', { name: 'Revoir le changement' }).click();
   await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
-  await expect(editor(page).getByRole('status')).toContainText('Enregistré');
+  await expect(editor(page).locator('form > [role=status]')).toContainText('Enregistré');
   expect(chat.factory.lines.web.workflow).toEqual({ ...plain, keep: ['db'], guidance: [guidance], dismissed: ['stall'] });
   await editor(page).getByText('Ce que tes ajouts ont changé').click();
-  await expect(editor(page)).toContainText('avant, 3 sur 10 ordres ; depuis, 1 sur 4 ordres');
+  await expect(editor(page)).toContainText('Avant, 3 travaux sur 10. Depuis, 1 travail sur 4.');
+  await fields(page);
   // What another window put aside meanwhile stays aside.
   await editor(page).getByLabel('Consignes pour l’agent').fill('Utilise npm.');
   chat.factory.lines.web = { ...chat.factory.lines.web, revision: 'elsewhere', workflow: { ...plain, dismissed: ['stall', 'tests'] } };
   for (let i = 0; i < 2; i++) {
-    await editor(page).getByRole('button', { name: /^Revoir/ }).click();
+    await editor(page).locator('form').getByRole('button', { name: /^Revoir/ }).click();
     await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
     await expect(editor(page).getByRole('button', { name: 'Enregistrer' })).toHaveCount(0);
   }
@@ -1713,8 +1720,8 @@ test('What the traces show is proposed with its proof, and starts only when the 
     peer.study = { every: 10, unread: 3, last: null, improvements: [] };
   });
   await enter(page);
-  await show(page, 'Améliorer');
-  const study = view(page).getByRole('article', { name: 'Analyse des traces' });
+  await toProject(page);
+  const study = projectPage(page).getByRole('article', { name: 'Analyse des traces' });
   await expect(study).toContainText('Aucune analyse pour l’instant.');
   await study.getByRole('button', { name: 'Analyser maintenant' }).click();
   await expect(study).toContainText('Analyse de 3 ordres en cours');
@@ -1725,10 +1732,12 @@ test('What the traces show is proposed with its proof, and starts only when the 
     last: { status: 'complete', orders: 3, startedAt: now, endedAt: now, reason: null, model: 'gpt-x', partial: 1 },
     improvements: [found('i1-1', 'web', 'Dire comment lancer les tests'), found('i1-2', 'etabli', 'Raccourcir la consigne')],
   };
+  await projectPage(page).getByRole('button', { name: 'Usine' }).click();
   await visit(page, 'Fleet');
   await enter(page);
   await page.clock.runFor(21_000);
-  await expect(view(page).getByRole('button', { name: 'Améliorer 2 propositions' })).toBeVisible();
+  await expect(view(page).getByRole('button', { name: 'Projets 2 propositions' })).toBeVisible();
+  await toProject(page);
   await expect(study).toContainText('Traces incomplètes pour 1 ordre');
   const proposed = study.getByRole('region', { name: 'Propositions' }).locator(':scope > ul > li');
   await proposed.first().getByText('Ce que montrent les traces · 1 extrait').click();
@@ -1736,25 +1745,31 @@ test('What the traces show is proposed with its proof, and starts only when the 
   await proposed.first().getByText('Ce que recevra l’agent').click();
   await expect(proposed.first().getByText('Écris la commande dans le README.')).toBeVisible();
 
+  await expect(proposed).toHaveCount(1);
+  await projectPage(page).getByRole('button', { name: 'Usine' }).click();
+  await toProject(page, 'etabli');
   chat.factory.refusal = 'order study refused: no project holds etabli any more';
   await page.clock.runFor(300);
   await proposed.last().getByRole('button', { name: 'Lancer sur etabli' }).click();
   await expect(study.getByRole('alert')).toContainText('Fleet n’a plus de projet pour etabli.');
   chat.factory.refusal = undefined;
   await proposed.last().getByRole('button', { name: 'Écarter' }).click();
+  await expect(proposed).toHaveCount(0);
+  await projectPage(page).getByRole('button', { name: 'Usine' }).click();
+  await toProject(page);
   await expect(proposed).toHaveCount(1);
   await page.clock.runFor(300);
   const list = holdRequest('orders');
   await proposed.first().getByRole('button', { name: 'Lancer sur web' }).click();
   // The order that starts is in hand at once, by the name that Fleet gives it, and its owner still reads the study.
   const tabs = places(page).locator('[data-part=tab-name]');
-  await expect(tabs).toHaveText(['Aujourd’hui', 'Écris la commande dans le README.', 'Usine']);
-  await expect(here(page)).toContainText('Usine');
+  await expect(tabs).toHaveText(['Aujourd’hui', 'Écris la commande dans le README.', 'web']);
+  await expect(here(page)).toContainText('web');
   list.pass();
   await expect(proposed).toHaveCount(0);
   await page.clock.runFor(300);
   expect(chat.factory.acted.map((one) => one.act)).toEqual(['study', 'improve', 'dismiss', 'improve']);
-  await expect(tabs).toHaveText(['Aujourd’hui', 'Écris la commande dans le README.', 'Usine']);
+  await expect(tabs).toHaveText(['Aujourd’hui', 'Écris la commande dans le README.', 'web']);
   await study.getByText('Dire comment lancer les tests · lancée sur web').click();
   await study.getByRole('button', { name: 'Voir l’ordre' }).click();
   await expect(title(page)).toHaveText('Écris la commande dans le README.');
@@ -1777,10 +1792,10 @@ test('A study says what it read before what it proposes, and an earlier one does
     };
   });
   await enter(page);
-  await show(page, 'Améliorer');
-  const study = view(page).getByRole('article', { name: 'Analyse des traces' });
+  await toProject(page);
+  const study = projectPage(page).getByRole('article', { name: 'Analyse des traces' });
   await expect(study.getByRole('region', { name: 'Propositions' }).getByRole('button', { name: 'Lancer sur web' })).toHaveCount(2);
-  const read = (await study.innerText()).replace(/\s+/g, ' ');
+  const read = async () => (await study.innerText()).replace(/\s+/g, ' ');
   const order = [
     /10 ordres analysés [^.]*, par gpt-x\./,
     /Projet web pour 7 ordres, api pour 3 Agent Claude Code pour 8 ordres, Codex pour 3 \(un ordre qui change d’agent compte pour chacun\) Traces lues pour 7 ordres, seulement le journal pour 2, lues en partie pour 1/,
@@ -1793,7 +1808,7 @@ test('A study says what it read before what it proposes, and an earlier one does
     /Raccourcir la consigne/,
     /S’appuie sur 1 des 4 ordres lus : export \(web\)\./,
   ];
-  expect(read).toMatch(new RegExp(order.map(({ source }) => source).join('.*')));
+  await expect.poll(read).toMatch(new RegExp(order.map(({ source }) => source).join('.*')));
 });
 
 test('A started improvement of the rules stays in progress until its PR is merged', { tag: '@flow' }, async ({ page }) => {
@@ -1837,10 +1852,10 @@ test('A started improvement of the rules stays in progress until its PR is merge
   await expect(going.last().getByRole('link', { name: 'Fusionner #31' })).toBeVisible();
   await expect(view(page)).not.toContainText('Aucun ordre en cours');
 
-  await show(page, 'Améliorer');
-  await view(page).getByText('Prévoir les tests aux frontières · en cours sur etabli').click();
-  await expect(view(page).getByRole('button', { name: 'Voir son agent' })).toBeVisible();
-  await show(page, 'En cours');
+  await toProject(page, 'etabli');
+  await projectPage(page).getByText('Prévoir les tests aux frontières · en cours sur etabli').click();
+  await expect(projectPage(page).getByRole('button', { name: 'Voir son agent' })).toBeVisible();
+  await projectPage(page).getByRole('button', { name: 'Usine' }).click();
 
   /** Its agent is over and its PR is not merged: the owner sees to it. The other one ended with no PR. */
   members[0].state = 'resolved';
@@ -1850,10 +1865,10 @@ test('A started improvement of the rules stays in progress until its PR is merge
   await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('1 amélioration, 1 pour toi');
   await expect(going).toHaveCount(1);
   await expect(going.getByRole('link', { name: 'Ouvrir #31' })).toBeVisible();
-  await show(page, 'Améliorer');
-  await view(page).getByText(/Utiliser le commit seul ·/).click();
+  await toProject(page, 'etabli');
+  await projectPage(page).getByText(/Utiliser le commit seul ·/).click();
   await expect(decision(page, 'Utiliser le commit seul').getByRole('button', { name: 'Voir son agent' })).toBeVisible();
-  await show(page, 'En cours');
+  await projectPage(page).getByRole('button', { name: 'Usine' }).click();
 
   /** It is merged: nobody reads the PR of an agent that is over, but it left the list of the open ones. */
   prs.groups = [];
@@ -1868,7 +1883,7 @@ test('A started improvement of the rules stays in progress until its PR is merge
 
 test('A view that is no longer there gives way to the orders', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await factory(page, [reading], (peer) => { peer.follows = true; });
-  await edit(page);
+  await expect(await writing(page)).toBeVisible();
   chat.factory.projects = [];
   chat.factory.orders = [{ ...reading, movedAt: now }];
   await expect(rows(page)).toHaveText([/Exporter/]);
@@ -2166,12 +2181,12 @@ const learned = (peer: Factory) => {
 function shareCheckout(peer: Factory, ...ids: string[]) {
   for (const id of ids) peer.checkouts.set(id, 'original');
 }
-const studyPage = (page: Page) => view(page).getByRole('article', { name: 'Analyse des traces' });
+const studyPage = (page: Page) => page.getByRole('article', { name: 'Analyse des traces' });
 const proposals = (page: Page) => studyPage(page).getByRole('region', { name: 'Propositions' }).locator(':scope > ul > li');
 const decision = (page: Page, title: string) => studyPage(page).getByRole('region', { name: 'Déjà décidées' }).locator('details').filter({ hasText: title }).first();
 
-function horizontallyClippedControls(page: Page) {
-  return view(page).evaluate((area) => {
+function horizontallyClippedControls(area: Locator) {
+  return area.evaluate((area) => {
     const controls = area.querySelectorAll('button, input, select, textarea, table, summary, p, h5, code');
     const outside = [area, ...controls].filter(el => {
       if (!el.getClientRects().length) return false;
@@ -2189,7 +2204,7 @@ function horizontallyClippedControls(page: Page) {
 }
 
 async function fitsHorizontally(page: Page) {
-  expect(await horizontallyClippedControls(page)).toEqual([]);
+  expect(await horizontallyClippedControls(projectPage(page))).toEqual([]);
 }
 
 test('Factory learning detects horizontal clipping inside the factory or beyond the viewport', { tag: '@component' }, async ({ page }) => {
@@ -2199,7 +2214,7 @@ test('Factory learning detects horizontal clipping inside the factory or beyond 
     <div style="width: 30px; overflow: hidden"><button style="width: 80px">Clipped</button></div>
     <button>Visible</button>
   </section>`);
-  expect(await horizontallyClippedControls(page)).toEqual([
+  expect(await horizontallyClippedControls(view(page))).toEqual([
     expect.stringContaining('<section'), expect.stringContaining('>Outside<'), expect.stringContaining('>Clipped<'),
   ]);
 });
@@ -2213,7 +2228,7 @@ test('Factory learning shows the plan pilot before the first order closes', { ta
     });
   });
   await enter(page);
-  await show(page, /^Améliorer/);
+  await toProject(page);
   const study = studyPage(page);
   await expect(study.getByRole('region', { name: 'Pilote des plans' })).toContainText('Plans (1 sur 1)');
   await expect(study.getByText(/^Mesures sur/)).toHaveCount(0);
@@ -2230,7 +2245,7 @@ test('Factory learning opens a verified order beyond the first page of history',
     Object.assign(item.learning!, { workKind: 'order', pruned: false });
   });
   await enter(page);
-  await show(page, /^Améliorer/);
+  await toProject(page);
   await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
   const item = decision(page, 'Préserver les cas limites');
   await expect(item.getByRole('button', { name: 'Voir l’ordre' })).toBeVisible();
@@ -2284,7 +2299,7 @@ test('Factory learning directs a legacy launch to the owner terminal and keeps d
     old.learning!.needsConfirmation = true;
   });
   await enter(page);
-  await show(page, /^Améliorer/);
+  await toProject(page);
   const old = proposals(page).last();
   await expect(old).toContainText('fleet order study');
   await expect(old.getByRole('button', { name: 'Lancer sur web' })).toBeDisabled();
@@ -2299,7 +2314,7 @@ test('Factory learning keeps an edited brief on refusal, attaches the selected p
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   const { chat } = await factory(page, [], learned);
   await enter(page);
-  await show(page, /^Améliorer/);
+  await toProject(page);
   const study = studyPage(page);
   const first = proposals(page).first();
   await expect(proposals(page)).toHaveCount(3);
@@ -2365,7 +2380,7 @@ test('Factory learning opens the agent of a thread launch without creating an or
     peer.study!.improvements[0].learning!.route = 'thread';
   });
   await enter(page);
-  await show(page, /^Améliorer/);
+  await toProject(page);
   await proposals(page).first().getByRole('button', { name: 'Lancer sur web' }).click();
   await expect(proposals(page)).toHaveCount(2);
   expect(chat.factory.orders).toHaveLength(0);
@@ -2388,7 +2403,7 @@ test('Factory learning hides a reused thread from the study details when the boa
     });
   });
   await enter(page);
-  await show(page, /^Améliorer/);
+  await toProject(page);
   const kept = decision(page, 'Préserver les cas limites');
   await kept.locator('summary').first().click();
   await expect(kept.getByRole('button', { name: /Voir son agent/ })).toHaveCount(0);
@@ -2497,7 +2512,7 @@ test('Factory learning keeps due reviews visible in a read-only factory', { tag:
   await viewSays(page, 'Usine', '1 pour toi');
   await enter(page);
   await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('1 décision pour toi');
-  await expect(view(page).getByRole('button', { name: /^Améliorer/ })).toHaveCount(0);
+  await expect(view(page).getByRole('button', { name: /^Projets/ })).toHaveCount(0);
   const due = view(page).getByRole('region', { name: 'Améliorations à suivre' });
   await expect(due.getByRole('listitem')).toHaveText(['Préserver les cas limites (i0-1)']);
   await expect(due.locator('code')).toHaveText('fleet order study');
@@ -2599,7 +2614,7 @@ test('Factory learning keeps a migrated launch inactive until its checkout is co
     Object.assign(peer.study!.improvements.at(-1)!.learning!, { bound: false, needsConfirmation: true, route: null });
   });
   await enter(page);
-  await show(page, /^Améliorer/);
+  await toProject(page);
   await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
   const item = decision(page, 'Préserver les cas limites');
   await expect(item).toContainText('fusionnée, dépôt à confirmer');
@@ -2614,7 +2629,7 @@ test('Factory learning keeps activation separate from confirmation of a migrated
     peer.study!.improvements.at(-1)!.learning!.route = null;
   });
   await enter(page);
-  await show(page, /^Améliorer/);
+  await toProject(page);
   await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
   const item = decision(page, 'Préserver les cas limites');
   await expect(item).toContainText('Dépôt confirmé dans le terminal');
@@ -2639,7 +2654,7 @@ test('Factory learning shows the observed model and zero questions before any or
     };
   });
   await enter(page);
-  await show(page, /^Améliorer/);
+  await toProject(page);
   await expect(studyPage(page)).toContainText('Exécuté par observed-model.');
   await expect(studyPage(page)).not.toContainText('Modèle demandé ·');
   const item = decision(page, 'Préserver les cas limites');
@@ -2660,10 +2675,10 @@ test('Factory learning follows activation and lets the owner correct an evidence
   await viewSays(page, 'Usine', '1 pour toi');
   await enter(page);
   await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('1 décision pour toi');
-  const study = view(page).getByRole('button', { name: 'Améliorer 3 propositions et 1 décision', exact: true });
+  const study = view(page).getByRole('button', { name: 'Projets 3 propositions et 1 décision', exact: true });
   await expect(study).toBeVisible();
   await expect(study).toContainText('4');
-  await show(page, /^Améliorer/);
+  await toProject(page);
   const item = decision(page, 'Préserver les cas limites');
   await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
   await expect(item.locator('summary').first()).toBeFocused();
@@ -2732,7 +2747,7 @@ test('Factory learning disables stale and offline actions without losing the tex
   await page.clock.install({ time: now });
   const { chat, state } = await factory(page, [], learned);
   await enter(page);
-  await show(page, /^Améliorer/);
+  await toProject(page);
   const first = proposals(page).first();
   await first.getByRole('button', { name: 'Modifier la demande' }).click();
   await first.getByLabel('Demande à l’agent').fill('Conserver la saisie');
@@ -3080,7 +3095,7 @@ test('Factory learning requests owner confirmation to check a stale pull request
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await enter(page);
-  await show(page, /^Améliorer/);
+  await toProject(page);
   const item = decision(page, 'Préserver les cas limites');
   await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
   const confirm = item.getByRole('button', { name: 'Vérifier la fusion et confirmer la mise en service' });
@@ -3104,7 +3119,7 @@ test('Factory learning offers an inconclusive verdict after a month without meas
     Object.assign(peer.study!.improvements.at(-1)!.learning!, { stage: 'observing', activatedAt: now - 31 * 86400000 });
   });
   await enter(page);
-  await show(page, /^Améliorer/);
+  await toProject(page);
   await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
   const item = decision(page, 'Préserver les cas limites');
   await expect(item).toContainText('Tu peux choisir « Résultat incertain »');
@@ -3132,7 +3147,7 @@ test('Factory learning offers an inconclusive verdict after a month without meas
 test('Factory learning keeps the edited order in hand before the next list arrives', { tag: '@flow' }, async ({ page }) => {
   const { holdRequest } = await factory(page, [], learned);
   await enter(page);
-  await show(page, /^Améliorer/);
+  await toProject(page);
   const first = proposals(page).first();
   await first.getByRole('button', { name: 'Modifier la demande' }).click();
   const name = 'Garder les exemples existants.';
@@ -3141,7 +3156,7 @@ test('Factory learning keeps the edited order in hand before the next list arriv
   await first.getByRole('button', { name: 'Lancer sur web' }).click();
   const tabs = places(page).locator('[data-part=tab-name]');
   await expect(tabs).toHaveText(['Aujourd’hui', name, 'Usine']);
-  await expect(here(page)).toContainText('Usine');
+  await expect(here(page)).toContainText('web');
   list.pass();
   await expect(proposals(page)).toHaveCount(2);
   await expect(tabs).toHaveText(['Aujourd’hui', name, 'Usine']);
@@ -3152,7 +3167,7 @@ test('Factory learning keeps the edited order in hand before the next list arriv
 test('Factory learning sends the edited launch once while waiting for the daemon', { tag: '@flow' }, async ({ page }) => {
   const { holdRequest } = await factory(page, [], learned);
   await enter(page);
-  await show(page, /^Améliorer/);
+  await toProject(page);
   const first = proposals(page).first();
   await first.getByRole('button', { name: 'Modifier la demande' }).click();
   const draft = first.getByLabel('Demande à l’agent');

@@ -147,7 +147,7 @@ The button at the end of the bar names the machine that the window reads, and sa
 
 ### The works in hand
 
-An order, an agent or a pull request that you open takes a place along the top, after **Aujourd’hui**, and keeps it until you close it. The day, **Usine**, the page of a machine, the conversation, a list and the search all open it there. An order that you start takes one too, and opens unless you read something else by then. One that **Améliorer** starts takes its place, and leaves you where you are. A request that you answer from the day takes none. Neither does a row of **Mes PR** or **Reviews**, nor a name that `J` and `K` go through.
+An order, an agent or a pull request that you open takes a place along the top, after **Aujourd’hui**, and keeps it until you close it. The day, **Usine**, the page of a machine, the conversation, a list and the search all open it there. An order that you start takes one too, and opens unless you read something else by then. One that **Analyse des traces** starts takes its place, and leaves you where you are. A request that you answer from the day takes none. Neither does a row of **Mes PR** or **Reviews**, nor a name that `J` and `K` go through.
 
 A place has the mark of its work, its name and two or three words, such as **Un retour** or **Prêt à fusionner**. The mark of an order is a ring of five parts, one for each step from **Plan** to **Fusion**, with a bead on the current one. A place whose work begins to wait for you takes a light tint, until you look at it, put it off or go to the day.
 
@@ -246,7 +246,7 @@ What to press stands at the foot of these pages, or at their right with the phon
 ### What changes there
 
 - **The bar is under your thumb**, on one line at the foot of the screen. It holds the day, then as many [works in hand](#the-works-in-hand) as fit with their whole place, the last one that you opened among them. **3 autres, 1 pour toi** stands for the others and opens **Travaux ouverts**, which lists them all and where you close one. So does a press on the work that shows. **Annuler** appears at the top of the list, then above the bar when you leave the list or close the last work. Where a larger text leaves room for none of them, this number stands for every work. **+** starts a new one. The search, **Autres vues** and the menu of the machine are in the head of the day. What a computer says under its bar is at the top of the screen.
-- **Your fingerprint.** The phone asks for it when you approve a proposal, and when you start or abandon an order, one of **Améliorer** included. Everything else leaves as soon as the phone is unlocked.
+- **Your fingerprint.** The phone asks for it when you approve a proposal, and when you start or abandon an order, one of **Analyse des traces** included. Everything else leaves as soon as the phone is unlocked.
 - **When the phone does not sign, nothing leaves.** You get back what you were deciding, with your words, and the buttons work again. **Empreinte annulée** means that you left the prompt, or let two minutes go by. After **Téléphone verrouillé**, unlock it. **Les empreintes de ce téléphone ont changé** means that a finger was added there, which ends the key of these decisions: choose **Oublier cet ordinateur**, then pair again. A message that waited its turn starts again with **Reprendre**.
 - **The back button** closes what opened last: a list, a menu, a dialog, a page. Then it goes back through the spaces that you came from. A work in hand leads back to **Aujourd’hui** at once, and so does the form of a new one that you opened from there. A work that you opened from the page of a machine leads back to that page. From **Aujourd’hui**, it leaves the app.
 - **Menus, dialogs and the list of profiles** come from the bottom edge while the phone is upright. Drag one down to close it: past a third of its height, or thrown, it leaves at your speed, else it comes back. With words in its box it stays: close it with its button or with the back button.
@@ -448,9 +448,15 @@ When the daemon lets you act:
 - **Relancer** starts a stopped order again. You can give its agent a hint before it restarts. A failed send keeps your words. If only the restart failed, the agent already has the hint. If work advanced while you were writing, you can send the message alone or discard it.
 - On an order to arbitrate, **Faire vérifier** starts one more review of the present version, by another model than its agent's. **Abandonner…** asks why, then leaves the agent, the branch and the PR as they are. What you wrote there, or under **Suspendre…**, stays until it is done.
 - An order that you act on stays on the page, whatever the list puts first since. Read another one meanwhile: once back, its button still says for how long. If its reply is lost, the window looks for the act in what Fleet has before it says **Pas parti**.
-- **Lignes** opens the [line of a project](cli.md#fleet-order-workflow-project), on the same steps as an order. What Etabli asks is shown and cannot be changed, and **Fusion** stays yours. **Revoir les changements** shows each part before and after, then **Enregistrer** writes the file. When it changed elsewhere meanwhile, nothing is written: the comparison is made again with the line of now. The next orders follow the new line, those that go on keep theirs.
-- **Ce que montrent les derniers ordres**, at the top of a line, says what came back in the last ten orders and what would answer it. **Ajouter à la ligne** fills the form, which you still review and save. **Écarter** sets it aside for good. **Ce que tes ajouts ont changé** counts, for each answer, the orders where the trouble came before and after. Nothing is added without you.
-- **Améliorer** shows what a model found in the traces of the last orders ([study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id----experiment-improvement-id----record-file-file)): each improvement with its cause, the quotes and the whole request. Above them it says what the study read: its orders by project and by agent, and how much of their traces. Each improvement names the orders it rests on, and one of an earlier study stands under what that study read. **inconnu** is what a study did not keep, never zero. **Lancer** starts it, **Écarter** sets it aside. A study starts by itself when ten closed orders have new evidence, including owner corrections, or with **Analyser maintenant**. An improvement of Etabli's rules goes through an agent, not an order: it stays in **En cours** with what that agent does until its PR is merged, even when the agent is over, and counts for you once that PR is ready, the agent asks or is over. Once the agent left the board, only **Améliorer** tells where it was started.
+
+### The page of a project
+
+Open **Projets** in **Usine**. Each name counts its proposals and decisions. A project can still appear after it stops taking new work. Open a work under **En cours** or **Finis** and Escape takes you back to its row. Another Escape or **Usine** takes you back to the list.
+
+- **Étapes** and **Réservé** show the [rules of the project](cli.md#fleet-order-workflow-project). Etabli sets the minimum. Under **Code**, write one instruction per line, up to ten. The field marks the part of an instruction past 300 characters. Add up to five steps. After **Retirer**, **Annuler** or Ctrl Z (Cmd Z on Mac) brings a step back for six seconds. Inside a field the key still undoes typing.
+- **Revoir** shows what goes and what takes its place. Only **Enregistrer** writes the file. Ctrl Enter (Cmd Enter on Mac) does each in turn. A draft stays on this device. If another window changed the file, compare with the current version before saving again. Only new work takes the new steps.
+- **Appris** shows what came back in recent work. **Ajouter** puts the proposal in the draft. **Écarter** sets it aside without saving your other changes. **Ce que tes ajouts ont changé** counts how often the problem came up before and after each addition.
+- **Analyse des traces** shows what a model found in the traces of the last orders ([study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id----experiment-improvement-id----record-file-file)): each improvement with its cause, the quotes and the whole request. Above them it says what the study read: its orders by project and by agent, and how much of their traces. Each improvement names the orders it rests on, and one of an earlier study stands under what that study read. **inconnu** is what a study did not keep, never zero. **Lancer** starts it, **Écarter** sets it aside. A study starts by itself when ten closed orders have new evidence, including owner corrections, or with **Analyser maintenant**. An improvement of Etabli's rules goes through an agent, not an order: it stays in **En cours** with what that agent does until its PR is merged, even when the agent is over, and counts for you once that PR is ready, the agent asks or is over. Once the agent left the board, only **Analyse des traces** tells where it was started.
 
 ### Follow an improvement
 
@@ -461,7 +467,7 @@ which order took over. The suggested links need your judgement.
 The [phone example](screenshots/factory-outcome.png) shows how to report
 a defect even when you do not yet know the cause.
 
-In **Améliorer**, check the measure, the evidence and the cost before you
+On the project page, under **Analyse des traces**, check the measure, the evidence and the cost before you
 edit the brief or choose a reason to set the proposal aside. You can compare
 variants from the [owner terminal](cli.md#test-a-proposal). Inspect the
 imported result here before deciding whether to include it in the brief.
@@ -469,7 +475,7 @@ In the [example study](screenshots/factory-study.png), one order has
 incomplete traces. Expand **Mesures** to see how many orders contributed
 to each measure.
 
-The **Améliorer** badge includes pending proposals and decisions due for
+The **Projets** badge includes pending proposals and decisions due for
 confirmation or review. An ended agent can still have an open PR. The owner
 count includes that improvement once, even if a merge check is also due.
 On a read-only screen, the list gives the title and ID of each decision
@@ -482,7 +488,7 @@ If another device saved a newer revision, the form keeps your text and refuses
 to overwrite it. Review the change and reopen the form. Offline controls
 wait for the connection.
 
-In **Lignes**, **Suivi des règles** shows recent use, recurrences, free space
+Under **Appris**, **Suivi des règles** shows recent use, recurrences, free space
 and suggestions that could not fit. **Retirer du brouillon** changes the
 draft alone. Review the diff before saving. See [how Fleet chooses comparable
 orders](factory.md#read-the-numbers).

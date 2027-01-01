@@ -1,4 +1,4 @@
-import { Fragment, useRef } from 'react';
+import { Fragment, useLayoutEffect, useRef } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button, useFalls } from '#components/ui/button';
@@ -11,7 +11,8 @@ import { Decide, Follow } from './FactoryDecision';
 import { awaitsReview, mayLinkWork, stageOf } from './learning';
 import { WaitingLine } from './waiting-line';
 
-interface Props {
+export interface StudyProps {
+  project: string;
   scope: Scope;
   study: Study;
   learning: boolean;
@@ -21,7 +22,7 @@ interface Props {
   /** An improvement became this order. */
   started: (id: string, name: string) => void;
   /** A verified order can be fetched directly. Legacy work may be a thread. */
-  opens: (work: string, knownOrder: boolean) => (() => void) | undefined;
+  opens: (work: string, knownOrder?: boolean) => (() => void) | undefined;
   /** The improvements whose agent is still at it. */
   going: string[];
   /** Opens the agent that carries one outside of any order. */
@@ -80,7 +81,20 @@ function Reason({ one, study }: { one: Improvement; study: Study }) {
 }
 
 /** What a model found in the traces of the last orders. It proposes, and only the owner starts one. */
-export function Studied({ scope, study: read, learning, now, offline, acted, started, opens, going, agent }: Props) {
+export function ProjectLearnt({
+  project,
+  scope,
+  study: read,
+  learning,
+  now,
+  offline,
+  acted,
+  started,
+  opens,
+  going,
+  agent,
+  hold,
+}: StudyProps & { hold?: (waiting: boolean) => void }) {
   function keep(one: Improvement, work: string, request = one.request) {
     if (isOrder(work)) started(work, titleOf(request) || one.title);
   }
@@ -95,11 +109,17 @@ export function Studied({ scope, study: read, learning, now, offline, acted, sta
     { study: read },
   );
   const off = offline || busy || !!wait;
+  useLayoutEffect(() => {
+    if (!wait || !hold) return;
+    hold(true);
+    return () => hold(false);
+  }, [!!wait, hold]);
   const { last, unread, every, earlier = [] } = study;
   const running = last?.status === 'running';
-  const waiting = study.improvements.filter(({ state }) => state === 'open');
+  const relevant = study.improvements.filter(({ target }) => !project || target === project);
+  const waiting = relevant.filter(({ state }) => state === 'open');
   const at = Date.parse(now);
-  const decided = study.improvements.filter(({ state }) => state !== 'open')
+  const decided = relevant.filter(({ state }) => state !== 'open')
     .sort((a, b) => Number(awaitsReview(b.learning, at)) - Number(awaitsReview(a.learning, at)));
   const due = decided.filter((one) => awaitsReview(one.learning, at)).length;
   const members = scope.board.desktop.missions.flatMap(mission => mission.members);
@@ -118,7 +138,8 @@ export function Studied({ scope, study: read, learning, now, offline, acted, sta
       <header className="grid gap-1.5">
         <h3 className="m-0 text-lg/6 font-semibold">Analyse des traces</h3>
         <p className="m-0 text-sm/5 text-muted-foreground">
-          Tous les {every} ordres terminés, un modèle relit ce que les agents ont fait et propose trois améliorations au plus. Rien ne part sans toi.
+          Tous les {every} ordres terminés, tous projets confondus, un modèle relit ce que les agents ont fait et propose trois améliorations au plus. Rien ne
+          part sans toi.
         </p>
       </header>
       <div className="grid justify-items-start gap-2 text-sm/5">

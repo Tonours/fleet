@@ -3,10 +3,10 @@ import type { FullOrder } from '../src/factory';
 import { afternoon, beside, day, every, night, search } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { afterWorkspaceResize, awake, call, clear, confirm, deaf, draftChoices, filled, find, here, ink, invitation, journal, lines, machine, menu, open, poll, seedMessages, today, tool, tour, unmarked, visit } from './rig';
+import { afterWorkspaceResize, awake, call, clear, confirm, deaf, draftChoices, filled, find, here, ink, invitation, journal, lines, machine, menu, open, poll, projectPage, seedMessages, today, tool, toProject, tour, unmarked, visit } from './rig';
 import { bars, enlarge, finger, goBack, large, pocket, small, unfit } from './phone';
-import { changed, codeIn, lineIn, pulls, table } from './pull';
 import { act, agent, checking, contested, lineOf, other, read, ready, sheet, worker, works } from './sheet';
+import { changed, codeIn, lineIn, pulls, table } from './pull';
 import { syntheticProfileOption } from './scenario';
 
 test.use({ ...small, timezoneId: 'Europe/Paris' });
@@ -174,10 +174,12 @@ for (const [held, viewport] of [
       await visit(page, 'Usine');
       await expect(page.getByRole('list', { name: 'Ordres' })).toBeVisible();
       await fits(page, 'orders');
-      for (const name of ['Terminés', /^Lignes/]) {
+      for (const name of ['Terminés', /^Projets/]) {
         await page.getByRole('navigation', { name: 'Vues de l’usine' }).getByRole('button', { name }).tap();
+        if (typeof name !== 'string') await page.getByRole('menuitem', { name: 'web' }).tap();
         await fits(page, String(name));
       }
+      await projectPage(page).getByRole('button', { name: 'Usine' }).tap();
       await writes(page).tap();
       await expect(page.getByRole('form', { name: 'Nouveau travail' })).toBeVisible();
       await fits(page, 'new order');
@@ -334,8 +336,9 @@ async function line(page: Page, text = 1, adjust?: Adjust) {
   await factory(page, adjust);
   if (text > 1) await enlarge(page, text);
   await visit(page, 'Usine');
-  await page.getByRole('navigation', { name: 'Vues de l’usine' }).getByRole('button', { name: /^Lignes/ }).tap();
-  return page.getByRole('article', { name: 'Ligne de web' });
+  const project = await toProject(page);
+  await project.getByRole('button', { name: 'Changer · Code' }).tap();
+  return project;
 }
 
 /** Where the owner writes, and what sends it. */

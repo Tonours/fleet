@@ -1492,6 +1492,47 @@
   }
 }
 
+@layer components {
+  [data-part=project] {
+    container: project / inline-size;
+    --inset: var(--column);
+    padding-block: 1.625rem 0;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    @variant phone { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)); padding-block: 1rem 0 }
+    > :last-child { padding-bottom: 2rem }
+    [data-part=sends]:not(:empty) {
+      padding-block: 0.75rem;
+      box-shadow: 0 -1px var(--border);
+      @container project (width >= 38rem) { padding-left: 6.75rem }
+    }
+    :is(input, textarea) { scroll-margin-bottom: 5rem }
+    @variant half { [data-part=sends]:not(:empty) { padding-block: 0.5rem } }
+    @variant thin { [data-part=sends]:not(:empty) { padding-block: 0.25rem } }
+  }
+  .project-section {
+    display: grid;
+    grid-template-columns: 5.75rem minmax(0, 1fr);
+    gap: 0.5rem 1rem;
+    border-top: 1px solid var(--border);
+    padding-block: 1rem;
+    > h2 { margin: 0; font: inherit; color: var(--muted-foreground) }
+    > :not(h2) { min-width: 0 }
+    ol > li { padding-block: 0.5625rem }
+    ol > li:first-child { padding-top: 0 }
+    ol > li + li { border-top: 1px solid var(--border) }
+    @container project (width < 38rem) { grid-template-columns: minmax(0, 1fr) }
+  }
+  .project-works {
+    display: grid;
+    margin: -0.5rem 0;
+    padding: 0;
+    list-style: none;
+    > li { min-width: 0 }
+    @container project (width >= 48rem) { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1.5rem }
+  }
+}
+
 /* The factory. An order is a line, with a mark for each of its five steps. A colour is a sign or a line, never a ground. */
 @layer components {
   [data-part=factory] {

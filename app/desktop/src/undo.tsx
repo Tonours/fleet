@@ -3,6 +3,7 @@ import { command } from '#components/spaces';
 import { Button } from '#components/ui/button';
 import { phone, useMedia } from './media';
 import { moving } from './motion';
+import { useLatest } from './takes';
 
 /** What was just done, and what takes it back. */
 interface Done {
@@ -40,8 +41,10 @@ export function useUndo() {
     now.current?.done?.over();
     tell();
   };
+  const latest = useLatest(told?.done);
   return {
     told,
+    latest,
     end,
     offer(done: Done) {
       now.current?.done?.over();

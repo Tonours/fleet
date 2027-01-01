@@ -187,23 +187,30 @@ const CLOSURES: &str = "SELECT o.id, o.rowid AS admitted,
                   WHERE order_id = o.id AND kind <> 'cost'), 0) AS ended
     FROM factory_orders o WHERE o.closed_at IS NOT NULL";
 
-/// A plausible but unattributed answer leaves the count unknown. At
-/// pruning, an unattributed open question can still receive an answer
-/// after the thread is gone, so do not freeze a count in that case either.
+/// A session tied to another admission rules out that question, even
+/// when its thread or project alone would still match.
+const COMPATIBLE_QUESTION: &str = "q.from_thread = o.thread AND (q.factory_order = o.id OR (
+    q.factory_order IS NULL AND (q.project IS NULL OR q.project = o.project)
+    AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.session_id AND s.thread = o.thread
+        AND s.factory_order IS NOT NULL AND s.factory_order <> o.id)))";
+
+/// At pruning, a bound question can still add to the saved total when
+/// answered. At closure the fact is final, so even a bound open question
+/// makes the count unknown.
 fn owner_questions(pruning: bool) -> String {
-    let open = if pruning { " OR q.status = 'open'" } else { "" };
+    let open = if pruning {
+        "q.factory_order IS NULL AND q.status = 'open'"
+    } else {
+        "q.status = 'open'"
+    };
     format!(
-        "(SELECT CASE WHEN EXISTS (
-            SELECT 1 FROM questions q WHERE q.from_thread = t.id AND q.factory_order IS NULL
-            AND (q.project IS NULL OR q.project = t.project)
-            AND (q.answered_by = 'owner'{open})
-            AND NOT EXISTS (SELECT 1 FROM sessions s
-                WHERE s.id = q.session_id AND s.thread = t.id
-                AND s.factory_order IS NOT NULL AND s.factory_order <> o.id)
-         ) THEN NULL ELSE (SELECT count(*) FROM questions q
-             WHERE q.from_thread = t.id AND q.factory_order = o.id AND q.answered_by = 'owner')
-         END FROM threads t WHERE t.id = o.thread AND t.created_at = o.created_at
-         AND t.project = o.project AND t.slug = o.slug AND t.repo = o.repo)"
+        "CASE WHEN EXISTS (SELECT 1 FROM questions q WHERE {COMPATIBLE_QUESTION}
+            AND ((q.factory_order IS NULL AND q.answered_by = 'owner') OR ({open})))
+         THEN NULL ELSE coalesce(o.pruned_owner_questions,
+            (SELECT (SELECT count(*) FROM questions q WHERE q.from_thread = t.id
+                        AND q.factory_order = o.id AND q.answered_by = 'owner')
+             FROM threads t WHERE t.id = o.thread AND t.created_at = o.created_at
+                AND t.project = o.project AND t.slug = o.slug AND t.repo = o.repo)) END"
     )
 }
 
@@ -222,14 +229,18 @@ pub(super) fn keep_owner_questions(conn: &Connection, gone: &str, value: &dyn To
     Ok(())
 }
 
-/// General pruning can leave an open question answerable. Add the answer
-/// to the saved total in the same transaction that accepts it.
+/// General pruning can leave an open question answerable. A delayed
+/// owner answer either adds to the saved total or makes it unknown.
 pub(super) fn keep_late_owner_answer(conn: &Connection, question: &str) -> Res<()> {
     execute(
         conn,
-        "UPDATE factory_orders SET pruned_owner_questions = pruned_owner_questions + 1
-         WHERE closed_at IS NULL AND pruned_owner_questions IS NOT NULL
-           AND id = (SELECT factory_order FROM questions WHERE id = ?)",
+        &format!(
+            "UPDATE factory_orders AS o SET pruned_owner_questions = CASE
+                 WHEN o.id = (SELECT factory_order FROM questions WHERE id = ?1)
+                 THEN o.pruned_owner_questions + 1 END
+             WHERE o.closed_at IS NULL AND o.pruned_owner_questions IS NOT NULL
+                 AND EXISTS (SELECT 1 FROM questions q WHERE q.id = ?1 AND {COMPATIBLE_QUESTION})"
+        ),
         [question],
     )?;
     Ok(())
@@ -652,8 +663,7 @@ impl Storage {
                 if phase.closes() {
                     let questions: Option<i64> = conn.query_row(
                         &format!(
-                            "SELECT coalesce(o.pruned_owner_questions, {})
-                             FROM factory_orders o WHERE o.id = ?",
+                            "SELECT {} FROM factory_orders o WHERE o.id = ?",
                             owner_questions(false)
                         ),
                         [&order.id],

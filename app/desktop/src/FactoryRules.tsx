@@ -1,9 +1,10 @@
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
-import { Button } from '#components/ui/button';
+import { Button, type Wait } from '#components/ui/button';
 import { dated } from './board';
 import { ordersOf } from './factory';
 import { adds, seenIn, troubleOf, type RuleHealth } from './line';
+import { WaitingLine } from './waiting-line';
 
 const names: Record<string, string> = {
   guidance: 'Consignes', steps: 'Étapes', keep: 'Noms réservés', reviewers: 'Relecteurs', wakes: 'Réveils',
@@ -22,9 +23,10 @@ interface Props {
   remove: (label: string) => void;
   refuse: (one: { id: string }) => void;
   disabled: boolean;
+  dismissal?: { id: string; wait?: Wait; problem?: string };
 }
 
-export function RuleHistory({ health, now, guidance, remove, refuse, disabled }: Props) {
+export function RuleHistory({ health, now, guidance, remove, refuse, disabled, dismissal }: Props) {
   const { rules, capacity, blocked, sample } = health;
   if (!rules.length && !blocked.length) return null;
   return (
@@ -37,7 +39,8 @@ export function RuleHistory({ health, now, guidance, remove, refuse, disabled }:
               <li key={one.id} className="grid min-w-0 justify-items-start gap-1 wrap-anywhere">
                 <span>{troubleOf(one)} · {seenIn(one)}</span>
                 {one.add && <span className="text-muted-foreground">{adds({ ...one, add: one.add })}</span>}
-                <Button variant="ghost" disabled={disabled} onClick={() => refuse(one)}>Écarter</Button>
+                <Button variant="ghost" disabled={disabled} wait={dismissal?.id === one.id ? dismissal.wait : undefined} onClick={() => refuse(one)}>Écarter</Button>
+                {dismissal?.id === one.id && <WaitingLine wait={dismissal.wait} problem={dismissal.problem} />}
               </li>
             ))}
           </ul>

@@ -376,8 +376,11 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
   const stale = moved && count && !reviewing;
   const lessons = read.lessons.filter((one) => changes(was, taught(was, one), recipe.wakes).length);
   const sends = !!(count || read.problem);
+  const dismissal = pending?.id ? { id: pending.id, wait: pending.wait }
+    : missed?.id ? { id: missed.id, problem: missed.text } : undefined;
   /** What it was about can have left the page since. */
-  const astray = missed && !(missed.id ? !reviewing && lessons.some(({ id }) => id === missed.id) : sends) ? missed.text : undefined;
+  const shown = !reviewing && (lessons.some(({ id }) => id === missed?.id) || read.health?.blocked.some(({ id }) => id === missed?.id));
+  const astray = missed && !(missed.id ? shown : sends) ? missed.text : undefined;
   const warning = stale
     ? [
         error === lineChanged + '.' ? 'Rien n’est enregistré.' : (error ?? astray),
@@ -585,6 +588,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
               guidance={now.guidance}
               refuse={(lesson) => save(read, lesson)}
               disabled={offline || !!pending || moved}
+              dismissal={dismissal}
               remove={(label) => change({ guidance: draft.guidance.split('\n').filter((s) => s.trim() !== label).join('\n') })}
             />
           )}
@@ -619,7 +623,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
                         </>
                       )}
                     </div>
-                    {(pending ?? missed)?.id === one.id && <WaitingLine wait={pending?.wait} problem={missed?.text} />}
+                    {dismissal?.id === one.id && <WaitingLine wait={dismissal.wait} problem={dismissal.problem} />}
                   </li>
                 ))}
               </ul>

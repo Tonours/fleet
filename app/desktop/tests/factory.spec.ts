@@ -3030,12 +3030,12 @@ test('Factory learning compares the full request and expectations when an order 
   };
   expect(start(request)).toMatchObject({ order: 'menu' });
   abandon();
-  for (const change of [{ task: 'Menu\nClose it' }, { expected: 'Closes' }, { mustNotChange: 'Sidebar' }]) {
+  for (const change of [{ task: 'Menu\nClose it' }, { expected: 'Closes' }, { mustNotChange: 'Sidebar' }, { slug: 'menu-again' }, { repo: '/work/api-alias' }]) {
     start({ ...request, ...change });
     expect(await read()).toMatchObject({ order: { learning: { restart: null } } });
     abandon();
   }
-  start({ ...request, slug: 'menu-again', repo: '/work/api-alias' });
+  start(request);
   expect(peer.orders[0].id).not.toBe('menu');
   expect(await read()).toMatchObject({ order: { learning: { restart: peer.orders[0].id, restartSource: 'request' } } });
 });
@@ -3099,7 +3099,7 @@ test('Factory learning separates a restart from a delivered change and leaves au
 });
 
 test('Factory learning keeps blocked work visible and retiring a rule goes through the normal diff', { tag: '@flow' }, async ({ page }) => {
-  const { chat } = await factory(page, [merge], peer => {
+  const { chat, holdRequest } = await factory(page, [merge], peer => {
     peer.learning = true;
     const label = 'Keep the regression example.';
     peer.lines.web = { revision: 'r1', workflow: { ...plain, guidance: [label] } };
@@ -3120,7 +3120,16 @@ test('Factory learning keeps blocked work visible and retiring a rule goes throu
   await expect(line).toContainText('0 sur 10');
   await line.getByRole('button', { name: 'Retirer du brouillon' }).click();
   await expect(line.getByLabel('Consignes pour l’agent')).toHaveValue('');
-  await blocked.getByRole('button', { name: 'Écarter' }).click();
+  const dismiss = blocked.getByRole('button', { name: 'Écarter' });
+  const held = holdRequest('line');
+  await dismiss.click();
+  await expect.poll(held.waiting).toBe(true);
+  await expect(blocked.locator('button[data-waiting]')).toBeDisabled();
+  const refused = chat.factory.line({ project: 'web' });
+  if (typeof refused === 'string') throw new Error('Expected the project line');
+  held.release({ ...refused, refused: 'order workflow refused: this proposal cannot be dismissed' });
+  await expect(blocked.getByRole('alert')).toContainText('this proposal cannot be dismissed');
+  await dismiss.click();
   await expect(line.getByRole('status')).toContainText('Proposition écartée');
   expect(chat.factory.lines.web.workflow.dismissed).toEqual(['check:lint']);
   expect(chat.factory.lines.web.workflow.guidance).toEqual(['Keep the regression example.']);

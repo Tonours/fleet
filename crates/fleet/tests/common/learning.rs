@@ -1672,6 +1672,84 @@ fn closing_an_order_keeps_owner_questions_before_either_prune_path() {
 }
 
 #[test]
+fn a_late_unattributed_answer_can_invalidate_a_pruned_count() {
+    run(async {
+        for (project, expected) in [(None, Value::Null), (Some("p2"), json!(0))] {
+            let line = Line::new(RECIPE).await;
+            let storage = &line.env.storage;
+            let order = storage.order(&line.id).unwrap().unwrap();
+            line.env
+                .end_session("s1", fleet::storage::db::SessionOutcome::Gone);
+            db(&line.env)
+                .execute(
+                    "UPDATE threads SET state='resolved',resolution='owner',resolved_at=created_at WHERE id=?",
+                    [&order.thread],
+                )
+                .unwrap();
+            storage.prune("2099-01-01T00:00:00.000Z").unwrap();
+            assert!(storage.thread(&order.thread).unwrap().is_none());
+            let question = NewQuestion {
+                id: "late".into(),
+                from: QuestionFrom::Thread(order.thread.clone()),
+                project: project.map(str::to_string),
+                chain: order.thread.clone(),
+                digest: "late".into(),
+                session_id: None,
+                text: "A delayed question".into(),
+                options: Vec::new(),
+                created_at: order.created_at.clone(),
+            };
+            storage.record_question(&question).unwrap();
+            answered(&line, "late", 1, [None, Some("reply")], "owner");
+            storage.prune("2099-01-01T00:00:00.000Z").unwrap();
+            assert_eq!(count(&line.env, "questions"), 0);
+            assert!(
+                storage
+                    .move_order(&order, OrderPhase::Delivered, "daemon", "merged")
+                    .unwrap()
+            );
+            let facts = storage.order_facts(&order.id).unwrap();
+            assert_eq!(facts.last().unwrap().body["ownerQuestions"], expected);
+        }
+    });
+}
+
+#[test]
+fn an_open_bound_question_leaves_the_closing_count_unknown() {
+    run(async {
+        for prune in [false, true] {
+            let line = Line::new(RECIPE).await;
+            let storage = &line.env.storage;
+            let order = storage.order(&line.id).unwrap().unwrap();
+            asks(&line, "still-open", |q| q.session_id = Some("s1".into()));
+            if prune {
+                line.env
+                    .end_session("s1", fleet::storage::db::SessionOutcome::Gone);
+                db(&line.env)
+                    .execute(
+                        "UPDATE threads SET state='resolved',resolution='owner',resolved_at=created_at WHERE id=?",
+                        [&order.thread],
+                    )
+                    .unwrap();
+                storage.prune("2099-01-01T00:00:00.000Z").unwrap();
+                assert!(storage.thread(&order.thread).unwrap().is_none());
+            }
+            assert!(
+                storage
+                    .move_order(&order, OrderPhase::Delivered, "daemon", "merged")
+                    .unwrap()
+            );
+            let facts = storage.order_facts(&order.id).unwrap();
+            let closed = &facts.last().unwrap().body;
+            assert_eq!(closed.get("ownerQuestions"), Some(&Value::Null));
+            answered(&line, "still-open", 1, [None, Some("reply")], "owner");
+            let facts = storage.order_facts(&order.id).unwrap();
+            assert_eq!(&facts.last().unwrap().body, closed);
+        }
+    });
+}
+
+#[test]
 fn questions_belong_to_the_live_thread_after_a_legacy_id_is_reused() {
     run(async {
         let line = Line::new(RECIPE).await;

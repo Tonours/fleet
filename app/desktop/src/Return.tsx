@@ -399,5 +399,14 @@ export function useReturn(
   // Only mark the shown lists as late once the journal cursor advances past them (`behind`):
   // while the cursor matches, the shown lists are still the present (covered by moved.spec.ts),
   // and `problem` still triggers automatic retries on subsequent polls above.
-  return { summary: recap, lists, late: problem && behind ? lists?.board.at : undefined, mark };
+  return {
+    summary: recap,
+    lists,
+    late: problem && behind ? lists?.board.at : undefined,
+    decided: preview ? (preview.decided ?? null) : undefined,
+    decidedBoard: preview?.lists?.board,
+    decidedProblem: problem,
+    reread,
+    mark,
+  };
 }

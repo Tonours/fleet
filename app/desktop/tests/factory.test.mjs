@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { changes, mistakes, receiptOf, refusal, slugOf, troubleOf, written } from '../src/line.ts';
+import { changes, compared, mistakes, receiptOf, refusal, rows, ruled, sameLine, slugOf, troubleOf, written } from '../src/line.ts';
 import { age, costIn, costOf, draftOf, factText, factTone, fails, isContested, outageOf, ranked, readBy, restsOn, sameAs, say, span, studyState, waitingIn } from '../src/factory.ts';
 import { briefly, cautionOf, detailed, flowOf, heardOf, leftOf, optionalOf, owedOf, provedOf, rereads, stateOf } from '../src/flow.ts';
 import { causeOf } from '../src/holds.ts';
@@ -18,7 +18,10 @@ const part = (file, from, to) => {
   return source.slice(start, end);
 };
 /** It has a cause that this window knows. */
-const holds = (text) => causeOf({ hold: text, action: text, evidence: [], pr: null })?.kind !== 'unknown';
+const holds = (text) => {
+  const cause = causeOf({ hold: text, action: text, evidence: [], pr: null });
+  return !!cause && cause.kind !== 'unknown';
+};
 /** The sentences of a Rust source: its texts with a space. A line that ends with a backslash goes on. */
 const sentences = (source) =>
   [...source.replace(/^\s*\/\/.*$/gm, '').matchAll(/"((?:[^"\\]|\\.)*)"/gs)]
@@ -74,7 +77,7 @@ test('a refusal of what the window asks has its French words', () => {
   assert.equal(refusal('thread start refused: web/export is already a live thread (web-1)'), 'Un agent porte déjà ce nom. Choisis-en un autre');
   assert.match(refusal('thread start refused: web/export is held by resolved thread web-1 (merged): start it under another slug'), /^Un agent porte déjà ce nom/);
   assert.match(refusal('order web-1 is recorded, but its thread did not start: no worktree; see `fleet order show web-1`'), /^L’ordre est enregistré.* : no worktree\./);
-  assert.equal(refusal('order workflow refused: the line of web changed since it was read: read it again'), 'Cette ligne a changé entre-temps');
+  assert.equal(refusal('order workflow refused: the line of web changed since it was read: read it again'), 'Ces étapes ont changé entre-temps');
   assert.equal(refusal('mustNotChange takes one line of up to 300 characters'), '« À ne pas changer » tient en une ligne de 300 caractères au plus, sans tabulation');
   assert.match(refusal('order start refused: order web-1 carries this request without these expectations'), /^Un ordre porte déjà cette demande, sans ces attentes/);
 });
@@ -83,15 +86,29 @@ const plain = { threatAlways: false, keep: [], reviewers: [], wakes: null, steps
 
 test('a line is compared part by part, and its mistakes are said before it is sent', () => {
   assert.deepEqual(changes(plain, plain, 3), []);
-  assert.deepEqual(changes(plain, { ...plain, wakes: 1, keep: ['db'] }, 3), [
-    { what: 'Noms réservés', before: '(rien)', after: 'db' },
-    { what: 'Fleet t’appelle', before: 'après 3 réveils sans résultat', after: 'après 1 réveil sans résultat' },
+  assert.deepEqual(changes(plain, { ...plain, wakes: 1, keep: ['db'] }, 3), ['keep', 'wakes']);
+  assert.ok(sameLine({ ...plain, steps: [{ ask: 'Run lint', name: 'lint' }] }, { ...plain, steps: [{ name: 'lint', ask: 'Run lint' }] }, 3));
+  assert.ok(sameLine(plain, { ...plain, wakes: 3 }, 3));
+  assert.ok(!sameLine(plain, { ...plain, dismissed: ['lint'] }, 3));
+  assert.deepEqual(rows.keep({ ...plain, keep: ['db'] }, { keep: ['scripts'] }), ['scripts, db']);
+  assert.match(rows.stop(plain, { wakes: 3 })[0], /trois essais/);
+  assert.deepEqual(compared(['a', 'b', 'c'], ['a', 'd', 'c']), [
+    { text: 'a', is: 'kept' }, { text: 'b', is: 'gone' }, { text: 'd', is: 'new' }, { text: 'c', is: 'kept' },
   ]);
   assert.equal(changes(plain, { ...plain, keep: ['(rien)'] }, 3).length, 1);
   assert.deepEqual(mistakes(plain), []);
   assert.equal(mistakes({ ...plain, keep: ['a/b', 'Db', 'db'], steps: [{ name: 'x', ask: '' }], guidance: ['y'.repeat(301)] }).length, 4);
   assert.equal(mistakes({ ...plain, guidance: ['npm\tci'] }).length, 1);
   assert.deepEqual(written({ ...plain, keep: ' db \n\n', guidance: '', steps: [{ name: ' ', ask: '' }] }, []), { ...plain, keep: ['db'] });
+});
+
+test('each rule counts characters, its mark counts positions in the field', () => {
+  const full = 'é'.repeat(299) + '🍏';
+  const start = 'un\n  \n  ' + full;
+  assert.equal(ruled(start).past, '');
+  assert.deepEqual(ruled(start + '🍎  \ntrois'), { from: start.length, past: '🍎', says: 'Consigne 2 : 1 caractère de trop, 300 au plus' });
+  assert.equal(ruled('a\n'.repeat(10) + '  plus').past, 'plus');
+  assert.match(ruled('a\n'.repeat(5000)).says, /^4990 consignes de trop/);
 });
 
 test('a log pasted in a line is read once', (t) => {

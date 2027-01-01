@@ -19,6 +19,7 @@ import {
   type Target,
 } from './board';
 import { many, Rows, useHand, useMoves, useRowMenu, useRows, useStill } from './Day';
+import type { WorkActs } from './FactoryLine';
 import { LineAct } from './ListSection';
 import { usePoll } from './pollClock';
 import { holding, onMachine, type Day, type Work } from './works';
@@ -75,7 +76,7 @@ export function Readings({ board, error, freshness, works = 0 }: {
  * The page of a machine: whether it answers, what it works on, what is stuck there, and how old each of its readings is.
  * Once it gives no sign any more, what it last said stays, with its hour and what to do.
  */
-export function Machine({ target, board, error, freshness, day, agents, skew, reading, whole, visit, unfolded, heading, strip, run, notes, lists, kept, retry, open, create, write }: {
+export function Machine({ target, board, error, freshness, day, agents, acts, skew, reading, whole, visit, unfolded, heading, strip, run, notes, lists, kept, retry, open, create, write }: {
   target: Target;
   board: Snapshot;
   /** Why it could not be read again. */
@@ -83,6 +84,7 @@ export function Machine({ target, board, error, freshness, day, agents, skew, re
   freshness: SourceFreshness;
   day: Day;
   agents: readonly ObservedAgent[];
+  acts: WorkActs;
   /** The hour of the daemon, against the one of this window. */
   skew: number;
   /** The orders are still on their way: the works are not all there yet. */
@@ -144,7 +146,7 @@ export function Machine({ target, board, error, freshness, day, agents, skew, re
     if (!all && works.findIndex(({ key }) => key === work.key) >= many) spread();
     open(work);
   };
-  const row = useRowMenu(works, hand, press);
+  const row = useRowMenu(works, hand, press, acts);
   const walk = useRows(page);
   return (
     <section

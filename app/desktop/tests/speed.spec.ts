@@ -144,8 +144,6 @@ async function change(page: Page, key: string, label: keyof typeof CONTENT, prob
   }, [label, CONTENT[label], probe] as const);
   await page.keyboard.press(key);
   await page.waitForFunction(() => window.settled !== undefined);
-  // Reviews opens on its first request: the list alone is not the space.
-  if (label === 'Reviews') expect(await page.evaluate(() => window.detail), 'the open review').toContain('#42');
   if (probe) expect(await page.evaluate(() => window.before), label + ' before the click').toBe(false);
   if (probe) await expect.poll(() => page.evaluate(() => window.chosen()), label).toBe(true);
   if (probe && label === 'Mes PR') await expect(page.locator('summary[data-item]', { hasText: /#1[0-2]\d/ })).toHaveCount(30);

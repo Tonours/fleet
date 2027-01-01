@@ -64,7 +64,7 @@ export function usePull(scope: Scope, pr: Pick<Personal, 'repo' | 'number' | 'he
   const [fileTime, stamp] = useState('');
   const [demo, preview] = useState<Page>();
   const [busy, wait] = useState(false);
-  const [problem, warn] = useState<'changed' | 'failed'>();
+  const [problem, warn] = useState<'changed' | 'unavailable' | 'failed'>();
   const generation = useRef(0);
   const revision = useRef(pr.head);
   function replace(next?: Page) {
@@ -106,6 +106,10 @@ export function usePull(scope: Scope, pr: Pick<Personal, 'repo' | 'number' | 'he
       if (result.state === 'changed') {
         replace();
         warn(part === 'detail' ? 'changed' : undefined);
+        return;
+      }
+      if (result.state === 'unavailable') {
+        warn('unavailable');
         return;
       }
       if (

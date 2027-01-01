@@ -3436,10 +3436,11 @@ fn a_session_starting_during_a_study_window_can_overlap_after_a_clock_rollback()
                 ("other", "other", start, "00:02"),
             ] {
                 conn.execute(
-                    "INSERT INTO sessions(id,run_id,kind,harness,cwd,thread,started_at,ended_at,outcome)
-                     VALUES(?1,?2,'pane','codex',?3,?4,?5,?6,'ended')",
+                    "INSERT INTO sessions(id,run_id,kind,harness,cwd,thread,started_at,ended_at,outcome,launch)
+                     VALUES(?1,?2,'pane','codex',?3,?4,?5,?6,'ended',json_object('home',?7))",
                     rusqlite::params![id, made.env.run_id, made.repo, thread,
-                        format!("2026-11-30T{from}:00.000Z"), format!("2026-11-30T{to}:00.000Z")],
+                        format!("2026-11-30T{from}:00.000Z"), format!("2026-11-30T{to}:00.000Z"),
+                        format!("{}/codex", made.env.dir)],
                 ).unwrap();
             }
             made.call(json!({"act":"run"})).await.unwrap();

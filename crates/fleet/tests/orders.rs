@@ -8881,6 +8881,8 @@ fn a_wake_stays_while_the_same_work_is_owed_and_goes_once_it_changes() {
                 ThreadState::Sleeping
             };
             assert_eq!(made.line.thread().state, state, "{then}");
+            let left = storage.pending_wakes(&thread).expect("wakes");
+            assert!(left.is_empty(), "{then}: typed or dropped");
         }
     });
 }
@@ -8959,6 +8961,8 @@ fn a_wake_for_failed_checks_stays_while_one_of_them_is_still_to_fix() {
                 ThreadState::Sleeping
             };
             assert_eq!(made.line.thread().state, state, "{then}");
+            let left = storage.pending_wakes(&thread).expect("wakes");
+            assert!(left.is_empty(), "{then}: typed or dropped");
             if then == "another one is skipped" {
                 made.asleep(|_| wakes(&made.line.env).len() == 1).await;
                 let told = &wakes(&made.line.env)[0];
@@ -9041,25 +9045,39 @@ fn a_wake_for_a_failed_check_waits_for_the_owners_answer() {
 #[test]
 fn a_wake_that_is_no_longer_due_once_its_pane_answers_is_never_typed() {
     run(async {
-        for passes in [true, false] {
+        for then in ["nothing", "it passes", "its owner is asked"] {
+            let (passes, asked) = (then == "it passes", then == "its owner is asked");
             let made = Rc::new(handed_to_macos().await);
             let env = &made.line.env;
             let on = |macos: &str| needs(&made.line, &["macos"], &[("macos", 15, macos)]);
-            let (failed, then) = (
+            let (failed, next) = (
                 on("FAILURE"),
                 on(if passes { "SUCCESS" } else { "FAILURE" }),
             );
             made.line.answer(&[failed]);
-            // The look at its pane leaves time for another read of the order.
+            // The look at its pane leaves time for another read of the order, or a question.
             let looked = Rc::new(Cell::new(false));
             let (owner, looks) = (Rc::downgrade(&made), Rc::clone(&looked));
             *env.panes.state_hook.borrow_mut() = Some(Rc::new(move |_| {
                 let made = owner.upgrade().expect("the order");
                 let first = !wakes(&made.line.env).is_empty() && !looks.replace(true);
-                let then = then.clone();
+                let next = next.clone();
                 Box::pin(async move {
-                    if first {
-                        made.line.answer(&[then]);
+                    if first && asked {
+                        let storage = &made.line.env.storage;
+                        let thread = made.line.thread().id;
+                        asks(&made.line, "q7", |question| {
+                            question.chain = format!("thread:{thread}");
+                        });
+                        let fields = ThreadFields::default();
+                        let blocked =
+                            storage.set_thread_state(&thread, ThreadState::Blocked, &fields);
+                        blocked.expect("blocked");
+                        let at = "2026-10-17T00:00:30.000Z";
+                        let handed = storage.escalate_question("q7", "Go?", None, at);
+                        assert!(handed.expect("handed over"));
+                    } else if first {
+                        made.line.answer(&[next]);
                         made.orders.sweep().await.expect("sweep");
                         made.orders.sweep().await.expect("sweep");
                     }
@@ -9074,15 +9092,17 @@ fn a_wake_that_is_no_longer_due_once_its_pane_answers_is_never_typed() {
             };
             made.asleep(|_| looked.get()).await;
             let id = made.line.thread().id;
-            for _ in 0..500 {
+            for _ in 0..if asked { 20 } else { 500 } {
                 env.threads.sweep().await.expect("sweep");
                 if env.storage.pending_wakes(&id).expect("wakes").is_empty() {
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
-            assert_eq!(typed(), usize::from(!passes), "passes: {passes}");
-            assert_eq!(wakes(env).is_empty(), passes, "passes: {passes}");
+            assert_eq!(typed(), usize::from(then == "nothing"), "{then}");
+            assert_eq!(wakes(env).is_empty(), passes, "{then}");
+            let left = env.storage.pending_wakes(&id).expect("wakes").len();
+            assert_eq!(left, usize::from(asked), "{then}");
         }
     });
 }

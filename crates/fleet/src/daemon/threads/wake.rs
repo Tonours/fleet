@@ -127,18 +127,25 @@ impl Threads {
         }))
     }
 
-    /// Whether these wakes, once due, are to be looked at again by the next sweep: what
-    /// they tell of can change while a pane starts or a handoff is read.
+    /// Whether these wakes, once due, are left to the next sweep: what they tell of can
+    /// change while a pane starts or a handoff is read. Those that are over are dropped,
+    /// so the text made for all of them is made again without them.
     fn wakes_held(&self, id: &str, wakes: &[WakeRecord]) -> CallResult<bool> {
         if self.mission_held(id)? || self.review_wake_held(wakes)? {
             return Ok(true);
         }
+        let mut held = false;
         for wake in wakes {
-            if !matches!(self.order_wake(wake)?, None | Some(OrderWake::Due)) {
-                return Ok(true);
+            match self.order_wake(wake)? {
+                Some(OrderWake::Over) => {
+                    self.storage.drop_wake(&wake.key)?;
+                    held = true;
+                }
+                Some(OrderWake::Held) => held = true,
+                Some(OrderWake::Due) | None => {}
             }
         }
-        Ok(false)
+        Ok(held)
     }
 
     async fn wake_step(self: &Rc<Self>, id: &str) -> CallResult<()> {

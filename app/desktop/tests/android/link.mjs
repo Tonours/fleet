@@ -179,8 +179,10 @@ const sameTop = (a, b) => Math.abs(a - b) < 3;
 async function turnBack() {
   const field = () => page.evaluate(`(() => {
     const field = document.querySelector('${message}');
+    const pane = field.closest('.scroller');
     return { height: innerHeight, clips: !!document.querySelector('[data-clips]'),
-      folded: !!field.closest('[data-compact]'), top: field.getBoundingClientRect().top, held: document.activeElement === field };
+      folded: !!field.closest('[data-compact]'), top: field.getBoundingClientRect().top, held: document.activeElement === field,
+      paneScroll: pane?.scrollTop, paneTop: pane?.getBoundingClientRect().top, pageScroll: scrollY, viewportTop: visualViewport?.offsetTop };
   })()`);
   let prior;
   let since = 0;

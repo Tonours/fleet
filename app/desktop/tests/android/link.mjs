@@ -161,6 +161,7 @@ async function turnBack() {
         .some(move => move.playState === 'running' && move.effect.getTiming().iterations === 1)`), 40_000);
     const up = await top();
     shell('input keyevent BACK');
+    let asked = Date.now();
     const point = await until('the field on its way down', async () => {
       const now = await page.evaluate(`(() => {
         const { left, top, width, height } = document.querySelector('${message}').getBoundingClientRect();
@@ -169,8 +170,13 @@ async function turnBack() {
       /** It goes down: near its end, and by its lower edge (kept above the resting controls under it), the finger has the longest before the field has left it. */
       if (now.height === full && now.clips && now.top >= up + (before - up) * 0.75) return { x: now.x, y: now.y };
       if (now.height === full && !now.clips && Math.abs(now.top - before) < 2) return 'missed';
+      /** Android can lose a BACK that comes as it ties the field to its keyboard: nothing moved, so the key is pressed again. */
+      if (now.height < full && !now.clips && ime() && Date.now() - asked > 8000) {
+        shell('input keyevent BACK');
+        asked = Date.now();
+      }
       throw new Error(JSON.stringify({ full, up, before, ...now }));
-    });
+    }, 40_000);
     if (point === 'missed') return point;
     await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
     await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });

@@ -1,0 +1,381 @@
+import { expect, test, type Page } from '@playwright/test';
+import { cause, day, night, now, portal, search } from './beside';
+import { order } from './factory';
+import { enlarge, goBack, pocket, small, unfit } from './phone';
+import {
+  here,
+  journal,
+  machine,
+  poll,
+  scrolls,
+  seedMessages,
+  visit,
+} from './rig';
+
+test.use({ timezoneId: 'Europe/Paris' });
+
+const minute = 60_000;
+const field = (page: Page) => page.locator('#main-pane [data-part=composer] textarea');
+const transcript = (page: Page) => page.locator('#main-pane [data-part=transcript]');
+const today = (page: Page) => page.getByRole('region', { name: 'Aujourd’hui', exact: true });
+
+async function start(page: Page, { seeded = 12, pending = false, skills = false } = {}) {
+  const base = night();
+  const dark = order('dark', 'reviewing', now, { title: 'Thème sombre', threadId: 't-dark' });
+  const exporter = order('export', 'building', now, { title: 'Exporter les factures', threadId: 't-export' });
+  const rig = await day(page, {
+    subjects: [
+      { ...portal, state: 'working' },
+      { ...search },
+      { ...portal, id: 't-dark', agent: 'Zora', slug: 'dark', state: 'working' },
+      { ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working' },
+    ],
+    asks: [{ ...cause, minutes: 45 }],
+    moved: base.moved,
+    decided: {
+      proposals: 1,
+      items: [
+        {
+          id: 'dec-1',
+          at: new Date(now - 30 * minute).toISOString(),
+          by: 'chief',
+          thread: 't2',
+          asker: 'portail/filtres-de-recherche',
+          question: 'Garder l’ordre des colonnes ?',
+          answer: 'Oui.',
+          why: null,
+        },
+      ],
+    },
+    today: true,
+    adjust(board) {
+      if (skills) board.desktop.skills = true;
+      board.prs = {
+        total: 1,
+        read: 1,
+        readAt: new Date(now - 2 * minute).toISOString(),
+        groups: [
+          {
+            key: 'merge',
+            items: [
+              {
+                repo: 'atelier/portail',
+                number: 42,
+                title: 'Corriger le tri',
+                head: 'fix/tri',
+                fact: 'Prêt à fusionner',
+                forYou: true,
+                updatedAt: new Date(now - 5 * minute).toISOString(),
+              },
+            ],
+          },
+        ],
+        requests: [],
+      };
+    },
+    prepare(chat) {
+      Object.assign(chat.factory, {
+        enabled: true,
+        acts: true,
+        projects: ['portail'],
+        orders: [dark, exporter],
+      });
+      seedMessages(chat, seeded);
+      if (pending) {
+        chat.turns.push({
+          operation: 'op-live',
+          conversation: 'global',
+          previous: seeded,
+          seq: seeded + 1,
+          message: 'Où en est la CI ?',
+          recipient: 'chief',
+          sent: now - minute,
+          state: 'pending',
+          reply: null,
+          finished: null,
+        });
+      }
+    },
+  });
+  const calls = journal(rig.chat);
+  return { ...rig, calls };
+}
+
+test('One mounted Conversation survives Aujourd’hui, Usine, order, Mes PR, Ce qu’il fait pour toi, Fleet and back without extra reads or double sends', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const { calls, holdRequest } = await start(page, { seeded: 24, pending: true });
+  const main = page.locator('#main-pane main');
+  await expect(main).toContainText('Tour 23');
+
+  // Queue two messages while a reply is pending.
+  const opWait = holdRequest('operation');
+  await field(page).fill('Et préviens-moi si elle recasse.');
+  await field(page).press('Enter');
+  await field(page).fill('Garde docs pour demain.');
+  await field(page).press('Enter');
+  await expect(page.locator('#main-pane')).toContainText('Deux messages partiront ensuite.');
+  await expect.poll(opWait.waiting).toBe(true);
+
+  // Attach a file and write a draft with the caret in the middle (index 7).
+  await page.locator('#main-pane input[type=file]').setInputFiles({
+    name: 'notes.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('hello'),
+  });
+  await expect(page.locator('#main-pane [data-part=attachment-chip]')).toContainText('notes.txt');
+  await field(page).fill('Bonjour le Chief');
+  await field(page).evaluate((el: HTMLTextAreaElement) => {
+    el.focus();
+    el.setSelectionRange(7, 7);
+    el.dispatchEvent(new Event('select'));
+  });
+  expect(await field(page).evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([7, 7]);
+
+  // Scroll up to a specific reading place in the conversation right before leaving Aujourd'hui.
+  await scrolls(main, 400);
+  const readAt = await main.evaluate((el) => el.scrollTop);
+  expect(readAt).toBeGreaterThan(300);
+  const readingTurn = await main.evaluate((el) => {
+    const top = el.getBoundingClientRect().top;
+    const hit = [...el.querySelectorAll<HTMLElement>('[data-part=message]')].find(
+      (msg) => msg.getBoundingClientRect().bottom > top + 8,
+    );
+    return hit?.getAttribute('data-turn-seq');
+  });
+  expect(readingTurn).toBeTruthy();
+
+  // Freeze baseline RPC counts before navigating through every space.
+  const convReadsBefore = calls.filter((q) => q.conversation).length;
+  const sendsBefore = calls.filter((q) => q.message).length;
+
+  // 1. Usine (list)
+  await visit(page, 'Usine');
+  await expect(page.getByRole('list', { name: 'Ordres' })).toBeVisible();
+  // 2. An order (work sheet)
+  await page.getByRole('list', { name: 'Ordres' }).getByRole('button', { name: /Thème sombre/ }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
+  // 3. Mes PR
+  await visit(page, 'Mes PR');
+  await expect(page.locator('section[aria-label="Mes PR"]')).toBeVisible();
+  // 4. Ce qu'il fait pour toi (via palette) -> exact scrollTop preserved across all same-width views.
+  await page.keyboard.press('Control+k');
+  await page.getByRole('dialog', { name: 'Rechercher' }).getByRole('searchbox').fill('Ce qu’il fait');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-part=chief-page] h1')).toHaveText('Ce qu’il fait pour toi');
+  await expect.poll(() => main.evaluate((el, at) => Math.abs(el.scrollTop - at), readAt)).toBeLessThanOrEqual(2);
+  // 5. Fleet
+  await visit(page, 'Fleet');
+  await expect(here(page)).toHaveText(/^Fleet/);
+  // 6. Back to Aujourd'hui
+  await visit(page, 'Aujourd’hui');
+  await expect(today(page)).toBeVisible();
+
+  // Everything survived intact: draft, caret, attachment, 2 queued messages, reading place.
+  await expect(field(page)).toHaveValue('Bonjour le Chief');
+  expect(await field(page).evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([7, 7]);
+  await expect(page.locator('#main-pane [data-part=attachment-chip]')).toContainText('notes.txt');
+  await expect(page.locator('#main-pane')).toContainText('Deux messages partiront ensuite.');
+  await expect(main.locator(`[data-part=message][data-turn-seq="${readingTurn}"]`)).toBeInViewport();
+
+  // Zero extra conversation reads were asked by changing views, and nothing was sent twice.
+  expect(calls.filter((q) => q.conversation).length).toBe(convReadsBefore);
+  expect(calls.filter((q) => q.message).length).toBe(sendsBefore);
+  opWait.pass();
+});
+
+test('Readable left-page width rule holds to the exact pixel on both sides of each edge', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+
+  // Aujourd'hui, Machine, Ce qu'il fait pour toi: beside at >= 900 px (or >= 640 px when height <= 560 px).
+  const checkSheetEdge = async (name: string) => {
+    await page.setViewportSize({ width: 900, height: 700 });
+    await expect(transcript(page), `${name} at 900x700`).toBeVisible();
+    const [left900, right900] = await Promise.all([
+      page.locator('#day-pane').boundingBox(),
+      page.locator('#main-pane').boundingBox(),
+    ]);
+    expect(left900!.width, `${name} left width at 900`).toBeGreaterThanOrEqual(590);
+    expect(left900!.x + left900!.width, `${name} side-by-side at 900`).toBeLessThanOrEqual(right900!.x + 1);
+
+    await page.setViewportSize({ width: 899, height: 700 });
+    await expect(transcript(page), `${name} at 899x700`).toBeHidden();
+    await expect(page.locator('#main-pane [data-part=open-exchange]'), `${name} Échange at 899x700`).toBeVisible();
+
+    await page.setViewportSize({ width: 640, height: 390 });
+    await expect(transcript(page), `${name} at 640x390`).toBeVisible();
+    await page.setViewportSize({ width: 639, height: 390 });
+    await expect(transcript(page), `${name} at 639x390`).toBeHidden();
+    await expect(page.locator('#main-pane [data-part=open-exchange]'), `${name} Échange at 639x390`).toBeVisible();
+  };
+
+  await checkSheetEdge('Aujourd’hui');
+
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await machine(page);
+  await checkSheetEdge('Machine');
+
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await page.locator('[data-part=open-chief-page]').click();
+  await expect(page.locator('[data-part=chief-page] h1')).toHaveText('Ce qu’il fait pour toi');
+  await checkSheetEdge('Ce qu’il fait pour toi');
+
+  // Usine (orders list): beside at >= 1200 px, under at 1199 px, hidden when an order opens.
+  await visit(page, 'Usine');
+  await page.setViewportSize({ width: 1200, height: 700 });
+  await expect(transcript(page), 'Usine at 1200x700').toBeVisible();
+  const [fac1200, chief1200] = await Promise.all([
+    page.locator('#factory-pane').boundingBox(),
+    page.locator('#main-pane').boundingBox(),
+  ]);
+  expect(fac1200!.width).toBeGreaterThanOrEqual(800);
+  expect(fac1200!.x + fac1200!.width).toBeLessThanOrEqual(chief1200!.x + 1);
+
+  await page.setViewportSize({ width: 1199, height: 700 });
+  await expect(transcript(page), 'Usine at 1199x700').toBeHidden();
+
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await page.getByRole('list', { name: 'Ordres' }).getByRole('button', { name: /Thème sombre/ }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
+  await expect(transcript(page), 'Order sheet hides talk').toBeHidden();
+});
+
+test('Writing keeps every letter and mid-text caret across polls without jumping', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await start(page, { seeded: 4 });
+  const input = field(page);
+  await input.click();
+  await input.pressSequentially('Bonjour monde');
+  await expect(input).toHaveValue('Bonjour monde');
+
+  // Move caret between "Bonjour" and " monde" (index 7), poll, then keep typing.
+  await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(7, 7));
+  await poll(page);
+  await input.pressSequentially(' tout le');
+  await expect(input).toHaveValue('Bonjour tout le monde');
+  expect(await input.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([15, 15]);
+});
+
+test.describe('Phone', () => {
+  test.use(small);
+
+  test('Foot of the day never covers a pressable row at 320 px, 200% text, sideways or with keyboard open, and field stays >= 16 px', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await start(page, { seeded: 6 });
+
+    const checkNoCover = async (label: string, width: number, height: number) => {
+      await page.setViewportSize({ width, height });
+      await expect(today(page)).toBeVisible();
+      const fontSize = await field(page).evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+      expect(fontSize, `${label} fontSize >= 16`).toBeGreaterThanOrEqual(16);
+
+      const [dayBox, footBox] = await Promise.all([
+        page.locator('#day-pane').boundingBox(),
+        page.locator('#main-pane').boundingBox(),
+      ]);
+      expect(dayBox, `${label} dayBox`).not.toBeNull();
+      expect(footBox, `${label} footBox`).not.toBeNull();
+      const isBeside = width >= 900 || (width >= 640 && height <= 560);
+      if (isBeside) {
+        expect(dayBox!.x + dayBox!.width, `${label} side by side`).toBeLessThanOrEqual(footBox!.x + 1);
+      } else {
+        expect(dayBox!.y + dayBox!.height, `${label} day above foot`).toBeLessThanOrEqual(footBox!.y + 1);
+      }
+
+      // Last pressable work row scrolls cleanly into view without being covered by the Chief foot.
+      const lastRow = today(page).locator('.work').last();
+      if (await lastRow.count()) {
+        await lastRow.scrollIntoViewIfNeeded();
+        const rowBox = (await lastRow.boundingBox())!;
+        if (!isBeside) {
+          expect(rowBox.y + rowBox.height, `${label} last row above foot`).toBeLessThanOrEqual(footBox!.y + 1);
+        }
+      }
+
+      // Composer itself does not overflow horizontally.
+      const composerOverflow = await page.locator('#main-pane [data-part=composer]').evaluate((el) => el.scrollWidth - el.clientWidth);
+      expect(composerOverflow, `${label} composer overflow`).toBeLessThanOrEqual(1);
+    };
+
+    await checkNoCover('320x568', 320, 568);
+    await checkNoCover('sideways 844x390', 844, 390);
+    await checkNoCover('narrow sideways 568x320', 568, 320);
+
+    // Keyboard open at 320x300 and 360x380.
+    await page.setViewportSize({ width: 360, height: 780 });
+    await field(page).tap();
+    await checkNoCover('keyboard 360x380', 360, 380);
+    await checkNoCover('keyboard 320x300', 320, 300);
+
+    // 320 px with 200% text.
+    await page.setViewportSize({ width: 320, height: 640 });
+    await enlarge(page, 2);
+    await checkNoCover('320x640 at 200%', 320, 640);
+    expect(await unfit(page)).toEqual([]);
+  });
+
+  test('Échange opens and closes keeping the day in place, slash list shows unclipped, and Back closes / -> keyboard -> Échange', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await start(page, { seeded: 16, skills: true });
+
+    // 1. Typing `/` directly in the foot of Aujourd'hui shows the completion list unclipped above the field.
+    await field(page).tap();
+    await page.keyboard.type('/');
+    const completion = page.locator('[data-part=completion]');
+    await expect(completion).toBeVisible();
+    const [compBox, formBox] = await Promise.all([
+      completion.boundingBox(),
+      page.locator('#main-pane .composer-box').boundingBox(),
+    ]);
+    expect(compBox!.height).toBeGreaterThan(40);
+    expect(compBox!.y).toBeGreaterThanOrEqual(0);
+    expect(compBox!.y + compBox!.height).toBeLessThanOrEqual(formBox!.y + 1);
+    const hitInList = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('[data-part=completion]'), {
+      x: compBox!.x + compBox!.width / 2,
+      y: compBox!.y + 12,
+    });
+    expect(hitInList, 'slash completion list is not clipped by #main-pane').toBe(true);
+    await goBack(page);
+    await expect(completion).toHaveCount(0);
+    await field(page).fill('');
+    await field(page).evaluate((el) => el.blur());
+
+    // 2. Scroll the day down, open Échange, verify the day stays mounted and inert, and test Back order: / -> keyboard -> Échange.
+    const dayScroller = today(page);
+    await scrolls(dayScroller, 140);
+    const savedTop = await dayScroller.evaluate((el) => el.scrollTop);
+    expect(savedTop).toBeGreaterThan(0);
+
+    await page.locator('#main-pane [data-part=open-exchange]').tap();
+    await expect(transcript(page)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    await expect(page.locator('#day-pane')).toHaveAttribute('inert', '');
+
+    // Open soft keyboard inside Échange and type `/`.
+    await field(page).tap();
+    await page.setViewportSize({ width: 360, height: 420 });
+    await page.keyboard.type('/');
+    await expect(completion).toBeVisible();
+    const kbCompBox = (await completion.boundingBox())!;
+    expect(kbCompBox.y).toBeGreaterThanOrEqual(0);
+    expect(kbCompBox.y + kbCompBox.height).toBeLessThanOrEqual(420);
+
+    // Back #1: closes `/` list, keeps `/` in field, keeps focus (keyboard open) and Échange open.
+    await goBack(page);
+    await expect(completion).toHaveCount(0);
+    await expect(field(page)).toHaveValue('/');
+    await expect(field(page)).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+
+    // Back #2: closes keyboard (blurs field), keeps Échange open.
+    await goBack(page);
+    await expect(field(page)).not.toBeFocused();
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    await page.setViewportSize({ width: 360, height: 780 });
+
+    // Back #3: closes Échange and returns to Aujourd'hui at the exact same scroll position.
+    await goBack(page);
+    await expect(transcript(page)).toBeHidden();
+    await expect(page.locator('#day-pane')).not.toHaveAttribute('inert', '');
+    await expect.poll(() => dayScroller.evaluate((el) => el.scrollTop)).toBe(savedTop);
+  });
+});

@@ -156,7 +156,11 @@ function List({ id, field, acts, names, at, take }: {
     const el = list.current!;
     const box = el.parentElement!;
     el.removeAttribute('style');
-    if (!box.hasAttribute('data-larger')) return;
+    if (!box.hasAttribute('data-larger')) {
+      const above = Math.floor(box.getBoundingClientRect().top - 12);
+      if (above > 0) el.style.maxHeight = `min(20rem, ${Math.max(88, above)}px)`;
+      return;
+    }
     const from = field.current!.getBoundingClientRect().top - box.getBoundingClientRect().top;
     const { top, bottom } = lineOf(field.current!);
     const [over, under] = [from + top, box.clientHeight - from - bottom];

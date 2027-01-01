@@ -17,6 +17,7 @@ import {
   type Ref,
   type RefObject,
 } from 'react';
+import { X } from 'lucide-react';
 import { createPortal, flushSync } from 'react-dom';
 import { AtWork } from '#components/at-work';
 import { Opening } from '#components/chief';
@@ -335,6 +336,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [held, hold] = useState<Held>();
   const [chatRef, setChatRef] = useState<ChatReference | null>(null);
   const [revealComposer, setRevealComposer] = useState(false);
+  const [exchange, setExchange] = useState(false);
+  const exchangeOpener = useRef<HTMLElement | null>(null);
   const [conversationAvailable, setConversationAvailable] = useState<boolean>();
   const [conversationDraft, setConversationDraft] = useState(false);
   const [chiefAttention, setChiefAttention] = useState<ChiefAttentionState>({ data: undefined, error: false, busy: false, sending: false });
@@ -772,7 +775,10 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** The sheet of an order takes the whole window. */
   const alone = !!sheeted && !(led?.starts && led.id === sheeted && begun !== led);
   const flanked = roomy && space === 'factory' && !alone;
+  const exchangeOpen = exchange && sheet && !sided && !!d.dialogue;
+  if (exchange && !exchangeOpen) setExchange(false);
   const home = space === 'chief' || sheet || flanked;
+  const chiefVisible = space === 'chief' || flanked || (sheet && (sided || exchangeOpen));
   const low = useMedia('(height < 30rem)');
   const typing = useKeyboard();
   /** Where the card of a work that calls stands: in the foot of the right column, else of the only page, else in a row. The day shows them all: none calls there. */
@@ -825,6 +831,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     defer(quiet);
     setAbsent(undefined);
     setBlockedBySend(undefined);
+    setExchange(false);
     const from = shown.current;
     const left = shownTab.current;
     const now = inHand.find(work);
@@ -1167,7 +1174,31 @@ export const Workspace = memo(function Workspace(props: Props) {
       setTrail(kept ? behind.slice(0, -2) : behind.slice(0, -1));
     }
   }
+  function openExchange() {
+    exchangeOpener.current = document.activeElement as HTMLElement | null;
+    flushSync(() => setExchange(true));
+    place.back();
+    chiefTitle.current?.focus({ preventScroll: true });
+  }
+  function closeExchange() {
+    flushSync(() => setExchange(false));
+    const back = exchangeOpener.current;
+    exchangeOpener.current = null;
+    (takes(back) ? back : dayTitle.current)?.focus({ preventScroll: true });
+  }
+  useLayoutEffect(() => {
+    if (!daySlot) return;
+    daySlot.inert = exchangeOpen;
+    return () => {
+      daySlot.inert = false;
+    };
+  }, [exchangeOpen, daySlot]);
   useBack(behind.length + (space === 'chief' ? pages.count : 0), stepBack, sheeted || listed ? 'page' : false);
+  useBack(exchangeOpen, closeExchange, 'sheet');
+  useBack(exchangeOpen && typing, () => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.matches('textarea, input')) active.blur();
+  });
   /** The button that brings the column back takes the place of the one that hid it. */
   function hideColumn() {
     flushSync(pages.hide);
@@ -1551,7 +1582,8 @@ export const Workspace = memo(function Workspace(props: Props) {
       else if (fold instanceof HTMLDetailsElement) {
         fold.open = false;
         fold.querySelector('summary')?.focus();
-      } else if (space === 'chief' && pages.opened) closePage();
+      } else if (exchangeOpen) closeExchange();
+      else if (space === 'chief' && pages.opened) closePage();
       else if (at.closest('[data-part=priority]')) toTitle();
       else if (at.closest('input, textarea, select') && !at.closest('#day-pane')) return;
       else if (behind.at(-1)?.linked) stepBack();
@@ -1783,11 +1815,24 @@ export const Workspace = memo(function Workspace(props: Props) {
       keys={noKeys}
       write={d.dialogue ? writeToChief : undefined}
       end={
-        d.dialogue && space !== 'settled' ? (
-          <Button variant="link" data-part="open-chief-page" className="ml-auto min-w-0 shrink border-0 p-0 text-right text-muted-foreground phone:min-h-11" onClick={() => toChiefPage()}>
-            Ce qu’il fait pour toi
-          </Button>
-        ) : undefined
+        <>
+          {d.dialogue && space !== 'settled' && (
+            <Button variant="link" data-part="open-chief-page" className="ml-auto min-w-0 shrink border-0 p-0 text-right text-muted-foreground phone:min-h-11" onClick={() => toChiefPage()}>
+              Ce qu’il fait pour toi
+            </Button>
+          )}
+          {exchangeOpen && (
+            <Button
+              variant="ghost"
+              data-part="close-exchange"
+              className={d.dialogue && space !== 'settled' ? '-mr-2 px-2 py-1 text-[0.78125rem]/4.5 font-normal phone:min-h-11' : 'ml-auto -mr-2 px-2 py-1 text-[0.78125rem]/4.5 font-normal phone:min-h-11'}
+              onClick={closeExchange}
+            >
+              <X aria-hidden className="size-4" />
+              Fermer<span className="sr-only"> l’échange</span>
+            </Button>
+          )}
+        </>
       }
     />
   ) : (
@@ -2010,6 +2055,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       data-factory={space === 'factory' || undefined}
       data-sheet={alone || undefined}
       data-day={sheet || undefined}
+      data-exchange={exchangeOpen || undefined}
       onFocus={({ target }) => {
         aside.current = target.closest('#side-pane > aside, #list-pane');
         steps.met(target);
@@ -2244,13 +2290,14 @@ export const Workspace = memo(function Workspace(props: Props) {
               settle={() => defer(false)}
               place={place}
               opening={opening}
-              pinned={sided}
-              alone={sheet && !sided}
+              pinned={sided || exchangeOpen || flanked}
+              alone={sheet && !sided && !exchangeOpen}
+              openExchange={sheet && !sided && !exchangeOpen ? openExchange : undefined}
               raised={raised}
               given={given}
               onRead={learn}
               since={following || moved.here ? undefined : recap.summary}
-              spoken={moved.spoken && ((sheet ? sided : flanked || space !== 'factory') ? moved.spoken : { ...moved.spoken, drew: () => {} })}
+              spoken={moved.spoken && (chiefVisible ? moved.spoken : { ...moved.spoken, drew: () => {} })}
               reach={reachTold}
               onSent={() => {
                 moved.act();

@@ -15,6 +15,7 @@ import {
   ChevronDown,
   FileText,
   ListPlus,
+  MessageSquare,
   Plus,
   Square,
   Upload,
@@ -168,6 +169,8 @@ type Props = {
   onMessageAvailabilityChange?: (available: boolean) => void;
   /** Report whether a local conversation draft (text, attachment or reference) is currently held. */
   onDraftChange?: (hasDraft: boolean) => void;
+  /** Opens the full conversation over a narrow page (phone « Échange »). */
+  openExchange?: () => void;
   /** Opens « Ce qu’il fait pour toi » from the Chief's menu. */
   openChiefPage?: () => void;
   /** « Ce qu’il fait pour toi » is showing now. */
@@ -608,6 +611,7 @@ export function Conversation({
   alertsVisit,
   onMessageAvailabilityChange,
   onDraftChange,
+  openExchange,
   openChiefPage,
   onChiefPage,
   onAttention,
@@ -625,6 +629,8 @@ export function Conversation({
   /** The first turn of each page that the owner left behind on the way to older ones. */
   const [before, setBefore] = useState<Turn[]>([]);
   const [revision, reload] = useState(0);
+  const [booted, setBooted] = useState(active);
+  if (active && !booted) setBooted(true);
   const [asked] = useState(presses);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -791,6 +797,17 @@ export function Conversation({
   const [holdRecovery, setHoldRecovery] = useState(false);
   const transcript = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
+  const caret = useRef<{ start: number; end: number; dir: 'forward' | 'backward' | 'none' | null } | null>(null);
+  const rememberCaret = (el: HTMLTextAreaElement) => {
+    caret.current = { start: el.selectionStart, end: el.selectionEnd, dir: el.selectionDirection };
+  };
+  useLayoutEffect(() => {
+    if (!active || !caret.current || !composerInput.current) return;
+    const el = composerInput.current;
+    if (document.activeElement === el) return;
+    const len = el.value.length;
+    el.setSelectionRange(Math.min(caret.current.start, len), Math.min(caret.current.end, len), caret.current.dir ?? undefined);
+  }, [active]);
   const atRest = useRef<HTMLButtonElement>(null);
   /** What was typed in this window and has not left, by what it is about: `undefined` is the text of the owner. */
   const wrote = useRef(new Set<string | undefined>());
@@ -959,8 +976,9 @@ export function Conversation({
     onReferenced?.();
   }, [reference, page, busy, uncertain, ahead]);
 
+  const recoverPending = !deferred && uncertain;
   useEffect(() => {
-    if (!active || scope.disabled || busy || (!id.current && paused)) return asked.end();
+    if (!booted || scope.disabled || busy || (!id.current && paused)) return asked.end();
     const n = ++sequence.current;
     const current = () => alive.current && sequence.current === n;
     async function load() {
@@ -1088,7 +1106,7 @@ export function Conversation({
       if (loadingSeq.current === n) loading.current = false;
       sequence.current++;
     };
-  }, [active, revision, offset, before, scope.disabled, busy, paused, deferred, outbox?.latest?.operation]);
+  }, [booted, revision, offset, before, scope.disabled, busy, paused, recoverPending, outbox?.latest?.operation]);
 
   // A slow operation lookup must finish even when snapshots arrive faster.
   const poll = usePoll(active);
@@ -2142,9 +2160,26 @@ export function Conversation({
               rows={1}
               readOnly={(busy || uncertain) && !leaves}
               value={written}
-              onChange={(e) => type(e.target.value)}
+              onChange={(e) => {
+                rememberCaret(e.currentTarget);
+                type(e.target.value);
+              }}
               onPaste={onPaste}
               {...completion.field}
+              onInput={(e) => {
+                rememberCaret(e.currentTarget);
+                completion.field.onInput(e);
+              }}
+              onSelect={(e) => {
+                rememberCaret(e.currentTarget);
+                completion.field.onSelect(e);
+              }}
+              onKeyUp={(e) => rememberCaret(e.currentTarget)}
+              onMouseUp={(e) => rememberCaret(e.currentTarget)}
+              onBlur={() => {
+                if (composerInput.current) rememberCaret(composerInput.current);
+                completion.field.onBlur();
+              }}
               onKeyDown={(e) => {
                 if (completion.key(e)) return;
                 if (submitsMessage(e.nativeEvent)) {
@@ -2227,6 +2262,17 @@ export function Conversation({
                 <small className="truncate text-xs text-muted-foreground">
                   {subject ? shortName(subject.label, scope.board) : 'Conversation générale'}
                 </small>
+              )}
+              {alone && openExchange && (
+                <Button
+                  variant="ghost"
+                  data-part="open-exchange"
+                  className="min-w-0 shrink gap-1.5 px-2 text-xs font-normal phone:min-h-11"
+                  onClick={openExchange}
+                >
+                  <MessageSquare aria-hidden className="size-4 shrink-0" />
+                  <span className="truncate">Échange</span>
+                </Button>
               )}
               {larger.act}
               <MessageKeys text={written} stays={completion.takes || (off && (!!written.trim() || files.length > 0))}>

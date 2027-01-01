@@ -222,6 +222,7 @@ test('a message that was written and not sent is told while its owner is elsewhe
   assert.equal(says({ going: [goes] }, { late: { of: 'de 10:31', at: 'à 10:31' } }), 'état de 10:31');
   assert.equal(says({}), 'Introuvable');
   assert.equal(says({ going: [goes] }, { drafted: () => false }), 'Écrit le code');
+  assert.equal(says({ going: [{ ...goes, word: 'À renvoyer', says: '1 correction non envoyée' }] }), 'À renvoyer', 'a direct-message draft does not hide unsent corrections');
   const { waits, mark } = told(one, day({ going: [goes] }), { drafted: () => true });
   assert.deepEqual([waits, mark], [false, 'running']);
 });

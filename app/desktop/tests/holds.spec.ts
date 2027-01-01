@@ -1,10 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { FullOrder, OrderFact, Piece } from '../src/factory';
 import { day, now } from './beside';
-import { find, open, openCheck, poll, request } from './rig';
+import { find, open, openCheck, poll, request, visit } from './rig';
 import { evidence, order } from './factory';
 import { enlarge, pocket, small, unfit } from './phone';
-import { act, agent, other, part, passed, pr, read, second, sheet, step, stepsAre, title, worker } from './sheet';
+import { act, agent, lineOf, other, part, passed, pr, read, second, sheet, step, stepsAre, title, worker, works } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -116,6 +116,8 @@ test('A hint that did not leave stays, and one that arrived never leaves twice',
   retry.release('rejected');
   await expect(line).toHaveText('Pas parti : Fleet l’a refusé. Ton indice est arrivé, il ne partira pas deux fois.');
   await expect(hint(page)).toHaveValue('Regarde login.spec.ts.');
+  await hint(page).fill('Regarde login.spec.ts.   ');
+  await expect(way(page, 'Donner un indice et relancer')).toContainText('ne partira pas deux fois');
   await relaunch(page).click();
   await expect(ways(page)).toHaveCount(0);
   expect(letters(rig), 'what Fleet refused never reached its agent').toEqual(['Regarde login.spec.ts.']);
@@ -520,6 +522,19 @@ test('A silent agent on an order has a way out on the sheet and a terminal on th
   await expect(quiet.getByRole('button', { name: 'Relancer' })).toBeVisible();
   await expect(quiet.getByRole('button', { name: 'Ouvrir son terminal' })).toBeVisible();
   await expect(sheet(page)).not.toContainText('Tu n’as rien à faire.');
+});
+
+test('An older daemon order without threadId still shows its silent agent on the list and sheet', { tag: '@flow' }, async ({ page }) => {
+  const older = stalled({ who: 'agent', action: 'its agent builds the change', hold: null, threadId: undefined });
+  await works(page, [older], {
+    ...hears, subjects: [{ ...worker, slug: 'redirection', activity: { tool: 'Bash', at: new Date(ago(14)).toISOString(), stalled: true } }],
+  });
+  await visit(page, 'Usine');
+  await expect(page.getByRole('list', { name: 'Ordres' }).locator(`[data-order=${older.id}]`)).toContainText('Sans activité');
+  await lineOf(page, older.id).click();
+  const quiet = sheet(page).getByRole('region', { name: 'Plus rien ne bouge depuis 14 min' });
+  await expect(quiet.getByRole('button', { name: 'Relancer' })).toBeVisible();
+  await expect(quiet.getByRole('button', { name: 'Ouvrir son terminal' })).toBeVisible();
 });
 
 test.describe('a phone held sideways', () => {

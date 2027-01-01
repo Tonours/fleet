@@ -354,6 +354,16 @@ test('those that left are handed over with the version that was read then, and t
   const again = handed({ ...handed(state), leaving: { ...leaves, operation: 'op2', ids: [b.id] } });
   assert.deepEqual(again.items.map(({ sent }) => sent), [second, second], 'both of this version');
   assert.equal(handed(again), again, 'another window can have said so already');
+  // An edit made in another window while a correction is leaving stays unsent.
+  const edited = written(state, a, 'Un, et plus');
+  assert.deepEqual(handed(edited), { items: [a, b], words: { [a.id]: 'Un, et plus', [b.id]: 'Deux' } });
+  // Even when leaving already recorded the words that left.
+  const recorded = { ...state, leaving: { ...leaves, words: { [a.id]: 'Un' } } };
+  assert.deepEqual(handed(written(recorded, a, 'Un, et plus')), { items: [a, b], words: { [a.id]: 'Un, et plus', [b.id]: 'Deux' } });
+  // An edit made after another window already marked it sent stays unsent too.
+  const after = written(handed(state), a, 'Un, après');
+  assert.deepEqual(after.items[0].sent, undefined);
+  assert.equal(after.words[a.id], 'Un, après');
 });
 
 test('one message takes all those that wait with the word under them, and the code of their lines gives way to them', () => {
@@ -388,4 +398,6 @@ test('what became of a line is a fact, or is not known', () => {
   const further = '@@ -90,2 +90,3 @@\n   a();\n+  b();\n   c();';
   assert.deepEqual(says(at(6), file(further)), { state: 'unknown' }, 'a line that nothing changed is shown no more');
   assert.deepEqual(says(at(6), file(further + '\n@@ -6,1 +6,1 @@\n-export function rates(day: string) {\n+export function rates() {')), { state: 'gone' }, 'nothing that was around it says what took its place');
+  const other = '@@ -80,3 +80,2 @@\n   if (other) {\n-    return null;\n   }';
+  assert.deepEqual(says(at(11), file(other)), { state: 'unknown' }, 'an identical line deleted elsewhere does not make an untouched one gone');
 });

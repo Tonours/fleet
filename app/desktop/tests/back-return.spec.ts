@@ -320,6 +320,49 @@ test('Odd order: list stays steady under a pointer while a poll updates works, a
   await expect(backPage(page).locator('[data-part=more]')).toHaveCount(0);
 });
 
+test('M1: objection with an unsent line correction is never announced as ready to merge', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const objectionOnly = order('tva', 'reviewing', now - 2 * hour, {
+    project: 'factures',
+    title: 'Arrondir la TVA à deux décimales',
+    threadId: 't-tva',
+    pr: { number: 61, url: 'https://github.com/atelier/factures/pull/61', weakened: [] },
+    who: 'owner',
+    hold: '1 blocking objection that only its agent answered: `fleet order retry <id>` has the change checked again, or merge its PR on GitHub as it is',
+    action: '1 blocking objection that only its agent answered: `fleet order retry <id>` has the change checked again, or merge its PR on GitHub as it is',
+  });
+  await start(page, { orders: [objectionOnly], asks: [] });
+  await page.evaluate(() => {
+    const key = 'fleet:dialogue:local:demo:corrections:atelier/factures#61:draft';
+    const value = JSON.stringify({
+      items: [{ id: 'c1', n: 1, file: 'a.ts', line: { kind: 'add', text: 'x', now: 3 }, near: [null, null], head: 'h' }],
+      words: { c1: 'Arrondis ici.' },
+    });
+    localStorage.setItem(key, value);
+    dispatchEvent(new StorageEvent('storage', { key, newValue: value, storageArea: localStorage }));
+  });
+  await page.locator('[data-part=day-links]').getByRole('button', { name: 'À ton retour' }).click();
+  await expect(backPage(page)).toBeVisible();
+  await expect(backPage(page).locator('h1')).toHaveText('Un travail t’attend');
+  await expect(backPage(page).locator('[data-group="project:factures"] [data-part=project-summary]')).toHaveText('Une objection à trancher');
+});
+
+test('L5: older daemon recap renders once with a single Lu button at 1440', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await start(page, { moved: null });
+  await page.locator('[data-part=day-links]').getByRole('button', { name: 'À ton retour' }).click();
+  await expect(backPage(page).getByRole('button', { name: 'Lu', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Lu', exact: true }).filter({ visible: true })).toHaveCount(1);
+});
+
+test('L7: Voir lesquelles is hidden when only proposals were sorted with no settled questions', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await start(page, { decided: { proposals: 3, items: [] } });
+  await page.locator('[data-part=day-links]').getByRole('button', { name: 'À ton retour' }).click();
+  await expect(backPage(page).locator('[data-group=settled]')).toContainText('Le Chief a trié trois propositions pour toi.');
+  await expect(backPage(page).locator('[data-group=settled]').getByRole('button', { name: 'Voir lesquelles' })).toHaveCount(0);
+});
+
 test('Responsive, both themes, keyboard, phone back and rig checks hold on À ton retour', { tag: '@component' }, async ({ page }) => {
   await start(page);
   await page.locator('[data-part=day-links]').getByRole('button', { name: 'À ton retour' }).click();

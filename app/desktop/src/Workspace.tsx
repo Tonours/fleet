@@ -2054,6 +2054,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const backPage = space === 'back' && daySlot && createPortal(
     <Back
       day={works}
+      orders={factory.page?.open}
       acts={ofOrders}
       skew={factory.skew}
       offline={!connection}
@@ -2382,7 +2383,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               raised={raised}
               given={given}
               onRead={learn}
-              since={following || moved.here ? undefined : recap.summary}
+              since={following || moved.here || space === 'back' ? undefined : recap.summary}
               spoken={moved.spoken && (chiefVisible ? moved.spoken : { ...moved.spoken, drew: () => {} })}
               reach={reachTold}
               onSent={() => {

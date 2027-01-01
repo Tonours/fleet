@@ -3,7 +3,7 @@ import { afternoon, day, every, name, portal, search, subjects } from './beside'
 import { order } from './factory';
 import { entries } from './queue';
 import { confirm, find, here, invitation, menu, open, result, seedMessages, visit } from './rig';
-import { goBack, pocket, small } from './phone';
+import { finger, goBack, pocket, small } from './phone';
 
 test.use({ ...small, timezoneId: 'Europe/Paris' });
 
@@ -334,4 +334,348 @@ test('order and agent links never pile up trail entries, drop closed tabs, survi
   await expect(page.locator('nav [data-lit]')).toContainText('Exporter');
   await goBack(page);
   await leaves(page, 'Aujourd’hui');
+});
+
+/** Dispatches the predictive back event that `Back.kt` sends to the WebView on Android 14+. */
+async function backEvent(
+  page: Page,
+  detail: { phase: 'start' | 'progress'; progress: number; edge?: 1 | -1; y?: number } | { phase: 'cancel' | 'commit' },
+) {
+  await page.evaluate((d) => {
+    window.dispatchEvent(new CustomEvent('fleet:back', { detail: d }));
+  }, detail);
+}
+
+/** Completes a predictive back gesture the way `Back.kt` does: commit event, then `history.back()`. */
+async function commitBack(page: Page) {
+  await page.evaluate(async () => {
+    await new Promise((told) => setTimeout(told, 250));
+    window.dispatchEvent(new CustomEvent('fleet:back', { detail: { phase: 'commit' } }));
+    const moved = new Promise((heard) => addEventListener('popstate', heard, { once: true }));
+    history.back();
+    await moved;
+  });
+}
+
+test.describe('predictive back gesture', () => {
+  test.use({ reducedMotion: 'no-preference' });
+
+  test('mid-gesture scales leaving page, isolates both layers, shades with its own box, keeps bar still, and never double-mounts', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const exporter = order('export', 'building', now, { title: 'Exporter les factures', threadId: 't-export' });
+    await day(page, {
+      today: true,
+      asks: [],
+      subjects: [{ ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'En cours.' }],
+      prepare(chat) {
+        Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: [exporter] });
+      },
+    });
+
+    await page.locator('[data-work]').filter({ hasText: 'Exporter les factures' }).getByRole('button').first().tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
+
+    const barBefore = await page.locator('nav[data-part=thumb]').boundingBox();
+    expect(barBefore).not.toBeNull();
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await expect(page.locator('[data-part=back-shade]')).toBeAttached();
+    expect(await page.locator('[data-part=back-shade]').evaluate((el) => parseFloat(getComputedStyle(el).opacity))).toBe(0);
+
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 300 });
+    const state = await page.evaluate(() => {
+      const split = document.querySelector<HTMLElement>('[data-part=split]')!;
+      const front = document.querySelector<HTMLElement>('[data-layer=front]')!;
+      const under = document.querySelector<HTMLElement>('[data-layer=under]')!;
+      const shade = document.querySelector<HTMLElement>('[data-part=back-shade]')!;
+      const bar = document.querySelector<HTMLElement>('nav[data-part=thumb]')!;
+      const fs = getComputedStyle(front);
+      const us = getComputedStyle(under);
+      const ss = getComputedStyle(shade);
+      return {
+        leaving: split.hasAttribute('data-leaving'),
+        frontId: front.id,
+        frontOpacity: parseFloat(fs.opacity),
+        frontTransform: fs.transform,
+        frontIsolation: fs.isolation,
+        frontRadius: parseFloat(fs.borderRadius),
+        underId: under.id,
+        underIsolation: us.isolation,
+        underInert: under.inert,
+        underVisible: under.getBoundingClientRect().height > 100,
+        dayCount: document.querySelectorAll('[data-part=day]').length,
+        shadeParent: shade.parentElement === split,
+        shadeOpacity: parseFloat(ss.opacity),
+        splitBottom: Math.round(split.getBoundingClientRect().bottom),
+        barTop: Math.round(bar.getBoundingClientRect().top),
+      };
+    });
+
+    expect(state.leaving).toBe(true);
+    expect(state.frontId).toBe('factory-pane');
+    expect(state.frontOpacity).toBe(1);
+    expect(state.frontTransform).not.toBe('none');
+    expect(state.frontIsolation).toBe('isolate');
+    expect(state.frontRadius).toBeGreaterThan(0);
+    expect(state.underId).toBe('day-pane');
+    expect(state.underIsolation).toBe('isolate');
+    expect(state.underInert).toBe(true);
+    expect(state.underVisible).toBe(true);
+    expect(state.dayCount).toBe(1);
+    expect(state.shadeParent).toBe(true);
+    expect(state.shadeOpacity).toBeGreaterThan(0);
+    expect(state.shadeOpacity).toBeLessThan(1);
+    expect(state.splitBottom).toBeLessThanOrEqual(state.barTop + 1);
+
+    const barDuring = await page.locator('nav[data-part=thumb]').boundingBox();
+    expect(barDuring).toEqual(barBefore);
+
+    await backEvent(page, { phase: 'progress', progress: 1, edge: 1, y: 300 });
+    expect(await page.locator('[data-part=back-shade]').evaluate((el) => parseFloat(getComputedStyle(el).opacity))).toBe(0);
+
+    await backEvent(page, { phase: 'cancel' });
+    await expect(page.locator('[data-part=back-shade]')).toHaveCount(0);
+  });
+
+  test('an abandoned gesture changes neither page, history, focus, lamps nor drafts', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await day(page, { ...afternoon(), today: true });
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+
+    const field = page.getByRole('textbox', { name: /Message direct à Nora/ });
+    await field.tap();
+    await field.fill('Brouillon à garder intact');
+    await expect(field).toBeFocused();
+
+    const before = await page.evaluate(() => ({
+      entries: history.state?.entries ?? 0,
+      lit: document.querySelector('nav [data-lit] [data-tab]')?.getAttribute('data-tab'),
+      calls: [...document.querySelectorAll('nav [data-calls]')].map((el) => el.querySelector('[data-tab]')?.getAttribute('data-tab')),
+    }));
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 260 });
+    await backEvent(page, { phase: 'progress', progress: 0.35, edge: 1, y: 260 });
+    await expect(page.locator('[data-layer=front]')).toBeAttached();
+    await expect(page.locator('[data-layer=under]')).toBeAttached();
+
+    await backEvent(page, { phase: 'cancel' });
+    await expect(page.locator('[data-part=back-shade]')).toHaveCount(0);
+    await expect(page.locator('[data-layer=front]')).toHaveCount(0);
+    await expect(page.locator('[data-layer=under]')).toHaveCount(0);
+
+    await expect(name(page)).toHaveText('Nora');
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue('Brouillon à garder intact');
+    const after = await page.evaluate(() => ({
+      entries: history.state?.entries ?? 0,
+      lit: document.querySelector('nav [data-lit] [data-tab]')?.getAttribute('data-tab'),
+      calls: [...document.querySelectorAll('nav [data-calls]')].map((el) => el.querySelector('[data-tab]')?.getAttribute('data-tab')),
+    }));
+    expect(after).toEqual(before);
+  });
+
+  test('a committed gesture goes back cleanly and preserves drafts when returning', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await day(page, { ...afternoon(), today: true });
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+
+    const field = page.getByRole('textbox', { name: /Message direct à Nora/ });
+    await field.tap();
+    await field.fill('Garde ce brouillon au retour');
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'progress', progress: 0.55, edge: 1, y: 280 });
+    await commitBack(page);
+
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+    await expect(page.locator('[data-part=back-leave]')).toHaveCount(0);
+    await expect(page.locator('[data-part=back-shade]')).toHaveCount(0);
+
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+    await expect(page.getByRole('textbox', { name: /Message direct à Nora/ })).toHaveValue('Garde ce brouillon au retour');
+  });
+
+  test('linked order, agent-to-order, and listed-behind-agent show the real page behind', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const dark = order('dark', 'building', now, { title: 'Thème sombre', threadId: 't-dark' });
+    const exporter = order('export', 'building', now, { title: 'Exporter', threadId: 't-export' });
+    await day(page, {
+      today: true,
+      asks: [],
+      subjects: [
+        { ...search, said: 'Regarde `dark` avant de fusionner.' },
+        { ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'Dépend de `dark`.' },
+      ],
+      prepare(chat) {
+        Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: [dark, exporter] });
+      },
+    });
+
+    // Agent -> link to Order -> mid-gesture shows Agent behind Order.
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+    await page.getByRole('link', { name: 'Ouvrir l’ordre Thème sombre' }).tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 260 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 260 });
+    await expect(page.locator('[data-layer=under]')).toContainText('Nora');
+    await commitBack(page);
+    await expect(name(page)).toHaveText('Nora');
+    await expect(page.locator('[data-part=back-shade]')).toHaveCount(0);
+
+    // Back from Agent to Aujourd'hui.
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 260 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 260 });
+    await expect(page.locator('[data-layer=under]')).toContainText('Quatre travaux t’attendent');
+    await commitBack(page);
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+
+    // Order A -> link to Order B -> mid-gesture shows Order A behind Order B.
+    await page.locator('[data-work]').filter({ hasText: 'Exporter' }).getByRole('button').first().tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter' })).toBeVisible();
+    await page.getByRole('button', { name: 'Échange', exact: true }).tap();
+    await page.getByRole('link', { name: 'Ouvrir l’ordre Thème sombre' }).tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 260 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 260 });
+    await expect(page.locator('[data-layer=under]')).toContainText('Exporter');
+    await backEvent(page, { phase: 'cancel' });
+    await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
+    await expect(page.locator('[data-part=back-shade]')).toHaveCount(0);
+
+    // Machine -> Order -> mid-gesture shows Machine behind Order -> commit -> Machine -> mid-gesture shows Aujourd'hui behind Machine.
+    await commitBack(page);
+    await commitBack(page);
+    await commitBack(page);
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+    await (await menu(page)).getByRole('menuitem', { name: /^atelier/ }).tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'atelier' })).toBeVisible();
+    await page.locator('[data-part=machine] [data-work]').filter({ hasText: 'Exporter' }).getByRole('button').first().tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter' })).toBeVisible();
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 260 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 260 });
+    await expect(page.locator('[data-layer=under]')).toContainText('atelier');
+    await commitBack(page);
+    await expect(page.getByRole('heading', { level: 1, name: 'atelier' })).toBeVisible();
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 260 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 260 });
+    await expect(page.locator('[data-layer=under]')).toContainText('Quatre travaux t’attendent');
+    await commitBack(page);
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+  });
+
+  test('sheets drop 72 px and hung menus go pale, cancelling cleanly or closing on commit', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const exporter = order('export', 'building', now, { title: 'Exporter', threadId: 't-export' });
+    await day(page, {
+      today: true,
+      asks: [],
+      subjects: [{ ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'En cours.' }],
+      prepare(chat) {
+        Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: [exporter] });
+      },
+    });
+
+    // Bottom sheet menu (tools menu on phone) drops down 72 px.
+    await menu(page);
+    const sheetMenu = page.locator('.picker-list.rises');
+    await expect(sheetMenu).toBeVisible();
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 300 });
+    const drop = await sheetMenu.evaluate((el) => parseFloat(getComputedStyle(el).translate.split(' ').at(-1) ?? '0'));
+    expect(drop).toBeCloseTo(36, 0);
+    await backEvent(page, { phase: 'cancel' });
+    await expect.poll(() => sheetMenu.evaluate((el) => getComputedStyle(el).translate)).toBe('none');
+    await expect(sheetMenu).toBeVisible();
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.6, edge: 1, y: 300 });
+    await commitBack(page);
+    await expect(page.getByRole('menu')).toHaveCount(0);
+
+    // Hung row menu (long press) fades to half opacity.
+    const row = page.locator('[data-work]').filter({ hasText: 'Exporter' }).getByRole('button').first();
+    const box = (await row.boundingBox())!;
+    const hand = await finger(page);
+    await hand.down({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+    const hungMenu = page.locator('.picker-list.hung');
+    await expect(hungMenu).toBeVisible();
+    await hand.up();
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 300 });
+    expect(await hungMenu.evaluate((el) => parseFloat(getComputedStyle(el).opacity))).toBeCloseTo(0.75, 2);
+    await backEvent(page, { phase: 'cancel' });
+    await expect.poll(() => hungMenu.evaluate((el) => parseFloat(getComputedStyle(el).opacity))).toBeCloseTo(1, 2);
+    await expect(hungMenu).toBeVisible();
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.6, edge: 1, y: 300 });
+    await commitBack(page);
+    await expect(hungMenu).toHaveCount(0);
+  });
+
+  test('reduced motion skips glide and shade and still performs back on commit', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await pocket(page);
+    const exporter = order('export', 'building', now, { title: 'Exporter', threadId: 't-export' });
+    await day(page, {
+      today: true,
+      asks: [],
+      subjects: [{ ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'En cours.' }],
+      prepare(chat) {
+        Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: [exporter] });
+      },
+    });
+
+    await page.locator('[data-work]').filter({ hasText: 'Exporter' }).getByRole('button').first().tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter' })).toBeVisible();
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 300 });
+    await expect(page.locator('[data-part=back-shade]')).toHaveCount(0);
+    await expect(page.locator('[data-layer=front]')).toHaveCount(0);
+    await expect(page.locator('#factory-pane')).toHaveCSS('transform', 'none');
+
+    await backEvent(page, { phase: 'cancel' });
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter' })).toBeVisible();
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.6, edge: 1, y: 300 });
+    await commitBack(page);
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+  });
+
+  test('peeking at Aujourd’hui behind Fleet keeps the live decision card and its draft intact on cancel', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await open(page, undefined, true, true, { now });
+    await visit(page, 'Fleet');
+    const decision = page.locator('[data-part=ask-decision]');
+    await expect(decision).toBeVisible();
+    const field = decision.locator('textarea').first();
+    if (await field.isVisible()) {
+      await field.tap();
+      await field.fill('Précision gardée');
+    } else {
+      await decision.getByRole('radio').first().check();
+    }
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 280 });
+    await expect(page.locator('[data-layer=front]')).toBeAttached();
+    await expect(page.locator('[data-layer=under]')).toBeAttached();
+    // Live decision card stays inside Fleet while Aujourd'hui shows an inert copy behind.
+    await expect(page.locator('#main-pane [data-part=ask-decision]')).toBeVisible();
+
+    await backEvent(page, { phase: 'cancel' });
+    await expect(page.locator('[data-part=back-shade]')).toHaveCount(0);
+    await expect(decision).toBeVisible();
+    if (await field.isVisible()) await expect(field).toHaveValue('Précision gardée');
+    else await expect(decision.getByRole('radio').first()).toBeChecked();
+  });
 });

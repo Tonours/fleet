@@ -76,7 +76,7 @@ export function Readings({ board, error, freshness, works = 0 }: {
  * The page of a machine: whether it answers, what it works on, what is stuck there, and how old each of its readings is.
  * Once it gives no sign any more, what it last said stays, with its hour and what to do.
  */
-export function Machine({ target, board, error, freshness, day, agents, acts, skew, reading, whole, visit, unfolded, heading, strip, run, notes, lists, kept, retry, open, create, write }: {
+export function Machine({ target, board, error, freshness, day, agents, acts, skew, reading, whole, visit, unfolded, heading, strip, run, notes, lists, kept, retry, open, create, write, shown = true, hidden }: {
   target: Target;
   board: Snapshot;
   /** Why it could not be read again. */
@@ -95,7 +95,7 @@ export function Machine({ target, board, error, freshness, day, agents, acts, sk
   visit: number;
   /** What the owner unfolded, kept while another page shows. */
   unfolded: RefObject<readonly string[]>;
-  heading: Ref<HTMLHeadingElement>;
+  heading?: Ref<HTMLHeadingElement>;
   /** What stops Fleet there while it answers. */
   strip?: ReactNode;
   /** What the owner can run there. */
@@ -112,6 +112,10 @@ export function Machine({ target, board, error, freshness, day, agents, acts, sk
   create?: () => void;
   /** Goes to the field for the Chief. */
   write?: () => void;
+  /** False while hidden or peeking behind a back gesture. */
+  shown?: boolean;
+  /** Hidden while kept mounted in `<Activity mode="hidden">`. */
+  hidden?: boolean;
 }) {
   const { at } = usePoll();
   const adviceTellsRetry = error === 'unavailable' || error === 'locked';
@@ -146,7 +150,7 @@ export function Machine({ target, board, error, freshness, day, agents, acts, sk
     if (!all && works.findIndex(({ key }) => key === work.key) >= many) spread();
     open(work);
   };
-  const row = useRowMenu(works, hand, press, acts);
+  const row = useRowMenu(works, hand, press, acts, shown);
   const walk = useRows(page);
   return (
     <section
@@ -154,6 +158,8 @@ export function Machine({ target, board, error, freshness, day, agents, acts, sk
       aria-labelledby={names}
       data-part="machine"
       data-hand={hand.on || other.on || undefined}
+      hidden={hidden || undefined}
+      inert={!shown || undefined}
       className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none]"
       {...walk}
     >

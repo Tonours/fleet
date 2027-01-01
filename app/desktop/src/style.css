@@ -734,7 +734,7 @@
   [data-part=split]:is(
       :not(:has(:is([data-factory], [data-day]))):has([data-part=priority] [data-variant=default]),
       :has([data-factory]):has(#factory-pane [data-variant=default]),
-      :has([data-day]):has(#day-pane [data-variant=default])
+      :has([data-day]):has(#day-pane > :not([hidden]) [data-variant=default])
     ) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default]:not(:disabled, [aria-disabled=true]:not([data-waiting])) {
     --press-main: var(--press);
     border-color: var(--control-edge);
@@ -912,13 +912,13 @@
   @media (width < 75rem) {
     /* It leaves what it covers out of the tab order and shortcuts, once it has read its opener there. */
     [data-part=split][data-columns]:has(> #side-pane > aside[data-settled]) > #main-pane { visibility: hidden }
-    #side-pane > aside > [data-part=head] {
+    :is(#side-pane > aside, [data-part=back-leave]) > [data-part=head] {
       gap: 0.5rem;
       min-height: 3rem;
       padding-block: 0;
       @variant phone { gap: 0.25rem; min-height: 3.25rem }
     }
-    #side-pane > aside > [data-part=head] h2 { font-size: 0.875rem; line-height: 1.25rem }
+    :is(#side-pane > aside, [data-part=back-leave]) > [data-part=head] h2 { font-size: 0.875rem; line-height: 1.25rem }
   }
   /* The factory: its orders on the left, the conversation on the right. Under 75rem it is alone, and so is the sheet of an order. */
   [data-part=split] > #factory-pane { display: none; min-width: 0; min-height: 0 }
@@ -983,7 +983,7 @@
     }
     [data-stays] > [data-part=time] { animation-play-state: paused }
   }
-  [data-part=workspace][data-day] {
+  [data-part=workspace]:is([data-day], [data-peek-day]) {
     @variant under {
       > section { min-height: 0 }
       /* Without what holds its length, or the view would stay far under the field. */
@@ -991,6 +991,74 @@
     }
     /* The list keeps its own room there: the field stays in a low window too. */
     @variant beside { .foot { position: sticky; bottom: 0; z-index: 10 } }
+  }
+  /* Android 14+ predictive back gesture: two isolated layers above the still bar, with its own shade box between them. */
+  [data-part=split]:is([data-leaving], [data-flying]) {
+    overflow: hidden;
+    background: var(--background);
+  }
+  [data-part=split][data-leaving=day] {
+    @variant under {
+      grid-template-rows: minmax(0, 1fr) auto;
+      > #day-pane[data-layer=under] { grid-area: 1 / 1 }
+      > #main-pane[data-layer=under-foot] {
+        display: flex !important;
+        visibility: visible !important;
+        grid-area: 2 / 1;
+        z-index: 1 !important;
+        isolation: isolate;
+        pointer-events: none;
+        animation: none !important;
+        --secondary: var(--rail);
+        --accent: var(--rail);
+        --background: var(--surface-subtle);
+        --inset: var(--column);
+        border-top: 1px solid var(--border);
+        background: var(--background);
+        @variant phone { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) }
+      }
+    }
+  }
+  [data-part=split][data-leaving=side] > #side-pane { display: contents !important }
+  [data-stack] {
+    display: grid !important;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    overflow: hidden;
+    background: var(--background);
+  }
+  [data-stack] > :is([data-layer], [data-part=back-shade], [data-part=back-leave]) { grid-area: 1 / 1 }
+  [data-part=back-shade] {
+    grid-area: 1 / 1 / -1 / -1;
+    z-index: 25;
+    pointer-events: none;
+    background: var(--scrim);
+    will-change: opacity;
+  }
+  [data-layer=under] {
+    display: block !important;
+    visibility: visible !important;
+    grid-area: 1 / 1;
+    z-index: 1 !important;
+    isolation: isolate;
+    pointer-events: none;
+    animation: none !important;
+  }
+  #main-pane[data-layer=under] { display: flex !important }
+  [data-layer=front] {
+    grid-area: 1 / 1 / -1 / -1 !important;
+    z-index: 30 !important;
+    isolation: isolate;
+    overflow: hidden;
+    background: var(--background);
+    border-radius: 1.625rem;
+    box-shadow: 0 0 0 1px var(--border), 0 12px 40px rgb(0 0 0 / 0.18);
+    will-change: transform;
+  }
+  [data-part=back-leave] {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    pointer-events: none;
   }
   /* A desk goes from one edge of the window to the other, and each of its columns has its own insets. */
   .decision-desk {

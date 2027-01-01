@@ -30,7 +30,7 @@ import { StatusLabel } from '#components/status-label';
 import { Run, Stopped, type Stop } from '#components/stopped';
 import { Check } from '#components/verifications';
 import { Button } from '#components/ui/button';
-import { uncover, useBack } from './back';
+import { uncover, useBack, type BackGesture } from './back';
 import { dated, healthOf, hostOf, machines, present, questionKey, verificationRecourse, type Failure, type SourceFreshness } from './board';
 import { Missing } from './Absent';
 import { hasAgentDraft, targetOf } from './AgentDialogue';
@@ -81,11 +81,12 @@ import { takeBack } from './correction';
 import { Calling, CallRow, useCall, useVoice, type Seat } from './Call';
 import { useCorrectionCounts } from './corrections';
 import { Conversation } from './Conversation';
-import { Stage, Today } from './Day';
+import { Snapshot, Stage, Today } from './Day';
 import { Machine } from './Machine';
 import { Tabs, ThumbTabs } from './Tabs';
 import { useInHand } from './useInHand';
 import { arrive, riseFrom } from './motion';
+import { justLeft } from './leaving';
 import { MovedColumn, PullsDialog } from './Moved';
 import { QueuedMessages, useChiefQueue } from './ChiefQueue';
 import { useReturn } from './Return';
@@ -389,8 +390,15 @@ export const Workspace = memo(function Workspace(props: Props) {
   const paneSlot = document.getElementById('side-pane');
   const factorySlot = document.getElementById('factory-pane');
   const daySlot = document.getElementById('day-pane');
-  const dayPage = () => daySlot?.querySelector(':is([data-part=day], [data-part=machine])');
+  const dayPage = (of: Space = shown.current) =>
+    daySlot?.querySelector<HTMLElement>(of === 'machine' ? '[data-part=machine]' : '[data-part=day]');
   const listSlot = document.getElementById('list-pane');
+  const [peek, setPeek] = useState<
+    | { kind: 'space'; space: Space; tab?: string; order?: string }
+    | { kind: 'side'; subject?: string; list?: boolean }
+  >();
+  const peekDay = peek?.kind === 'space' && peek.space === 'day';
+  const peekMachine = peek?.kind === 'space' && peek.space === 'machine';
   const entire = !!d.attention;
   useLayoutEffect(() => {
     // Offered again later, the queue waits for a new gesture.
@@ -1146,7 +1154,140 @@ export const Workspace = memo(function Workspace(props: Props) {
       setTrail(kept ? behind.slice(0, -2) : behind.slice(0, -1));
     }
   }
-  useBack(behind.length + (space === 'chief' ? pages.count : 0), stepBack, sheeted || listed ? 'page' : false);
+  const pageGesture: BackGesture = {
+    kind: 'page',
+    peek: () => ({
+      open() {
+        const split = main.current?.closest<HTMLElement>('[data-part=split]');
+        const mainPane = main.current?.parentElement;
+        if (!split || !mainPane) return null;
+
+        let target:
+          | { kind: 'space'; space: Space; tab?: string; order?: string }
+          | { kind: 'side'; subject?: string; list?: boolean };
+        if (space === 'chief' && pages.opened) {
+          const from = pages.from;
+          if (from) {
+            const back =
+              from.space === 'day' || behind.some((one) => one.space === from.space && one.tab === from.tab)
+                ? from
+                : (behind.at(-1) ?? { space: 'day' as const });
+            target = {
+              kind: 'space',
+              space: back.space,
+              tab: back.tab,
+              order: back.space === 'factory' ? inHand.find(back.tab)?.order : undefined,
+            };
+          } else if (pages.top === 'subject' && pages.list && !pages.three) {
+            target = { kind: 'side', list: true };
+          } else {
+            target = { kind: 'space', space: 'chief' };
+          }
+        } else {
+          const { space: to, tab: next } = behind.at(-2) ?? { space: 'day' as const };
+          if (to === 'chief' && pages.leads) {
+            target = {
+              kind: 'side',
+              subject: pages.top === 'subject' ? pages.subjectKey : undefined,
+              list: pages.top === 'list',
+            };
+          } else {
+            target = {
+              kind: 'space',
+              space: to,
+              tab: next,
+              order: to === 'factory' ? inHand.find(next)?.order : undefined,
+            };
+          }
+        }
+
+        // Same-container transitions inside `#day-pane` or `#factory-pane`.
+        if (space === 'machine' && target.kind === 'space' && target.space === 'day') {
+          if (!daySlot) return null;
+          flushSync(() => setPeek(target));
+          const front = dayPage('machine');
+          const under = dayPage('day');
+          if (!front || !under || front === under) {
+            flushSync(() => setPeek(undefined));
+            return null;
+          }
+          under.scrollTop = positions.current.day?.top ?? 0;
+          return { container: daySlot, front, under };
+        }
+        if (space === 'factory' && target.kind === 'space' && target.space === 'factory') {
+          if (!factorySlot) return null;
+          const currentOrder = inHand.on?.order;
+          if (!currentOrder || target.order === currentOrder) return null;
+          flushSync(() => setPeek(target));
+          const front = factorySlot.querySelector<HTMLElement>(`[data-sheet-id="${CSS.escape(currentOrder)}"]`);
+          const under = target.order
+            ? factorySlot.querySelector<HTMLElement>(`[data-sheet-id="${CSS.escape(target.order)}"]`)
+            : factorySlot.querySelector<HTMLElement>('[data-part=factory]');
+          if (!front || !under || front === under) {
+            flushSync(() => setPeek(undefined));
+            return null;
+          }
+          return { container: factorySlot, front, under };
+        }
+
+        // Identify the leaving layer across `[data-part=split]`.
+        const front =
+          space === 'chief' && pages.opened
+            ? paneSlot?.querySelector<HTMLElement>(':scope > aside:not([hidden])') ?? null
+            : space === 'factory'
+              ? factorySlot
+              : sheet
+                ? daySlot
+                : mainPane;
+        if (!front) return null;
+
+        // Two views sharing `#main-pane`'s single `<main>` scroller stay calm during drag.
+        if (
+          front === mainPane &&
+          target.kind === 'space' &&
+          (target.space === 'chief' || target.space === 'personal' || target.space === 'reviews')
+        ) {
+          return null;
+        }
+
+        flushSync(() => setPeek(target));
+        let under: HTMLElement | null = null;
+        let extra: HTMLElement | undefined;
+        let isDay = false;
+        let isSide = false;
+
+        if (target.kind === 'space' && (target.space === 'day' || target.space === 'machine')) {
+          under = daySlot;
+          const page = dayPage(target.space);
+          if (page) page.scrollTop = positions.current[target.space]?.top ?? 0;
+          if (target.space === 'day' && front !== mainPane && !sided) {
+            extra = mainPane;
+            isDay = true;
+          }
+        } else if (target.kind === 'space' && target.space === 'factory') {
+          under = factorySlot;
+        } else if (target.kind === 'side') {
+          under = target.subject
+            ? paneSlot?.querySelector<HTMLElement>(`aside[data-page-key="${CSS.escape(target.subject)}"]`) ?? null
+            : paneSlot?.querySelector<HTMLElement>('aside[data-list]') ?? null;
+          isSide = space !== 'chief';
+        } else if (target.kind === 'space') {
+          under = mainPane;
+          if (main.current) main.current.scrollTop = positions.current[placeOf(target.space, target.tab)]?.top ?? 0;
+        }
+
+        if (!under || under === front) {
+          flushSync(() => setPeek(undefined));
+          return null;
+        }
+        return { container: split, front, under, extra, day: isDay, side: isSide };
+      },
+      close() {
+        flushSync(() => setPeek(undefined));
+      },
+    }),
+  };
+  useBack(behind.length + (space === 'chief' ? pages.count : 0), stepBack, sheeted || listed ? 'page' : false, pageGesture);
   /** The button that brings the column back takes the place of the one that hid it. */
   function hideColumn() {
     flushSync(pages.hide);
@@ -1383,7 +1524,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   useLayoutEffect(() => {
     const from = came.current;
     came.current = space;
-    if (from === space) return;
+    if (from === space || justLeft()) return;
     const split = main.current?.closest('[data-part=split]');
     const places: Space[] = [...all, 'machine'];
     arrive(sheet ? daySlot : space === 'factory' ? factorySlot : roomy ? split : split?.firstElementChild, places.indexOf(space) > places.indexOf(from));
@@ -1845,7 +1986,9 @@ export const Workspace = memo(function Workspace(props: Props) {
     acted: factory.act,
     leads: (id) => openOrder({ id }),
   };
-  const today = day && daySlot && createPortal(
+  const peekDayStrip = peekDay && !sided && (space === 'factory' || (space === 'chief' && pages.opened));
+  const peekMainSpace = peek?.kind === 'space' ? peek.space : undefined;
+  const today = (day || peekDay) && daySlot && createPortal(
     <Today
       day={works}
       acts={ofOrders}
@@ -1855,7 +1998,8 @@ export const Workspace = memo(function Workspace(props: Props) {
       whole={greeting.complete && (!orders || (!!factory.page && !factory.failure))}
       visit={visit.count}
       unfolded={unfolded}
-      heading={dayTitle}
+      heading={day ? dayTitle : undefined}
+      shown={day}
       tools={thumb && (
         <>
           <Find search={search} />
@@ -1864,7 +2008,17 @@ export const Workspace = memo(function Workspace(props: Props) {
         </>
       )}
       keys={keys}
-      request={request && stands ? { key: top ?? '', headingId: askedId, label, chosen, card: <Stage card={holder} shows={stage} /> } : undefined}
+      request={
+        request && stands
+          ? {
+              key: top ?? '',
+              headingId: askedId,
+              label,
+              chosen,
+              card: day ? <Stage card={holder} shows={stage} /> : <Snapshot of={holder} />,
+            }
+          : undefined
+      }
       strip={strip}
       notes={
         <>
@@ -1882,15 +2036,15 @@ export const Workspace = memo(function Workspace(props: Props) {
   );
   const listOf = (part: 'access' | 'blockages', offered: boolean) => ({
     scope: props,
-    offered,
-    connection: offered ? connection : null,
+    offered: space === 'machine' && offered,
+    connection: space === 'machine' && offered ? connection : null,
     /** A page that comes back by itself, after a restart, reads nothing. */
     asks: askedFor || moves > 0 || wanted.times > 0,
     led: wanted.part === part,
     turn,
     openQueue: wanted.part === part && wanted.queue ? openQueue : undefined,
   });
-  const machine = space === 'machine' && daySlot && createPortal(
+  const machine = (space === 'machine' || peekMachine) && daySlot && createPortal(
     <Machine
       target={props.target}
       board={board}
@@ -1904,7 +2058,8 @@ export const Workspace = memo(function Workspace(props: Props) {
       whole={orders ? !!factory.page && !factory.failure : !!(d.dialogue || d.decisions)}
       visit={visit.count}
       unfolded={unfolded}
-      heading={dayTitle}
+      heading={space === 'machine' ? dayTitle : undefined}
+      shown={space === 'machine'}
       strip={!props.error && strip}
       run={stopped?.run && <Run {...stopped.run} on={hostOf(props.target)} />}
       notes={lacking}
@@ -1947,6 +2102,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       data-factory={space === 'factory' || undefined}
       data-sheet={alone || undefined}
       data-day={sheet || undefined}
+      data-peek-day={peekDayStrip || undefined}
       onFocus={({ target }) => {
         aside.current = target.closest('#side-pane > aside, #list-pane');
         steps.met(target);
@@ -2055,13 +2211,14 @@ export const Workspace = memo(function Workspace(props: Props) {
         />
       )}
       {paneSlot && createPortal(
-        <Tab active={space === 'chief'} from={from} immediateHide>
+        <Tab active={space === 'chief' || peek?.kind === 'side'} from={from} immediateHide>
           <Pages
             pages={pages}
             scope={props}
             waits={waits}
             keys={keys}
             shown={space === 'chief'}
+            peek={peek?.kind === 'side' ? peek : undefined}
             open={(ref) => inspectAgent({ exactRef: ref })}
             close={closePage}
             hide={hideColumn}
@@ -2080,13 +2237,14 @@ export const Workspace = memo(function Workspace(props: Props) {
       )}
       {today}
       {machine}
-      {factorySlot && orders && (complete || space === 'factory') && createPortal(
-        <Tab active={space === 'factory'} from={from}>
+      {factorySlot && orders && (complete || space === 'factory' || peekMainSpace === 'factory') && createPortal(
+        <Tab active={space === 'factory' || peekMainSpace === 'factory'} from={from}>
           <Factory
             scope={props}
             connection={connection}
             orders={factory}
             shown={space === 'factory'}
+            peek={peek?.kind === 'space' && peek.space === 'factory' ? { order: peek.order, list: !peek.order } : undefined}
             answer={(thread) => {
               const asked = thread && waits.find((one) => one.question && one.thread === thread);
               return asked ? reach(asked) : undefined;
@@ -2162,8 +2320,8 @@ export const Workspace = memo(function Workspace(props: Props) {
         listSlot,
       )}
 
-      <section hidden={!home} aria-label="Fleet" className="flex min-h-[calc(100cqh-var(--over,0px))] flex-col">
-        <Tab active={home} from={from}>
+      <section hidden={!(home || peekDayStrip || peekMainSpace === 'chief')} aria-label="Fleet" className="flex min-h-[calc(100cqh-var(--over,0px))] flex-col">
+        <Tab active={home || peekDayStrip || peekMainSpace === 'chief'} from={from}>
           {d.dialogue ? (
             <Drafts.Provider value={drafting}>
             <Conversation
@@ -2181,7 +2339,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               place={place}
               opening={opening}
               pinned={sided}
-              alone={sheet && !sided}
+              alone={(sheet || peekDayStrip) && !sided}
               raised={raised}
               given={given}
               onRead={learn}
@@ -2226,8 +2384,8 @@ export const Workspace = memo(function Workspace(props: Props) {
         </Tab>
       </section>
 
-      <section hidden={space !== 'personal'} aria-label="Mes PR">
-        <Tab active={space === 'personal' && (settled === 'personal' || !complete)} from={from}>
+      <section hidden={space !== 'personal' && peekMainSpace !== 'personal'} aria-label="Mes PR">
+        <Tab active={(space === 'personal' && (settled === 'personal' || !complete)) || peekMainSpace === 'personal'} from={from}>
           {(complete || space === 'personal') && (
             <Personal
               visible={settled === 'personal'}
@@ -2249,8 +2407,8 @@ export const Workspace = memo(function Workspace(props: Props) {
         </Tab>
       </section>
 
-      <section hidden={space !== 'reviews'} aria-label="Reviews">
-        <Tab active={space === 'reviews' && (settled === 'reviews' || !complete)} from={from}>
+      <section hidden={space !== 'reviews' && peekMainSpace !== 'reviews'} aria-label="Reviews">
+        <Tab active={(space === 'reviews' && (settled === 'reviews' || !complete)) || peekMainSpace === 'reviews'} from={from}>
           {(complete || space === 'reviews') && (
           <Reviews
             {...props}

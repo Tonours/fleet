@@ -57,7 +57,7 @@ interface Props {
   visit: number;
   /** The groups that the owner unfolded, kept while another page shows. */
   unfolded: RefObject<readonly string[]>;
-  heading: Ref<HTMLHeadingElement>;
+  heading?: Ref<HTMLHeadingElement>;
   /** Under a finger: the search, the other views and the source, that the bar has no room for. */
   tools?: ReactNode;
   keys: AnswerKeys;
@@ -74,6 +74,10 @@ interface Props {
   create?: () => void;
   /** Goes to the field for the Chief. */
   write?: () => void;
+  /** False while hidden or peeking behind a back gesture. */
+  shown?: boolean;
+  /** Hidden while kept mounted in `<Activity mode="hidden">`. */
+  hidden?: boolean;
 }
 
 /** How many rows show under a gesture, and in what goes on alone, before the others are asked for. */
@@ -221,6 +225,8 @@ export function useStill(held: unknown, page: RefObject<HTMLElement | null>, ove
  */
 export function useMoves(list: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLElement | null>, known: ReadonlySet<string>) {
   const before = useRef<{ width: number; known: ReadonlySet<string>; rows: Map<string, { el: HTMLElement; left: number; top: number }> }>(undefined);
+  /** Returning from `<Activity mode="hidden">` starts fresh instead of sliding rows from before the page was left. */
+  useLayoutEffect(() => () => void (before.current = undefined), []);
   useLayoutEffect(() => {
     if (!list.current) return void (before.current = undefined);
     const was = before.current;
@@ -261,6 +267,30 @@ export function Stage({ card, shows }: { card: HTMLElement; shows: (on: boolean)
     shows(true);
     return () => shows(false);
   }, []);
+  return <div ref={here} className="contents" />;
+}
+
+/** Passive copy of `Stage`'s live card while `Today` peeks behind a gesture, so the real node never leaves its page. */
+export function Snapshot({ of }: { of: HTMLElement }) {
+  const here = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = here.current;
+    if (!box) return;
+    const copy = of.cloneNode(true) as HTMLElement;
+    copy.inert = true;
+    for (const one of [copy, ...copy.querySelectorAll('[id]')]) one.removeAttribute('id');
+    const src = [...of.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('textarea, input, select')];
+    const dst = [...copy.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('textarea, input, select')];
+    src.forEach((field, i) => {
+      const target = dst[i];
+      if (!target) return;
+      if (field instanceof HTMLInputElement && target instanceof HTMLInputElement && (field.type === 'checkbox' || field.type === 'radio'))
+        target.checked = field.checked;
+      else target.value = field.value;
+    });
+    box.replaceChildren(copy);
+    return () => box.replaceChildren();
+  }, [of]);
   return <div ref={here} className="contents" />;
 }
 
@@ -322,7 +352,7 @@ function pullOf({ pr = '' }: Work) {
 }
 
 /** The menu of the row that a finger stays on, and what it asks once it is gone. `works` are all that show. */
-export function useRowMenu(works: readonly Kept<Work | Mine>[], hand: ReturnType<typeof useHand>, press: (work: Work) => void, acts: WorkActs) {
+export function useRowMenu(works: readonly Kept<Work | Mine>[], hand: ReturnType<typeof useHand>, press: (work: Work) => void, acts: WorkActs, shown = true) {
   /** The work that a finger stayed on, and the one before it while its menu leaves. */
   const [menu, hang] = useState<Omit<Hung, 'name'> & { work: Kept<Work | Mine> }>();
   const hold = useHold<Kept<Work | Mine>>((work, on) => {
@@ -343,7 +373,7 @@ export function useRowMenu(works: readonly Kept<Work | Mine>[], hand: ReturnType
   /** Its order, as what it was asked is read. */
   const of = (work: Work) => {
     const its = acts.orders?.find(({ id }) => id === work.order);
-    return its && { scope: acts.scope, order: its, quiet: order.asked === its.id };
+    return its && { scope: acts.scope, order: its, quiet: order.asked === its.id, shows: shown };
   };
   return {
     hold,
@@ -463,13 +493,16 @@ const Then = ({ works }: { works: readonly Work[] }) =>
  * What waits for the owner, by what they do of it, and what goes on without them. The first one stands open at the top.
  * Nothing changes place under a hand, so that a press never lands on another work.
  */
-export function Today({ day, acts, skew, offline, reading, whole, visit, unfolded, heading, tools, keys, request, strip, notes, open, repair, create, write }: Props) {
+export function Today({ day, acts, skew, offline, reading, whole, visit, unfolded, heading, tools, keys, request, strip, notes, open, repair, create, write, shown: isShown = true, hidden }: Props) {
   const page = useRef<HTMLElement>(null);
   const over = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const ghosts = useRef<HTMLDivElement>(null);
   const names = useId();
   const hand = useHand(visit);
+  useLayoutEffect(() => {
+    if (!isShown) hand.release();
+  }, [isShown]);
   /** What was drawn when the hand came, with the request and the work that stood at the top. Only a request that the owner opens changes them. */
   const [drawn, draw] = useState({ day, request: request?.key, top: topOf(day, request) });
   if (hand.on ? request?.chosen && request.key !== drawn.request : drawn.day !== day || drawn.request !== request?.key)
@@ -504,7 +537,7 @@ export function Today({ day, acts, skew, offline, reading, whole, visit, unfolde
     hand.release();
     open(work);
   };
-  const row = useRowMenu(shown, hand, press, acts);
+  const row = useRowMenu(shown, hand, press, acts, isShown);
   /** What Enter does from the title. An answer has its own keys: from there it goes to the field, as in Fleet. */
   const act = reading || asked || outage?.left ? undefined : outage ? repair : first ? () => press(first) : seen.waits.length ? undefined : (create ?? write);
   const walk = useRows(page);
@@ -536,6 +569,8 @@ export function Today({ day, acts, skew, offline, reading, whole, visit, unfolde
       aria-label="Aujourd’hui"
       data-part="day"
       data-hand={hand.on || undefined}
+      hidden={hidden || undefined}
+      inert={!isShown || undefined}
       className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none]"
       {...walk}
     >

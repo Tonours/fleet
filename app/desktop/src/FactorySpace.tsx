@@ -4,7 +4,7 @@ import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { ToolLine, ToolMenu } from '#components/tool-menu';
 import { cn } from '#lib/utils';
-import { useBack } from './back';
+import { useBack, type BackGesture } from './back';
 import { dateLabel, dated } from './board';
 import { CallRow, Hearing } from './Call';
 import { useLeftToSend } from './corrections';
@@ -80,6 +80,8 @@ interface Props {
   begins: (aim: Aim) => void;
   /** Fleet has what the owner wrote to an agent. */
   onSent: () => void;
+  /** Order or factory view revealed passively behind a back gesture. */
+  peek?: { order?: string; list?: boolean };
 }
 
 /** The lines slide to their new place when their order changes. Nothing moves at the first drawing, nor behind a sheet. */
@@ -103,18 +105,18 @@ function useSlide(ids: string, shown: boolean) {
 }
 
 /** The sheet of a work in hand stays as its owner left it while they read another one. */
-function Kept({ shows, children }: { shows: boolean; children: ReactNode }) {
+function Kept({ shows, peek, children }: { shows: boolean; peek?: boolean; children: ReactNode }) {
   const [last, keep] = useState(children);
   if (shows && children !== last) keep(children);
   return (
-    <Activity mode={shows ? 'visible' : 'hidden'}>
-      <Hearing hears={shows}>{shows ? children : last}</Hearing>
+    <Activity mode={shows || peek ? 'visible' : 'hidden'}>
+      <Hearing hears={shows}>{shows || peek ? children : last}</Hearing>
     </Activity>
   );
 }
 
 /** The factory: every order on one line, and each one on its sheet. The daemon alone moves an order, and this space follows it. */
-export function Factory({ scope, connection, orders, shown, answer, work, order, held, aim, open: opens, started, chose, onward, arrived, creates, names, loses, missing, talk, begins, onSent }: Props) {
+export function Factory({ scope, connection, orders, shown, answer, work, order, held, aim, open: opens, started, chose, onward, arrived, creates, names, loses, missing, talk, begins, onSent, peek }: Props) {
   const { page, past, skew } = orders;
   const [chosen, setView] = useState<View>('open');
   const [line, setLine] = useState<string>();
@@ -196,10 +198,12 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
     if (document.activeElement?.closest('#main-pane')) chose();
     else begins(came);
   }, [shown, whole, came, begins]);
-  /** The sheets that are drawn: the one that shows, and those of the works in hand that their owner opened. */
+  /** The sheets that are drawn: the one that shows, those of the works in hand that their owner opened, and any order peeking behind a gesture. */
   const [drawn, draw] = useState<readonly string[]>([]);
+  const [peekHere, setPeekHere] = useState<'list' | 'project'>();
   const sheets = drawn.filter((id) => held.includes(id));
   if (row && !sheets.includes(row.id)) sheets.push(row.id);
+  if (peek?.order && !sheets.includes(peek.order)) sheets.push(peek.order);
   if (sheets.length !== drawn.length || sheets.some((id, i) => id !== drawn[i])) draw(sheets);
   const lines = had.filter((one) => !outage?.held.includes(one));
   const list = useSlide([view, ...lines.map(({ id }) => id), 'outage', ...(outage?.held ?? []).map(({ id }) => id)].join(), shown && !whole);
@@ -219,7 +223,27 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
     flushSync(() => setLine(undefined));
     (root.current?.querySelector<HTMLButtonElement>('[data-projects]') ?? heading.current)?.focus();
   };
-  useBack(shown && !!project, fromProject);
+  const innerPeek = (to: 'list' | 'project', frontSelector: string): BackGesture => ({
+    kind: 'page',
+    peek: () => ({
+      open() {
+        const container = root.current?.parentElement;
+        if (!container) return null;
+        flushSync(() => setPeekHere(to));
+        const front = container.querySelector<HTMLElement>(frontSelector);
+        const under = to === 'project' ? container.querySelector<HTMLElement>('[data-part=project]') : root.current;
+        if (!front || !under || front === under) {
+          flushSync(() => setPeekHere(undefined));
+          return null;
+        }
+        return { container, front, under };
+      },
+      close() {
+        flushSync(() => setPeekHere(undefined));
+      },
+    }),
+  });
+  useBack(shown && !!project, fromProject, false, innerPeek('list', '[data-part=project]'));
   useLayoutEffect(() => creates(writes), [writes]);
   useBack(shown && writes, () => show('open'));
   const heading = useRef<HTMLHeadingElement>(null);
@@ -475,13 +499,16 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
       />
     );
 
+  const peekList = !!(peek?.list || peekHere === 'list');
+  const peekProject = peekHere === 'project';
   return (
     <>
       <section
         ref={root}
         aria-label="Usine"
         data-part="factory"
-        hidden={!!(row || gone || project)}
+        hidden={!!(row || gone || project) && !peekList}
+        inert={(!!(row || gone || project) && peekList) || (!shown && peekList) || undefined}
         // Without a connection, nothing says that it still goes on.
         data-offline={offline || undefined}
         className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none] data-offline:**:data-[part=turning]:animate-none"
@@ -549,7 +576,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
         </div>
       </section>
       {line && acts && (
-        <Activity mode={project ? 'visible' : 'hidden'}>
+        <Activity mode={project || peekProject ? 'visible' : 'hidden'}>
           <Project key={line} {...inProject} project={line} back={fromProject} study={studied}
             open={open.filter((one) => one.project === line)} closed={past.rows.filter((one) => one.project === line)}
             more={past.next ? () => { flushSync(() => { setLine(undefined); show('closed'); }); toFirst(); } : undefined}
@@ -559,40 +586,49 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
         </Activity>
       )}
       {whole && !row && <CallRow here="sheet" />}
-      {sheets.map((id) => (
-        <Kept key={id} shows={id === row?.id}>
-          {row && id === row.id && (
+      {sheets.map((id) => {
+        const active = id === row?.id;
+        const peeking = !active && peek?.order === id;
+        const peekRow = peeking ? [...open, ...past.rows].find((one) => one.id === id) : undefined;
+        const sheetRow = active ? row : peekRow && detailed(peekRow);
+        const sheetListing = active ? listing! : peekRow;
+        return (
+        <Kept key={id} shows={active} peek={peeking && !!sheetRow}>
+          {sheetRow && sheetListing && (
             <Sheet
               scope={scope}
-              order={row}
-              full={read?.order}
-              listing={listing!}
-              state={stateOf(row, byOf(row), memberOf(row))}
-              member={memberOf(row)}
-              by={byOf(row)}
+              order={sheetRow}
+              full={active ? read?.order : undefined}
+              listing={sheetListing}
+              state={stateOf(sheetRow, byOf(sheetRow), memberOf(sheetRow))}
+              member={memberOf(sheetRow)}
+              by={byOf(sheetRow)}
               now={now}
               skew={skew}
               offline={offline}
-              late={late}
-              shown={shown}
-              recalled={recalled}
-              answer={answer(row.threadId)}
-              blocked={failure && isHalted(row) ? toOutage : undefined}
-              work={work(row.threadId)}
+              late={active ? late : undefined}
+              shown={active && shown}
+              peek={peeking}
+              recalled={active && recalled}
+              answer={answer(sheetRow.threadId)}
+              blocked={failure && isHalted(sheetRow) ? toOutage : undefined}
+              work={work(sheetRow.threadId)}
               start={own ? () => (setLine(undefined), show('new')) : undefined}
-              up={back}
+              up={active ? back : undefined}
+              upGesture={active && back ? innerPeek(line ? 'project' : 'list', `[data-sheet-id="${CSS.escape(sheetRow.id)}"]`) : undefined}
               onward={onward}
-              aim={came}
-              arrived={arrived}
+              aim={active ? came : undefined}
+              arrived={active ? arrived : () => {}}
               talk={talk}
               acted={orders.act}
               onSent={onSent}
             >
-              {unread}
+              {active ? unread : null}
             </Sheet>
           )}
         </Kept>
-      ))}
+        );
+      })}
       {gone && missing && (
         <section aria-label="Ordre" data-part="sheet" className="scroller h-full min-w-0 bg-none wrap-anywhere">
           <article ref={lacks} aria-label="Ordre introuvable" className="order-one grid-cols-1">

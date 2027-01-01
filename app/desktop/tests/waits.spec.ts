@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { repositories } from './access';
 import { beside, cause, day, morning, name, now as today, place } from './beside';
 import { order, plain } from './factory';
-import { confirm, find, invitation, journal, open, places, projectPage, request, result, seedMessages, sends, toProject, visit } from './rig';
+import { confirm, find, invitation, journal, open, places, plus, projectPage, request, result, seedMessages, sends, toProject, visit } from './rig';
 import { sessions } from './blockages';
 import { small } from './phone';
 import { entries } from './queue';
@@ -687,6 +687,41 @@ for (const [when, leaves] of [
     await press();
     await expect(view(page)).toBeVisible();
   });
+
+test('A confirmation that answers at once covers the page for 300 ms so a double click does not reach it', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const rig = await open(page, (board) => void ((board.needsYou.questions.items = []), (board.desktop.chiefFresh = true)), true, true, { now });
+  seedMessages(rig.chat, 2);
+  await rig.refresh();
+  const held = rig.holdRequest('fresh');
+  await (await plus(page)).getByRole('menuitem', { name: 'Nouvelle conversation…' }).click();
+  await expect(ask(page)).toBeVisible();
+  await stop(page);
+  await inside(page, 'Nouvelle conversation').click();
+  await closed(page);
+  const target = page.locator('[data-part=open-chief-page]');
+  const { x, y, width, height } = (await target.boundingBox())!;
+  const press = () => page.mouse.click(x + width / 2, y + height / 2);
+  await press();
+  await page.clock.runFor(280);
+  await press();
+  await expect(page.locator('[data-part=chief-page]')).toHaveCount(0);
+  await page.clock.runFor(20);
+  await press();
+  await expect(page.locator('[data-part=chief-page]')).toBeVisible();
+  held.pass();
+});
+
+test('A question closed by hand does not cover the page behind it', { tag: '@flow' }, async ({ page }) => {
+  await onSheet(page);
+  await opens(page, 'Suspendre');
+  await stop(page);
+  await inside(page, 'Annuler').click();
+  await closed(page);
+  const { x, y, width, height } = (await button(page, 'Usine').boundingBox())!;
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await expect(view(page)).toBeVisible();
+});
 
 /** The browser has an image to show first: from here on, nothing that the window leaves to a task of its own is drawn. */
 const late = (page: Page) => page.evaluate(() => void (MessagePort.prototype.postMessage = () => {}));

@@ -85,6 +85,28 @@ for (const phone of [upright, sideways]) {
   });
 }
 
+test('a talk read to its end leaves nothing under its message as the keyboard of a phone held sideways goes', { tag: '@flow' }, async ({ page }) => {
+  await talk(page, sideways);
+  const { full, left, width } = sideways;
+  const before = await top(field(page));
+  await tell(page, full, left);
+  await draw(page, 1);
+  await page.setViewportSize({ width, height: left });
+  await expect(page.locator('[data-clips]')).toHaveCount(0);
+  await whole(field(page));
+  const column = page.locator('.scroller').filter({ has: box(page) });
+  await scrolls(column, 0);
+  await scrolls(column, 1e6);
+  const up = await top(field(page));
+  await tell(page, left, full);
+  await page.setViewportSize({ width, height: full });
+  await expect(page.locator('[data-compact]')).toHaveCount(1);
+  await draw(page, 0);
+  await expect.poll(() => top(field(page))).toBe(up);
+  await draw(page, 1);
+  await expect.poll(() => top(field(page))).toBe(before);
+});
+
 for (const phone of [upright, sideways]) {
   test(`back during the rise and a second tap during the fall continue from the part already travelled at ${phone.width}px`, { tag: '@flow' }, async ({ page }) => {
     await talk(page, phone);

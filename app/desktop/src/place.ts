@@ -92,7 +92,13 @@ export function createPlace() {
     const goes = foot.contains(el) ? !sticks() : !pinned && el.matches('textarea') && opening().contains(el);
     return goes && written.under + written.height > by && written.under + written.height / 2 < by + room;
   };
-  const end = () => main.scrollHeight - main.clientHeight;
+  /** How long the page is. A keyboard on its way pushes the foot under the end of the page, which grows by as much for a moment. */
+  const length = () => {
+    if (!main.parentElement?.hasAttribute('data-clips')) return main.scrollHeight;
+    const pushed = new DOMMatrixReadOnly(getComputedStyle(foot).transform).m42;
+    return Math.max(main.scrollTop + main.clientHeight, main.scrollHeight - Math.max(0, Math.round(pushed)));
+  };
+  const end = () => length() - main.clientHeight;
   /** The column can take its width after the window: the agents come beside it a moment later. */
   const measure = () => `${main.offsetWidth} × ${innerHeight}`;
   /** The window has just taken another size: its styles have, its columns come or leave a moment later. */
@@ -435,7 +441,7 @@ export function createPlace() {
     },
     attach(conversation: HTMLElement, field: HTMLElement, changed: (unseen: Unseen) => void) {
       [list, main, foot, tell] = [conversation, conversation.closest('main')!, field, changed];
-      support = strut(main, list);
+      support = strut(main, list, length);
       /** Before the observers of this place: they read the heights that it corrects. */
       messages = offscreen(main, list);
       start();

@@ -75,6 +75,10 @@ pub fn answer(root: &Path, call: &Call) -> Reply {
         .expect("a path of the repository");
     let method = |name: &str| assert_eq!(call.argv.get(3).map(String::as_str), Some(name));
     match path {
+        path if path.starts_with("compare/") => {
+            method("GET");
+            compare(root, call, pull, &path["compare/".len()..])
+        }
         "issues/7/comments" | "pulls/7/comments/3100000000/replies" => {
             method("POST");
             append_line(&root.join("responses"), &body.to_string());
@@ -223,10 +227,23 @@ fn graphql(root: &Path, call: &Call, mut pull: Value, body: &Value) -> Reply {
         }
         assert!(has("release"));
     }
-    assert_eq!(
-        body["variables"],
-        json!({ "owner": "acme", "name": "app", "number": 7 })
-    );
+    let since_var = if query.contains("sinceCommit") {
+        assert_eq!(body["variables"]["owner"], "acme");
+        assert_eq!(body["variables"]["name"], "app");
+        assert_eq!(body["variables"]["number"], 7);
+        Some(
+            body["variables"]["since"]
+                .as_str()
+                .expect("a since oid")
+                .to_owned(),
+        )
+    } else {
+        assert_eq!(
+            body["variables"],
+            json!({ "owner": "acme", "name": "app", "number": 7 })
+        );
+        None
+    };
     if has("offline") {
         return failed();
     }
@@ -238,6 +255,18 @@ fn graphql(root: &Path, call: &Call, mut pull: Value, body: &Value) -> Reply {
     }
     if pull.get("reviewRequests").is_none() && query.contains("reviewRequests") {
         pull["reviewRequests"] = json!({ "pageInfo": { "hasNextPage": false }, "nodes": [] });
+    }
+    if since_var.is_some() {
+        if pull
+            .get("commits")
+            .and_then(|c| c.get("totalCount"))
+            .is_none()
+        {
+            pull["commits"] = json!({ "totalCount": 5 });
+        }
+        if pull.get("timelineItems").is_none() {
+            pull["timelineItems"] = json!({ "nodes": [] });
+        }
     }
     if has("large_body") && query.contains("query Personal(") {
         let short = call
@@ -254,6 +283,15 @@ fn graphql(root: &Path, call: &Call, mut pull: Value, body: &Value) -> Reply {
             "pullRequest": pull,
         },
     } });
+    if let Some(since) = since_var {
+        answer["data"]["repository"]["sinceCommit"] = if has("since_gone") {
+            Value::Null
+        } else if has("since_non_commit") {
+            json!({})
+        } else {
+            json!({ "oid": since })
+        };
+    }
     if has("graphql_error_with_data") {
         answer["errors"] = json!([{ "message": "partial error" }]);
     }
@@ -288,4 +326,170 @@ fn huge_discussion(size: usize) -> (String, String) {
         format!(r#"{{"nodes":[{threads}],"pageInfo":{{"hasNextPage":false}}}}"#),
         comments(20, "hasPreviousPage"),
     )
+}
+
+/// Answers `repos/acme/app/compare/<spec>` from the test's `compare_map` file,
+/// applying the same `--jq` projection and bounds that `gh api --jq` applies.
+fn compare(root: &Path, call: &Call, mut pull: Value, spec: &str) -> Reply {
+    let has = |name: &str| root.join(name).exists();
+    if has("push") {
+        pull["headRefOid"] = json!("e".repeat(40));
+        save(root, "pull", &pull.to_string());
+    }
+    if has("withdraw_on_files") {
+        pull["reviewRequests"] = json!({ "pageInfo": { "hasNextPage": false }, "nodes": [] });
+        save(root, "pull", &pull.to_string());
+    }
+    if has("base_on_files") {
+        pull["baseRefOid"] = json!("d".repeat(40));
+        save(root, "pull", &pull.to_string());
+    }
+    if has("id_on_files") {
+        pull["id"] = json!("pr-7-replaced");
+        save(root, "pull", &pull.to_string());
+    }
+    if has("offline_after_compare") {
+        save(root, "offline", "");
+    }
+    if has("offline") {
+        return failed();
+    }
+    if let Ok(ms) = fs::read_to_string(root.join("slow_ms"))
+        && let Ok(ms) = ms.trim().parse::<u64>()
+    {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
+    let map = parsed(root, "compare_map");
+    let Some(entry) = map.get(spec) else {
+        return Reply {
+            status: 1,
+            stderr: "gh: Not Found (HTTP 404)\n".into(),
+            ..Reply::default()
+        };
+    };
+    if entry == "404" {
+        return Reply {
+            status: 1,
+            stderr: "gh: Not Found (HTTP 404)\n".into(),
+            ..Reply::default()
+        };
+    }
+    if entry == "500" {
+        return Reply {
+            status: 1,
+            stderr: "gh: Internal Server Error (HTTP 500)\n".into(),
+            ..Reply::default()
+        };
+    }
+    let Some(filter) = call.after("--jq") else {
+        return send(entry);
+    };
+    let merge_base_sha = entry["merge_base_commit"]["sha"].clone();
+    if !filter.contains("files_count") {
+        return send(&json!({
+            "status": entry["status"],
+            "behind_by": entry["behind_by"],
+            "merge_base_sha": merge_base_sha,
+        }));
+    }
+    let all_files = entry["files"].as_array().cloned().unwrap_or_default();
+    let files_count = all_files.len();
+    let capped: Vec<Value> = all_files.iter().take(300).cloned().collect();
+    let (start, end) = slice_bounds(filter, capped.len());
+    let projected_files: Vec<Value> = capped
+        .iter()
+        .skip(start)
+        .take(end.saturating_sub(start))
+        .map(|row| {
+            let patch = row["patch"]
+                .as_str()
+                .map(|p| Value::String(p.chars().take(4001).collect()))
+                .unwrap_or(Value::Null);
+            json!({
+                "filename": row["filename"],
+                "previous_filename": row.get("previous_filename").cloned().unwrap_or(Value::Null),
+                "status": row["status"],
+                "sha": row.get("sha").cloned().unwrap_or(Value::Null),
+                "additions": row.get("additions").cloned().unwrap_or(Value::Null),
+                "deletions": row.get("deletions").cloned().unwrap_or(Value::Null),
+                "patch": patch,
+            })
+        })
+        .collect();
+    if filter.contains("total_commits") {
+        let commits: Vec<Value> = entry["commits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(250)
+            .map(|c| {
+                let parents: Vec<Value> = c["parents"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|p| p["sha"].clone())
+                    .collect();
+                json!({ "sha": c["sha"], "parents": parents })
+            })
+            .collect();
+        let mut out = json!({
+            "status": entry["status"],
+            "ahead_by": entry["ahead_by"],
+            "behind_by": entry["behind_by"],
+            "total_commits": entry["total_commits"],
+            "merge_base_sha": merge_base_sha,
+            "commits": commits,
+            "files_count": files_count,
+            "files": projected_files,
+        });
+        if filter.contains("blobs") {
+            let blobs: Vec<Value> = capped
+                .iter()
+                .map(|row| {
+                    json!({
+                        "filename": row["filename"],
+                        "previous_filename": row.get("previous_filename").cloned().unwrap_or(Value::Null),
+                        "status": row["status"],
+                        "sha": row.get("sha").cloned().unwrap_or(Value::Null),
+                    })
+                })
+                .collect();
+            out["blobs"] = Value::Array(blobs);
+        }
+        send(&out)
+    } else {
+        send(&json!({
+            "ahead_by": entry.get("ahead_by").cloned().unwrap_or(json!(1)),
+            "merge_base_sha": merge_base_sha,
+            "files_count": files_count,
+            "files": projected_files,
+        }))
+    }
+}
+
+fn slice_bounds(filter: &str, len: usize) -> (usize, usize) {
+    let (_, after_files) = filter
+        .split_once("files:((.files // [])")
+        .unwrap_or(("", ""));
+    let rest = after_files
+        .strip_prefix("[:300][")
+        .or_else(|| after_files.strip_prefix('['))
+        .unwrap_or("");
+    let Some((range, _)) = rest.split_once(']') else {
+        return (0, len);
+    };
+    let Some((lo, hi)) = range.split_once(':') else {
+        return (0, len);
+    };
+    let start = if lo.is_empty() {
+        0
+    } else {
+        lo.parse::<usize>().expect("slice start")
+    };
+    let end = if hi.is_empty() {
+        len
+    } else {
+        hi.parse::<usize>().expect("slice end")
+    };
+    (start, end)
 }

@@ -1222,10 +1222,10 @@ async fn verify_clean_lfs(
                     "worktree inspection timed out after {timeout_ms} ms"
                 ));
             }
-            if !has_local_lfs_object(&lfs_objects_fd, &ptr) {
+            let Some(mut object) = open_local_lfs_object(&lfs_objects_fd, &ptr) else {
                 continue;
-            }
-            match verify_working_tree_lfs(
+            };
+            let verified = match verify_working_tree_lfs(
                 &root_fd,
                 &path,
                 expected_exec,
@@ -1233,6 +1233,10 @@ async fn verify_clean_lfs(
                 std_deadline,
                 &cancel,
             ) {
+                LfsVerify::Clean => verify_lfs_bytes(&mut object, &ptr, std_deadline, &cancel),
+                other => other,
+            };
+            match verified {
                 LfsVerify::Clean => {
                     clean.insert(path);
                 }
@@ -1256,22 +1260,23 @@ fn open_lfs_objects_dir(common: &Path) -> Result<File, ()> {
     open_at_bytes(&lfs_fd, b"objects", libc::O_RDONLY | libc::O_DIRECTORY).map_err(|_| ())
 }
 
-fn has_local_lfs_object(lfs_objects_fd: &File, ptr: &LfsPointer) -> bool {
+fn open_local_lfs_object(lfs_objects_fd: &File, ptr: &LfsPointer) -> Option<File> {
     let Ok(d1) = open_at_bytes(
         lfs_objects_fd,
         &ptr.hex[..2],
         libc::O_RDONLY | libc::O_DIRECTORY,
     ) else {
-        return false;
+        return None;
     };
     let Ok(d2) = open_at_bytes(&d1, &ptr.hex[2..4], libc::O_RDONLY | libc::O_DIRECTORY) else {
-        return false;
+        return None;
     };
     let Ok(file) = open_at_bytes(&d2, &ptr.hex, libc::O_RDONLY | libc::O_NONBLOCK) else {
-        return false;
+        return None;
     };
     file.metadata()
         .is_ok_and(|meta| meta.is_file() && meta.len() == ptr.size)
+        .then_some(file)
 }
 
 fn parse_cat_file_batch(mut raw: &[u8]) -> HashMap<Vec<u8>, LfsPointer> {
@@ -1416,24 +1421,12 @@ enum LfsVerify {
     Stopped,
 }
 
-fn verify_working_tree_lfs(
-    root: &File,
-    rel: &[u8],
-    expected_exec: bool,
+fn verify_lfs_bytes(
+    file: &mut File,
     ptr: &LfsPointer,
     deadline: std::time::Instant,
     cancel: &AtomicBool,
 ) -> LfsVerify {
-    let Some(mut file) = open_regular_nofollow(root, rel) else {
-        return LfsVerify::Dirty;
-    };
-    let Ok(before) = file.metadata() else {
-        return LfsVerify::Dirty;
-    };
-    if (before.permissions().mode() & 0o100 != 0) != expected_exec || before.len() != ptr.size {
-        return LfsVerify::Dirty;
-    }
-    let before_key = stat_key(&before);
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
     let mut total = 0u64;
@@ -1457,8 +1450,34 @@ fn verify_working_tree_lfs(
         return LfsVerify::Dirty;
     }
     let digest = hasher.finalize();
-    if digest.as_slice() != ptr.sha256 {
+    if digest.as_slice() == ptr.sha256 {
+        LfsVerify::Clean
+    } else {
+        LfsVerify::Dirty
+    }
+}
+
+fn verify_working_tree_lfs(
+    root: &File,
+    rel: &[u8],
+    expected_exec: bool,
+    ptr: &LfsPointer,
+    deadline: std::time::Instant,
+    cancel: &AtomicBool,
+) -> LfsVerify {
+    let Some(mut file) = open_regular_nofollow(root, rel) else {
         return LfsVerify::Dirty;
+    };
+    let Ok(before) = file.metadata() else {
+        return LfsVerify::Dirty;
+    };
+    if (before.permissions().mode() & 0o100 != 0) != expected_exec || before.len() != ptr.size {
+        return LfsVerify::Dirty;
+    }
+    let before_key = stat_key(&before);
+    match verify_lfs_bytes(&mut file, ptr, deadline, cancel) {
+        LfsVerify::Clean => {}
+        other => return other,
     }
     let Ok(after) = file.metadata() else {
         return LfsVerify::Dirty;
@@ -1962,6 +1981,24 @@ mod tests {
             add_wt(&r, &w);
             fs::write(w.join("x.bin"), b"only-copy").unwrap();
             cases.push(("lfs-missing-obj", r, w, false, false));
+        }
+        {
+            let (r, w) = make_case("lfs-wrong-obj", false);
+            let (hex, ptr) = lfs_ptr(b"data");
+            fs::write(r.join(".gitattributes"), "*.bin filter=lfs -text\n").unwrap();
+            fs::write(r.join("x.bin"), &ptr).unwrap();
+            git_ok(&r, &["add", "."]);
+            git_ok(&r, &["commit", "--quiet", "-m", "lfs"]);
+            let obj = r
+                .join(".git/lfs/objects")
+                .join(&hex[..2])
+                .join(&hex[2..4])
+                .join(&hex);
+            fs::create_dir_all(obj.parent().unwrap()).unwrap();
+            fs::write(&obj, b"datb").unwrap();
+            add_wt(&r, &w);
+            fs::write(w.join("x.bin"), b"data").unwrap();
+            cases.push(("lfs-wrong-obj", r, w, false, false));
         }
         {
             let (r, w) = make_case("lfs-edit", false);

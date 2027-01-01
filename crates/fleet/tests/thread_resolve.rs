@@ -5044,3 +5044,139 @@ exec '{git}' "$@"
         assert!(!aside.exists());
     });
 }
+
+/// A git that runs `script` before it reads the moved worktree, with `$dir` the
+/// folder of the worktree, `$moved` where it is now and `$real` the real git.
+fn git_once_moved(script: &str) -> (String, String) {
+    let control = support::keep_dir();
+    let binary = format!("{control}/git");
+    let dir_file = format!("{control}/dir");
+    fs::write(
+        &binary,
+        format!(
+            r#"#!/bin/sh
+real='{git}'
+case "$*" in
+    *" status "*"--porcelain"*)
+        for arg in "$@"; do
+            case "$arg" in
+                --work-tree=*.removing)
+                    (
+                        unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+                        moved="${{arg#--work-tree=}}"
+                        dir=$(cat '{dir_file}')
+                        {script}
+                        touch '{control}/ran'
+                    ) >&2
+                    ;;
+            esac
+        done
+        ;;
+esac
+exec "$real" "$@"
+"#,
+            git = common::git_path(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    (binary, control)
+}
+
+#[test]
+fn keeps_a_worktree_whose_head_moved_while_it_was_moved_aside() {
+    run(async {
+        let (binary, control) = git_once_moved(
+            r#"gitdir=$(sed 's/^gitdir: //' "$moved/.git")
+            late=$("$real" --git-dir="$gitdir" -c user.name=t -c user.email=t@example.test commit-tree -p HEAD -m late 'HEAD^{tree}')
+            "$real" --git-dir="$gitdir" update-ref --no-deref HEAD "$late""#,
+        );
+        let t = setup(Some(binary), true);
+        fs::write(format!("{control}/dir"), &t.dir).unwrap();
+        git(&t.dir, &["checkout", "--quiet", "--detach"]);
+        let result = t.resolve(json!({"id":"t1"})).await.unwrap();
+        assert!(Path::new(&format!("{control}/ran")).exists());
+        assert_eq!(
+            result["kept"],
+            "worktree kept: worktree changed during cleanup"
+        );
+        assert_eq!(git(&t.dir, &["log", "-1", "--format=%s"]), "late");
+        assert_eq!(git(&t.dir, &["rev-parse", "HEAD^"]), t.head);
+    });
+}
+
+#[test]
+fn keeps_an_ignored_plan_edited_while_the_worktree_was_moved_aside() {
+    run(async {
+        for path in ["PLAN.md", "docs/plan/20261119-early.md"] {
+            let (binary, control) = git_once_moved(&format!("printf 'late' > \"$moved/{path}\""));
+            let t = setup(Some(binary), true);
+            fs::write(format!("{control}/dir"), &t.dir).unwrap();
+            exclude(&t, "/PLAN.md\n/docs/plan/\n");
+            fs::write(format!("{}/PLAN.md", t.dir), "plan").unwrap();
+            plan(&t.dir, "20261119-early.md", "early");
+            let result = t.resolve(json!({"id":"t1"})).await.unwrap();
+            assert!(Path::new(&format!("{control}/ran")).exists());
+            assert_eq!(
+                result["kept"], "worktree kept: worktree changed during cleanup",
+                "{path}"
+            );
+            assert_eq!(
+                fs::read_to_string(format!("{}/{path}", t.dir)).unwrap(),
+                "late"
+            );
+        }
+    });
+}
+
+#[test]
+fn keeps_both_folders_when_the_worktree_comes_back_during_cleanup() {
+    run(async {
+        let (binary, control) =
+            git_once_moved(r#"cp -R "$moved" "$dir"; printf 'new' > "$dir/out.log""#);
+        let t = setup(Some(binary), true);
+        fs::write(format!("{control}/dir"), &t.dir).unwrap();
+        exclude(&t, "*.log\n");
+        let result = t.resolve(json!({"id":"t1"})).await.unwrap();
+        assert!(Path::new(&format!("{control}/ran")).exists());
+        let kept = result["kept"].as_str().unwrap_or_default();
+        let aside = kept
+            .split_once("; left at ")
+            .and_then(|(_, rest)| rest.split_once(": "))
+            .map(|(aside, _)| aside)
+            .unwrap_or_else(|| panic!("names the folder left aside: {result}"));
+        assert_eq!(
+            fs::read_to_string(format!("{}/out.log", t.dir)).unwrap(),
+            "new"
+        );
+        assert_eq!(fs::read_to_string(format!("{aside}/two")).unwrap(), "two");
+    });
+}
+
+#[test]
+fn verifies_head_on_the_url_origin_fetches_from() {
+    run(async {
+        let t = setup(None, true);
+        let other = format!("{}/../other.git", t.repo);
+        git(&t.repo, &["init", "--quiet", "--bare", &other]);
+        git(&t.repo, &["config", "remote.origin.url", &other]);
+        git(
+            &t.repo,
+            &["config", "--add", "remote.origin.url", &t.remote],
+        );
+        assert_eq!(
+            t.resolve(json!({"id":"t1"})).await.unwrap()["kept"],
+            "worktree kept: HEAD is not verified on origin"
+        );
+        git(
+            &t.repo,
+            &["config", "--replace-all", "remote.origin.url", &t.remote],
+        );
+        git(&t.repo, &["config", "--add", "remote.origin.url", &other]);
+        assert_eq!(
+            t.resolve(json!({"id":"t1"})).await.unwrap()["kept"],
+            Value::Null
+        );
+        assert!(!Path::new(&t.dir).exists());
+    });
+}

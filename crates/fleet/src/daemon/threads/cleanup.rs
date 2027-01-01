@@ -40,10 +40,9 @@ impl Threads {
         dir: &str,
         gitdir: &Path,
         common: &Path,
+        expected_head: &str,
         expected_status: &str,
-        index_file: &str,
-        index_before: Option<(u64, u64, u64, i64, i64, i64, i64)>,
-        disposable: &worktree::IgnoredDisposal,
+        unchanged: &dyn Fn(&str) -> bool,
     ) -> Option<String> {
         let stamp = now_ms();
         let removing = format!("{dir}.{stamp}.removing");
@@ -75,9 +74,24 @@ impl Threads {
                 if moved_status.has_submodule {
                     return restore("worktree kept: contains a submodule".into());
                 }
+                let moved_head = self
+                    .git_at(
+                        repo,
+                        &[
+                            "--git-dir",
+                            &gitdir.to_string_lossy(),
+                            "rev-parse",
+                            "--verify",
+                            "HEAD",
+                        ],
+                        false,
+                        GIT_TIMEOUT_MS,
+                    )
+                    .await;
                 if moved_status.porcelain != expected_status
-                    || file_stamp(index_file) != index_before
-                    || !disposable.unchanged(repo, &removing)
+                    || !moved_head.is_ok_and(|head| head.trim() == expected_head)
+                    || !unchanged(&removing)
+                    || !folder_gone(dir)
                 {
                     return restore("worktree kept: worktree changed during cleanup".into());
                 }
@@ -224,27 +238,27 @@ impl Threads {
             }
 
             let policy = self.worktree_policy(thread);
-            let mut status_info = self
-                .worktree_status_info(repo, dir, GIT_TIMEOUT_MS)
-                .await?;
-            if let Some(names) =
-                reports(worktree::dirty_status(&status_info.porcelain)).filter(|names| !names.is_empty())
+            let mut status_info = self.worktree_status_info(repo, dir, GIT_TIMEOUT_MS).await?;
+            if let Some(names) = reports(worktree::dirty_status(&status_info.porcelain))
+                .filter(|names| !names.is_empty())
             {
                 if let Err(why) = save_reports(dir, &names) {
                     return Ok(Some(format!("worktree kept: {why}")));
                 }
-                status_info = self
-                    .worktree_status_info(repo, dir, GIT_TIMEOUT_MS)
-                    .await?;
+                status_info = self.worktree_status_info(repo, dir, GIT_TIMEOUT_MS).await?;
             }
-            if worktree::dirty_status(&status_info.porcelain).next().is_some() {
+            if worktree::dirty_status(&status_info.porcelain)
+                .next()
+                .is_some()
+            {
                 return Ok(Some("worktree kept: uncommitted changes".to_string()));
             }
             if status_info.has_submodule {
                 return Ok(Some("worktree kept: contains a submodule".to_string()));
             }
             let status = status_info.porcelain;
-            let plan_names = plan_archive_names(dir).map_err(|error| format!("docs/plan: {error}"))?;
+            let plan_names =
+                plan_archive_names(dir).map_err(|error| format!("docs/plan: {error}"))?;
             let mut saved_plans = Vec::new();
             if let Some(kept) = self.keep_plans(repo, dir, &mut saved_plans).await? {
                 return Ok(Some(kept));
@@ -264,6 +278,20 @@ impl Threads {
                 .await?;
             let index_file = index_file.trim_end_matches(['\n', '\r']).to_string();
             let index_before = file_stamp(&index_file);
+            let plan_bytes = |path: &str| {
+                open_nofollow(path)
+                    .ok()
+                    .and_then(|file| read_plan(file).ok())
+            };
+            let unchanged = |at: &str| {
+                file_stamp(&index_file) == index_before
+                    && disposable.unchanged(repo, at)
+                    && plan_archive_names(at).is_ok_and(|current| current == plan_names)
+                    && saved_plans.iter().all(|(path, archived)| {
+                        plan_bytes(&format!("{at}/{path}"))
+                            .is_some_and(|local| plan_bytes(archived) == Some(local))
+                    })
+            };
             if self.index_hides(dir).await? {
                 return Ok(Some(INDEX_HIDES.into()));
             }
@@ -289,32 +317,25 @@ impl Threads {
                 )
                 .await?;
             let branch_head_file = if reclaim || discard {
-                Some(self.git_at(
-                    dir,
-                    &["rev-parse", "--path-format=absolute", "--git-path", "HEAD"],
-                    true,
-                    GIT_TIMEOUT_MS,
-                ).await?)
+                Some(
+                    self.git_at(
+                        dir,
+                        &["rev-parse", "--path-format=absolute", "--git-path", "HEAD"],
+                        true,
+                        GIT_TIMEOUT_MS,
+                    )
+                    .await?,
+                )
             } else {
                 None
             };
-            let current_status = self
-                .worktree_status_info(repo, dir, GIT_TIMEOUT_MS)
-                .await?;
+            let current_status = self.worktree_status_info(repo, dir, GIT_TIMEOUT_MS).await?;
             if current_status.has_submodule {
                 return Ok(Some("worktree kept: contains a submodule".to_string()));
             }
             if current_head.trim() != head
                 || current_status.porcelain != status
-                || !disposable.unchanged(repo, dir)
-                || !plan_archive_names(dir).is_ok_and(|current| current == plan_names)
-                || !saved_plans.iter().all(|(local, archived)| {
-                    matches!(
-                        (open_nofollow(local).map_err(|error| error.to_string()).and_then(read_plan),
-                         open_nofollow(archived).map_err(|error| error.to_string()).and_then(read_plan)),
-                        (Ok(local), Ok(archived)) if local == archived
-                    )
-                })
+                || !unchanged(dir)
                 || worktree::contains_mount(&root)
                 || (!reclaim && !discard && !worktree::valid_note(dir))
             {
@@ -354,9 +375,11 @@ impl Threads {
                 file.take(4096)
                     .read_to_string(&mut current)
                     .map_err(|error| format!("cannot read worktree HEAD: {error}"))?;
-                if thread.branch.as_ref().is_none_or(|name| {
-                    current.trim_end() != format!("ref: refs/heads/{name}")
-                }) {
+                if thread
+                    .branch
+                    .as_ref()
+                    .is_none_or(|name| current.trim_end() != format!("ref: refs/heads/{name}"))
+                {
                     return Ok(Some("worktree kept: checked-out branch changed".into()));
                 }
             }
@@ -371,10 +394,9 @@ impl Threads {
                     dir,
                     &current_status.gitdir,
                     &current_status.common,
+                    head,
                     &status,
-                    &index_file,
-                    index_before,
-                    &disposable,
+                    &unchanged,
                 )
                 .await,
             )
@@ -558,7 +580,7 @@ impl Threads {
             if let Err(why) = save_plan(dir) {
                 return Ok(Some(format!("worktree kept: PLAN.md {why}")));
             }
-            saved.push((format!("{dir}/PLAN.md"), format!("{dir}.plan.md")));
+            saved.push(("PLAN.md".into(), format!("{dir}.plan.md")));
         }
         let copies: Vec<String> = paths
             .into_iter()
@@ -613,7 +635,7 @@ impl Threads {
             if let Err(why) = copy_plan(&format!("{dir}/{path}"), &into, name, "the repo's") {
                 return Ok(Some(format!("worktree kept: {path} {why}")));
             }
-            saved.push((format!("{dir}/{path}"), format!("{repo}/{path}")));
+            saved.push((path.clone(), format!("{repo}/{path}")));
         }
         Ok(None)
     }

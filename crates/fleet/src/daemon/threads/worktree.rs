@@ -639,16 +639,20 @@ impl Threads {
         let raw_url = self
             .git_at(
                 repo,
-                &["config", "--includes", "--get", "remote.origin.url"],
+                &["config", "--includes", "--get-all", "remote.origin.url"],
                 false,
                 GIT_TIMEOUT_MS,
             )
             .await
             .map_err(|_| origin_err())?;
-        let trimmed_url = raw_url.trim_end_matches(['\r', '\n']);
-        if trimmed_url.is_empty() || trimmed_url.starts_with('-') {
-            return Err(origin_err());
-        }
+        let trimmed_url = match raw_url.lines().next() {
+            Some(first)
+                if !first.starts_with('-') && raw_url.lines().all(|url| !url.is_empty()) =>
+            {
+                first
+            }
+            _ => return Err(origin_err()),
+        };
         let is_relative_local = !trimmed_url.contains("://")
             && !Path::new(trimmed_url).is_absolute()
             && trimmed_url

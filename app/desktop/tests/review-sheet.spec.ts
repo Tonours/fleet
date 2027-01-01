@@ -1448,9 +1448,15 @@ test('Review content P6 · scrolled reader in single-column layout stays put whe
   await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
   const sheet = reviewSheet(page);
   const outcome = sheet.locator('[data-target="outcome:att-0"]');
-  await outcome.evaluate((el) => el.scrollIntoView({ block: 'start' }));
-  // Wait for scroll listener to record the anchor on outcome:att-0.
-  await expect.poll(() => sheet.evaluate((el) => el.scrollTop)).toBeGreaterThan(200);
+  // The sheet keeps its anchor in its own scroll listener, which was there first.
+  await outcome.evaluate(
+    (el) =>
+      new Promise<void>((done) => {
+        el.closest('.scroller')!.addEventListener('scroll', () => done(), { once: true });
+        el.scrollIntoView({ block: 'start' });
+      }),
+  );
+  expect(await sheet.evaluate((el) => el.scrollTop)).toBeGreaterThan(200);
   const topBefore = (await outcome.boundingBox())!.y;
 
   releaseDetail();

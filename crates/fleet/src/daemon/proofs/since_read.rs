@@ -116,7 +116,7 @@ fn bound_field(raw: &str, max: usize, own: bool) -> (&str, bool) {
 
 fn probe_compare_filter(start: usize, end: usize) -> String {
     format!(
-        "{{status,ahead_by,behind_by,total_commits,merge_base_sha:(.merge_base_commit.sha // null),commits:((.commits // [])[:250] | map({{sha,parents:((.parents // []) | map(.sha))}})),files_count:((.files // []) | length),files:((.files // [])[{start}:{end}] | map({{filename,previous_filename,status,sha,additions,deletions,patch:(if (.patch | type) == \"string\" then .patch[:4001] else null end)}}))}}"
+        "{{status,ahead_by,behind_by,total_commits,merge_base_sha:(.merge_base_commit.sha // null),commits:((.commits // [])[:250] | map({{sha,parents:((.parents // []) | map(.sha))}})),files_count:((.files // []) | length),blobs:((.files // [])[:300] | map({{filename,status,sha}})),files:((.files // [])[:300][{start}:{end}] | map({{filename,previous_filename,status,sha,additions,deletions,patch:(if (.patch | type) == \"string\" then .patch[:4001] else null end)}}))}}"
     )
 }
 
@@ -159,16 +159,10 @@ fn is_direct(cmp: &Value, since: &str, head: &str, base: &str) -> bool {
     }
 }
 
-fn is_hunk_header(line: &str) -> bool {
-    let Some(rest) = line.strip_prefix("@@ -") else {
-        return false;
-    };
-    let Some((coords, _)) = rest.split_once(" @@") else {
-        return false;
-    };
-    let Some((old_part, new_part)) = coords.split_once(" +") else {
-        return false;
-    };
+fn hunk_header_tail(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("@@ -")?;
+    let (coords, tail) = rest.split_once(" @@")?;
+    let (old_part, new_part) = coords.split_once(" +")?;
     let valid_range = |part: &str| {
         let mut pieces = part.split(',');
         let first = pieces
@@ -180,18 +174,19 @@ fn is_hunk_header(line: &str) -> bool {
         };
         first && second && pieces.next().is_none()
     };
-    valid_range(old_part) && valid_range(new_part)
+    (valid_range(old_part) && valid_range(new_part)).then_some(tail)
 }
 
-/// Strips hunk line coordinates so a pure base move does not look like a code edit.
+/// Strips hunk line coordinates while keeping the heading after `@@`.
 fn normalize_patch(patch: &str) -> String {
     let mut out = String::with_capacity(patch.len());
     for (idx, line) in patch.split('\n').enumerate() {
         if idx > 0 {
             out.push('\n');
         }
-        if is_hunk_header(line) {
+        if let Some(tail) = hunk_header_tail(line) {
             out.push_str("@@");
+            out.push_str(tail);
         } else {
             out.push_str(line);
         }
@@ -231,9 +226,24 @@ fn parse_files(cmp: &Value) -> Option<(Vec<CompareFile>, usize)> {
     Some((parsed?, count))
 }
 
+fn probe_blobs(cmp: &Value) -> HashMap<&str, (bool, &str)> {
+    cmp["blobs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let name = row["filename"].as_str()?;
+            let sha = row["sha"].as_str().filter(|s| strict_sha(s))?;
+            let removed = row["status"].as_str() == Some("removed");
+            Some((name, (removed, sha)))
+        })
+        .collect()
+}
+
 fn diff_rewritten(
     old_files: &[CompareFile],
     new_files: &[CompareFile],
+    head_blobs: &HashMap<&str, (bool, &str)>,
     same_base: bool,
     new_truncated: bool,
     own: bool,
@@ -260,10 +270,20 @@ fn diff_rewritten(
     if !new_truncated {
         for of in old_files {
             if !consumed.contains(of.filename.as_str()) {
+                let same_blob = of.sha.as_deref().is_some_and(|old_sha| {
+                    head_blobs
+                        .get(of.filename.as_str())
+                        .is_some_and(|&(head_removed, head_sha)| {
+                            head_removed == (of.status == "removed") && head_sha == old_sha
+                        })
+                });
+                if same_blob {
+                    continue;
+                }
                 let (path, path_cut) = bound_field(&of.filename, MAX_PATH_BYTES, own);
                 changed.push(json!({
                     "path": path,
-                    "status": "reverted",
+                    "status": "absent",
                     "partial": path_cut,
                     "patch": Value::Null,
                 }));
@@ -373,8 +393,8 @@ impl Proofs {
             return Ok(gone_reply(&remote.head, &remote.base, since));
         }
 
-        let start = ((page - 1) * PAGE_SIZE).min(MAX_COMPARE_FILES);
-        let end = (start + PAGE_SIZE).min(MAX_COMPARE_FILES);
+        let start = (page - 1) * PAGE_SIZE;
+        let end = start + PAGE_SIZE;
         let probe_path = format!("repos/{}/compare/{since}...{}", k.repo, remote.head);
         let probe_filter = probe_compare_filter(start, end);
         let probe = match self
@@ -430,8 +450,15 @@ impl Proofs {
                 let same_base = merge_base_sha(&old_cmp)
                     .zip(merge_base_sha(&new_cmp))
                     .is_some_and(|(a, b)| a == b);
-                let all_changed =
-                    diff_rewritten(&old_files, &new_files, same_base, new_truncated, remote.own);
+                let head_blobs = probe_blobs(&probe);
+                let all_changed = diff_rewritten(
+                    &old_files,
+                    &new_files,
+                    &head_blobs,
+                    same_base,
+                    new_truncated,
+                    remote.own,
+                );
                 let total = all_changed.len();
                 let list: Vec<Value> = all_changed
                     .into_iter()
@@ -506,11 +533,13 @@ mod tests {
     }
 
     #[test]
-    fn normalize_patch_ignores_hunk_coordinates_only() {
-        let a = "@@ -10,4 +10,5 @@ fn old_header()\n ctx\n-a\n+b\n+@@ -1,2 +1,2 @@";
-        let b = "@@ -42,4 +47,5 @@ fn new_header()\n ctx\n-a\n+b\n+@@ -1,2 +1,2 @@";
+    fn normalize_patch_ignores_hunk_coordinates_and_keeps_heading() {
+        let a = "@@ -10,4 +10,5 @@ fn same()\n ctx\n-a\n+b\n+@@ -1,2 +1,2 @@";
+        let b = "@@ -42,4 +47,5 @@ fn same()\n ctx\n-a\n+b\n+@@ -1,2 +1,2 @@";
         assert_eq!(normalize_patch(a), normalize_patch(b));
-        let c = "@@ -42,4 +47,5 @@ fn new_header()\n ctx\n-a\n+c\n+@@ -1,2 +1,2 @@";
+        let other_fn = "@@ -42,4 +47,5 @@ fn other()\n ctx\n-a\n+b\n+@@ -1,2 +1,2 @@";
+        assert_ne!(normalize_patch(a), normalize_patch(other_fn));
+        let c = "@@ -42,4 +47,5 @@ fn same()\n ctx\n-a\n+c\n+@@ -1,2 +1,2 @@";
         assert_ne!(normalize_patch(a), normalize_patch(c));
     }
 
@@ -594,18 +623,22 @@ mod tests {
     }
 
     #[test]
-    fn rewritten_diff_suppresses_reverted_when_new_is_truncated() {
+    fn rewritten_diff_reports_absent_drops_same_blob_and_suppresses_when_truncated() {
+        let blob = sha_of('a');
         let old = vec![make_file(
             "gone.rs",
             "modified",
             Some("@@ -1 +1 @@\n-a\n+b"),
-            Some(&sha_of('a')),
+            Some(&blob),
         )];
         let new = Vec::new();
-        let complete = diff_rewritten(&old, &new, true, false, true);
+        let empty = HashMap::new();
+        let complete = diff_rewritten(&old, &new, &empty, true, false, true);
         assert_eq!(complete.len(), 1);
-        assert_eq!(complete[0]["status"], "reverted");
-        let truncated = diff_rewritten(&old, &new, true, true, true);
+        assert_eq!(complete[0]["status"], "absent");
+        let same_blob = HashMap::from([("gone.rs", (false, blob.as_str()))]);
+        assert!(diff_rewritten(&old, &new, &same_blob, true, false, true).is_empty());
+        let truncated = diff_rewritten(&old, &new, &empty, true, true, true);
         assert!(truncated.is_empty());
     }
 }

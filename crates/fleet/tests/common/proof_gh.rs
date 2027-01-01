@@ -256,6 +256,18 @@ fn graphql(root: &Path, call: &Call, mut pull: Value, body: &Value) -> Reply {
     if pull.get("reviewRequests").is_none() && query.contains("reviewRequests") {
         pull["reviewRequests"] = json!({ "pageInfo": { "hasNextPage": false }, "nodes": [] });
     }
+    if since_var.is_some() {
+        if pull
+            .get("commits")
+            .and_then(|c| c.get("totalCount"))
+            .is_none()
+        {
+            pull["commits"] = json!({ "totalCount": 5 });
+        }
+        if pull.get("timelineItems").is_none() {
+            pull["timelineItems"] = json!({ "nodes": [] });
+        }
+    }
     if has("large_body") && query.contains("query Personal(") {
         let short = call
             .after("--jq")
@@ -342,6 +354,11 @@ fn compare(root: &Path, call: &Call, mut pull: Value, spec: &str) -> Reply {
     if has("offline") {
         return failed();
     }
+    if let Ok(ms) = fs::read_to_string(root.join("slow_ms"))
+        && let Ok(ms) = ms.trim().parse::<u64>()
+    {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
     let map = parsed(root, "compare_map");
     let Some(entry) = map.get(spec) else {
         return Reply {
@@ -367,11 +384,20 @@ fn compare(root: &Path, call: &Call, mut pull: Value, spec: &str) -> Reply {
     let Some(filter) = call.after("--jq") else {
         return send(entry);
     };
+    let merge_base_sha = entry["merge_base_commit"]["sha"].clone();
+    if !filter.contains("files_count") {
+        return send(&json!({
+            "status": entry["status"],
+            "behind_by": entry["behind_by"],
+            "merge_base_sha": merge_base_sha,
+        }));
+    }
     let all_files = entry["files"].as_array().cloned().unwrap_or_default();
     let files_count = all_files.len();
-    let (start, end) = slice_bounds(filter, files_count);
-    let projected_files: Vec<Value> = all_files
-        .into_iter()
+    let capped: Vec<Value> = all_files.iter().take(300).cloned().collect();
+    let (start, end) = slice_bounds(filter, capped.len());
+    let projected_files: Vec<Value> = capped
+        .iter()
         .skip(start)
         .take(end.saturating_sub(start))
         .map(|row| {
@@ -390,7 +416,6 @@ fn compare(root: &Path, call: &Call, mut pull: Value, spec: &str) -> Reply {
             })
         })
         .collect();
-    let merge_base_sha = entry["merge_base_commit"]["sha"].clone();
     if filter.contains("total_commits") {
         let commits: Vec<Value> = entry["commits"]
             .as_array()
@@ -407,7 +432,7 @@ fn compare(root: &Path, call: &Call, mut pull: Value, spec: &str) -> Reply {
                 json!({ "sha": c["sha"], "parents": parents })
             })
             .collect();
-        send(&json!({
+        let mut out = json!({
             "status": entry["status"],
             "ahead_by": entry["ahead_by"],
             "behind_by": entry["behind_by"],
@@ -416,9 +441,24 @@ fn compare(root: &Path, call: &Call, mut pull: Value, spec: &str) -> Reply {
             "commits": commits,
             "files_count": files_count,
             "files": projected_files,
-        }))
+        });
+        if filter.contains("blobs") {
+            let blobs: Vec<Value> = capped
+                .iter()
+                .map(|row| {
+                    json!({
+                        "filename": row["filename"],
+                        "status": row["status"],
+                        "sha": row.get("sha").cloned().unwrap_or(Value::Null),
+                    })
+                })
+                .collect();
+            out["blobs"] = Value::Array(blobs);
+        }
+        send(&out)
     } else {
         send(&json!({
+            "ahead_by": entry.get("ahead_by").cloned().unwrap_or(json!(1)),
             "merge_base_sha": merge_base_sha,
             "files_count": files_count,
             "files": projected_files,
@@ -427,10 +467,13 @@ fn compare(root: &Path, call: &Call, mut pull: Value, spec: &str) -> Reply {
 }
 
 fn slice_bounds(filter: &str, len: usize) -> (usize, usize) {
-    let marker = "(.files // [])[";
-    let Some((_, rest)) = filter.split_once(marker) else {
-        return (0, len);
-    };
+    let (_, after_files) = filter
+        .split_once("files:((.files // [])")
+        .unwrap_or(("", ""));
+    let rest = after_files
+        .strip_prefix("[:300][")
+        .or_else(|| after_files.strip_prefix('['))
+        .unwrap_or("");
     let Some((range, _)) = rest.split_once(']') else {
         return (0, len);
     };

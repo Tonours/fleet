@@ -161,7 +161,7 @@ fn since_read_file_reverted_to_old_state_and_reverted_to_base() {
         assert_eq!(rewritten["total"], 1);
         assert_eq!(rewritten["files"].as_array().unwrap().len(), 1);
         assert_eq!(rewritten["files"][0]["path"], "src/dropped.rs");
-        assert_eq!(rewritten["files"][0]["status"], "reverted");
+        assert_eq!(rewritten["files"][0]["status"], "absent");
         assert!(rewritten["files"][0]["patch"].is_null());
         assert_eq!(rewritten["files"][0]["partial"], false);
     });
@@ -940,5 +940,397 @@ fn since_read_same_head_rewritten_paging_mid_base_change_and_no_db_writes() {
                 .await
                 .is_err()
         );
+    });
+}
+
+/// Real temporary git repository whose commits produce GitHub-shaped three-dot compare JSON.
+struct GitRepo {
+    dir: tempfile::TempDir,
+}
+
+impl GitRepo {
+    fn new() -> Self {
+        let repo = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        repo.git(&["init", "-q", "-b", "main"]);
+        repo
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(self.dir.path())
+            .env("GIT_AUTHOR_NAME", "a")
+            .env("GIT_AUTHOR_EMAIL", "a@example.org")
+            .env("GIT_COMMITTER_NAME", "a")
+            .env("GIT_COMMITTER_EMAIL", "a@example.org")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_EDITOR", "true")
+            .output()
+            .expect("run git");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .trim_end_matches('\n')
+            .to_owned()
+    }
+
+    fn put(&self, rel: &str, content: &str) {
+        let path = self.dir.path().join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, content).unwrap();
+    }
+
+    fn commit(&self, msg: &str) -> String {
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-q", "-m", msg]);
+        self.head()
+    }
+
+    fn head(&self) -> String {
+        self.git(&["rev-parse", "HEAD"])
+    }
+
+    fn compare(&self, a: &str, b: &str) -> Value {
+        let mb = self.git(&["merge-base", a, b]);
+        let ahead: u64 = self
+            .git(&["rev-list", "--count", &format!("{a}..{b}")])
+            .parse()
+            .unwrap();
+        let behind: u64 = self
+            .git(&["rev-list", "--count", &format!("{b}..{a}")])
+            .parse()
+            .unwrap();
+        let status = match (ahead, behind) {
+            (0, 0) => "identical",
+            (a, b) if a > 0 && b > 0 => "diverged",
+            (a, 0) if a > 0 => "ahead",
+            _ => "behind",
+        };
+        let commits: Vec<Value> = self
+            .git(&[
+                "rev-list",
+                "--reverse",
+                "--topo-order",
+                "--parents",
+                &format!("{a}..{b}"),
+            ])
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|line| {
+                let mut parts = line.split(' ');
+                let sha = parts.next().unwrap();
+                let parents: Vec<Value> = parts.map(|p| json!({ "sha": p })).collect();
+                json!({ "sha": sha, "parents": parents })
+            })
+            .collect();
+        let mut files = Vec::new();
+        for line in self
+            .git(&["diff", "--raw", "--no-abbrev", "-M", &mb, b])
+            .lines()
+            .filter(|l| !l.is_empty())
+        {
+            let mut tab = line.split('\t');
+            let meta = tab.next().unwrap();
+            let paths: Vec<&str> = tab.collect();
+            let fields: Vec<&str> = meta[1..].split(' ').collect();
+            let kind = fields[4].chars().next().unwrap();
+            let status = match kind {
+                'M' => "modified",
+                'A' => "added",
+                'D' => "removed",
+                'R' => "renamed",
+                _ => "changed",
+            };
+            let sha = if kind == 'D' { fields[2] } else { fields[3] };
+            let mut num_args = vec!["diff", "--numstat", "-M", &mb, b, "--"];
+            num_args.extend(&paths);
+            let num_line = self.git(&num_args);
+            let num_parts: Vec<&str> = num_line.split('\t').collect();
+            let additions: u64 = num_parts[0].parse().unwrap_or(0);
+            let deletions: u64 = num_parts[1].parse().unwrap_or(0);
+            let mut diff_args = vec!["diff", "-M", &mb, b, "--"];
+            diff_args.extend(&paths);
+            let diff = self.git(&diff_args);
+            let patch = diff.find("\n@@ ").map(|i| diff[i + 1..].to_owned());
+            let mut entry = json!({
+                "filename": paths.last().unwrap(),
+                "status": status,
+                "sha": sha,
+                "additions": additions,
+                "deletions": deletions,
+            });
+            if kind == 'R' {
+                entry["previous_filename"] = json!(paths[0]);
+            }
+            if let Some(p) = patch {
+                entry["patch"] = json!(p);
+            }
+            files.push(entry);
+        }
+        json!({
+            "status": status,
+            "ahead_by": ahead,
+            "behind_by": behind,
+            "total_commits": ahead,
+            "merge_base_commit": { "sha": mb },
+            "commits": commits,
+            "files": files,
+        })
+    }
+
+    fn compare_map(&self, base: &str, since: &str, head: &str) -> Value {
+        json!({
+            format!("{since}...{head}"): self.compare(since, head),
+            format!("{base}...{since}"): self.compare(base, since),
+            format!("{base}...{head}"): self.compare(base, head),
+        })
+    }
+}
+
+fn lines(count: usize, prefix: &str) -> String {
+    (0..count).map(|i| format!("{prefix}{i}\n")).collect()
+}
+
+fn replace_line(text: &str, idx: usize, next: &str) -> String {
+    let mut rows: Vec<&str> = text.lines().collect();
+    rows[idx] = next;
+    rows.join("\n") + "\n"
+}
+
+fn set_pr_revs(f: &Fake, base: &str, head: &str, total_commits: u64, force_pushed: &[&str]) {
+    let mut pr = read(f);
+    pr["baseRefOid"] = json!(base);
+    pr["headRefOid"] = json!(head);
+    pr["commits"] = json!({ "totalCount": total_commits });
+    let events: Vec<Value> = force_pushed
+        .iter()
+        .map(|oid| json!({ "beforeCommit": { "oid": oid } }))
+        .collect();
+    pr["timelineItems"] = json!({ "nodes": events });
+    write(f, &pr);
+}
+
+#[test]
+fn since_read_stack_squash_drops_absorbed_parent_files() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let repo = GitRepo::new();
+        repo.put("p.rs", &lines(30, "l"));
+        repo.put("q.rs", &lines(30, "l"));
+        repo.commit("init");
+        repo.git(&["checkout", "-qb", "parent"]);
+        repo.put("p.rs", &replace_line(&lines(30, "l"), 10, "PARENT"));
+        repo.put("pnew.rs", "x\n");
+        repo.commit("parent");
+        repo.git(&["checkout", "-qb", "child"]);
+        repo.put("q.rs", &replace_line(&lines(30, "l"), 10, "CHILD"));
+        let since = repo.commit("child");
+        repo.git(&["checkout", "-q", "main"]);
+        repo.git(&["merge", "-q", "--squash", "parent"]);
+        let base = repo.commit("squash");
+        repo.git(&["checkout", "-q", "child"]);
+        repo.git(&["rebase", "-q", "--onto", "main", "parent"]);
+        let head = repo.head();
+
+        set_pr_revs(&f, &base, &head, 1, &[&since]);
+        set_compares(&f, &repo.compare_map(&base, &since, &head));
+
+        let v = api
+            .call("desktop-personal", None, Some(since_req(&f, &head, &since)))
+            .await
+            .unwrap();
+        assert_eq!(v["state"], "ok", "{v}");
+        assert_eq!(v["rewritten"], true);
+        assert_eq!(v["total"], 0, "{v}");
+        assert_eq!(v["files"], json!([]));
+    });
+}
+
+#[test]
+fn since_read_stack_amended_and_base_rename_report_absent_never_reverted() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let repo = GitRepo::new();
+        repo.put("p.rs", &lines(30, "l"));
+        repo.put("q.rs", &lines(30, "l"));
+        repo.put("o.rs", &lines(30, "l"));
+        repo.commit("init");
+        repo.git(&["checkout", "-qb", "parent"]);
+        repo.put("p.rs", &replace_line(&lines(30, "l"), 10, "PARENT"));
+        repo.put("o.rs", &replace_line(&lines(30, "l"), 3, "O"));
+        let old_parent = repo.commit("parent");
+        repo.git(&["checkout", "-qb", "child"]);
+        repo.put("q.rs", &replace_line(&lines(30, "l"), 10, "CHILD"));
+        let since = repo.commit("child");
+        repo.git(&["checkout", "-q", "parent"]);
+        repo.put("o.rs", &lines(30, "l"));
+        repo.put("p.rs", &replace_line(&lines(30, "l"), 10, "PARENT2"));
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "--amend", "-m", "parent2"]);
+        let base = repo.head();
+        repo.git(&["checkout", "-q", "child"]);
+        repo.git(&["rebase", "-q", "--onto", "parent", &old_parent]);
+        let head = repo.head();
+
+        set_pr_revs(&f, &base, &head, 1, &[&since]);
+        set_compares(&f, &repo.compare_map(&base, &since, &head));
+        let amended = api
+            .call("desktop-personal", None, Some(since_req(&f, &head, &since)))
+            .await
+            .unwrap();
+        assert_eq!(amended["state"], "ok", "{amended}");
+        assert_eq!(amended["rewritten"], true);
+        let statuses: Vec<(&str, &str)> = amended["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (r["path"].as_str().unwrap(), r["status"].as_str().unwrap()))
+            .collect();
+        assert_eq!(statuses, vec![("o.rs", "absent"), ("p.rs", "absent")]);
+
+        let repo2 = GitRepo::new();
+        repo2.put("old.rs", &lines(30, "l"));
+        repo2.commit("init");
+        repo2.git(&["checkout", "-qb", "pr"]);
+        repo2.put("old.rs", &replace_line(&lines(30, "l"), 10, "PR"));
+        let since2 = repo2.commit("pr");
+        repo2.git(&["checkout", "-q", "main"]);
+        repo2.git(&["mv", "old.rs", "new.rs"]);
+        let base2 = repo2.commit("rename");
+        repo2.git(&["checkout", "-q", "pr"]);
+        repo2.git(&["rebase", "-q", "main"]);
+        let head2 = repo2.head();
+
+        set_pr_revs(&f, &base2, &head2, 1, &[&since2]);
+        set_compares(&f, &repo2.compare_map(&base2, &since2, &head2));
+        let renamed = api
+            .call(
+                "desktop-personal",
+                None,
+                Some(since_req(&f, &head2, &since2)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(renamed["state"], "ok", "{renamed}");
+        assert_eq!(renamed["rewritten"], true);
+        let statuses2: Vec<(&str, &str)> = renamed["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (r["path"].as_str().unwrap(), r["status"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            statuses2,
+            vec![("new.rs", "modified"), ("old.rs", "absent")]
+        );
+    });
+}
+
+#[test]
+fn since_read_twin_hunk_moved_across_functions_after_rebase_is_detected() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let block = |name: &str| {
+            format!(
+                "fn {name}() {{\n    p();\n    q();\n    a();\n    b();\n    let x = 1;\n    c();\n    d();\n    e();\n    f();\n}}\n"
+            )
+        };
+        let body = format!("{}{}{}", block("one"), block("two"), block("three"));
+        let repo = GitRepo::new();
+        repo.put("f.rs", &body);
+        repo.commit("init");
+        repo.git(&["checkout", "-qb", "pr"]);
+        repo.put("f.rs", &body.replacen("let x = 1", "let x = 2", 1));
+        let since = repo.commit("pr");
+        repo.git(&["checkout", "-q", "main"]);
+        repo.put("z.rs", "z\n");
+        let base = repo.commit("base");
+        repo.git(&["checkout", "-qB", "pr", "main"]);
+        let split = body.find("fn two").unwrap();
+        let moved = format!(
+            "{}{}",
+            &body[..split],
+            body[split..].replacen("let x = 1", "let x = 2", 1)
+        );
+        repo.put("f.rs", &moved);
+        let head = repo.commit("pr2");
+
+        set_pr_revs(&f, &base, &head, 1, &[&since]);
+        set_compares(&f, &repo.compare_map(&base, &since, &head));
+        let v = api
+            .call("desktop-personal", None, Some(since_req(&f, &head, &since)))
+            .await
+            .unwrap();
+        assert_eq!(v["state"], "ok", "{v}");
+        assert_eq!(v["rewritten"], true);
+        assert_eq!(v["total"], 1, "{v}");
+        assert_eq!(v["files"][0]["path"], "f.rs");
+    });
+}
+
+#[test]
+fn since_read_pages_past_300_rows_without_duplicates() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let repo = GitRepo::new();
+        repo.put("seed", "s\n");
+        let base = repo.commit("init");
+        repo.git(&["checkout", "-qb", "pr"]);
+        for i in 0..200 {
+            repo.put(
+                &format!("old/{i:03}.rs"),
+                &format!("o{i} unique {}\n", i * 7919),
+            );
+        }
+        let since = repo.commit("old");
+        repo.git(&["checkout", "-qB", "pr", "main"]);
+        for i in 0..200 {
+            repo.put(
+                &format!("new/{i:03}.ts"),
+                &format!("completely {} other text {i}\n", i * 104729),
+            );
+        }
+        let head = repo.commit("new");
+
+        set_pr_revs(&f, &base, &head, 1, &[&since]);
+        set_compares(&f, &repo.compare_map(&base, &since, &head));
+
+        let mut seen = std::collections::HashSet::new();
+        for page in 1..=20 {
+            let mut req = since_req(&f, &head, &since);
+            req["files"] = json!(page);
+            let v = api.call("desktop-personal", None, Some(req)).await.unwrap();
+            assert_eq!(v["state"], "ok", "page {page}: {v}");
+            assert_eq!(v["rewritten"], true);
+            assert_eq!(v["total"], 400);
+            assert_eq!(v["more"], page < 20, "page {page}");
+            let rows = v["files"].as_array().unwrap();
+            assert_eq!(rows.len(), 20, "page {page}");
+            for row in rows {
+                let path = row["path"].as_str().unwrap().to_owned();
+                assert!(seen.insert(path.clone()), "duplicate {path} on page {page}");
+            }
+        }
+        assert_eq!(seen.len(), 400);
+
+        let mut req_21 = since_req(&f, &head, &since);
+        req_21["files"] = json!(21);
+        let p21 = api
+            .call("desktop-personal", None, Some(req_21))
+            .await
+            .unwrap();
+        assert_eq!(p21["state"], "ok", "{p21}");
+        assert_eq!(p21["more"], false);
+        assert_eq!(p21["files"], json!([]));
     });
 }

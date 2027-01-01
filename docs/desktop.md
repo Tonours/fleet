@@ -348,6 +348,8 @@ An older daemon does not tell what moved, and the window refuses a malformed lis
 
 ### Watches and silence
 
+**Ce qu’il fait pour toi** gathers what the Chief settled for you (**Tranché**), the threads and outgoing reviews it watches (**Surveillé**) and how it alerts you (**Te prévient**). Open it from the header of the Chief beside **Aujourd’hui** or a machine, from the **+** menu beside the message field, or from search. Your conversation with the Chief stays beside it (or at its foot in one column) with its draft, queue and scroll position intact.
+
 **Ce que je suis pour toi** lists the threads and outgoing reviews that Fleet follows. Two threads that read the same have their project before their name. It appears when there is something to follow, when silence is on, or when you open it from search. You can stop a watch after a confirmation, and the mission keeps running. This window has no form to start one. Fleet keeps at most 100 watches.
 
 The folded line names what needs a look:

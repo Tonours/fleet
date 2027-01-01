@@ -26,11 +26,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 const HUB: &str = "hub";
+const MAX_PROBE_DELAY: Duration = Duration::from_secs(60);
 
 /// The waits of a start. They fit the 300 s of `fleet thread start` with the
 /// 90 s that a session may take to open here in the end.
@@ -78,6 +79,63 @@ pub struct Dispatcher {
     in_hand: RefCell<BTreeSet<String>>,
     /// The machines that did not answer the last sweep, logged once.
     silent: RefCell<BTreeSet<String>>,
+    /// One placement read state per configured machine, in the same order.
+    placement_reads: Vec<MissedReadings>,
+}
+
+#[derive(Default)]
+struct MissedReadings {
+    pending: RefCell<BTreeMap<String, Retry>>,
+    wake: Notify,
+}
+
+struct Retry {
+    due: Instant,
+    delay: Duration,
+}
+
+impl MissedReadings {
+    fn contains(&self, project: &str) -> bool {
+        self.pending.borrow().contains_key(project)
+    }
+
+    fn miss(&self, project: &str, first: Duration) {
+        self.pending.borrow_mut().insert(
+            project.to_string(),
+            Retry {
+                due: Instant::now() + first,
+                delay: first,
+            },
+        );
+        self.wake.notify_one();
+    }
+
+    async fn watch(&self, mut probe: impl AsyncFnMut(&str) -> bool) {
+        loop {
+            let next = self
+                .pending
+                .borrow()
+                .iter()
+                .min_by_key(|(_, retry)| retry.due)
+                .map(|(project, retry)| (project.clone(), retry.due));
+            let Some((project, due)) = next else {
+                self.wake.notified().await;
+                continue;
+            };
+            tokio::select! {
+                () = self.wake.notified() => continue,
+                () = sleep_until(due) => {}
+            }
+            let answered = probe(&project).await;
+            let mut pending = self.pending.borrow_mut();
+            if answered {
+                pending.remove(&project);
+            } else if let Some(retry) = pending.get_mut(&project) {
+                retry.delay = (retry.delay * 2).min(MAX_PROBE_DELAY);
+                retry.due = Instant::now() + retry.delay;
+            }
+        }
+    }
 }
 
 /// A start that may leave this machine.
@@ -111,12 +169,19 @@ impl Drop for Hand<'_> {
 
 impl Dispatcher {
     pub fn new(deps: DispatcherDeps) -> Rc<Self> {
+        let placement_reads = deps
+            .settings
+            .machines
+            .iter()
+            .map(|_| MissedReadings::default())
+            .collect();
         Rc::new(Self {
             deps,
             views: Views::default(),
             placing: Mutex::new(()),
             in_hand: RefCell::default(),
             silent: RefCell::default(),
+            placement_reads,
         })
     }
 
@@ -207,11 +272,11 @@ impl Dispatcher {
         let (hub, workers) = tokio::join!(
             hub,
             join_all(
-                deps.settings
-                    .machines
-                    .iter()
-                    .filter(|machine| machine.hours.is_none_or(|hours| in_quiet(hours, minute)))
-                    .map(|machine| self.reading(machine, &wanted.project))
+                self.machines()
+                    .filter(|(machine, read)| {
+                        takes_starts(machine, minute) && !read.contains(&wanted.project)
+                    })
+                    .map(|(machine, read)| self.reading(machine, read, &wanted.project))
                     .collect()
             ),
         );
@@ -469,17 +534,54 @@ impl Dispatcher {
         Ok(())
     }
 
-    async fn reading(&self, machine: &Declared, project: &str) -> Option<(String, Reading)> {
+    fn machines(&self) -> impl Iterator<Item = (&Declared, &MissedReadings)> {
+        self.deps
+            .settings
+            .machines
+            .iter()
+            .zip(&self.placement_reads)
+    }
+
+    async fn ask_read(&self, machine: &Declared, project: &str) -> Result<Value, LinkError> {
         let params = json!({ "project": project });
-        let answer = self
-            .ask(&machine.ssh, READ, params, self.deps.pace.read)
-            .await;
-        let read = match answer {
+        self.ask(&machine.ssh, READ, params, self.deps.pace.read)
+            .await
+    }
+
+    async fn reading(
+        &self,
+        machine: &Declared,
+        state: &MissedReadings,
+        project: &str,
+    ) -> Option<(String, Reading)> {
+        let read = match self.ask_read(machine, project).await {
             Ok(answer) => reading_of(&machine.name, &answer).ok_or("no usable reading".to_string()),
-            Err(error) => Err(error.to_string()),
+            Err(error) => {
+                if matches!(error, LinkError::NotSent(_) | LinkError::Unknown(_)) {
+                    state.miss(project, self.deps.pace.poll);
+                }
+                Err(error.to_string())
+            }
         };
         read.inspect_err(|why| self.log(&format!("{} takes nothing: {why}", machine.name)))
             .ok()
+    }
+
+    /// A valid reply makes the machine a candidate for a fresh read of this project.
+    async fn probe(&self, machine: &Declared, project: &str) -> bool {
+        while !takes_starts(machine, (self.deps.minute)()) {
+            sleep(self.deps.pace.poll).await;
+        }
+        if let Ok(answer) = self.ask_read(machine, project).await
+            && reading_of(&machine.name, &answer).is_some()
+        {
+            self.log(&format!(
+                "{} answers placement reads for {project} again",
+                machine.name
+            ));
+            return true;
+        }
+        false
     }
 
     /// The thread of each of `ids`, or `null` for one that never starts any
@@ -515,7 +617,7 @@ impl Dispatcher {
     }
 
     /// Settles at once, then every `pace.sweep`. Looks every `pace.poll` at
-    /// what is due.
+    /// what is due and probes the machines that missed a placement read.
     pub fn follow(self: &Rc<Self>) -> JoinHandle<()> {
         let this = Rc::clone(self);
         tokio::task::spawn_local(named_loop("balancer", async move {
@@ -535,9 +637,30 @@ impl Dispatcher {
                     sleep(this.deps.pace.poll).await;
                 }
             };
-            tokio::join!(settling, looking);
+            let probing = async {
+                if !this.deps.settings.enabled {
+                    return;
+                }
+                let dispatcher = this.as_ref();
+                join_all(
+                    dispatcher
+                        .machines()
+                        .map(|(machine, read)| {
+                            read.watch(async move |project: &str| {
+                                dispatcher.probe(machine, project).await
+                            })
+                        })
+                        .collect(),
+                )
+                .await;
+            };
+            tokio::join!(settling, looking, probing);
         }))
     }
+}
+
+fn takes_starts(machine: &Declared, minute: u16) -> bool {
+    machine.hours.is_none_or(|hours| in_quiet(hours, minute))
 }
 
 fn reading_of(name: &str, answer: &Value) -> Option<(String, Reading)> {
@@ -577,4 +700,43 @@ fn reply(receipt: &Value) -> CallResult<Value> {
         "base": receipt["base"],
         "profile": receipt["profile"],
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::mpsc;
+
+    #[tokio::test(start_paused = true)]
+    async fn doubles_probe_delay_up_to_a_minute_and_resets_after_recovery() {
+        let state = MissedReadings::default();
+        let first = Pace::default().poll;
+        let started = Instant::now();
+        let (sent, mut seen) = mpsc::unbounded_channel();
+        let watch = state.watch(async |project: &str| {
+            let seconds = started.elapsed().as_secs();
+            sent.send((project.to_string(), seconds)).unwrap();
+            project == "other" || seconds == 615
+        });
+        let check = async {
+            state.miss("slow", first);
+            assert_eq!(seen.recv().await, Some(("slow".into(), 5)));
+            state.miss("other", first);
+            assert_eq!(seen.recv().await, Some(("other".into(), 10)));
+            assert!(!state.contains("other"));
+            assert!(state.contains("slow"));
+
+            for seconds in [15, 35, 75, 135, 195, 255, 315, 375, 435, 495, 555, 615] {
+                assert_eq!(seen.recv().await, Some(("slow".into(), seconds)));
+            }
+            assert!(!state.contains("slow"));
+
+            state.miss("slow", first);
+            assert_eq!(seen.recv().await, Some(("slow".into(), 620)));
+        };
+        tokio::select! {
+            () = watch => panic!("watch ended"),
+            () = check => {}
+        }
+    }
 }

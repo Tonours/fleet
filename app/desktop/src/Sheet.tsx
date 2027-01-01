@@ -461,6 +461,11 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     const step = one ? `, ${one.name}` : '';
     talk.open({ label: title + step, canonical: `order:${order.id} « ${title.replace(/\s+/g, ' ')} » (${order.project})${step}`, ...words });
   });
+  /** What holds it, and its foot, speak of the last version: what they lead to is shown first. */
+  const goNow = (to: Place) => {
+    if (waits) toLatest();
+    go(to);
+  };
   /** What stops it is asked from its menu: it waits in the foot, unless one of the ways out has it. */
   const apart = !cause || ((acts.waits || !!acts.problem) && !holds!.ways.some(({ does }) => (does?.act === 'hint' ? 'retry' : does?.act) === acts.about));
   const chooses = !apart && folds;
@@ -571,7 +576,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           </header>
           <Steps ref={contents} row={pinned.steps} box={box} all={parts} go={go} />
           {!closed && order.who === 'agent' && order.suspended == null && <Silent scope={scope} member={member} offline={offline || recalled} onSent={onSent} />}
-          {!closed && <Holding ref={leaves} {...{ scope, order, member, acts, offline, now, start, acted, onSent, cause, hold: holds, go, falls }} />}
+          {!closed && <Holding ref={leaves} {...{ scope, order, member, acts, offline, now, start, acted, onSent, cause, hold: holds, go: goNow, falls }} />}
           <div className="order-body" data-wide={wide || undefined}>
             <div>
               {!started ? <Plan step={plan} look={stateIn(plan, !!cause).look} order={version.order} by={by} skew={skew} offline={offline} /> : expected && <Result all={expected} heard={heard} />}
@@ -606,7 +611,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           state={state}
           member={member}
           pull={pull}
-          held={merging}
+          held={merging && !waits}
           by={by}
           skew={skew}
           offline={offline}
@@ -643,10 +648,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
               folds={folds}
               open={told}
               unfold={tell}
-              go={(to) => {
-                if (waits) toLatest();
-                go(to);
-              }}
+              go={goNow}
               write={write}
             />
           )}

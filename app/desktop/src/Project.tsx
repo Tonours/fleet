@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, useFalls } from '#components/ui/button';
 import { useHand, useMoves, useRows, useStill } from './Day';
 import { composing } from './dialogue';
+import type { Member } from './desktop';
 import type { OrderRow } from './factory';
 import { flowOf, stateOf } from './flow';
 import { arrive } from './motion';
@@ -17,15 +18,16 @@ interface Props extends Omit<StudyProps, 'study'> {
   back: () => void;
   more?: () => void;
   by: (row: OrderRow) => string;
+  member: (row: OrderRow) => Member | undefined;
   children: ReactNode;
 }
 
-function Works({ rows, by, offline, opens }: Pick<Props, 'by' | 'offline' | 'opens'> & { rows: OrderRow[] }) {
+function Works({ rows, by, member, offline, opens }: Pick<Props, 'by' | 'member' | 'offline' | 'opens'> & { rows: OrderRow[] }) {
   const falls = useFalls(rows.map(({ id }) => id).join());
   return (
     <ul className="project-works" onClickCapture={(e) => falls(e) && e.stopPropagation()}>
       {rows.map((row) => {
-        const { word, mark } = stateOf(row, by(row));
+        const { word, mark } = stateOf(row, by(row), member(row));
         return (
           <li key={row.id} data-work={row.id}>
             <Button data-item variant="ghost" size="row" className="items-start" onClick={opens(row.id)}>
@@ -44,7 +46,7 @@ function Works({ rows, by, offline, opens }: Pick<Props, 'by' | 'offline' | 'ope
   );
 }
 
-export function Project({ open, closed, back, more, by, children, study, ...props }: Props) {
+export function Project({ open, closed, back, more, by, member, children, study, ...props }: Props) {
   const { project, scope, offline, opens } = props;
   const page = useRef<HTMLElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -99,7 +101,7 @@ export function Project({ open, closed, back, more, by, children, study, ...prop
       </div>
       <section ref={list} className="project-section relative" {...hand.list}>
         <h2>En cours</h2>
-        {rows.length ? <Works {...{ rows, by, offline, opens }} /> : <p className="m-0 text-muted-foreground">Aucun travail en cours</p>}
+        {rows.length ? <Works {...{ rows, by, member, offline, opens }} /> : <p className="m-0 text-muted-foreground">Aucun travail en cours</p>}
         <div inert ref={ghosts} className="pointer-events-none absolute inset-0" />
       </section>
       <div ref={under} {...writing.list}>
@@ -108,7 +110,7 @@ export function Project({ open, closed, back, more, by, children, study, ...prop
           <h2>Finis</h2>
           <div>
             {closed.length ? (
-              <Works rows={closed} {...{ by, offline, opens }} />
+              <Works rows={closed} {...{ by, member, offline, opens }} />
             ) : (
               <p className="m-0 text-muted-foreground">Aucun travail fini dans cette liste</p>
             )}

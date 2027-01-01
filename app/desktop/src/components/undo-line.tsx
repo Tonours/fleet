@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { moving } from '../motion';
+import { useLatest } from '../takes';
 import { Button } from './ui/button';
 
 /** One undo at a time. Its six seconds run only while the hand and the keyboard are away. */
@@ -10,6 +11,7 @@ export function Notice({ children, undo, forget }: { children: ReactNode; undo: 
     if (timed) box.current!.animate([{ opacity: 0, translate: '0 8px' }, {}], timed('settle', 'out'));
   }, []);
   const restore = useEffectEvent(undo);
+  const latest = useLatest(true);
   useEffect(() => {
     const el = box.current!;
     let left = 6000;
@@ -26,7 +28,7 @@ export function Notice({ children, undo, forget }: { children: ReactNode; undo: 
       }
     };
     const key = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'z' || e.defaultPrevented) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'z' || e.defaultPrevented || !latest()) return;
       if (
         !el.getClientRects().length ||
         !(e.target instanceof HTMLElement) ||

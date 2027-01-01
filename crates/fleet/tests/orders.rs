@@ -8844,7 +8844,8 @@ fn the_last_submission_counts_whichever_is_read_first() {
             line.hand_plan();
             line.answer(&[line.pull(|_| {})]);
             let read = line.gh.state()["stdout"].clone();
-            let slow = json!({"argv": ["api"], "stdout": read, "delayMs": 1500, "once": true});
+            let answered = Path::new(&line.env.dir).join("second-answered");
+            let slow = json!({"argv": ["api"], "stdout": read, "awaits": answered, "once": true});
             let next = if limits {
                 limited(&["api"], now_ms() + MINUTE)
             } else {
@@ -8853,8 +8854,12 @@ fn the_last_submission_counts_whichever_is_read_first() {
             line.gh.set(&json!({"routes": [slow, next]}));
             let orders = line.orders();
             let second = async {
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                line.hand(&orders, "second").await.expect("taken")
+                // The first call took the route that is there once.
+                while line.gh.state()["routes"][1].is_object() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                line.hand(&orders, "second").await.expect("taken");
+                std::fs::write(&answered, "").expect("let the first read end");
             };
             let (first, _) = tokio::join!(line.hand(&orders, "first"), second);
             let error = first.expect_err("an earlier one");

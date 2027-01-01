@@ -137,6 +137,10 @@ test('a sentence inside another one is said in French too', () => {
     say(`checks.required: macos waits for earlier checks on this commit: test (1), lint, 2 more; awaited since ${since}`),
     /^Contrôles de GitHub : macos attend la fin des contrôles précédents : test \(1\), lint et 2 de plus\. Attente depuis le \S+ \S+/,
   );
+  assert.match(
+    say(`checks.required: macos is among too many checks to read, and some still run: lint, 2 more; awaited since ${since}`),
+    /^Contrôles de GitHub : macos se perd parmi trop de contrôles, dont certains tournent encore : lint et 2 de plus\. Attente depuis le /,
+  );
   assert.match(say(`checks.required: test runs; awaited since ${since}`), /^Contrôles de GitHub : test en cours\. Attente depuis le /);
   assert.match(
     say(`a long wait on GitHub since ${since}: its CI has not ended on the last commit of PR #7, and its agent has nothing to do. Look at its runs on GitHub. The order goes on by itself once they end`),

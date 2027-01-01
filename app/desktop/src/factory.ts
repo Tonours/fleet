@@ -451,6 +451,11 @@ const said: [RegExp, (...values: string[]) => string][] = [
     (names, runs, since) =>
       `${names} attend la fin des contrôles précédents : ${runs.replace(/, (\d+) more$/, ' et $1 de plus')}. Attente depuis le ${dated(since)}`,
   ],
+  [
+    /^(.+) is among too many checks to read, and some still run: (.+); awaited since (\S+)$/,
+    (names, runs, since) =>
+      `${names} se perd parmi trop de contrôles, dont certains tournent encore : ${runs.replace(/, (\d+) more$/, ' et $1 de plus')}. Attente depuis le ${dated(since)}`,
+  ],
   [/^(.+) runs; awaited since (\S+)$/, (names, since) => `${names} en cours. Attente depuis le ${dated(since)}`],
   // An older daemon names no run.
   [/^(.+) waits for earlier checks$/, (names) => `${names} attend les contrôles précédents`],

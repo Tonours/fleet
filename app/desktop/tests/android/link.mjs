@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import { Host, Pairing } from './host.mjs';
-import { APP, Page, adb, enroll, finger, front, keep, lock, see, shell, shown, touch, unlock, until } from './phone.mjs';
+import { APP, Page, adb, enroll, finger, front, ime, keep, lock, see, shell, shown, touch, unlock, until } from './phone.mjs';
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true', 'This takes the Fleet and the sshd of the machine: on a runner only');
 const [, , bin, apk, out] = process.argv;
@@ -207,7 +207,7 @@ if (draws)
       shell(`input text Bonjour && input keyevent ${'ENTER '.repeat(6)}`);
       await until('both over it', async () => (await typing()) && whole());
       shell('input keyevent BACK');
-      await until('the whole page', async () => !(await typing()));
+      await until('the whole page', async () => !(await typing()) && !ime() && await page.evaluate('!document.querySelector("[data-clips]")'));
     }
   });
 

@@ -61,14 +61,16 @@ export async function finger(which) {
 /** What Android has in front, if it is there yet. */
 export const front = () => /ResumedActivity.* u0 (\S+)/.exec(shell('dumpsys activity activities'))?.[1];
 
-/** Whether Fleet's own window is currently drawn on screen (not mid-transition or hidden behind another task). */
-export const shown = () =>
+const windowShown = (match) =>
   shell('dumpsys window windows')
     .split(/\n  Window #\d+ /)
-    .some((window) => {
-      const head = window.split('\n', 1)[0];
-      return head.includes(`${APP}/`) && head.includes('MainActivity') && window.includes('isReadyForDisplay()=true');
-    });
+    .some((window) => match(window.split('\n', 1)[0]) && window.includes('isReadyForDisplay()=true'));
+
+/** Whether Fleet's own window is currently drawn on screen (not mid-transition or hidden behind another task). */
+export const shown = () => windowShown((head) => head.includes(`${APP}/`) && head.includes('MainActivity'));
+
+/** Whether Android's soft keyboard window is still drawn on screen. */
+export const ime = () => windowShown((head) => head.endsWith(' u0 InputMethod}:'));
 
 /** Through the settings, as Android gives no other way, up to their last screen: it would come over Fleet. */
 export async function enroll(which) {

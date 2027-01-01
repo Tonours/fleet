@@ -84,7 +84,7 @@ export const second = (one: FullOrder): FullOrder => ({ ...one, movedAt: now + 1
 
 /** The app with these orders and the agent of the first one, whose PR changes three files. Each of them shows once the daemon tells of it. */
 export async function works(page: Page, orders: FullOrder[], more: Omit<Parameters<typeof pulls>[0] & {}, 'subjects'> & { subjects?: Subject[] } = {}) {
-  const { prepare, ...own } = more;
+  const { prepare, adjust, ...own } = more;
   const given = pulls({
     subjects: [{ ...(['ready', 'delivered'].includes(orders[0]?.phase) ? rested : worker) }], ...own,
     prepare(chat) {
@@ -92,6 +92,11 @@ export async function works(page: Page, orders: FullOrder[], more: Omit<Paramete
       prepare?.(chat);
     },
   }, worker.id);
+  const read = given.adjust;
+  given.adjust = (board) => {
+    read(board);
+    adjust?.(board);
+  };
   given.first.files = [changed('src/auth/afterLogin.ts', {}, 'login'), changed('tests/login.spec.ts', {}, 'test'), changed('src/routes.ts')];
   return { ...(await day(page, given)), pull: given.first, github: given.state };
 }
@@ -125,6 +130,21 @@ export async function look(page: Page, name: string | RegExp) {
 export async function other(page: Page, name: string) {
   await sheet(page).getByRole('button', { name: 'Autres actions' }).click();
   return page.getByRole('menuitem', { name });
+}
+/** What this window asks the system to open, once it is open itself. A browser can refuse. */
+export async function links(page: Page) {
+  const browser = { opened: [] as string[], refuses: false };
+  await page.exposeFunction('opens', (url: string) => {
+    if (browser.refuses) throw new Error('no browser');
+    browser.opened.push(url);
+  });
+  await page.evaluate(() => {
+    type Invoke = (name: string, args: { url: string }) => Promise<unknown>;
+    const host = window as unknown as { opens(url: string): Promise<void>; __TAURI_INTERNALS__: { invoke: Invoke } };
+    const { invoke } = host.__TAURI_INTERNALS__;
+    host.__TAURI_INTERNALS__.invoke = (name, args) => (name === 'open_web_link' ? host.opens(args.url) : invoke(name, args));
+  });
+  return browser;
 }
 /** The app on the sheet of this order. */
 export async function read(page: Page, one: FullOrder, more?: Parameters<typeof works>[2]) {

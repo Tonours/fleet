@@ -212,7 +212,7 @@ test('Without a question, the longest wait stands at the top with what its owner
   await expect(chosen(page)).toHaveText(/Corriger la redirection/);
   await page.keyboard.press('0');
   await lead(page).getByRole('button', { name: 'Lire et fusionner' }).click();
-  await expect(act(page)).toContainText('Il ne manque que ta fusion.');
+  await expect(act(page).getByRole('heading')).toHaveText('Prêt à fusionner');
 });
 
 test('An outage comes before all, and holds the works that start again by themselves', { tag: '@flow' }, async ({ page }) => {
@@ -1022,7 +1022,8 @@ test('The rows that a hand unfolds keep their height under it', { tag: '@flow' }
   await expect(work(page, 'Travail 6')).toBeFocused();
   await drawn(page);
   const places = await heights(pane(page));
-  chat.factory.orders = many({ remarks: 12, pr: pr('portail', 306, { weakened: ['tests/connexion.test.ts'] }) });
+  const optional = { failed: ['compare', 'visuel'], more: 0, running: true, whole: true };
+  chat.factory.orders = many({ remarks: 12, pr: pr('portail', 306, { weakened: ['tests/connexion.test.ts', '.github/workflows/ci.yml (CI)'], optional }) });
   const says = work(page, 'Travail 6').locator('[data-part=says]');
   await expect(says).toContainText('12 remarques à lire.');
   expect(await heights(pane(page))).toEqual(places);

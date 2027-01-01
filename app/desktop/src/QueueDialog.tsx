@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { StatusLabel, type Tone } from '#components/status-label';
-import { Button } from '#components/ui/button';
+import { Button, type Wait } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { dated, dateLabel, hostOf, unsent, verificationRecourse } from './board';
 import type { Reading, Scope } from './desktop';
@@ -11,6 +11,7 @@ import { block, ProposalDetail, refusing } from './ProposalDetail';
 import { outcomeOf, restarts, type Proposal, type Verdict } from './proposals';
 import { continuesQueue, type QueueKind, type QueuePage, type QueueRow, type QueueSelection } from './queue';
 import { ended, useTraversal } from './traversal';
+import { Leaving, until, WaitingLine } from './waiting-line';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 
@@ -163,15 +164,17 @@ interface Props {
  */
 export function Queue({ scope, connection, sending, blocked, trust, decide, openAccess, openBlockages, close }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
-  const { list, exact, end, note, busy, body, erase, ask, hold, open, extend, show, back } =
+  const { list, exact, end, note, busy, asked, body, erase, ask, hold, open, extend, show, back } =
     useTraversal<QueuePage, QueueSelection & { proposal?: Proposal }>(connection, () => void first());
   const [outcome, setOutcome] = useState<ReturnType<typeof outcomeOf> & { typed?: string }>();
+  const [sent, setSent] = useState<{ id: string; wait?: Wait }>();
   const told = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => told.current?.focus(), [outcome]);
 
   async function first() {
     if (busy || !connection) return;
     erase();
+    setSent(undefined);
     const reply = await ask(() => exchange(scope, 'attention', { epoch }));
     if (!reply) return;
     if (reply.state === 'stale') return erase(changed.stale);
@@ -223,24 +226,37 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
     decide(detail);
   }
 
-  /** One verdict, sent once. When its reply is lost, the proposal itself says what became of it. */
+  /** One verdict, sent once. When its reply is lost, the proposal itself says what became of it. `false` when it still waits. */
   async function settle({ id }: Proposal, verdict: Verdict) {
-    if (busy || !connection) return;
+    if (busy || !connection) return false;
     let reply = 'given' as Parameters<typeof outcomeOf>[2];
-    const after = await ask(async () => {
+    const after = await ask(async (signal) => {
       try {
-        return await exchange(scope, 'proposal', { id, ...verdict });
+        return await until(exchange(scope, 'proposal', { id, ...verdict }), {
+          says: 'Fleet n’a pas encore répondu. Tu peux aller ailleurs, elle est en route.',
+          told: (wait) => signal.aborted || setSent({ id, wait }),
+          async receipt() {
+            const now = await exchange(scope, 'proposal', { act: 'read', id });
+            if (now.status === 'pending') return undefined;
+            reply = 'lost';
+            return now;
+          },
+        });
       } catch (error) {
         if (error === 'refused' || unsent(error)) throw error;
         reply = error === 'rejected' ? 'refused' : 'lost';
         return exchange(scope, 'proposal', { act: 'read', id }).catch(() => null);
       }
     });
-    if (after === undefined) return;
+    if (after === undefined) return false;
     if (!after) return erase('Fleet ne répond plus. Recharge la liste pour savoir si ta décision est passée.');
     const became = outcomeOf(verdict.act, after, reply);
     // A verdict without a reply may still arrive: another one waits for a new reading.
-    if (after.status === 'pending') return reply === 'lost' ? erase(became.text) : hold(became.text);
+    if (after.status === 'pending') {
+      if (reply === 'lost') erase(became.text);
+      else hold(became.text);
+      return false;
+    }
     refusing(scope, id).set(null);
     erase();
     // Settled, it opens no more: what was typed and may not have been kept has no other place.
@@ -263,6 +279,9 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
     trust > 0 && !openAccess && 'Accès à vérifier',
   ].filter(Boolean);
   const shown = list?.rows.length ?? 0;
+  const reads = { since: asked, says: 'Fleet lit la liste.' };
+  /** Back on the list, it is still what is waited for. */
+  const verdict = busy ? sent?.wait : undefined;
 
   return (
     <Dialog
@@ -301,6 +320,7 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
               data-part="reload"
               aria-disabled={busy || !connection}
               during="Lecture…"
+              wait={verdict}
               onClick={() => {
                 setOutcome(undefined);
                 return first();
@@ -313,6 +333,7 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
                 Afficher la suite
               </Button>
             )}
+            <WaitingLine wait={list && busy ? (verdict ?? reads) : undefined} className="-order-1 my-0 basis-full" />
           </>
         )
       }
@@ -326,8 +347,8 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
             <StatusLabel tone={outcome.tone}>{outcome.text}</StatusLabel>
           </p>
         )}
-        {busy && !list && 'Lecture de la liste…'}
-        {note && (
+        {busy && !list && <Leaving wait={reads}>Lecture de la liste…</Leaving>}
+        {note && !exact?.proposal && (
           <StatusLabel as="p" tone="warning" className="mt-0 mb-3">
             {note}
           </StatusLabel>
@@ -346,10 +367,13 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
       )}
       {exact?.proposal ? (
         <ProposalDetail
+          key={exact.proposal.id}
           scope={scope}
           proposal={exact.proposal}
           at={exact.at}
           busy={busy}
+          wait={busy && sent?.id === exact.proposal.id ? sent.wait : undefined}
+          problem={note}
           decide={(verdict) => exact.proposal && settle(exact.proposal, verdict)}
         />
       ) : (

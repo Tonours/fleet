@@ -18,6 +18,7 @@ const groupsOf = (all: InBar[]): Group[] => [
       [['←', '→'], 'Place précédente, suivante'],
       [['N'], 'Nouveau travail'],
       [['Suppr'], 'Fermer l’onglet qui a le focus'],
+      [['Ctrl/⌘ Z'], 'Rouvrir le dernier onglet fermé'],
     ],
   ],
   [
@@ -38,6 +39,7 @@ const groupsOf = (all: InBar[]): Group[] => [
           [
             [['↑', '↓'], 'Ordre précédent, suivant'],
             [['→'], 'Ouvrir l’ordre'],
+            [['T'], 'Tout l’échange avec son agent, ou le fermer'],
             [['Échap'], 'Revenir à la liste, puis à Aujourd’hui'],
           ],
         ],

@@ -54,11 +54,14 @@ export function listenToBack() {
   settle();
 }
 
+/** Whether something covers the page. What comes on it by itself meanwhile would close first. */
+export const covered = () => layers.some(({ over }) => over);
+
 /** Closes all that covers the page, for what leads elsewhere without a press on the page. */
 export const uncover = () => layers.filter(({ over }) => over).reverse().forEach(({ back }) => back());
 
 /** While something is open, the back button of the phone goes back in it before it leaves the app. */
-export function useBack(open: number | boolean, back: () => void, over: boolean | 'base' = false) {
+export function useBack(open: number | boolean, back: () => void, over: boolean | 'page' | 'sheet' = false) {
   const leave = useEffectEvent(back);
   const own = useRef<Layer>(undefined);
   const shown = !!open;
@@ -66,8 +69,10 @@ export function useBack(open: number | boolean, back: () => void, over: boolean 
     if (!shown) return;
     const layer = { steps: 0, back: () => leave(), over: over === true };
     own.current = layer;
-    /** The workspace can come back in the same drawing as an exchange over it. */
-    if (over === 'base') layers.unshift(layer);
+    /** The workspace can come back in the same drawing as an exchange over it, or under the list that restored a page. Back still closes what is over it first. */
+    const cover = over === 'sheet' ? layers.findIndex((one) => one.over) : -1;
+    if (over === 'page') layers.unshift(layer);
+    else if (cover >= 0) layers.splice(cover, 0, layer);
     else layers.push(layer);
     return () => {
       own.current = undefined;

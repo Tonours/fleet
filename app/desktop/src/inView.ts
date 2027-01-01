@@ -21,11 +21,10 @@ export const rowOf = (control: HTMLElement) => control.closest('label') ?? contr
 /** Bring a control back when it was wholly out of view. A key must not act on what one cannot see. */
 export function broughtBack(target: HTMLElement) {
   const row = rowOf(target);
-  if (inView(row)) return false;
+  if (inView(row)) return 'visible';
   row.closest('[data-part=ask-decision]')?.scrollIntoView({ block: 'nearest' });
   row.scrollIntoView({ block: 'nearest' });
-  // Still out of view: something covers it, and no key would ever reach it.
-  return inView(row);
+  return inView(row) ? 'revealed' : 'covered';
 }
 
 /** What shows of the reading area, between what is pinned at its top and the field pinned at its foot. */
@@ -110,12 +109,11 @@ export function says(request: Element) {
 export const isRead = (request: Element) =>
   asks(request) || [...request.querySelectorAll<HTMLElement>('[data-part=request-acts] button')].some(inView);
 
-/** The room of what leaves once a request is back: the line over its button, on a phone, and the one over the message box. */
+/** The room that the line over the button gives back once its question is in view. */
 function lent(request: Element, button: Element) {
   const again = request.querySelector('[data-part=asked-again]');
   const over = again?.getClientRects().length ? button.getBoundingClientRect().top - again.getBoundingClientRect().top : 0;
-  const recall = document.querySelector('[data-part=recall]')?.closest<HTMLElement>('.foot-line');
-  return Math.max(0, over) + (recall?.offsetHeight ?? 0);
+  return Math.max(0, over);
 }
 
 /** Where a request stands: its first line, the end of what it asks first, and its button, or what this button stays under.

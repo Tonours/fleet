@@ -42,9 +42,11 @@ test('the back button closes what is open, the last one first, then leaves the a
   await find(page, 'Toutes les demandes');
   const list = page.getByRole('dialog', { name: 'Toutes les demandes' });
   await list.locator('[data-reference]').first().tap();
+  await list.getByRole('radio', { name: /Refuser/ }).check();
+  await list.getByRole('combobox', { name: 'Raison' }).selectOption('unneeded');
   await list.getByRole('button', { name: 'Refuser…' }).tap();
   const question = page.getByRole('alertdialog');
-  await question.getByRole('combobox', { name: 'Raison' }).selectOption('unneeded');
+  await expect(question).toContainText('Inutile');
   await goBack(page);
   await expect(question).toHaveCount(0);
   await expect(list.getByRole('region', { name: 'Proposition' })).toBeVisible();

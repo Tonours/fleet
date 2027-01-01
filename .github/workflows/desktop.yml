@@ -9,7 +9,7 @@ permissions:
 
 concurrency:
   group: desktop-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
 
 jobs:
   # A pull request takes a Mac only for what it touches: GitHub gives the account five at a time. Linux runs it all, and so do the Macs on main.

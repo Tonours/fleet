@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import { Host, Pairing } from './host.mjs';
-import { APP, Page, adb, enroll, finger, front, keep, lock, see, shell, touch, unlock, until } from './phone.mjs';
+import { APP, Page, adb, enroll, finger, front, ime, keep, lock, see, shell, shown, touch, unlock, until } from './phone.mjs';
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true', 'This takes the Fleet and the sshd of the machine: on a runner only');
 const [, , bin, apk, out] = process.argv;
@@ -128,6 +128,7 @@ async function turnBack() {
     return Date.now() - since > 1000;
   });
   const top = () => page.evaluate(`document.querySelector('${message}').getBoundingClientRect().top`);
+  const rest = await page.evaluate(`document.querySelector('${message}').getBoundingClientRect().bottom`);
   await page.evaluate(`window.beforeKeyboard = undefined, addEventListener('fleet:keyboard', ({ detail }) => {
     window.beforeKeyboard = { start: document.querySelector('${message}').getBoundingClientRect().top, time: detail.time, to: detail.to };
   }, { once: true })`);
@@ -155,9 +156,9 @@ async function turnBack() {
     const point = await until('the field on its way down', async () => {
       const now = await page.evaluate(`(() => {
         const { left, top, width, height } = document.querySelector('${message}').getBoundingClientRect();
-        return { height: innerHeight, clips: !!document.querySelector('[data-clips]'), top, x: left + width / 2, y: top + height - 3 };
+        return { height: innerHeight, clips: !!document.querySelector('[data-clips]'), top, x: left + width / 2, y: Math.min(top + height - 3, ${rest} - 3) };
       })()`);
-      /** It goes down: near its end, and by its lower edge, the finger has the longest before the field has left it. */
+      /** It goes down: near its end, and by its lower edge (kept above the resting controls under it), the finger has the longest before the field has left it. */
       if (now.height === full && now.clips && now.top >= up + (before - up) * 0.75) return { x: now.x, y: now.y };
       if (now.height === full && !now.clips && Math.abs(now.top - before) < 2) return 'missed';
       throw new Error(JSON.stringify({ full, up, before, ...now }));
@@ -206,7 +207,7 @@ if (draws)
       shell(`input text Bonjour && input keyevent ${'ENTER '.repeat(6)}`);
       await until('both over it', async () => (await typing()) && whole());
       shell('input keyevent BACK');
-      await until('the whole page', async () => !(await typing()));
+      await until('the whole page', async () => !(await typing()) && !ime() && await page.evaluate('!document.querySelector("[data-clips]")'));
     }
   });
 
@@ -262,10 +263,37 @@ async function playPredictiveBack() {
     if (window.__backHooked) return;
     window.__backHooked = true;
     window.__back = [];
+    window.__edgeTouch = { starts: 0, ends: 0, cancels: 0, active: false };
     window.addEventListener('fleet:back', (e) => window.__back.push(e.detail));
+    const nearEdge = (e) => {
+      const t = e.changedTouches?.[0] ?? e.touches?.[0];
+      return !!t && (t.clientX <= 24 || t.clientX >= innerWidth - 24);
+    };
+    window.addEventListener('touchstart', (e) => { if (nearEdge(e)) { window.__edgeTouch.active = true; window.__edgeTouch.starts++; } }, { capture: true, passive: true });
+    window.addEventListener('touchend', () => { if (window.__edgeTouch.active) { window.__edgeTouch.active = false; window.__edgeTouch.ends++; } }, { capture: true, passive: true });
+    window.addEventListener('touchcancel', () => { if (window.__edgeTouch.active) { window.__edgeTouch.active = false; window.__edgeTouch.cancels++; } }, { capture: true, passive: true });
   })()`);
-  const resetEvents = () => page.evaluate('window.__back = []');
+  const resetEvents = () => page.evaluate('window.__back = []; window.__edgeTouch = { starts: 0, ends: 0, cancels: 0, active: false }');
   const readEvents = () => page.evaluate('window.__back');
+  const readEdgeTouch = () => page.evaluate('window.__edgeTouch');
+  const backLogs = () =>
+    shell('logcat -d')
+      .split('\n')
+      .filter((line) => /BackNavigation|OnBackInvoked|EdgeBack|BackPreview|BackAnimation|onBackStarted/i.test(line))
+      .slice(-20);
+
+  /**
+   * When no `fleet:back` start arrives after three edge swipes, fail unless the logs and touch trace prove the
+   * emulator's system gesture handler never intercepted the swipe (page stayed open, app stayed in front, zero
+   * system back-navigation logs, and raw touch passed through to WebView without `touchcancel`).
+   */
+  const assertOrExplainUnintercepted = (what, systemTook, rawPassedCount, logs) => {
+    const proof = `systemTook=${systemTook}, rawTouchThrough=${rawPassedCount}/3, backLogs=${logs.length}`;
+    if (systemTook || logs.length > 0 || rawPassedCount < 3) {
+      assert.fail(`${what}: no fleet:back start after 3 edge swipes (${proof})\n${logs.join('\n')}`);
+    }
+    console.log(`not tested (${what}): system never took the edge swipe (${proof})`);
+  };
 
   const openSubpage = async () => {
     await page.touch('button', /^Machine : /);
@@ -277,7 +305,10 @@ async function playPredictiveBack() {
 
   // 1. Held halfway then cancelled from the left edge.
   await openSubpage();
+  shell('logcat -c');
   let heldTested = false;
+  let heldSystemTook = false;
+  let heldRawThrough = 0;
   for (let tries = 1; tries <= 3; tries++) {
     await resetEvents();
     const [x0, x1, x2, x3] = [2, Math.round(w * 0.08), Math.round(w * 0.16), Math.round(w * 0.28)];
@@ -291,8 +322,10 @@ async function playPredictiveBack() {
       if (!started) {
         shell(`input motionevent UP ${x3} ${y}`);
         down = false;
-        // If SystemUI committed or missed without delivering predictive events, ensure subpage is open for next try.
         const stillOpen = await page.evaluate('!!document.querySelector("#side-pane > aside[data-list]:not([hidden])")');
+        const touch = await readEdgeTouch();
+        if (!stillOpen || !front()?.includes(APP) || touch.cancels > 0) heldSystemTook = true;
+        else if (touch.starts > 0 && touch.ends > 0) heldRawThrough++;
         if (!stillOpen) await openSubpage();
         continue;
       }
@@ -318,18 +351,22 @@ async function playPredictiveBack() {
       if (down) shell(`input motionevent UP ${x0} ${y}`);
     }
   }
-  if (!heldTested) console.log('not tested: three held edge swipes missed SystemUI edge handler on this emulator');
+  if (!heldTested) assertOrExplainUnintercepted('held+cancel', heldSystemTook, heldRawThrough, backLogs());
 
   // 2. Finished from both edges (left edge: 1, right edge: -1).
   // Use stepped motionevents so Android's ShellBackPreview always dispatches predictive progress before commit
   // (a fast `input swipe` can trigger non-predictive back without calling `onBackProgressed` on slow CI emulators).
+  const edgesOk = [];
   for (const [label, xs, expectedEdge] of [
     ['left', [2, Math.round(w * 0.08), Math.round(w * 0.2), Math.round(w * 0.35), Math.round(w * 0.48)], 1],
     ['right', [w - 2, Math.round(w * 0.92), Math.round(w * 0.8), Math.round(w * 0.65), Math.round(w * 0.52)], -1],
   ]) {
     const openNow = await page.evaluate('!!document.querySelector("#side-pane > aside[data-list]:not([hidden])")');
     if (!openNow) await openSubpage();
+    shell('logcat -c');
     let done = false;
+    let edgeSystemTook = false;
+    let edgeRawThrough = 0;
     for (let tries = 1; tries <= 3; tries++) {
       await resetEvents();
       const [x0, x1, x2, x3, x4] = xs;
@@ -344,6 +381,9 @@ async function playPredictiveBack() {
         down = false;
         if (!started) {
           const stillOpen = await page.evaluate('!!document.querySelector("#side-pane > aside[data-list]:not([hidden])")');
+          const touch = await readEdgeTouch();
+          if (!stillOpen || !front()?.includes(APP) || touch.cancels > 0) edgeSystemTook = true;
+          else if (touch.starts > 0 && touch.ends > 0) edgeRawThrough++;
           if (!stillOpen) await openSubpage();
           continue;
         }
@@ -357,13 +397,15 @@ async function playPredictiveBack() {
           page.evaluate('!document.querySelector("[data-back-shade]") && !document.querySelector("[data-back-leave]") && (history.state?.entries ?? 0) === 0'),
         10_000);
         done = true;
+        edgesOk.push(label);
         break;
       } finally {
         if (down) shell(`input motionevent UP ${x0} ${y}`);
       }
     }
-    if (!done) console.log(`not tested: three ${label}-edge swipes missed SystemUI edge handler on this emulator`);
+    if (!done) assertOrExplainUnintercepted(`${label}-edge commit`, edgeSystemTook, edgeRawThrough, backLogs());
   }
+  if (heldTested && edgesOk.length === 2) console.log('predictive back verified: held+cancel, left-edge commit, right-edge commit');
 
   // 3. Hardware/button BACK key closes the subpage with ZERO fleet:back predictive events (M1).
   if (await page.evaluate('!document.querySelector("#side-pane > aside[data-list]:not([hidden])")')) {
@@ -391,14 +433,15 @@ async function playPredictiveBack() {
 
   // 5. Leaving at the root (0 entries) moves the app to background and relaunching brings back the same process.
   const { pid } = page;
+  const left = () => !front()?.includes(APP) && !shown();
   shell(`input swipe 2 ${y} ${Math.round(w * 0.45)} ${y} 350`);
-  const leftApp = await until('app moved to background', () => !front()?.includes(APP), 6_000).catch(() => false);
+  const leftApp = await until('app moved to background', left, 10_000).catch(() => false);
   if (!leftApp) {
     shell('input keyevent BACK');
-    await until('app moved to background by BACK', () => !front()?.includes(APP), 15_000);
+    await until('app moved to background by BACK', left, 15_000);
   }
-  shell(`am start -W -n ${APP}/.MainActivity`);
-  await until('app back in front', () => front()?.includes(APP), 20_000);
+  shell(`am start -n ${APP}/.MainActivity`);
+  await until('app back in front', () => front()?.includes(APP) && shown(), 20_000);
   assert.equal(shell(`pidof ${APP}`), pid, 'app resumes in the same process after moveTaskToBack');
   await onDay();
 }

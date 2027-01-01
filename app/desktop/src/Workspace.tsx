@@ -98,7 +98,7 @@ import { cancelLeaving, consumeBackScroll, consumeLeft } from './leaving';
 import { MovedColumn, PullsDialog } from './Moved';
 import { QueuedMessages, useChiefQueue } from './ChiefQueue';
 import { useReturn } from './Return';
-import { Reviews } from './Reviews';
+import { followedReviews, Reviews } from './Reviews';
 import { Pages, usePages, type List } from './Pages';
 import { watchdog } from './Titles';
 import { Undo, useUndo } from './undo';
@@ -123,18 +123,18 @@ function Tab({ active, from, immediateHide, children }: { active: boolean; from:
   return active || (immediateHide && stillShown) || from !== drawn || !later ? children : later;
 }
 
-type PeekState =
+type BackTarget =
   | { kind: 'space'; space: Space; tab?: string; order?: string; exchange?: boolean }
   | { kind: 'side'; subject?: string; list?: boolean };
 
-interface PeekStore {
-  get: () => PeekState | undefined;
-  set: (next: PeekState | undefined) => void;
+interface SnapshotStore {
+  get: () => boolean;
+  set: (next: boolean) => void;
   subscribe: (fn: () => void) => () => void;
 }
 
-function createPeekStore(): PeekStore {
-  let value: PeekState | undefined;
+function createSnapshotStore(): SnapshotStore {
+  let value = false;
   const listeners = new Set<() => void>();
   return {
     get: () => value,
@@ -150,10 +150,10 @@ function createPeekStore(): PeekStore {
   };
 }
 
-/** Subscribes a single slot to `PeekStore` so starting a back gesture never re-renders `Workspace`. */
-function PeekWhen<T>({ store, select, children }: { store: PeekStore; select: (peek: PeekState | undefined) => T; children: (value: T) => ReactNode }) {
-  const value = useSyncExternalStore(store.subscribe, () => select(store.get()));
-  return <>{children(value)}</>;
+/** Subscribes `Today`'s decision slot to the passive snapshot flag without re-rendering `Workspace`. */
+function SnapshotWhen({ store, of: holder }: { store: SnapshotStore; of: HTMLElement }) {
+  const show = useSyncExternalStore(store.subscribe, store.get);
+  return show ? <Snapshot of={holder} /> : null;
 }
 
 type DialogState = 'help' | 'search' | { kind: 'pulls'; pulls: readonly MovedPull[] } | 'queue';
@@ -245,7 +245,7 @@ function remember(main: HTMLElement, focus?: HTMLElement): Position {
     scroller === main ? '[data-part=workspace] > :not([hidden]) [data-anchor]' : '[data-anchor]',
   );
   const focused = bounds && bounds.bottom > top && bounds.top < bottom;
-  const tracking = trackingPlace(main);
+  const tracking = trackingPlace(scroller);
   // The focus is often on the row of the list, which stays in sight on its own.
   if (tracking !== undefined && !(focused && focus?.closest('[data-part=review-tracking]'))) {
     return { top: scroller.scrollTop, focus, tracking };
@@ -280,7 +280,7 @@ function Alone({ place, opening, line }: { place: Place; opening: ReactNode; lin
 function restore(main: HTMLElement, position?: Position) {
   const scroller = scrollerOf(main);
   scroller.scrollTop = position?.top ?? 0;
-  if (position?.tracking !== undefined) holdTracking(main, position.tracking);
+  if (position?.tracking !== undefined) holdTracking(scroller, position.tracking);
   if (position?.anchor?.isConnected && position.offset !== undefined && position.top > 0) {
     scroller.scrollTop +=
       position.anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top - position.offset;
@@ -301,7 +301,7 @@ function restore(main: HTMLElement, position?: Position) {
   }
   const target = takes(element)
     ? element
-    : main.querySelector<HTMLElement>('section:not([hidden])[aria-label="Mes PR"] [data-part=missing-pull]') ?? main;
+    : main.querySelector<HTMLElement>('section:not([hidden]):is([aria-label="Mes PR"], [aria-label="Reviews"]) [data-part=missing-pull]') ?? main;
   target.focus({ preventScroll: true });
   if (target !== main && (!position?.left || target.matches('[data-part=changed-comment], [data-part=missing-pull]'))) {
     const rect = target.getBoundingClientRect();
@@ -317,8 +317,8 @@ const pageOf = (space: Space) =>
   [...document.querySelectorAll<HTMLElement>(
     space === 'factory'
       ? '#factory-pane .order-one'
-      : space === 'personal'
-        ? '[data-part=workspace] > section:not([hidden])[aria-label="Mes PR"] [data-part=sheet]:not([hidden]) .order-one, [data-part=workspace] > section:not([hidden])[aria-label="Mes PR"]'
+      : space === 'personal' || space === 'reviews'
+        ? `[data-part=workspace] > section:not([hidden])[aria-label="${spaces[space]}"] [data-part=sheet]:not([hidden]) .order-one, [data-part=workspace] > section:not([hidden])[aria-label="${spaces[space]}"]`
         : `[data-part=workspace] > section:not([hidden])[aria-label="${spaces[space]}"]`,
   )].find((page) => page.getClientRects().length);
 
@@ -477,7 +477,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             : '[data-sheet-page]',
     );
   const listSlot = document.getElementById('list-pane');
-  const [peekStore] = useState(createPeekStore);
+  const [daySnapshot] = useState(createSnapshotStore);
   const seenSheets = useRef(new Set<Space>());
   if (isSheet(space)) seenSheets.current.add(space);
   const entire = !!d.attention;
@@ -521,7 +521,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   }), [board, props.disabled, props.target, daemonKey, props.day]);
   const [recent, setRecent] = useState(false);
   const [personalReset, resetPersonal] = useState(0);
-  const [reviewJump, setReviewJump] = useState<{ target?: string }>();
+  const [reviewJump, setReviewJump] = useState<{ target?: string; seq: number; here?: boolean }>();
   const [personalJump, setPersonalJump] = useState<{ pull: string; seq: number; here?: boolean }>();
   const [notice, setNotice] = useState(d.feed.reset);
   /** By view, and by work in hand. */
@@ -530,11 +530,6 @@ export const Workspace = memo(function Workspace(props: Props) {
   const unfolded = useRef<readonly string[]>([]);
   const [finishedProject, setFinishedProject] = useState<string | null>(null);
   const move = useRef(false);
-  // The place kept in Reviews belongs to the review that was being read, not its focus.
-  const readAnotherReview = useCallback(() => {
-    positions.current.reviews = { top: 0, focus: positions.current.reviews?.focus };
-    if (main.current) main.current.scrollTop = 0;
-  }, [main]);
   const landed = useRef<{ focus: Element | null; top: number }>(null);
   const [picked, pick] = useState<Waiting>();
   /** The request that the owner opened: it goes before all. */
@@ -812,11 +807,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [unknown, lose] = useState<string>();
   /** The older attempts that « Reviews » was asked for. */
   const [attempts, setAttempts] = useState<HistoryPage[]>([]);
-  /** The pull requests of « Reviews », and whether the last review of each one came to its end. */
-  const followed = useMemo(() => new Map([
-    ...[d.history, ...attempts].flatMap(({ items }) => items).reverse().map((run) => [pullKey('personal', run), run.approved || (!!run.verdict && run.verdict !== 'failed')] as const),
-    ...d.watch.map((pr) => [pullKey('personal', pr), ['done', 'reviewed'].includes(pr.state)] as const),
-  ]), [d.watch, d.history, attempts]);
+  const followed = useMemo(() => followedReviews(board, attempts.flatMap(({ items }) => items)), [board, attempts]);
   const [personalRead, readPersonal] = useState<string>();
   const [reviewRead, readReview] = useState<string>();
   const pull = space === 'personal' ? personalRead : space === 'reviews' ? reviewRead : undefined;
@@ -837,6 +828,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     launched,
     unknown,
     followed,
+    requestsUnavailable: !board.prs?.requests,
     orders: reading ? 'reading' : orders && !factory.page ? 'failed' : undefined,
     late: props.disabled ? seen(hour) : undefined,
     stale: orders && factory.failure && factory.page ? seen(factory.page.at) : undefined,
@@ -866,8 +858,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [begun, sheets] = useState<Aim>();
   /** The sheet of an order takes the whole window. */
   const alone = !!sheeted && !(led?.starts && led.id === sheeted && begun !== led);
-  /** The sheet of a lone PR takes the whole window too. */
-  const personalSheet = space === 'personal' && !!d.personalDetail && !!tab;
+  /** The sheet of a lone PR or a colleague's PR takes the whole window too. */
+  const personalSheet = (space === 'personal' && !!d.personalDetail && !!tab) || (space === 'reviews' && !!d.dialogue && !!tab);
   const flanked = roomy && space === 'factory' && !alone;
   const home = space === 'chief' || sheet || flanked;
   const chiefVisible = space === 'chief' || flanked || (sheet && (sided || exchangeOpen));
@@ -915,7 +907,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   function handOver(to: Space, work: string, target?: string) {
     const reads = target && main.current?.querySelector(`[data-target="${CSS.escape(target)}"][aria-current=true]`);
     if (reads && positions.current[to]) positions.current[placeOf(to, work)] ??= { ...positions.current[to], target };
-    if (to !== 'personal' || !d.personalDetail) positions.current[to] = undefined;
+    if ((to !== 'personal' || !d.personalDetail) && (to !== 'reviews' || !d.dialogue)) positions.current[to] = undefined;
   }
 
   /** Goes to a view, for itself or for a work in hand. Inside Fleet the page that comes takes the focus by itself. */
@@ -1299,7 +1291,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       setTrail(kept ? behind.slice(0, -2) : behind.slice(0, -1));
     }
   }
-  const backTarget: PeekState = (() => {
+  const backTarget: BackTarget = (() => {
     if (space === 'chief' && pages.opened) {
       const from = pages.from;
       if (from) {
@@ -1335,7 +1327,9 @@ export const Workspace = memo(function Workspace(props: Props) {
       exchange: !!(leaving?.exchange && isSheet(to) && !sided && d.dialogue),
     };
   })();
-  const exchangeBehind = space === 'chief' && pages.fromExchange;
+  const exchangeBehind =
+    (space === 'chief' && pages.fromExchange) ||
+    (keepSheets && space === 'factory' && backTarget.kind === 'space' && !!backTarget.exchange);
   /** Behind sheet already kept laid out behind another space on Android so gesture start does zero layout work. */
   const warmSheet: 'day' | 'settled' | undefined =
     keepSheets &&
@@ -1354,7 +1348,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       ? 'strip'
       : 'pane'
     : undefined;
-  const mainHidden = warmKind === 'strip';
+  const mainHidden = warmKind === 'strip' || (!home && exchangeBehind);
 
   const pageGesture: BackGesture = {
     kind: 'page',
@@ -1375,10 +1369,10 @@ export const Workspace = memo(function Workspace(props: Props) {
           if (!front) return null;
           const alreadyWarm = keepSheets && (target.space === 'day' || target.space === 'settled') && seenSheets.current.has(target.space);
           if (!alreadyWarm) return { container: daySlot, front, under: null };
-          if (target.space === 'day' && request && stands) flushSync(() => peekStore.set(target));
+          if (target.space === 'day' && request && stands) flushSync(() => daySnapshot.set(true));
           const under = dayPage(target.space);
           if (!under || under === front) {
-            if (peekStore.get()) flushSync(() => peekStore.set(undefined));
+            if (daySnapshot.get()) flushSync(() => daySnapshot.set(false));
             return { container: daySlot, front, under: null };
           }
           const wantedTop = positions.current[target.space]?.top ?? 0;
@@ -1406,6 +1400,12 @@ export const Workspace = memo(function Workspace(props: Props) {
                 : mainPane;
         if (!front) return null;
 
+        // Already-mounted list (`#side-pane > aside[data-list]`) behind an open agent on narrow screens.
+        if (target.kind === 'side' && target.list && space === 'chief' && paneSlot) {
+          const listAside = paneSlot.querySelector<HTMLElement>(':scope > aside[data-list]');
+          if (listAside && listAside !== front) return { container: split, front, under: listAside, side: true };
+        }
+
         // Two views sharing `#main-pane`'s single `<main>` scroller stay calm during drag.
         if (
           front === mainPane &&
@@ -1419,20 +1419,22 @@ export const Workspace = memo(function Workspace(props: Props) {
         if (target.kind === 'space' && !target.exchange && warmSheet === target.space && daySlot) {
           const page = dayPage(target.space);
           if (page) page.setAttribute('data-peek-shown', '');
-          if (target.space === 'day' && request && stands) flushSync(() => peekStore.set(target));
+          if (target.space === 'day' && request && stands) flushSync(() => daySnapshot.set(true));
           const extra = front !== mainPane && warmKind === 'strip' ? mainPane : undefined;
           return { container: split, front, under: daySlot, extra, day: !!extra };
         }
 
-        // Already-mounted `#main-pane` behind an open `#side-pane > aside` (Fleet or phone « Échange »).
+        // Already-mounted `#main-pane` behind an open page (Fleet, or phone « Échange » behind an agent, order, or « Ce qu’il fait pour toi »).
         if (
           front !== mainPane &&
           target.kind === 'space' &&
-          ((target.exchange && exchangeBehind) || (target.space === 'chief' && space === 'chief' && pages.opened && !pages.from))
+          ((target.exchange && (exchangeBehind || sheet)) || (target.space === 'chief' && space === 'chief' && pages.opened && !pages.from))
         ) {
-          const wantedTop = positions.current.chief?.top ?? 0;
-          if (main.current && Math.abs(main.current.scrollTop - wantedTop) > 1) main.current.scrollTop = wantedTop;
-          return { container: split, front, under: mainPane };
+          if (!(target.exchange && sheet)) {
+            const wantedTop = positions.current.chief?.top ?? 0;
+            if (main.current && Math.abs(main.current.scrollTop - wantedTop) > 1) main.current.scrollTop = wantedTop;
+          }
+          return { container: split, front, under: mainPane, exchange: !!(target.exchange && sheet) };
         }
 
         // Any other behind page is not warm: slide the leaving page over the plain ground of the window without building it at start.
@@ -1440,7 +1442,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       },
       close() {
         daySlot?.querySelector('[data-peek-shown]')?.removeAttribute('data-peek-shown');
-        if (peekStore.get()) flushSync(() => peekStore.set(undefined));
+        if (daySnapshot.get()) flushSync(() => daySnapshot.set(false));
       },
     }),
   };
@@ -1595,11 +1597,20 @@ export const Workspace = memo(function Workspace(props: Props) {
     aim({ space: 'personal', target });
   }
 
+  /** Opens a colleague's pull request from a row of « Reviews » as a work on the shared sheet. */
+  function openReview(pr: { repo: string; number: number }) {
+    const target = pullKey('reviews', pr);
+    const work = takePull('reviews', target);
+    go('reviews', false, true, work);
+    setReviewJump((was) => ({ target, seq: (was?.seq ?? 0) + 1, here: true }));
+    aim({ space: 'reviews', target });
+  }
+
   /** The pull request that a view was led to last. */
   const soughtIn = (space: Space) => (space === 'reviews' ? reviewJump?.target : space === 'personal' && personalJump ? `personal:${personalJump.pull}` : undefined);
   /** Shows a pull request in its view, whatever was filtered there. */
   function seek(space: Space, target?: string) {
-    if (space === 'reviews') setReviewJump({ target });
+    if (space === 'reviews') setReviewJump((was) => ({ target, seq: (was?.seq ?? 0) + 1, here: false }));
     if (space !== 'personal') return;
     resetPersonal((n) => n + 1);
     if (!target) return;
@@ -1817,18 +1828,17 @@ export const Workspace = memo(function Workspace(props: Props) {
     const row: HTMLElement | null =
       (found && (found.querySelector<HTMLElement>(':scope > :is(summary, h1, h2)') ?? found)) || null;
     if (row) {
-      const isPersonalRow = row.matches('[data-part="personal-desk"] button[data-pull]');
-      if (!isPersonalRow && !row.matches('summary')) row.tabIndex = -1;
+      const isPullRow = row.matches('[data-part="personal-desk"] button[data-pull], [data-part="reviews-desk"] button[data-pull]');
+      if (!isPullRow && !row.matches('summary')) row.tabIndex = -1;
       const target =
-        isPersonalRow && !row.getClientRects().length
+        isPullRow && !row.getClientRects().length
           ? section?.querySelector<HTMLElement>('[data-part=sheet]:not([hidden]) h1') ?? row
-          : row;
+          : row.matches('[data-part=sheet]')
+            ? row.querySelector<HTMLElement>('h1') ?? row
+            : row;
       if (target !== row && target.tabIndex < 0) target.tabIndex = -1;
-      const { scrollTop } = main.current;
       if (!target.closest('[data-part=sheet]')) target.scrollIntoView({ block: 'center' });
       target.focus({ preventScroll: true });
-      // The list holding this row stays in sight: only the list scrolls, not the review being read.
-      if (row.matches('[data-part=reviews-desk] button[data-item]')) main.current.scrollTop = scrollTop;
     } else if (goal.target) {
       /** « Mes PR » says it in its place, over what was read of it too, and knows whether this reading is whole. */
       if (!section?.querySelector('[data-part=missing-pull], [data-part=sheet][data-pull]:not([hidden])')) setAbsent('Pull request');
@@ -2281,13 +2291,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               headingId: askedId,
               label,
               chosen,
-              card: day ? (
-                <Stage card={holder} shows={stage} />
-              ) : (
-                <PeekWhen store={peekStore} select={(p) => p?.kind === 'space' && p.space === 'day'}>
-                  {(show) => (show ? <Snapshot of={holder} /> : null)}
-                </PeekWhen>
-              ),
+              card: day ? <Stage card={holder} shows={stage} /> : <SnapshotWhen store={daySnapshot} of={holder} />,
             }
           : undefined
       }
@@ -2312,16 +2316,11 @@ export const Workspace = memo(function Workspace(props: Props) {
   );
   const today =
     daySlot &&
+    (day || dayKept) &&
     createPortal(
-      day || dayKept ? (
-        <Tab active={day} from={from}>
-          {todayNode}
-        </Tab>
-      ) : (
-        <PeekWhen store={peekStore} select={(p) => p?.kind === 'space' && p.space === 'day'}>
-          {(show) => (show ? todayNode : null)}
-        </PeekWhen>
-      ),
+      <Tab active={day} from={from}>
+        {todayNode}
+      </Tab>,
       daySlot,
     );
   const listOf = (part: 'access' | 'blockages', offered: boolean) => ({
@@ -2335,44 +2334,39 @@ export const Workspace = memo(function Workspace(props: Props) {
     openQueue: wanted.part === part && wanted.queue ? openQueue : undefined,
   });
   const machine =
+    space === 'machine' &&
     daySlot &&
     createPortal(
-      <PeekWhen store={peekStore} select={(p) => p?.kind === 'space' && p.space === 'machine'}>
-        {(peeking) =>
-          space === 'machine' || peeking ? (
-            <Machine
-              target={props.target}
-              board={board}
-              error={props.error}
-              freshness={props.freshness}
-              day={works}
-              agents={roster.items}
-              acts={ofOrders}
-              skew={factory.skew}
-              reading={reading}
-              whole={orders ? !!factory.page && !factory.failure : !!(d.dialogue || d.decisions)}
-              visit={visit.count}
-              unfolded={unfolded}
-              heading={space === 'machine' ? dayTitle : undefined}
-              shown={space === 'machine'}
-              strip={!props.error && strip}
-              run={stopped?.run && <Run {...stopped.run} on={hostOf(props.target)} />}
-              notes={lacking}
-              lists={
-                <Fragment key={wanted.times}>
-                  <Blockages {...listOf('blockages', blockages)} />
-                  <Access {...listOf('access', checks)} />
-                </Fragment>
-              }
-              kept={drafted}
-              retry={props.refresh}
-              open={(work) => (openBlockages && inTerminal(work) ? openBlockages() : openWork(work))}
-              create={order}
-              write={d.dialogue ? writeToChief : undefined}
-            />
-          ) : null
+      <Machine
+        target={props.target}
+        board={board}
+        error={props.error}
+        freshness={props.freshness}
+        day={works}
+        agents={roster.items}
+        acts={ofOrders}
+        skew={factory.skew}
+        reading={reading}
+        whole={orders ? !!factory.page && !factory.failure : !!(d.dialogue || d.decisions)}
+        visit={visit.count}
+        unfolded={unfolded}
+        heading={dayTitle}
+        shown
+        strip={!props.error && strip}
+        run={stopped?.run && <Run {...stopped.run} on={hostOf(props.target)} />}
+        notes={lacking}
+        lists={
+          <Fragment key={wanted.times}>
+            <Blockages {...listOf('blockages', blockages)} />
+            <Access {...listOf('access', checks)} />
+          </Fragment>
         }
-      </PeekWhen>,
+        kept={drafted}
+        retry={props.refresh}
+        open={(work) => (openBlockages && inTerminal(work) ? openBlockages() : openWork(work))}
+        create={order}
+        write={d.dialogue ? writeToChief : undefined}
+      />,
       daySlot,
     );
   const settledKept = keepSheets && seenSheets.current.has('settled');
@@ -2405,16 +2399,11 @@ export const Workspace = memo(function Workspace(props: Props) {
   const chiefPage =
     d.dialogue &&
     daySlot &&
+    (space === 'settled' || settledKept) &&
     createPortal(
-      space === 'settled' || settledKept ? (
-        <Tab active={space === 'settled'} from={from}>
-          {chiefPageNode}
-        </Tab>
-      ) : (
-        <PeekWhen store={peekStore} select={(p) => p?.kind === 'space' && p.space === 'settled'}>
-          {(show) => (show ? chiefPageNode : null)}
-        </PeekWhen>
-      ),
+      <Tab active={space === 'settled'} from={from}>
+        {chiefPageNode}
+      </Tab>,
       daySlot,
     );
   const backPage = space === 'back' && daySlot && createPortal(
@@ -2642,32 +2631,27 @@ export const Workspace = memo(function Workspace(props: Props) {
         />
       )}
       {paneSlot && createPortal(
-        <PeekWhen store={peekStore} select={(p) => (p?.kind === 'side' ? p : undefined)}>
-          {(peekSide) => (
-            <Tab active={space === 'chief' || !!peekSide} from={from} immediateHide>
-              <Pages
-                pages={pages}
-                scope={props}
-                waits={waits}
-                keys={keys}
-                shown={space === 'chief'}
-                peek={peekSide}
-                open={(ref) => inspectAgent({ exactRef: ref })}
-                close={closePage}
-                hide={hideColumn}
-                reach={reach}
-                talk={d.dialogue ? talkAbout : undefined}
-                takeBack={d.dialogue ? correct : undefined}
-                onSent={moved.act}
-                openQueue={openQueue}
-                openBlockages={openBlockages}
-                read={retry}
-                drop={closeTab}
-                search={search}
-              />
-            </Tab>
-          )}
-        </PeekWhen>,
+        <Tab active={space === 'chief'} from={from} immediateHide>
+          <Pages
+            pages={pages}
+            scope={props}
+            waits={waits}
+            keys={keys}
+            shown={space === 'chief'}
+            open={(ref) => inspectAgent({ exactRef: ref })}
+            close={closePage}
+            hide={hideColumn}
+            reach={reach}
+            talk={d.dialogue ? talkAbout : undefined}
+            takeBack={d.dialogue ? correct : undefined}
+            onSent={moved.act}
+            openQueue={openQueue}
+            openBlockages={openBlockages}
+            read={retry}
+            drop={closeTab}
+            search={search}
+          />
+        </Tab>,
         paneSlot,
       )}
       {today}
@@ -2765,10 +2749,14 @@ export const Workspace = memo(function Workspace(props: Props) {
 
       {(() => {
         const peekSheet = !exchangeOpen && !exchangeBehind && warmKind === 'strip';
-        const showFleet = home || peekSheet;
+        const showFleet = home || peekSheet || exchangeBehind;
+        const exchangeTarget = backTarget.kind === 'space' && !!backTarget.exchange;
         const fleetOpening =
           sheet || exchangeBehind || peekSheet
-            ? sheetOpening(space === 'settled' || (!sheet && !exchangeBehind && warmSheet === 'settled'), exchangeOpen)
+            ? sheetOpening(
+                exchangeTarget ? backTarget.space === 'settled' : space === 'settled' || (!sheet && !exchangeBehind && warmSheet === 'settled'),
+                exchangeOpen || exchangeTarget,
+              )
             : chiefOpening;
         const stripAlone = ((sheet && !sided) || (peekSheet && !canSide)) && !exchangeOpen && !exchangeBehind;
         return (
@@ -2867,28 +2855,28 @@ export const Workspace = memo(function Workspace(props: Props) {
         </Tab>
       </section>
 
-      <PeekWhen store={peekStore} select={(p) => p?.kind === 'space' && p.space === 'reviews'}>
-        {(peekReviews) => (
-          <section hidden={space !== 'reviews' && !peekReviews} aria-label="Reviews">
-            <Tab active={(space === 'reviews' && (settled === 'reviews' || !complete)) || peekReviews} from={from}>
-              {(complete || space === 'reviews') && (
-              <Reviews
-                {...props}
-                active={settled === 'reviews'}
-                loaded={loaded}
-                pages={attempts}
-                setPages={setAttempts}
-                jump={reviewJump}
-                readAnother={readAnotherReview}
-                onReading={readReview}
-                chose={chose}
-                talkAbout={discussion}
-              />
-              )}
-            </Tab>
-          </section>
-        )}
-      </PeekWhen>
+      <section hidden={space !== 'reviews'} aria-label="Reviews">
+        <Tab active={space === 'reviews' && (settled === 'reviews' || !complete)} from={from}>
+          {(complete || space === 'reviews') && (
+            <Reviews
+              visible={settled === 'reviews'}
+              {...props}
+              active={settled === 'reviews'}
+              loaded={loaded}
+              pages={attempts}
+              setPages={setAttempts}
+              jump={reviewJump}
+              held={keptTabs}
+              tab={space === 'reviews' ? tab : undefined}
+              open={openReview}
+              onReading={readReview}
+              chose={() => go('reviews')}
+              talkAbout={discussion}
+              onSent={moved.act}
+            />
+          )}
+        </Tab>
+      </section>
       {/* After the page that holds it, so that it is in its place when it measures itself. */}
       {(stands || reading) && createPortal(<Beside.Provider value={day ? undefined : pages.beside}>{requestCard}</Beside.Provider>, holder)}
     </div>

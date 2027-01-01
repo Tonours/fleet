@@ -383,6 +383,8 @@
   @media (forced-colors: active) {
     * { scrollbar-color: auto }
   }
+  /* Revealed during a back gesture over a hidden mounted list (`#side-pane > aside[data-list][hidden]`). */
+  #side-pane > aside[data-layer=under][hidden] { display: flex !important }
 }
 
 @layer components {
@@ -837,7 +839,8 @@
   main:has([data-day] section:not([hidden]) [data-part=opening]) {
     @variant beside { @apply under-opening }
   }
-  main:has([data-day][data-exchange] section:not([hidden]) [data-part=opening]) {
+  main:has([data-day][data-exchange] section:not([hidden]) [data-part=opening]),
+  [data-part=split][data-leaving=exchange] main:has([data-day] section:not([hidden]) [data-part=opening]) {
     @apply under-opening;
   }
   main:has([data-factory]:not([data-sheet]) section:not([hidden]) [data-part=opening]) {
@@ -956,7 +959,8 @@
     padding-inline: 0;
   }
   :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) [data-part=workspace],
-  :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) section[aria-label="Mes PR"] {
+  :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) section[aria-label="Mes PR"],
+  :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) section[aria-label="Reviews"] {
     height: 100%;
   }
   @media (min-width: 75rem) {
@@ -989,7 +993,7 @@
     --background: var(--surface-subtle);
     background: var(--background);
   }
-  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-day]:not([data-exchange])) {
+  [data-part=split]:not([data-leaving=exchange]):has(> :where(#main-pane) [data-part=workspace][data-day]:not([data-exchange])) {
     @variant under {
       grid-template-rows: minmax(0, 1fr) auto;
       > #main-pane { --inset: var(--column); grid-area: 2 / 1; container-type: inline-size; border-top: 1px solid var(--border); overflow: visible }
@@ -999,8 +1003,12 @@
   }
   [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-day][data-exchange]) {
     @variant under {
-      grid-template-rows: minmax(0, 1fr);
       > #day-pane { visibility: hidden }
+    }
+  }
+  [data-part=split]:is([data-leaving=exchange], :has(> :where(#main-pane) [data-part=workspace][data-day][data-exchange])) {
+    @variant under {
+      grid-template-rows: minmax(0, 1fr);
       > #main-pane { --inset: var(--column); grid-area: 1 / 1; container-type: size; border-top-width: 0 }
       @variant phone { > #main-pane { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) } }
     }
@@ -1039,21 +1047,25 @@
     }
     [data-stays] > [data-part=time] { animation-play-state: paused }
   }
-  [data-part=workspace]:is([data-day], [data-warm-day=strip], [data-peek-day]) {
+  [data-part=workspace]:is([data-day], [data-warm-day=strip]) {
     [data-part=opening] > [data-part=head] { flex-wrap: wrap; row-gap: 0.25rem }
-    &:not([data-exchange]) {
-      @variant under {
-        > section { min-height: 0 }
-        /* Without what holds its length, or the view would stay far under the field. */
-        :is([data-part=transcript], [data-part=strut], [data-part=follow-latest]) { display: none }
-        @container (width < 22rem) {
-          [data-part=open-exchange] { min-width: 2.75rem; padding-inline: 0; > span { @apply sr-only } }
-        }
-      }
-    }
     /* The list keeps its own room there: the field stays in a low window too. */
     @variant beside { .foot { position: sticky; bottom: 0; z-index: 10 } }
     &[data-exchange] { .foot { position: sticky; bottom: 0; z-index: 10 } }
+  }
+  [data-part=split]:not([data-leaving=exchange]) [data-part=workspace]:is([data-day], [data-warm-day=strip]):not([data-exchange]) {
+    @variant under {
+      > section { min-height: 0 }
+      /* Without what holds its length, or the view would stay far under the field. */
+      :is([data-part=transcript], [data-part=strut], [data-part=follow-latest]) { display: none }
+      @container (width < 22rem) {
+        [data-part=open-exchange] { min-width: 2.75rem; padding-inline: 0; > span { @apply sr-only } }
+      }
+    }
+  }
+  [data-part=split][data-leaving=exchange] [data-part=workspace][data-day] {
+    .foot { position: sticky; bottom: 0; z-index: 10 }
+    [data-part=open-exchange] { display: none }
   }
   /* Keep the behind sheet and Chief strip already laid out (opacity: 0, inert, aria-hidden) on Android so starting a back gesture does zero layout/style/paint rebuild. */
   [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-warm-day]) {
@@ -1225,7 +1237,8 @@
     display: grid !important;
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   }
-  #main-pane[data-layer=under] { display: flex !important }
+  #main-pane[data-layer=under],
+  #side-pane > aside[data-layer=under] { display: flex !important }
   [data-layer=front] {
     grid-area: 1 / 1 / -1 / -1 !important;
     z-index: 30 !important;

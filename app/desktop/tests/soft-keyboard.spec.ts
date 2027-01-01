@@ -155,6 +155,55 @@ test('a lost resize releases the page', { tag: '@flow' }, async ({ page }) => {
   await expect(page.locator('[data-clips]')).toHaveCount(0);
 });
 
+test('a late hide after release leaves the sideways composer at its resting place', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 866, height: 364 });
+  await pocket(page);
+  await open(page, undefined, true, false, { today: true });
+  await field(page).tap();
+  await expect(field(page)).toBeFocused();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const before = await top(field(page));
+  const beforeExtra = await page.locator('#main-pane main').evaluate((el) => el.scrollHeight - el.clientHeight);
+  const full = 364 - 0.6;
+  await tell(page, full, 126, time);
+  await expect(page.locator('[data-clips]')).toHaveCount(2);
+  // A slow frame lets the release timer fire before Android sends the cancelled hide.
+  await page.clock.runFor(time + 600);
+  await expect(page.locator('[data-clips]')).toHaveCount(0);
+  await expect.poll(() => top(field(page))).toBe(before);
+  // The late hide must neither yank the resting field up nor extend the scroller under the bar.
+  await tell(page, 126, full, time);
+  await expect(page.locator('[data-clips]')).toHaveCount(0);
+  await expect.poll(() => top(field(page))).toBe(before);
+  await expect.poll(() => page.locator('#main-pane main').evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(beforeExtra);
+});
+
+test('a keyboard height in the bottom bar never pushes the composer below its pane', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 866, height: 364 });
+  await pocket(page);
+  await open(page, undefined, true, false, { today: true });
+  await field(page).tap();
+  await expect(field(page)).toBeFocused();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const before = await top(field(page));
+  const { bottom: paneBottom, extra: beforeExtra } = await page.locator('#main-pane main').evaluate((el) => ({
+    bottom: el.getBoundingClientRect().bottom,
+    extra: el.scrollHeight - el.clientHeight,
+  }));
+  const inBar = paneBottom + 20;
+  await page.evaluate(([from, to]) => {
+    dispatchEvent(new CustomEvent('fleet:keyboard', { detail: { from, to, held: to, time: 0, since: Date.now(), curve: [0, 1] } }));
+  }, [364, inBar]);
+  await page.evaluate(([from, to, held]) => {
+    dispatchEvent(new CustomEvent('fleet:keyboard', { detail: { from, to, held, time: 0, since: Date.now(), curve: [0, 1] } }));
+  }, [364, 126, inBar]);
+  await expect.poll(() => page.locator('#main-pane main').evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(beforeExtra);
+  await tell(page, 126, 364, 0);
+  await expect(page.locator('[data-clips]')).toHaveCount(0);
+  await expect.poll(() => top(field(page))).toBe(before);
+});
+
 test('reduced motion and a resize without a callback need no animation', { tag: '@flow' }, async ({ page }) => {
   await talk(page, upright, false);
   await tell(page, 780, 456);

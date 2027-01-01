@@ -156,8 +156,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await prRow.hover();
     await expect.poll(() => relief(prRow), 'Liste des PR').toBeGreaterThanOrEqual(8);
     await page.keyboard.press('3');
-    const current = page.getByRole('complementary', { name: 'Liste des reviews' }).locator('[aria-current=true]');
-    await expect.poll(() => relief(current), 'Liste des reviews').toBeGreaterThanOrEqual(8);
+    const reviewRow = page.locator('[data-part=reviews-desk] [data-item]').first();
+    await reviewRow.hover();
+    await expect.poll(() => relief(reviewRow), 'Liste des reviews').toBeGreaterThanOrEqual(8);
   });
 
   test(`G2 · the keyboard shows in a message and on what the pointer covers, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {
@@ -287,6 +288,11 @@ test(
       expect.stringMatching(/^Chercher · anneau pâle 1\.\d+$/),
       'Chercher · sans anneau',
     ]);
+    // A strip that scrolls sideways leaves no room above a button as tall as itself.
+    const strip =
+      '#spaces { display: flex !important; height: 2rem; padding: 0 1rem; overflow-x: auto } #spaces > nav { display: none !important }' +
+      '#spaces > button { height: 2rem !important; min-height: 0 !important; margin: 0 !important; outline-offset: 0.125rem !important }';
+    expect(await fault(strip, unmarked)).toEqual(['Chercher · anneau coupé', 'Chercher · anneau coupé']);
     expect(await fault(`${search} { outline-offset: 2rem !important }`, unmarked)).toEqual([
       'Chercher · anneau coupé',
       'Chercher · anneau coupé',

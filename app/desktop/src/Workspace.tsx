@@ -338,7 +338,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [chatRef, setChatRef] = useState<ChatReference | null>(null);
   const [revealComposer, setRevealComposer] = useState(false);
   const [exchange, setExchange] = useState(false);
-  const exchangeOpener = useRef<HTMLElement | null>(null);
+  const exchangeOpener = useRef<HTMLElement | 'button' | null>(null);
   const [conversationAvailable, setConversationAvailable] = useState<boolean>();
   const [conversationDraft, setConversationDraft] = useState(false);
   const [chiefAttention, setChiefAttention] = useState<ChiefAttentionState>({ data: undefined, error: false, busy: false, sending: false });
@@ -730,8 +730,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   });
   const count = countOf(waits);
   /** What the owner went through since the day, up to this place. A page of Fleet can lead back there. */
-  const [trail, setTrail] = useState<(Stand & { linked?: boolean; exchange?: boolean })[]>(day ? [] : [{ space }]);
-  const behind: (Stand & { linked?: boolean; exchange?: boolean })[] = day ? [] : space === 'chief' && !pages.leads && trail.at(-1)?.space !== 'chief' ? [{ space: 'chief', tab }] : trail;
+  const [trail, setTrail] = useState<(Stand & { linked?: boolean })[]>(day ? [] : [{ space }]);
+  const behind: (Stand & { linked?: boolean })[] = day ? [] : space === 'chief' && !pages.leads && trail.at(-1)?.space !== 'chief' ? [{ space: 'chief', tab }] : trail;
   const hour = clock.read().at;
   const seen = (hour: string): Late => ({ of: dated('de', hour, new Date().toISOString()), at: dated('à', hour, new Date().toISOString()) });
   /** The order that Usine was asked for and could not read. */
@@ -868,7 +868,11 @@ export const Workspace = memo(function Workspace(props: Props) {
     setMoves((n) => n + 1);
     setSpace(to);
     setTab(work);
-    const here = { space: to, tab: work };
+    const here: Stand & { linked?: boolean } = {
+      space: to,
+      tab: work,
+      ...(wasExchange && to !== from && { exchange: true }),
+    };
     if (to === 'day') setTrail([]);
     else if (linked) {
       const origin =
@@ -877,7 +881,7 @@ export const Workspace = memo(function Workspace(props: Props) {
           : behind;
       const kept = origin.filter((one) => !(one.space === to && one.tab === work));
       const stayed = from === 'chief' || from === 'settled' || (from === 'factory' && left !== work) || wasExchange;
-      setTrail([...kept, stayed ? { ...here, linked: true, ...(wasExchange && { exchange: true }) } : here]);
+      setTrail([...kept, stayed ? { ...here, linked: true } : here]);
     } else {
       const exact = behind.findIndex((one) => one.space === to && one.tab === work);
       const met = exact >= 0 ? exact : behind.findIndex((one) => one.space === to);
@@ -996,7 +1000,7 @@ export const Workspace = memo(function Workspace(props: Props) {
 
   /** Every page has its place in Fleet. Returns where it is opened from: closing it leads back there. */
   function toPages(searched = false, work = shown.current === 'chief' ? shownTab.current : undefined): Stand | undefined {
-    const from = { space: shown.current, tab: shownTab.current };
+    const from: Stand = { space: shown.current, tab: shownTab.current, ...(exchangeRef.current && { exchange: true }) };
     // The search only moves the view: a receipt held back stays unchecked.
     go('chief', from.space === 'chief' ? deferred : searched, true, work);
     setDialog(undefined);
@@ -1160,14 +1164,18 @@ export const Workspace = memo(function Workspace(props: Props) {
     else talkAbout(reference);
   }
   function closePage(kind = pages.top) {
-    const from = pages.close(kind);
-    if (from) {
+    let returned = false;
+    pages.close(kind, (from) => {
+      if (!from) return;
+      returned = true;
       const back =
         from.space === 'day' || behind.some((one) => one.space === from.space && one.tab === from.tab)
           ? from
           : (behind.at(-1) ?? { space: 'day' as const });
       go(back.space, false, true, back.tab);
-    } else if (kind === 'subject') leaveTab();
+      if (back.exchange && isSheet(back.space)) setExchange(true);
+    });
+    if (!returned && kind === 'subject') leaveTab();
   }
   function stepBack() {
     if (space === 'chief' && pages.opened) closePage();
@@ -1182,17 +1190,32 @@ export const Workspace = memo(function Workspace(props: Props) {
     }
   }
   function openExchange() {
-    exchangeOpener.current = document.activeElement as HTMLElement | null;
+    exchangeOpener.current = document.activeElement?.closest('[data-part=open-exchange]')
+      ? 'button'
+      : (document.activeElement as HTMLElement | null);
     flushSync(() => setExchange(true));
     place.back();
     chiefTitle.current?.focus({ preventScroll: true });
   }
   function closeExchange() {
     flushSync(() => setExchange(false));
-    const back = exchangeOpener.current;
+    const back =
+      exchangeOpener.current === 'button'
+        ? main.current?.querySelector<HTMLElement>('[data-part=open-exchange]')
+        : exchangeOpener.current;
     exchangeOpener.current = null;
     (takes(back) ? back : dayTitle.current)?.focus({ preventScroll: true });
   }
+  useEffect(() => {
+    if (!daySlot || !sided || !exchange) return;
+    const end = () => setExchange(false);
+    daySlot.addEventListener('focusin', end);
+    daySlot.addEventListener('pointerdown', end, true);
+    return () => {
+      daySlot.removeEventListener('focusin', end);
+      daySlot.removeEventListener('pointerdown', end, true);
+    };
+  }, [daySlot, sided, exchange]);
   useLayoutEffect(() => {
     if (!daySlot) return;
     daySlot.inert = exchangeOpen;
@@ -1810,7 +1833,8 @@ export const Workspace = memo(function Workspace(props: Props) {
       ) : null}
     </div>
   );
-  const opening = sheet ? (
+  const exchangeBehind = space === 'chief' && pages.fromExchange;
+  const opening = sheet || exchangeBehind ? (
     <Opening
       headline="Le Chief"
       heading={chiefTitle}
@@ -2292,7 +2316,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               settle={() => defer(false)}
               place={place}
               opening={opening}
-              pinned={sided || exchangeOpen || flanked}
+              pinned={sided || exchangeOpen || flanked || exchangeBehind}
               alone={sheet && !sided && !exchangeOpen}
               openExchange={sheet && !sided && !exchangeOpen ? openExchange : undefined}
               raised={raised}

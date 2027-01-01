@@ -1118,16 +1118,20 @@ export function Conversation({
   // A slow operation lookup must finish even when snapshots arrive faster.
   const poll = usePoll(active);
   const lastPoll = useRef(poll);
+  const wasActive = useRef(active);
   useEffect(() => {
     const ticked = poll !== lastPoll.current;
+    const returning = !wasActive.current && active;
     lastPoll.current = poll;
+    wasActive.current = active;
     if (!active) {
       if (booted && ticked) missed.current = true;
       return;
     }
-    if (!ticked && !missed.current) return;
+    const stale = missed.current || (returning && ticked);
+    if (!ticked && !stale) return;
     missed.current = false;
-    if (loading.current || scope.disabled || busy) return;
+    if ((!stale && loading.current) || scope.disabled || busy) return;
     if (following.current === sequence.current) overdue.current = true;
     else reload((n) => n + 1);
   }, [active, poll]);

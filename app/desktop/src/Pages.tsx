@@ -447,6 +447,8 @@ export function usePages(
     count: [open.subject, open.list].filter(Boolean).length,
     /** Closing one of them leads back to where it was opened. */
     leads: !!(open.subject?.from ?? open.list?.from),
+    /** An open page was opened from phone « Échange ». */
+    fromExchange: !!(open.subject?.from?.exchange || open.list?.from?.exchange),
     /** The owner left words for the agent that shows, or corrections. Its field can be at rest. */
     drafted: () => !!to && waitsFor(scope, to),
     writes,
@@ -512,12 +514,15 @@ export function usePages(
     /** The second column comes back, on the subject that the app chooses. */
     show: () => second.set(true),
     /** Closes this one, or what was opened last, and gives the focus back. Returns where it was opened from. */
-    close(kind = top) {
+    close(kind = top, then?: (from?: Stand) => void) {
       const leaves = kind && open[kind];
       if (!leaves) return;
       const back = kind === 'subject' && subject?.back ? subject.back : leaves.arrival?.back;
       back?.();
-      flushSync(() => leave(kind));
+      flushSync(() => {
+        leave(kind);
+        then?.(leaves.from);
+      });
       const { activeElement: active } = document;
       if (active instanceof HTMLElement && active !== document.body && !active.getClientRects().length) active.blur();
       return leaves.from;

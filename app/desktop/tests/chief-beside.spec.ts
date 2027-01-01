@@ -510,7 +510,15 @@ test.describe('Phone', () => {
     await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
 
     const targetTurn = transcript(page).locator('[data-part=message][data-turn-seq="7"]');
-    await targetTurn.scrollIntoViewIfNeeded();
+    const main = page.locator('#main-pane > main');
+    await main.evaluate(
+      (el) =>
+        new Promise<void>((done) => {
+          const target = el.querySelector<HTMLElement>('[data-part=message][data-turn-seq="7"]')!;
+          el.addEventListener('scroll', () => requestAnimationFrame(() => done()), { once: true });
+          target.scrollIntoView({ block: 'center' });
+        }),
+    );
     await expect(targetTurn).toBeInViewport();
 
     const link = targetTurn.getByRole('link', { name: 'Ouvrir l’ordre Thème sombre' });
@@ -521,6 +529,144 @@ test.describe('Phone', () => {
     await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
     await expect(page.locator('[data-part=workspace]')).toHaveAttribute('data-exchange', 'true');
     await expect(targetTurn).toBeInViewport();
+  });
+
+  test('Focusing or pressing the day while beside covers Échange ends Échange on phone and foldable', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await start(page, { seeded: 10 });
+
+    // 1. Phone rotation: 390 × 844 -> 844 × 390 -> write in « Autre réponse » -> 390 × 844.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('#main-pane [data-part=open-exchange]').tap();
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.locator('#day-pane').getByText('Autre réponse').tap();
+    const otherField = page.locator('#day-pane [data-part=ask-decision] textarea');
+    await expect(otherField).toBeVisible();
+    await otherField.tap();
+    await page.keyboard.type('Je garde');
+    await expect(otherField).toHaveValue('Je garde');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator('#day-pane')).not.toHaveAttribute('inert', '');
+    await expect(otherField).toBeFocused();
+    await page.keyboard.type(' le trin');
+    await expect(otherField).toHaveValue('Je garde le trin');
+    await expect(page.getByRole('heading', { name: 'Reviews' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Nouveau travail' })).toHaveCount(0);
+    await otherField.fill('');
+
+    // 2. Foldable keyboard: 673 × 841 -> 673 × 520 -> focus/write in day -> 673 × 841.
+    await page.setViewportSize({ width: 673, height: 841 });
+    await page.locator('#main-pane [data-part=open-exchange]').tap();
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    await page.setViewportSize({ width: 673, height: 520 });
+    await otherField.tap();
+    await page.keyboard.type('Pliant');
+    await page.setViewportSize({ width: 673, height: 841 });
+    await expect(page.locator('#day-pane')).not.toHaveAttribute('inert', '');
+    await expect(otherField).toBeFocused();
+    await page.keyboard.type(' ok');
+    await expect(otherField).toHaveValue('Pliant ok');
+  });
+
+  test('Back from an agent or Ce qu’il fait pour toi opened in Échange returns to Échange at its reading place', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const { chat } = await start(page, { seeded: 16 });
+    chat.turns[6].reply = 'Regarde `t2` qui avance bien.';
+    await poll(page);
+
+    await page.locator('#main-pane [data-part=open-exchange]').tap();
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+
+    const targetTurn = transcript(page).locator('[data-part=message][data-turn-seq="7"]');
+    const main = page.locator('#main-pane > main');
+    await main.evaluate(
+      (el) =>
+        new Promise<void>((done) => {
+          const target = el.querySelector<HTMLElement>('[data-part=message][data-turn-seq="7"]')!;
+          el.addEventListener('scroll', () => requestAnimationFrame(() => done()), { once: true });
+          target.scrollIntoView({ block: 'center' });
+        }),
+    );
+    await expect(targetTurn).toBeInViewport();
+
+    // 1. Agent link -> agent page -> Back -> returns to Échange at turn 7.
+    await targetTurn.getByRole('link').first().tap();
+    await expect(page.getByRole('complementary', { name: /Discussion · Nora/ })).toBeVisible();
+    await goBack(page);
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    await expect(page.locator('[data-part=workspace]')).toHaveAttribute('data-exchange', 'true');
+    await expect(targetTurn).toBeInViewport();
+
+    // 2. « Ce qu’il fait pour toi » opened from Échange -> Back -> returns to Échange at turn 7.
+    await page.locator('#main-pane [data-part=open-chief-page]').tap();
+    await expect(page.getByRole('heading', { name: 'Ce qu’il fait pour toi' })).toBeVisible();
+    await goBack(page);
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    await expect(page.locator('[data-part=workspace]')).toHaveAttribute('data-exchange', 'true');
+    await expect(targetTurn).toBeInViewport();
+  });
+
+  test('Back after closing the tab of an order opened in Échange stays on the day without resurrecting it', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const { chat } = await start(page, { seeded: 16 });
+    chat.turns[6].reply = 'Regarde `dark` qui attend ta relecture.';
+    await poll(page);
+
+    await page.locator('#main-pane [data-part=open-exchange]').tap();
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    const targetTurn = transcript(page).locator('[data-part=message][data-turn-seq="7"]');
+    await targetTurn.scrollIntoViewIfNeeded();
+    await targetTurn.getByRole('link', { name: 'Ouvrir l’ordre Thème sombre' }).tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
+
+    // Close the order's tab via the phone thumb bar.
+    const thumb = page.locator('[data-part=thumb]');
+    await thumb.getByRole('button', { name: /Thème sombre/ }).tap();
+    await page.getByRole('button', { name: /Fermer l’onglet Thème sombre/ }).tap();
+    await expect(today(page)).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toHaveCount(0);
+    // Back leaves the app cleanly (0 history entries) instead of resurrecting the closed order or Échange.
+    await expect(async () => expect(await page.evaluate(() => history.state?.entries ?? 0)).toBe(0)).toPass();
+    await page.goBack();
+    expect(page.url()).toBe('about:blank');
+  });
+
+  test('Back after launching an order from Échange returns to Échange at its reading place', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const { chat } = await start(page, { seeded: 16 });
+    chat.turns[6].reply = 'Voici ce que je lancerais.\n\n```ordre\nprojet: portail\nnom: export-prevenir\n\nPrévenir quand un export est prêt\n```';
+    await poll(page);
+
+    await page.locator('#main-pane [data-part=open-exchange]').tap();
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    const targetTurn = transcript(page).locator('[data-part=message][data-turn-seq="7"]');
+    const main = page.locator('#main-pane > main');
+    await main.evaluate(
+      (el) =>
+        new Promise<void>((done) => {
+          const target = el.querySelector<HTMLElement>('[data-part=message][data-turn-seq="7"]')!;
+          el.addEventListener('scroll', () => requestAnimationFrame(() => done()), { once: true });
+          target.scrollIntoView({ block: 'center' });
+        }),
+    );
+    await expect(targetTurn).toBeInViewport();
+
+    const draft = targetTurn.getByRole('region', { name: 'Ordre écrit par le Chief : export-prevenir' });
+    await draft.getByRole('button', { name: 'Lancer sur portail' }).tap();
+    const openOrderBtn = draft.getByRole('button', { name: 'Voir l’ordre' });
+    await expect(openOrderBtn).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+
+    await openOrderBtn.tap();
+    await expect(page.getByRole('heading', { level: 1, name: /Prévenir quand un export est prêt/ })).toBeVisible();
+
+    await goBack(page);
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    await expect(page.locator('[data-part=workspace]')).toHaveAttribute('data-exchange', 'true');
+    await expect(targetTurn).toBeInViewport();
+    await expect(openOrderBtn).toBeVisible();
   });
 });
 
@@ -652,8 +798,66 @@ test('Escape in Échange focuses the Chief title first, then closes Échange', {
   await expect(page.locator('#main-pane [data-part=opening] h1')).toBeFocused();
   await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
 
-  // Second Escape: closes Échange and returns to the day.
+  // Second Escape: closes Échange and returns focus to the Échange button when opened from it.
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toHaveCount(0);
   await expect(transcript(page)).toBeHidden();
+  await expect(page.locator('#main-pane [data-part=open-exchange]')).toBeFocused();
+});
+
+test('Focusing the day at 1,200 px while beside covers Échange ends Échange on narrowing back to 800 px', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 700 });
+  await start(page, { seeded: 8 });
+
+  await page.locator('#main-pane [data-part=open-exchange]').click();
+  await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+
+  await page.setViewportSize({ width: 1200, height: 820 });
+  await page.locator('#day-pane').getByText('Autre réponse').click();
+  const otherField = page.locator('#day-pane [data-part=ask-decision] textarea');
+  await expect(otherField).toBeVisible();
+  await otherField.click();
+  await page.keyboard.type('Je garde');
+
+  await page.setViewportSize({ width: 800, height: 700 });
+  await expect(page.locator('#day-pane')).not.toHaveAttribute('inert', '');
+  await expect(otherField).toBeFocused();
+  await page.keyboard.type(' le trin');
+  await expect(otherField).toHaveValue('Je garde le trin');
+  await expect(page.getByRole('heading', { name: 'Reviews' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Nouveau travail' })).toHaveCount(0);
+});
+
+test('A stalled in-flight read before hiding does not block the fresh read on return', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const { chat, calls, holdRequest } = await start(page, { seeded: 6 });
+  await expect(transcript(page)).toContainText('Tour 5');
+
+  // Start a conversation poll that stalls in flight before switching away.
+  const held = holdRequest('conversation', true);
+  await poll(page);
+  await expect.poll(() => held.waiting()).toBe(true);
+
+  // Switch to Mes PR while the old read is still stuck, and receive a new turn + poll.
+  await visit(page, 'Mes PR');
+  await expect(page.getByRole('heading', { name: 'Mes PR' })).toBeVisible();
+  const readsOnPr = calls.filter((q) => q.conversation).length;
+  chat.turns.push({
+    operation: 'op-stalled-return',
+    conversation: 'global',
+    previous: 6,
+    seq: 7,
+    message: 'Nouvelle pendant lecture bloquée',
+    recipient: 'chief',
+    sent: now,
+    state: 'answered',
+    reply: 'Message arrivé pendant la lecture bloquée.',
+    finished: now,
+  });
+  await poll(page);
+  expect(calls.filter((q) => q.conversation).length - readsOnPr, '0 reads while hidden').toBe(0);
+
+  // Returning must launch a fresh read even though `held` has never resolved.
+  await visit(page, 'Aujourd’hui');
+  await expect(transcript(page)).toContainText('Message arrivé pendant la lecture bloquée.');
 });

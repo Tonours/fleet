@@ -54,6 +54,7 @@ test('« Usine » in the menu leads from a new work to the list, and what was wr
   await expect(here(page)).toHaveText(/^Nouveau travail/);
   await page.getByRole('button', { name: 'Autres vues' }).click();
   await page.getByRole('menuitem', { name: /^Usine/ }).click();
+  await expect(page.getByRole('menu'), 'it keeps the keys while it leaves').toHaveCount(0);
   await expect(here(page)).toHaveText(/^Usine/);
   await expect(request(page)).toBeHidden();
   await page.keyboard.press('n');

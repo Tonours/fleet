@@ -3,7 +3,7 @@ import { inWords } from './waiting.ts';
 
 export type Check = { name: string; status: string; url: string | null };
 export type Checks = { partial: boolean; summary: string | null; items: Check[] };
-export type ChangedFile = { path: string; status: string; patch: string | null; partial: boolean };
+export type ChangedFile = { path: string; previousPath?: string; status: string; patch: string | null; partial: boolean };
 
 /** Unicode bidirectional control marks that can disguise hosts, paths, or code. */
 export const bidi = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;

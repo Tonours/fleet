@@ -30,6 +30,11 @@ type Page = {
   state: string;
   head?: string;
   base?: string;
+  since?: string;
+  rewritten?: boolean;
+  total?: number;
+  more?: boolean;
+  truncated?: boolean;
   at?: string;
   detail?: Detail;
   files?: ChangedFile[];
@@ -45,6 +50,7 @@ export type PersonalRead = [
     base?: string;
     files?: number;
     demo?: boolean;
+    since?: string;
   },
   Page,
 ];

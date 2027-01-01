@@ -339,6 +339,7 @@ test('The menu of the bar holds every subject, the machines and the tools, in on
     'Ce posterépond',
     'macbook-workpas lue',
     'Lire à nouveauà jour',
+    'Appairer un téléphone',
     'Raccourcis?',
   ]);
   expect(desk.every((line) => line.height === 32)).toBe(true);
@@ -363,7 +364,7 @@ test('No line of the open menu moves when the tools of Fleet come or go', { tag:
   await expect.poll(first.waiting).toBe(true);
   await menu(page);
   const early = await lines();
-  expect(early.map(([name]) => name)).toEqual(['Ce poste', 'macbook-work', 'Lire à nouveau']);
+  expect(early.map(([name]) => name)).toEqual(['Ce poste', 'macbook-work', 'Lire à nouveau', 'Appairer un téléphone']);
   first.release('unavailable');
   await expect(places(page)).toBeVisible();
   expect(await lines()).toEqual(early);

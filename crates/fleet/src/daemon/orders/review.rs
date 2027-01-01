@@ -2,7 +2,7 @@
 //! commits it read, and reads the report: no agent hands one in.
 
 use super::look::Pull;
-use super::{Orders, answers, asked, expected, last};
+use super::{Orders, answers, asked, expected, last, seen};
 use crate::daemon::git_turns;
 use crate::daemon::socket::CallResult;
 use crate::harness::run::{ReadCommandOptions, read_command};
@@ -10,6 +10,7 @@ use crate::storage::db::{Order, OrderFact};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -486,6 +487,50 @@ pub(super) fn complete<'a>(facts: &'a [OrderFact], axis: Axis) -> Vec<Ended<'a>>
     on(facts, "review_end", axis)
         .filter(|end| end.body["status"] == "complete")
         .collect()
+}
+
+/// A clean reading requires findings to have been recorded for every change
+/// that needed its own review. Older orders may have only a review record.
+pub(super) fn covers<'a>(
+    reviews: &[Ended<'_>],
+    mut changes: impl Iterator<Item = Option<&'a str>>,
+) -> bool {
+    let covered: BTreeSet<_> = reviews
+        .iter()
+        .filter(|end| end.body["findings"].is_array())
+        .map(|end| end.body["change"].as_str())
+        .collect();
+    !covered.is_empty()
+        && changes.all(|change| {
+            change.is_some_and(|change| !change.is_empty() && covered.contains(&Some(change)))
+        })
+}
+
+/// Threat can carry over after a clean review, except where the pinned recipe
+/// or a path opened by its floors requires the change to be read again.
+pub(super) fn threat_evidence(
+    order: &Order,
+    facts: &[OrderFact],
+    reviews: &[Ended<'_>],
+) -> Option<bool> {
+    if reviews.iter().any(|end| end.blocking() > 0) {
+        return Some(true);
+    }
+    let each = asked(&order.recipe).map_or(true, |asked| asked.added.threat_always);
+    let submitted = facts
+        .iter()
+        .filter(|fact| each && fact.kind == "submit")
+        .map(|fact| fact.body["change"].as_str());
+    let opened = facts
+        .iter()
+        .filter(|fact| fact.kind == "pull" && fact.body["pull"]["opened"].is_string())
+        .map(|fact| fact.body["pull"]["change"].as_str());
+    let pull = seen(order);
+    let current = pull
+        .as_ref()
+        .filter(|pull| each || pull.opened.is_some())
+        .map(|pull| Some(pull.change.as_str()));
+    covers(reviews, submitted.chain(opened).chain(current)).then_some(false)
 }
 
 /// Whether a review of the order has ended, whatever it found.

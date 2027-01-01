@@ -544,9 +544,12 @@ for (const name of ['a message to Fleet', 'an answer', 'an order'])
     expect(end.lines[0]).toBeLessThan(0.9);
     for (const one of end.lines.slice(1)) expect(one).toBeGreaterThan(0.99);
     for (let i = 0; i < 20; i++) await field.press('ArrowUp');
-    await expect.poll(() => goesOn(field)).toMatchObject({ over: true, under: true, drawn: true });
-    expect((await goesOn(field)).thread).toBeGreaterThan(40);
-    expect((await goesOn(field)).thread).toBeLessThan(80);
+    await expect(async () => {
+      const state = await goesOn(field);
+      expect(state).toMatchObject({ over: true, under: true, drawn: true });
+      expect(state.thread).toBeGreaterThan(40);
+      expect(state.thread).toBeLessThan(80);
+    }).toPass({ timeout: 5000 });
     expect(await inside(field)).toBeGreaterThanOrEqual(16);
 
     await field.evaluate((el) => (el.scrollTop = 0));
@@ -1196,8 +1199,6 @@ for (const [how, what] of [
     const resume = act(page).getByRole('button', { name: 'Reprendre' });
     // Wait until the list enables Resume and the closing dialog uncovers it.
     await resume.click({ trial: true });
-    /** A question that leaves by itself takes what is pressed for 300 ms. */
-    await page.waitForTimeout(300);
     await resume.press('Enter');
     await expect(resume).toHaveCount(0);
     await (await other(page, 'Suspendre…')).click();

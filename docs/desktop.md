@@ -453,12 +453,47 @@ When the daemon lets you act:
 
 ### The page of a project
 
-Open **Projets** in **Usine**. Each name counts its proposals. A project can still appear after it stops taking new work. Open a work under **En cours** or **Finis** and Escape takes you back to its row. Another Escape or **Usine** takes you back to the list.
+Open **Projets** in **Usine**. Each name counts its proposals and decisions. A project can still appear after it stops taking new work. Open a work under **En cours** or **Finis** and Escape takes you back to its row. Another Escape or **Usine** takes you back to the list.
 
 - **Étapes** and **Réservé** show the [rules of the project](cli.md#fleet-order-workflow-project). Etabli sets the minimum. Under **Code**, write one instruction per line, up to ten. The field marks the part of an instruction past 300 characters. Add up to five steps. After **Retirer**, **Annuler** or Ctrl Z (Cmd Z on Mac) brings a step back for six seconds. Inside a field the key still undoes typing.
 - **Revoir** shows what goes and what takes its place. Only **Enregistrer** writes the file. Ctrl Enter (Cmd Enter on Mac) does each in turn. A draft stays on this device. If another window changed the file, compare with the current version before saving again. Only new work takes the new steps.
 - **Appris** shows what came back in recent work. **Ajouter** puts the proposal in the draft. **Écarter** sets it aside without saving your other changes. **Ce que tes ajouts ont changé** counts how often the problem came up before and after each addition.
-- **Analyse des traces** shows what a model found in the traces of the last orders ([study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id)): each improvement with its cause, the quotes and the whole request. Above them it says what the study read: its orders by project and by agent, and how much of their traces. Each improvement names the orders it rests on, and one of an earlier study stands under what that study read. **inconnu** is what a study did not keep, never zero. **Lancer** starts it, **Écarter** sets it aside. A study starts by itself every ten orders, or with **Analyser maintenant**. An improvement of Etabli's rules goes through an agent, not an order: it stays in **En cours** with what that agent does until its PR is merged, even when the agent is over, and counts for you once that PR is ready, the agent asks or is over. Once the agent left the board, only **Analyse des traces** tells where it was started.
+- **Analyse des traces** shows what a model found in the traces of the last orders ([study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id----experiment-improvement-id----record-file-file)): each improvement with its cause, the quotes and the whole request. Above them it says what the study read: its orders by project and by agent, and how much of their traces. Each improvement names the orders it rests on, and one of an earlier study stands under what that study read. **inconnu** is what a study did not keep, never zero. **Lancer** starts it, **Écarter** sets it aside. A study starts by itself when ten closed orders have new evidence, including owner corrections, or with **Analyser maintenant**. An improvement of Etabli's rules goes through an agent, not an order: it stays in **En cours** with what that agent does until its PR is merged, even when the agent is over, and counts for you once that PR is ready, the agent asks or is over. Once the agent left the board, only **Analyse des traces** tells where it was started.
+
+### Follow an improvement
+
+In **Usine**, open **Terminés** and select an order. On its sheet choose
+**Noter le résultat** or **Corriger le résultat**.
+Record the main cause and any later PR. For an abandonment you can confirm
+which order took over. The suggested links need your judgement.
+The [phone example](screenshots/factory-outcome.png) shows how to report
+a defect even when you do not yet know the cause.
+
+On the project page, under **Analyse des traces**, check the measure, the evidence and the cost before you
+edit the brief or choose a reason to set the proposal aside. You can compare
+variants from the [owner terminal](cli.md#test-a-proposal). Inspect the
+imported result here before deciding whether to include it in the brief.
+In the [example study](screenshots/factory-study.png), one order has
+incomplete traces. Expand **Mesures** to see how many orders contributed
+to each measure.
+
+The **Projets** badge includes pending proposals and decisions due for
+confirmation or review. An ended agent can still have an open PR. The owner
+count includes that improvement once, even if a merge check is also due.
+On a read-only screen, the list gives the title and ID of each decision
+to look up with `fleet order study` in the owner terminal.
+Use **Voir le suivi** to follow a decision. A merge leaves the proposal waiting
+for **Confirmer la mise en service**. Use **Dresser le bilan** once you have
+observations and **Revoir le bilan** to correct them. A finding of harm asks
+you to consider a rollback. A missing work record keeps the result unknown.
+If another device saved a newer revision, the form keeps your text and refuses
+to overwrite it. Review the change and reopen the form. Offline controls
+wait for the connection.
+
+Under **Appris**, **Suivi des règles** shows recent use, recurrences, free space
+and suggestions that could not fit. **Retirer du brouillon** changes the
+draft alone. Review the diff before saving. See [how Fleet chooses comparable
+orders](factory.md#read-the-numbers).
 
 ### The sheet of an order
 

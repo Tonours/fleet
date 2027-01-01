@@ -3,7 +3,7 @@ use super::*;
 
 /// The migrations, 1 to 23 verbatim from `src/storage/db.ts`; migration `n` takes the
 /// database from `user_version` `n - 1` to `n`.
-pub const MIGRATIONS: [&str; 109] = [
+pub const MIGRATIONS: [&str; 110] = [
     r##"CREATE TABLE daemon_runs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		pid INTEGER NOT NULL,
@@ -1267,6 +1267,7 @@ CREATE INDEX ticks_ended ON ticks (ended_at);"##,
     include_str!("slack_says.sql"),
     include_str!("dispatch_branch.sql"),
     include_str!("relay_go.sql"),
+    include_str!("learning.sql"),
     include_str!("order_wakes.sql"),
 ];
 

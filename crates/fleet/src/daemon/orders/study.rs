@@ -3,13 +3,19 @@
 //! starts the one its owner picks. Nothing starts by itself (ADR 0058).
 
 use super::Orders;
+use super::learning::{Metric, Remedy};
+use super::signals::Readings;
 use crate::config::schema::ProjectSpec;
 use crate::daemon::asks::{optional_text, record, text};
 use crate::daemon::projects::only;
 use crate::daemon::socket::{CallError, CallResult};
 use crate::daemon::threads::Recorded;
 use crate::harness::run::read_command;
-use crate::storage::db::{Improvement, ImprovementState, SessionOutcome, Study, StudyStatus};
+use crate::storage::db::{FactoryWork, Launch};
+use crate::storage::db::{
+    Improvement, ImprovementState, SessionOutcome, Study, StudySnapshot, StudyStatus,
+};
+use crate::storage::db::{Learning, Subject};
 use crate::time::parse_ms;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -46,18 +52,55 @@ struct Found {
     request: String,
     proof: String,
     evidence: Vec<Quote>,
+    metric: Option<Metric>,
+    remedy: Option<Remedy>,
 }
 
 /// How much of one order the script read.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Coverage {
     order: Option<String>,
     /// The transcripts it read.
-    traces: Option<u64>,
+    traces: Option<u32>,
     complete: bool,
+    counters_complete: Option<bool>,
+    repeated_reads: Option<u32>,
+    repeated_calls: Option<u32>,
+    failed_calls: Option<u32>,
+    #[serde(default)]
+    harnesses: Vec<String>,
+    #[serde(default, deserialize_with = "model_labels")]
+    requested_models: Vec<String>,
+    #[serde(default, deserialize_with = "model_labels")]
+    effective_models: Vec<String>,
+}
+
+// Labels are optional context. A private or unrecognized label must not
+// erase the counters for an otherwise attributable order.
+fn model_labels<'de, D: serde::Deserializer<'de>>(data: D) -> Result<Vec<String>, D::Error> {
+    let mut labels = Vec::<String>::deserialize(data)?;
+    labels.retain(|s| {
+        !s.is_empty()
+            && s.len() <= 120
+            && !s.starts_with('/')
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_.:/@[]".contains(&c))
+            && s.split_once('@').is_none_or(|(_, tag)| !tag.contains('.'))
+    });
+    labels.truncate(12);
+    Ok(labels)
 }
 
 impl Coverage {
+    fn valid(&self) -> bool {
+        self.harnesses.len() <= 12
+            && self
+                .harnesses
+                .iter()
+                .all(|h| matches!(h.as_str(), "codex" | "claude" | "pi"))
+    }
+
     /// `none`: the order had its record alone.
     fn read(&self) -> &'static str {
         match self.traces {
@@ -72,15 +115,23 @@ impl Coverage {
 #[derive(Debug, Deserialize)]
 struct Report {
     schema_version: i64,
+    #[serde(skip)]
+    reader: Option<String>,
     status: String,
     reason: Option<String>,
     model: Option<String>,
+    #[serde(rename = "requestedModel")]
+    requested: Option<String>,
+    #[serde(rename = "effectiveModel")]
+    effective: Option<String>,
+    runner: Option<String>,
+    effort: Option<String>,
     usage: Option<Value>,
     duration_ms: Option<u64>,
     #[serde(default)]
     coverage: Vec<Coverage>,
     #[serde(default)]
-    improvements: Vec<Found>,
+    improvements: Vec<Value>,
     #[serde(default)]
     refused: Vec<Value>,
 }
@@ -92,6 +143,135 @@ struct Place {
     about: &'static str,
     /// The rules of the factory: an order may not change them.
     rules: bool,
+    fleet: bool,
+}
+
+/// A pending decision must still launch through the route the owner saw.
+/// Once launched, only the durable identity matters.
+struct Target {
+    binding: String,
+    route: &'static str,
+}
+
+struct StudyInput {
+    input: Value,
+    bindings: BTreeMap<String, Target>,
+    tools: BTreeMap<String, usize>,
+}
+
+/// Before schema 109 neither a proposal nor a launch identified the checkout.
+/// The owner supplies its canonical path separately from the offer.
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LegacyTarget {
+    repo: String,
+    route: String,
+    confirmation: String,
+}
+
+impl LegacyTarget {
+    pub(super) fn validate(&self) -> Result<(), String> {
+        if !Path::new(&self.repo).is_absolute()
+            || self.repo.contains('\0')
+            || !matches!(self.route.as_str(), "order" | "thread" | "fleet" | "etabli")
+            || self.confirmation.len() != 64
+            || !self.confirmation.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err("give the absolute checkout path, route and confirmation".into());
+        }
+        Ok(())
+    }
+}
+
+fn legacy_pending(one: &Improvement) -> bool {
+    one.state == ImprovementState::Open
+        && one.body.get("binding").is_none()
+        && one.body.get("proposedRoute").is_none()
+}
+
+impl Found {
+    /// An older reader sends neither measurement field. Keep that absence
+    /// visible. It cannot make a measured claim about a later cohort.
+    fn valid(&self, orders: &[String]) -> bool {
+        let slug = self.slug.as_bytes();
+        let short = |text: &str, limit| {
+            !text.trim().is_empty() && !text.contains('\0') && text.chars().count() <= limit
+        };
+        !slug.is_empty()
+            && slug[0].is_ascii_lowercase()
+            && slug.len() <= 30
+            && self.slug.split('-').all(|part| {
+                !part.is_empty()
+                    && part
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            })
+            && short(&self.title, 120)
+            && short(&self.cause, 800)
+            && short(&self.request, 4000)
+            && short(&self.proof, 600)
+            && self.metric.is_some() == self.remedy.is_some()
+            && (1..=10).contains(&self.evidence.len())
+            && self.evidence.iter().all(|item| {
+                orders.contains(&item.order)
+                    && (short(&item.quote, 400)
+                        || (self.metric.is_none()
+                            && item.quote.ends_with('…')
+                            && short(&item.quote, 401)))
+                    && item.quote.trim().chars().count() >= 12
+            })
+    }
+}
+
+impl Place {
+    fn binding(&self) -> Option<String> {
+        self.checkout().map(|(key, _)| key)
+    }
+
+    fn checkout(&self) -> Option<(String, u64)> {
+        Launch::checkout(&self.project.slug, &self.repo, self.route())
+    }
+
+    fn matching(&self, one: &Improvement) -> Option<(String, u64)> {
+        if one.state == ImprovementState::Open && one.body["proposedRoute"] != self.route() {
+            return None;
+        }
+        self.checkout()
+            .filter(|(binding, _)| one.body["binding"] == *binding)
+    }
+
+    fn confirmation(&self, id: &str, binding: &str) -> String {
+        super::sha256_hex(&json!([id, self.route(), binding]).to_string())
+    }
+
+    fn confirmed(&self, one: &Improvement, target: &LegacyTarget) -> Option<(String, u64)> {
+        if !legacy_pending(one) || target.route != self.route() {
+            return None;
+        }
+        let (key, device) = self.checkout()?;
+        (self.confirmation(&one.id, &key) == target.confirmation
+            && std::fs::canonicalize(&self.repo).ok()?.to_str()? == target.repo)
+            .then_some((key, device))
+    }
+
+    fn route(&self) -> &'static str {
+        if self.rules {
+            "etabli"
+        } else if self.fleet {
+            "fleet"
+        } else if self.project.orders {
+            "order"
+        } else {
+            "thread"
+        }
+    }
+}
+
+struct Deciding<'a>(&'a Orders, &'a str);
+impl Drop for Deciding<'_> {
+    fn drop(&mut self) {
+        self.0.deciding.borrow_mut().remove(self.1);
+    }
 }
 
 impl Orders {
@@ -105,9 +285,10 @@ impl Orders {
         for project in projects.iter() {
             for repo in &project.repos {
                 let rules = etabli.is_some() && real(repo) == etabli;
+                let fleet = Path::new(repo).join("crates/fleet/Cargo.toml").exists();
                 let about = if rules {
                     "the rules, skills and review briefs that every agent reads"
-                } else if Path::new(repo).join("crates/fleet/Cargo.toml").exists() {
+                } else if fleet {
                     "the daemon that starts orders, wakes their agent and asks for the reviews"
                 } else if orders.contains(&(project.slug.clone(), repo.clone())) {
                     // An order cannot touch what its agents are told.
@@ -124,6 +305,7 @@ impl Orders {
                         repo: repo.clone(),
                         about,
                         rules,
+                        fleet,
                     });
                 }
             }
@@ -131,8 +313,8 @@ impl Orders {
         places
     }
 
-    /// Asks for a study once enough orders closed since the last one. A study that
-    /// failed is not asked for again before another order closes.
+    /// Retry a failed study only when another order closed since it started.
+    /// After an interruption the count starts at recovery instead.
     pub(super) fn study_due(self: &Rc<Self>) -> CallResult<()> {
         let last = self.storage.last_study()?;
         if self.studying.get() || (self.stopping)() {
@@ -141,27 +323,45 @@ impl Orders {
         if let Some(last) = &last
             && last.status == StudyStatus::Running
         {
-            let why = json!({ "reason": "Fleet stopped while it ran" });
             self.forget_input(last.seq);
             self.storage
-                .end_study(last.seq, StudyStatus::Failed, &why, &[])?;
+                .recover_study(last.seq, "Fleet stopped while it ran")?;
             return Ok(());
         }
+        if let Some(last) = &last
+            && last.status == StudyStatus::Failed
+            && !self.storage.order_closed_since(last)?
+        {
+            return Ok(());
+        }
+        let snapshot = self.storage.study_snapshot()?;
         let unread = self.storage.unstudied_orders(EVERY)?;
-        let tried = last.is_some_and(|last| {
-            last.status == StudyStatus::Failed
-                && unread.first().is_some_and(|one| last.orders.contains(one))
-        });
-        if unread.len() < EVERY || tried {
+        if unread.len() < EVERY {
             return Ok(());
         }
-        self.study(&unread).map(|_| ())
+        self.study(&unread, snapshot).map(|_| ())
     }
 
     /// Starts a study of `orders`, on record before it runs.
-    fn study(self: &Rc<Self>, orders: &[String]) -> CallResult<i64> {
-        let input = self.told_of(orders)?;
-        let tools = self.tools_of(orders)?;
+    fn study(self: &Rc<Self>, orders: &[String], snapshot: StudySnapshot) -> CallResult<i64> {
+        let StudyInput {
+            input,
+            bindings,
+            tools,
+        } = self.told_of(orders)?;
+        // Record exactly what the reader saw. Any later correction is still due,
+        // even if it arrived before this study finished.
+        let revisions: BTreeMap<_, _> = input["orders"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|order| {
+                Some((
+                    order["id"].as_str()?.to_owned(),
+                    order["outcome"]["revision"].as_i64()?,
+                ))
+            })
+            .collect();
         let script = self.etabli().map_err(CallError::other)?;
         let script = script.join("scripts/factory-study");
         if !script.exists() {
@@ -170,7 +370,7 @@ impl Orders {
                 script.display()
             )));
         }
-        let Some(seq) = self.storage.begin_study(orders)? else {
+        let Some(seq) = self.storage.begin_study(orders, snapshot)? else {
             return Err(CallError::refused(
                 "order study refused: one runs already".to_string(),
             ));
@@ -179,11 +379,13 @@ impl Orders {
         let fleet = Rc::clone(self);
         let orders = orders.to_vec();
         tokio::task::spawn_local(async move {
-            let ran = fleet.run_study(seq, &script, &input).await;
-            let ran = ran.and_then(|report| found(report, &orders, &tools));
+            let ran = fleet.run_study(seq, &script, input).await;
+            fleet.forget_input(seq);
+            let ran = ran.and_then(|report| found(report, &orders, &tools, &bindings));
             fleet.studying.set(false);
             let ended = match ran {
-                Ok((body, found)) => {
+                Ok((mut body, found)) => {
+                    body["outcomeRevisions"] = json!(revisions);
                     fleet
                         .storage
                         .end_study(seq, StudyStatus::Complete, &body, &found)
@@ -204,31 +406,50 @@ impl Orders {
     }
 
     /// What the script is told of the orders, and of what was proposed before.
-    fn told_of(&self, orders: &[String]) -> CallResult<Value> {
+    fn told_of(&self, orders: &[String]) -> CallResult<StudyInput> {
+        let mut readings = Readings::default();
         let mut told = Vec::new();
+        let mut tools = Vec::new();
         let mut from = BTreeSet::new();
         for id in orders {
             let order = self.known(id)?;
-            let thread = self.storage.thread(&order.thread)?;
-            let request = thread.map_or_else(
-                || "its thread was pruned, and the request with it".to_string(),
-                |thread| thread.task,
-            );
-            let sessions = self.storage.thread_sessions(&order.thread)?;
-            let sessions: Vec<Value> = sessions
-                .iter()
-                .filter_map(|session| {
-                    let cwd = session.cwd.as_ref()?;
-                    // A folder can hold the traces of an earlier thread of this name.
-                    Some(json!({
-                        "harness": session.harness, "cwd": cwd,
-                        "from": order.created_at, "to": order.closed_at,
-                    }))
-                })
-                .collect();
-            let facts: Vec<Value> = self
-                .storage
-                .order_facts(id)?
+            // An order outlives its thread and the id can be reused. The request,
+            // trace paths and tool counts must all come from the same admission.
+            let thread = self.storage.thread(&order.thread)?.filter(|t| {
+                t.created_at == order.created_at
+                    && t.project == order.project
+                    && t.slug == order.slug
+                    && t.repo.as_deref() == Some(&order.repo)
+            });
+            let (request, sessions) = if let Some(thread) = thread {
+                let mut sessions = self.storage.order_sessions(&order)?;
+                sessions.retain(|pane| {
+                    pane.outcome != Some(SessionOutcome::SpawnFailed)
+                        && Some(&pane.started_at) <= order.closed_at.as_ref()
+                });
+                (thread.task, sessions)
+            } else {
+                (
+                    "its thread was pruned, and the request with it".to_string(),
+                    Vec::new(),
+                )
+            };
+            if sessions.is_empty() {
+                tools.push(UNKNOWN.to_string());
+            } else {
+                tools.extend(
+                    sessions
+                        .iter()
+                        .map(|pane| pane.harness.clone())
+                        .collect::<BTreeSet<_>>(),
+                );
+            }
+            // Older readers can still analyze the facts. Only a reader that
+            // understands the ownership contract gets the trace windows.
+            let (windows, omitted) = self.windows(&order, &sessions)?;
+            let facts = self.storage.order_facts(id)?;
+            readings.scan(&order, &facts, self.stale(&order));
+            let facts: Vec<Value> = facts
                 .into_iter()
                 .map(|fact| {
                     json!({ "kind": fact.kind, "by": fact.producer, "at": fact.observed_at, "body": fact.body })
@@ -236,50 +457,64 @@ impl Orders {
                 .collect();
             told.push(json!({
                 "id": order.id, "project": order.project, "slug": order.slug,
-                "phase": order.phase, "request": request, "facts": facts, "sessions": sessions,
+                "phase": order.phase, "request": request, "facts": facts,
+                "sessions": [], "windows": windows, "omittedSessions": omitted,
+                "outcome": self.outcome(&order)?, "signals": readings.get(self, &order)?.measures,
             }));
             from.insert((order.project, order.repo));
         }
-        let targets: Vec<Value> = self
-            .places(&from)
+        let places = self.places(&from);
+        let bindings = places
+            .iter()
+            .filter_map(|place| {
+                Some((
+                    place.project.slug.clone(),
+                    Target {
+                        binding: place.binding()?,
+                        route: place.route(),
+                    },
+                ))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let targets: Vec<Value> = places
             .iter()
             .map(|place| {
                 json!({ "name": place.project.slug, "about": place.about, "repo": place.repo })
             })
             .collect();
-        let settled: Vec<Value> = self
-            .storage
-            .improvements(SHOWN)?
+        let mut settled = Vec::new();
+        let shared: Vec<_> = places
             .iter()
-            .map(|one| {
-                let state = match one.state {
-                    ImprovementState::Open => "waiting",
-                    other => other.as_str(),
-                };
-                json!({ "title": one.body["title"], "state": state })
+            .filter(|place| place.rules || place.fleet)
+            .filter_map(|place| {
+                bindings
+                    .get(&place.project.slug)
+                    .map(|target| target.binding.clone())
             })
             .collect();
-        Ok(json!({ "targets": targets, "settled": settled, "orders": told }))
-    }
-
-    /// How many of `orders` each tool worked on until they closed. One that changed
-    /// tool counts for each, and the sessions of a pruned thread are lost.
-    fn tools_of(&self, orders: &[String]) -> CallResult<BTreeMap<String, usize>> {
-        let mut tools = Vec::new();
-        for id in orders {
-            let order = self.known(id)?;
-            let sessions = self.storage.thread_sessions(&order.thread)?.into_iter();
-            let own: BTreeSet<String> = sessions
-                .filter(|session| session.outcome != Some(SessionOutcome::SpawnFailed))
-                .filter(|session| Some(&session.started_at) <= order.closed_at.as_ref())
-                .map(|session| session.harness)
-                .collect();
-            if own.is_empty() {
-                tools.push(UNKNOWN.to_string());
-            }
-            tools.extend(own);
+        for one in self.storage.previous_improvements(orders, &shared, SHOWN)? {
+            let state = match one.state {
+                ImprovementState::Open => "waiting",
+                other => other.as_str(),
+            };
+            let record = self.storage.learning(Subject::Improvement(&one.id))?;
+            let progress = self.progress(&one, &record, &mut readings)?;
+            settled.push(json!({
+                "id": one.id, "title": one.body["title"], "target": one.body["target"],
+                "state": state, "stage": progress["stage"], "edited": progress["edited"],
+                "metric": one.body["metric"], "remedy": one.body["remedy"],
+                "reason": progress["reason"], "verdict": progress["verdict"],
+                "comparison": progress["comparison"], "report": progress["report"],
+            }));
         }
-        Ok(counted(tools))
+        Ok(StudyInput {
+            input: json!({
+                "targets": targets, "settled": settled, "orders": told,
+                "diagnostics": self.diagnostics(&mut readings)?,
+            }),
+            bindings,
+            tools: counted(tools),
+        })
     }
 
     fn study_folder(&self, seq: i64) -> PathBuf {
@@ -297,7 +532,8 @@ impl Orders {
     }
 
     /// Runs the script, and reads what it left.
-    async fn run_study(&self, seq: i64, script: &Path, input: &Value) -> Result<Report, String> {
+    async fn run_study(&self, seq: i64, script: &Path, input: Value) -> Result<Report, String> {
+        let input = self.locate(input).await?;
         let folder = self.study_folder(seq);
         private_folder(&folder).map_err(|error| error.to_string())?;
         let (asked, out) = (folder.join("orders.json"), folder.join("report.json"));
@@ -314,11 +550,17 @@ impl Orders {
         ]
         .map(String::from);
         let limit = (2 * DEADLINE_S + 120) * 1_000;
+        let reader = super::traces::reader_digest(script);
         let ran = read_command(&script.to_string_lossy(), &args, limit, None).await;
+        // A concurrent Etabli update leaves the reader version unknown.
+        let reader =
+            reader.filter(|before| super::traces::reader_digest(script).as_ref() == Some(before));
         let read = read_report(&out);
-        self.forget_input(seq);
         match (read, ran) {
-            (Ok(report), _) => Ok(report),
+            (Ok(mut report), _) => {
+                report.reader = reader;
+                Ok(report)
+            }
             (Err(_), Err(why)) => Err(why),
             (Err(why), Ok(_)) => Err(why),
         }
@@ -339,6 +581,10 @@ impl Orders {
             "endedAt": study.ended_at.as_deref().and_then(parse_ms),
             "reason": study.body["reason"],
             "model": study.body["model"],
+            "requestedModel": study.body["requestedModel"],
+            "effectiveModel": study.body["effectiveModel"],
+            "runner": study.body["runner"], "effort": study.body["effort"],
+            "reader": study.body["reader"],
             "partial": study.body["partial"],
             "refused": study.body["refused"],
             "projects": counted(projects),
@@ -349,12 +595,57 @@ impl Orders {
 
     /// What a window and the command line show: the last study, the improvements,
     /// and the earlier studies that these come from.
-    pub(super) fn studied(&self) -> CallResult<Value> {
+    pub(super) fn studied(&self, mut readings: Readings, method: &str) -> CallResult<Value> {
         let last = self.storage.last_study()?;
         let mut from = BTreeSet::new();
         let mut shown = Vec::new();
         for one in self.storage.improvements(SHOWN)? {
+            let record = self.storage.learning(Subject::Improvement(&one.id))?;
+            let mut progress = self.progress(&one, &record, &mut readings)?;
+            let offer = if legacy_pending(&one) {
+                self.target(&one)?.and_then(|place| {
+                    let key = place.binding()?;
+                    Some((place.route().to_owned(), place.confirmation(&one.id, &key)))
+                })
+            } else {
+                self.legacy_work(&one, &record)
+                    .map(|(target, _)| (target.route, target.confirmation))
+            };
+            let route = if let Some((route, confirmation)) = offer {
+                progress["needsConfirmation"] = json!(true);
+                if method == METHOD {
+                    progress["legacyTarget"] =
+                        json!({"route": route, "confirmation": confirmation});
+                }
+                None
+            } else {
+                self.bound_route(&one, &record)?
+            };
+            let after = &progress["comparison"]["after"];
+            let ids: BTreeSet<_> = [
+                &after["ids"],
+                &after["available"],
+                &progress["verdict"]["orders"],
+            ]
+            .into_iter()
+            .flat_map(|list| list.as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .collect();
+            if !ids.is_empty() {
+                progress["witnesses"] = self.storage.order_labels(&ids)?;
+            }
+            progress["bound"] = json!(route.is_some());
+            progress["route"] = if one.state == ImprovementState::Started {
+                record.get("launch")["route"].clone()
+            } else {
+                json!(route)
+            };
             let mut body = one.body;
+            if let Some(fields) = body.as_object_mut() {
+                fields.remove("binding");
+                fields.remove("proposedRoute");
+            }
+            body["learning"] = progress;
             for quote in body["evidence"].as_array_mut().into_iter().flatten() {
                 let id = quote["order"].as_str().unwrap_or_default();
                 if let Some(order) = self.storage.order(id)? {
@@ -387,6 +678,7 @@ impl Orders {
             "last": last.map(|last| self.told_by(&last)).transpose()?,
             "earlier": earlier,
             "improvements": shown,
+            "diagnostics": self.diagnostics(&mut readings)?,
         }))
     }
 
@@ -397,13 +689,14 @@ impl Orders {
                 "order study refused: Fleet is paused".to_string(),
             ));
         }
+        let snapshot = self.storage.study_snapshot()?;
         let unread = self.storage.unstudied_orders(EVERY)?;
         if unread.is_empty() {
             return Err(CallError::refused(
                 "order study refused: every closed order was read".to_string(),
             ));
         }
-        Ok(json!({ "id": named(self.study(&unread)?) }))
+        Ok(json!({ "id": named(self.study(&unread, snapshot)?) }))
     }
 
     fn waiting(&self, id: &str) -> CallResult<Improvement> {
@@ -422,13 +715,132 @@ impl Orders {
             })
     }
 
-    /// Starts the work of an improvement: an order where its project takes them, else
-    /// a thread. The rules of the factory always go through a thread. `recorded` hears
-    /// that work before its agent starts.
-    pub(super) async fn improve(&self, id: &str, recorded: Recorded<'_>) -> CallResult<Value> {
-        let one = self.waiting(id)?;
-        let found: Found = serde_json::from_value(one.body)
-            .map_err(|error| CallError::other(format!("improvement {id}: {error}")))?;
+    /// The stored path can only suggest a checkout for the owner to inspect.
+    /// A recovered work kind says nothing about the original launch route.
+    fn legacy_work(&self, one: &Improvement, record: &Learning) -> Option<(LegacyTarget, String)> {
+        let launch = record.get("launch");
+        if one.state != ImprovementState::Started
+            || one.body.get("binding").is_some()
+            || one.work.as_deref()? != launch["id"].as_str()?
+            || launch["project"] != one.body["target"]
+            || !record.get("confirm").is_null()
+        {
+            return None;
+        }
+        let route = launch["kind"]
+            .as_str()
+            .filter(|kind| matches!(*kind, "order" | "thread"))?;
+        let projects = self.projects.snapshot();
+        let project = projects
+            .iter()
+            .find(|project| launch["project"] == project.slug)?;
+        let roots: BTreeSet<_> = project
+            .repos
+            .iter()
+            .filter_map(|path| std::fs::canonicalize(path).ok())
+            .collect();
+        let mut candidates = roots.iter().filter_map(|root| {
+            let repo = root.to_str()?;
+            Some((repo, Launch::legacy_checkout(launch, repo)?))
+        });
+        // Without the old path, configuration can suggest a single checkout.
+        // Several distinct candidates need a more specific project configuration.
+        let (repo, binding) = candidates.next()?;
+        if candidates.next().is_some() {
+            return None;
+        }
+        let confirmation = super::sha256_hex(&json!([one.id, launch, binding]).to_string());
+        Some((
+            LegacyTarget {
+                repo: repo.into(),
+                route: route.into(),
+                confirmation,
+            },
+            binding,
+        ))
+    }
+
+    pub(super) async fn launch_legacy(
+        &self,
+        id: &str,
+        revision: i64,
+        target: LegacyTarget,
+    ) -> CallResult<Value> {
+        let Some(one) = self
+            .storage
+            .improvement(id)?
+            .filter(|one| one.state == ImprovementState::Started)
+        else {
+            return self
+                .launch(id, revision, None, false, Some(target), &|_| Ok(()))
+                .await;
+        };
+        let record = self.storage.learning(Subject::Improvement(id))?;
+        if record.revision != revision {
+            return Err(super::learning::changed());
+        }
+        let (_, binding) = self
+            .legacy_work(&one, &record)
+            .filter(|(current, _)| *current == target)
+            .ok_or_else(|| {
+                CallError::refused("the legacy target does not match, read the study again")
+            })?;
+        if !self
+            .storage
+            .confirm_legacy_work(&one, &record, &target.repo, &binding)?
+        {
+            return Err(super::learning::changed());
+        }
+        Ok(json!({"id": one.work}))
+    }
+
+    pub(super) fn bound_route<'a>(
+        &self,
+        one: &Improvement,
+        record: &'a Learning,
+    ) -> CallResult<Option<&'a str>> {
+        if one.state != ImprovementState::Started {
+            return Ok(self
+                .target(one)?
+                .filter(|p| p.matching(one).is_some())
+                .map(|p| p.route()));
+        }
+        // The work itself can add or remove a Fleet manifest. Check that the
+        // owner still holds the checkout in its role at admission, even if a
+        // new study would no longer offer it as a shared target.
+        let launch = record.get("launch");
+        let projects = self.projects.snapshot();
+        let Some(project) = projects
+            .iter()
+            .find(|p| one.body["target"] == p.slug && launch["project"] == p.slug)
+        else {
+            return Ok(None);
+        };
+        let legacy = launch["legacyRepo"].as_str();
+        let route = match (legacy, launch["route"].as_str()) {
+            (Some(_), None)
+                if record.get("confirm")["id"] == launch["id"]
+                    && record.get("confirm")["binding"] == one.body["binding"] =>
+            {
+                "project"
+            }
+            (None, Some(route @ ("order" | "thread" | "fleet" | "etabli")))
+                if launch["binding"] == one.body["binding"] =>
+            {
+                route
+            }
+            _ => return Ok(None),
+        };
+        let held = project.repos.iter().any(|repo| {
+            // A new alias to the checkout recorded at launch or explicitly
+            // confirmed by the owner is valid. A replacement is not.
+            Launch::checkout(&project.slug, repo, route)
+                .is_some_and(|(key, _)| one.body["binding"] == key)
+        });
+        Ok(held.then_some(route))
+    }
+
+    fn target(&self, one: &Improvement) -> CallResult<Option<Place>> {
         let mut from = BTreeSet::new();
         let study = self.storage.study(one.study)?;
         for read in study.into_iter().flat_map(|study| study.orders) {
@@ -436,40 +848,84 @@ impl Orders {
                 from.insert((order.project, order.repo));
             }
         }
-        let places = self.places(&from);
-        let place = places
+        Ok(self
+            .places(&from)
             .into_iter()
-            .find(|place| place.project.slug == found.target);
-        let Some(place) = place else {
-            return Err(CallError::refused(format!(
-                "order study refused: no project holds {} any more",
-                found.target
-            )));
-        };
-        self.deciding.borrow_mut().insert(id.to_string());
-        let decided = |work: &str| {
-            self.storage.decide_improvement(id, Some(work))?;
-            self.deciding.borrow_mut().remove(id);
-            recorded(work)
-        };
-        let started = self.carry(&place, &found, &decided).await;
-        self.deciding.borrow_mut().remove(id);
-        let work = started?;
-        self.storage.decide_improvement(id, Some(&work))?;
-        Ok(json!({ "id": work }))
+            .find(|place| one.body["target"] == place.project.slug))
     }
 
-    async fn carry(
+    /// The work must still point to the checkout offered to this particular study.
+    pub(super) async fn improve(&self, id: &str, recorded: Recorded<'_>) -> CallResult<Value> {
+        let revision = self.storage.learning(Subject::Improvement(id))?.revision;
+        self.launch(id, revision, None, false, None, recorded).await
+    }
+
+    pub(super) async fn launch(
         &self,
-        place: &Place,
-        found: &Found,
+        id: &str,
+        revision: i64,
+        request: Option<String>,
+        include_report: bool,
+        legacy: Option<LegacyTarget>,
         recorded: Recorded<'_>,
-    ) -> CallResult<String> {
-        let mut task = format!(
-            "{}\n\nHow to see that it helps: {}",
-            found.request, found.proof
-        );
-        let order = place.project.orders && !place.rules;
+    ) -> CallResult<Value> {
+        let one = self.waiting(id)?;
+        if self.storage.paused()? {
+            return Err(CallError::refused("improvement refused: Fleet is paused"));
+        }
+        let history = self.storage.learning(Subject::Improvement(id))?;
+        if history.revision != revision {
+            return Err(super::learning::changed());
+        }
+        let replay = include_report
+            .then(|| self.replay_for_brief(id, &history))
+            .transpose()?;
+        let place = self.target(&one)?.ok_or_else(|| {
+            CallError::refused(format!(
+                "order study refused: no project holds {} any more",
+                one.body["target"].as_str().unwrap_or(UNKNOWN)
+            ))
+        })?;
+        let (binding, device) = match &legacy {
+            Some(target) => place.confirmed(&one, target).ok_or_else(|| {
+                CallError::refused("the legacy target does not match, read the study again")
+            })?,
+            None if legacy_pending(&one) => {
+                return Err(CallError::refused(
+                    "the target is not bound, confirm the checkout with launchLegacy in fleet order study --record-file",
+                ));
+            }
+            None => place.matching(&one).ok_or_else(|| {
+                CallError::refused(
+                    "the target changed or is not bound to this study, study it again",
+                )
+            })?,
+        };
+        let found: Found = serde_json::from_value(one.body)
+            .map_err(|error| CallError::other(format!("improvement {id}: {error}")))?;
+        let request = request.as_deref().unwrap_or(&found.request).trim();
+        let launch = Launch {
+            id: id.to_string(),
+            revision,
+            route: place.route().into(),
+            binding,
+            device,
+            confirmed_legacy: legacy.is_some(),
+            edited: request != found.request.trim(),
+            report: replay.as_ref().map(|(binding, _)| binding.clone()),
+        };
+        self.deciding.borrow_mut().insert(id.to_string());
+        let hold = std::cell::Cell::new(Some(Deciding(self, id)));
+        let decided = |work: &str| {
+            // The admission transaction now owns the decision, even if the agent fails.
+            drop(hold.take());
+            recorded(work)
+        };
+        let mut task = format!("{request}\n\nHow to see that it helps: {}", found.proof);
+        if let Some((_, summary)) = replay {
+            task.push_str(&summary);
+        }
+        let order = place.route() == "order";
         if !order {
             task.push_str("\n\nOpen a pull request and stop there: the owner merges it.");
         }
@@ -477,26 +933,55 @@ impl Orders {
             "project": place.project.slug, "slug": found.slug, "task": task, "repo": place.repo,
         });
         if order {
-            let started = self.admit(Some(&fields), false, recorded).await?;
-            return Ok(started["id"].as_str().unwrap_or_default().to_string());
+            let started = self
+                .admit(Some(&fields), false, Some(launch), &decided)
+                .await?;
+            return Ok(json!({"id":started["id"]}));
         }
-        let started = self.threads.start_told(&fields, recorded).await?;
-        Ok(started.thread)
+        let started = self
+            .threads
+            .start_factory(
+                record(Some(&fields))?,
+                FactoryWork {
+                    order: None,
+                    launch: Some(launch),
+                    provenance: None,
+                },
+                &decided,
+            )
+            .await?;
+        Ok(json!({"id":started.thread}))
     }
 
     pub(super) fn set_aside(&self, id: &str) -> CallResult<Value> {
-        self.waiting(id)?;
-        self.storage.decide_improvement(id, None)?;
+        let rev = self.storage.learning(Subject::Improvement(id))?.revision;
+        self.dismiss(id, rev, Value::Null)?;
         Ok(json!({ "id": id }))
+    }
+
+    pub(super) fn dismiss(&self, id: &str, revision: i64, reason: Value) -> CallResult<()> {
+        self.waiting(id)?;
+        if !self
+            .storage
+            .dismiss_improvement(id, revision, &json!({"reason":reason}))?
+        {
+            return Err(super::learning::changed());
+        }
+        Ok(())
     }
 
     /// `fleet order study`: shows, or does the one thing asked.
     pub async fn study_call(self: &Rc<Self>, params: Option<&Value>) -> CallResult<Value> {
-        let fields = record(params)?;
+        let mut fields = record(params)?;
+        if fields.get("act").and_then(Value::as_str) == Some("learn") {
+            fields.remove("act");
+            return self.learn(Value::Object(fields), METHOD).await;
+        }
         only(&fields, &["act", "id"], METHOD)?;
         match optional_text(&fields, "act")?.as_deref() {
-            None => self.studied(),
+            None => self.studied(Readings::default(), METHOD),
             Some("run") => self.study_now(),
+            Some("experiment") => self.experiment(&text(&fields, "id")?),
             Some("start") => self.improve(&text(&fields, "id")?, &|_| Ok(())).await,
             Some("dismiss") => self.set_aside(&text(&fields, "id")?),
             Some(other) => Err(CallError::Range(format!("{METHOD} takes no act {other}"))),
@@ -539,6 +1024,7 @@ fn found(
     report: Report,
     orders: &[String],
     tools: &BTreeMap<String, usize>,
+    bindings: &BTreeMap<String, Target>,
 ) -> Result<(Value, Vec<Value>), String> {
     if report.schema_version != 1 {
         return Err("its report has another schema_version".into());
@@ -546,23 +1032,90 @@ fn found(
     if report.status != "complete" {
         return Err(report.reason.unwrap_or_else(|| "it is incomplete".into()));
     }
-    let partial = report.coverage.iter().filter(|one| !one.complete).count();
-    let traces = orders.iter().map(|id| {
-        let mut told = report.coverage.iter();
-        let own = told.find(|one| one.order.as_ref() == Some(id));
-        own.map_or(UNKNOWN, Coverage::read)
-    });
+    // Duplicate, foreign and absent measurements provide no evidence.
+    let mut coverage = BTreeMap::new();
+    for id in orders {
+        let mut entries = report
+            .coverage
+            .iter()
+            .filter(|c| c.order.as_ref() == Some(id));
+        if let (Some(row), None) = (entries.next(), entries.next())
+            && row.valid()
+        {
+            coverage.insert(id.clone(), row);
+        }
+    }
+    let partial = orders.len() - coverage.values().filter(|row| row.complete).count();
+    let traces = orders
+        .iter()
+        .map(|id| coverage.get(id).map_or(UNKNOWN, |row| row.read()));
+    let mut kept = Vec::new();
+    let mut slugs = BTreeSet::new();
+    let total = report.improvements.len() + report.refused.len();
+    for proposed in report.improvements {
+        let Ok(one) = serde_json::from_value::<Found>(proposed) else {
+            continue;
+        };
+        let Some(target) = bindings.get(&one.target) else {
+            continue;
+        };
+        if !one.valid(orders) || !slugs.insert((one.target.clone(), one.slug.clone())) {
+            continue;
+        }
+        let mut stored = json!(one);
+        stored["binding"] = json!(target.binding);
+        stored["proposedRoute"] = json!(target.route);
+        kept.push(stored);
+        if kept.len() == 3 {
+            break;
+        }
+    }
     let body = json!({
-        "model": report.model,
+        "model": report.model, "requestedModel":report.requested, "effectiveModel":report.effective,
+        "effort":report.effort, "runner":report.runner, "reader":report.reader,
         "usage": report.usage,
         "ms": report.duration_ms,
         "partial": partial,
-        "refused": report.refused.len(),
+        "refused":total-kept.len(),
         "tools": tools,
-        "traces": counted(traces),
+        "traces":counted(traces),"coverage":coverage,
     });
-    Ok((
-        body,
-        report.improvements.iter().map(|one| json!(one)).collect(),
-    ))
+    Ok((body, kept))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slug_is_unique_within_its_target() {
+        let item = |target: &str| {
+            json!({
+                "target": target, "slug": "fix-tests", "title": "Fix tests", "cause": "A missing fixture",
+                "request": "Restore the fixture.", "proof": "Run the suite.",
+                "evidence": [{"order": "o1", "quote": "The fixture is missing."}]
+            })
+        };
+        let report = serde_json::from_value(json!({
+            "schema_version": 1, "status": "complete",
+            "improvements": [item("p1"), item("p1"), item("p2")]
+        }))
+        .unwrap();
+        let targets = ["p1", "p2"]
+            .map(|name| {
+                (
+                    name.into(),
+                    Target {
+                        binding: name.into(),
+                        route: "order",
+                    },
+                )
+            })
+            .into();
+        let (body, kept) = found(report, &["o1".into()], &BTreeMap::new(), &targets).unwrap();
+        assert_eq!(body["refused"], 1);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0]["target"], "p1");
+        assert_eq!(kept[1]["target"], "p2");
+    }
 }

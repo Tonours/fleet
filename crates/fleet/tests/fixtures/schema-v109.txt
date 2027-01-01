@@ -25,7 +25,11 @@ index|desktop_history|desktop_turns|CREATE INDEX desktop_history ON desktop_turn
 index|dispatches_branch|dispatches|CREATE INDEX dispatches_branch ON dispatches(branch) WHERE branch IS NOT NULL
 index|dispatches_open_slug|dispatches|CREATE UNIQUE INDEX dispatches_open_slug ON dispatches(project, slug) WHERE state IN ('sent','started')
 index|factory_facts_order|factory_facts|CREATE INDEX factory_facts_order ON factory_facts(order_id, seq)
+index|factory_improvement_work|factory_improvements|CREATE INDEX factory_improvement_work ON factory_improvements(work) WHERE work IS NOT NULL
+index|factory_learning_improvement|factory_learning|CREATE INDEX factory_learning_improvement ON factory_learning(improvement, seq DESC) WHERE improvement IS NOT NULL
+index|factory_learning_order|factory_learning|CREATE INDEX factory_learning_order ON factory_learning(order_id, seq DESC) WHERE order_id IS NOT NULL
 index|factory_orders_request|factory_orders|CREATE UNIQUE INDEX factory_orders_request ON factory_orders(request) WHERE closed_at IS NULL
+index|factory_orders_thread|factory_orders|CREATE INDEX factory_orders_thread ON factory_orders(thread)
 index|factory_studies_running|factory_studies|CREATE UNIQUE INDEX factory_studies_running ON factory_studies(status) WHERE status = 'running'
 index|idx_asks_answer_session|asks|CREATE INDEX idx_asks_answer_session ON asks(answer_session_id) WHERE answer_session_id IS NOT NULL
 index|idx_asks_session|asks|CREATE INDEX idx_asks_session ON asks(session_id) WHERE session_id IS NOT NULL
@@ -170,7 +174,6 @@ index|sqlite_autoindex_mission_operations_1|mission_operations|
 index|sqlite_autoindex_mission_plans_1|mission_plans|
 index|sqlite_autoindex_mission_prs_1|mission_prs|
 index|sqlite_autoindex_mission_threads_1|mission_threads|
-index|sqlite_autoindex_order_wakes_1|order_wakes|
 index|sqlite_autoindex_owner_events_1|owner_events|
 index|sqlite_autoindex_owner_prs_1|owner_prs|
 index|sqlite_autoindex_pr_autofix_1|pr_autofix|
@@ -499,6 +502,16 @@ table|factory_improvements|factory_improvements|CREATE TABLE factory_improvement
     CHECK ((decided_at IS NULL) = (state = 'open')),
     CHECK ((work IS NOT NULL) = (state = 'started'))
 )
+table|factory_learning|factory_learning|CREATE TABLE factory_learning (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id TEXT REFERENCES factory_orders(id),
+    improvement TEXT REFERENCES factory_improvements(id),
+    kind TEXT NOT NULL,
+    body TEXT NOT NULL CHECK (length(CAST(body AS BLOB)) <= 65536 AND json_valid(body) AND json_type(body) = 'object'),
+    recorded_at TEXT NOT NULL,
+    CHECK ((order_id IS NOT NULL AND improvement IS NULL AND kind = 'outcome')
+        OR (order_id IS NULL AND improvement IS NOT NULL AND kind IN ('launch','confirm','dismiss','receipt','activate','verdict','report')))
+)
 table|factory_orders|factory_orders|CREATE TABLE factory_orders (
     id TEXT PRIMARY KEY,
     request TEXT NOT NULL,
@@ -512,7 +525,7 @@ table|factory_orders|factory_orders|CREATE TABLE factory_orders (
     phase TEXT NOT NULL CHECK (phase IN ('admitted','planning','building','checking','reviewing','ready','delivered','abandoned')),
     seq INTEGER NOT NULL CHECK (seq > 0),
     created_at TEXT NOT NULL,
-    closed_at TEXT, branch TEXT, branches TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(branches)), seen TEXT CHECK (seen IS NULL OR json_valid(seen)),
+    closed_at TEXT, branch TEXT, branches TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(branches)), seen TEXT CHECK (seen IS NULL OR json_valid(seen)), pruned_owner_questions INTEGER CHECK (pruned_owner_questions >= 0), thread_pruned INTEGER NOT NULL DEFAULT 0 CHECK (thread_pruned IN (0,1)), checkout TEXT,
     CHECK ((closed_at IS NOT NULL) = (phase IN ('delivered','abandoned')))
 )
 table|factory_studies|factory_studies|CREATE TABLE factory_studies (
@@ -589,10 +602,6 @@ table|mission_prs|mission_prs|CREATE TABLE mission_prs (
 table|mission_threads|mission_threads|CREATE TABLE mission_threads (
     thread TEXT PRIMARY KEY, issue TEXT NOT NULL,
     grant_id TEXT NOT NULL, role TEXT NOT NULL
-)
-table|order_wakes|order_wakes|CREATE TABLE order_wakes (
-    key TEXT PRIMARY KEY,
-    started_at TEXT NOT NULL
 )
 table|owner_events|owner_events|CREATE TABLE "owner_events" (
         id TEXT PRIMARY KEY,
@@ -688,7 +697,7 @@ table|questions|questions|CREATE TABLE "questions" (
 		answer_key TEXT,
 		answer_text TEXT,
 		answered_at TEXT,
-		delivered_at TEXT, coordinator INTEGER NOT NULL DEFAULT 0, escalated_at TEXT, escalation TEXT, recommended TEXT, answered_by TEXT, decider_at TEXT, opened INTEGER NOT NULL DEFAULT 0, plan INTEGER NOT NULL DEFAULT 0, tick TEXT, recommended_text TEXT, reminded_at TEXT,
+		delivered_at TEXT, coordinator INTEGER NOT NULL DEFAULT 0, escalated_at TEXT, escalation TEXT, recommended TEXT, answered_by TEXT, decider_at TEXT, opened INTEGER NOT NULL DEFAULT 0, plan INTEGER NOT NULL DEFAULT 0, tick TEXT, recommended_text TEXT, reminded_at TEXT, factory_order TEXT,
 		CHECK ((from_agent IS NULL) = (from_thread IS NOT NULL)),
 		UNIQUE (from_agent, chain, digest),
 		UNIQUE (from_thread, chain, digest)
@@ -837,7 +846,7 @@ table|sessions|sessions|CREATE TABLE "sessions" (
 		input_tokens INTEGER,
 		cached_input_tokens INTEGER,
 		output_tokens INTEGER
-	, agent TEXT, chain TEXT, stack TEXT, thread TEXT, args TEXT, handoff_asked_at TEXT, handoff_tokens INTEGER, ask_id TEXT, profile TEXT, stage TEXT CHECK (stage IN ('plan','implement','adversary')), runtime TEXT, mode TEXT, follow_up INTEGER NOT NULL DEFAULT 0, launch TEXT)
+	, agent TEXT, chain TEXT, stack TEXT, thread TEXT, args TEXT, handoff_asked_at TEXT, handoff_tokens INTEGER, ask_id TEXT, profile TEXT, stage TEXT CHECK (stage IN ('plan','implement','adversary')), runtime TEXT, mode TEXT, follow_up INTEGER NOT NULL DEFAULT 0, launch TEXT, factory_order TEXT)
 table|slack_digest|slack_digest|CREATE TABLE slack_digest (
 		kind TEXT NOT NULL,
 		item TEXT NOT NULL,
@@ -1163,12 +1172,29 @@ END
 trigger|factory_facts_kept|factory_facts|CREATE TRIGGER factory_facts_kept BEFORE DELETE ON factory_facts BEGIN
     SELECT RAISE(ABORT, 'a factory fact is never deleted');
 END
+trigger|factory_learning_fixed|factory_learning|CREATE TRIGGER factory_learning_fixed BEFORE UPDATE ON factory_learning BEGIN
+    SELECT RAISE(ABORT, 'a learning event is never changed');
+END
+trigger|factory_learning_kept|factory_learning|CREATE TRIGGER factory_learning_kept BEFORE DELETE ON factory_learning BEGIN
+    SELECT RAISE(ABORT, 'a learning event is never deleted');
+END
 trigger|factory_orders_branch|threads|CREATE TRIGGER factory_orders_branch AFTER UPDATE OF branch ON threads WHEN NEW.branch IS NOT NULL BEGIN
     UPDATE factory_orders SET branch = NEW.branch, branches = (
         SELECT json_group_array(value) FROM (
             SELECT value FROM json_each(factory_orders.branches) UNION SELECT NEW.branch
         )
-    ) WHERE thread = NEW.id AND closed_at IS NULL;
+    ) WHERE thread = NEW.id AND closed_at IS NULL AND thread_pruned = 0
+        AND created_at = NEW.created_at AND project = NEW.project AND slug = NEW.slug AND repo = NEW.repo;
+END
+trigger|factory_session|sessions|CREATE TRIGGER factory_session AFTER INSERT ON sessions WHEN NEW.thread IS NOT NULL BEGIN
+    UPDATE sessions SET factory_order = (
+        SELECT o.id FROM factory_orders o JOIN threads t ON t.id = o.thread
+            AND t.created_at = o.created_at AND t.project = o.project
+            AND t.slug = o.slug AND t.repo = o.repo
+        WHERE o.thread = NEW.thread AND o.thread_pruned = 0
+            AND (o.closed_at IS NULL OR NEW.started_at <= o.closed_at)
+        ORDER BY o.rowid DESC LIMIT 1
+    ) WHERE id = NEW.id;
 END
 trigger|mission_pr_linked|mission_threads|CREATE TRIGGER mission_pr_linked AFTER INSERT ON mission_threads
 BEGIN

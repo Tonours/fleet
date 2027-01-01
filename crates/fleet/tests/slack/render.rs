@@ -887,7 +887,7 @@ fn renders_each_owner_event_with_its_one_button() {
         assert_limits(&message);
         message
     };
-    let read = "Read them before you merge, in Usine or with `fleet order show o1`.";
+    let read = "Read them before you merge, in Fleet Desktop or with `fleet order show o1`.";
     for (remarks, title) in [
         (3, "PR #7 ready for review · 3 remarks to read"),
         (1, "PR #7 ready for review · 1 remark to read"),

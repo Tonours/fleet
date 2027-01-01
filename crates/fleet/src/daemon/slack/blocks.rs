@@ -804,7 +804,7 @@ pub fn event_message(card: &EventCard, rev: i64) -> Value {
     }
     if !left_to_read(event).is_empty() {
         blocks.push(rich(vec![text(&format!(
-            "Read them before you merge, in Usine or with `fleet order show {}`.",
+            "Read them before you merge, in Fleet Desktop or with `fleet order show {}`.",
             event.text("order")
         ))]));
     }

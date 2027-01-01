@@ -1,6 +1,7 @@
 import { dayAndHour } from './board.ts';
 import { isFinished, listedPull, memberPull, type Member, type Reading } from './desktop.ts';
 import { memberState } from './facts.ts';
+import { awaitsReview, mayLinkWork, type Diagnostics, type Metric, type OutcomeRecord, type Progress, type remedies } from './learning.ts';
 
 /**
  * The orders of the host, as `desktop-orders` of `docs/protocol.md` gives them, already checked by
@@ -155,6 +156,7 @@ export interface OrderFact {
 }
 
 export interface FullOrder extends OrderRow {
+  learning?: OutcomeRecord;
   steps: { phase: OrderPhase; at: number }[];
   reviews: {
     axis: string;
@@ -176,6 +178,9 @@ export interface FullOrder extends OrderRow {
 
 /** Something that a model would change, after the traces of the last orders. */
 export interface Improvement {
+  metric?: Metric;
+  remedy?: keyof typeof remedies;
+  learning?: Progress;
   id: string;
   /** The project that would change. */
   target: string;
@@ -192,6 +197,12 @@ export interface Improvement {
 }
 
 export interface StudyRun {
+  requestedModel?: string;
+  effectiveModel?: string;
+  runner?: string;
+  effort?: string;
+  reader?: string;
+  refused?: number;
   id?: string;
   status: 'running' | 'complete' | 'failed';
   orders: number;
@@ -208,6 +219,7 @@ export interface StudyRun {
 }
 
 export interface Study {
+  diagnostics?: Diagnostics;
   /** Closed orders that start a study by themselves, and how many no study read. */
   every: number;
   unread: number;
@@ -218,6 +230,8 @@ export interface Study {
 }
 
 export interface OrderPage {
+  /** Knows the revision-checked owner decisions. */
+  learning?: boolean;
   version: 1;
   at: string;
   /** Names this page. Sent back as `after`, it makes the daemon answer once the page changes. */
@@ -228,6 +242,7 @@ export interface OrderPage {
   expectations?: boolean;
   /** How many changes of its line are proposed for a project, when some are. */
   lessons: Record<string, number>;
+  blockedLessons?: Record<string, number>;
   /** On the first page of a daemon that studies its orders. */
   study?: Study;
   open: OrderRow[];
@@ -259,7 +274,8 @@ export function studyState({ last, improvements }: Study, at: (ms: number) => st
     return `L’analyse a échoué${date}${why ? ` : ${why.replace(/\.$/, '')}` : ''}.`;
   }
   const none = improvements.some(({ study }) => !study || study === last.id) ? '' : ' Rien à proposer.';
-  return `${ordersOf(last.orders)} ${last.orders > 1 ? 'analysés' : 'analysé'}${date}${last.model ? `, par ${last.model}` : ''}.${none}`;
+  const model = last.effectiveModel ?? (last.requestedModel ? undefined : last.model);
+  return `${ordersOf(last.orders)} ${last.orders > 1 ? 'analysés' : 'analysé'}${date}${model ? `, par ${model}` : ''}.${none}`;
 }
 
 const toolNames: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi', unknown: 'inconnu' };
@@ -617,6 +633,18 @@ export interface Improving {
   member: Member;
 }
 
+/** A board and a study can be refreshed separately, across reuse of the thread id. */
+export function improvementAgent(one: Improvement, members: readonly Member[]) {
+  const progress = one.learning;
+  if (one.state !== 'started' || !one.work || !mayLinkWork(progress) || progress?.workKind === 'order') return;
+  const member = members.find(({ id }) => id === one.work);
+  if (!member || member.project !== one.target) return;
+  if (progress?.workGeneration && member.generation !== progress.workGeneration) return;
+  if (progress?.stage === 'unknown' && progress.workKind === 'thread'
+    && (member.pr?.number !== progress.pr || member.pr?.state !== 'OPEN')) return;
+  return member;
+}
+
 /**
  * The rules of the orders change through one agent and not through an order, which could not touch them. An agent that
  * left the board says nothing of its PR any more: the study still tells where the improvement was started.
@@ -627,7 +655,8 @@ export function improvingOf(page: OrderPage | undefined, board: Reading): Improv
   const whole = !!board.prs?.groups && board.prs.read >= board.prs.total;
   const left = (member: Member) => member.pr?.state === 'OPEN' && (!whole || !!listedPull(memberPull(member), board));
   return (page?.study?.improvements ?? []).flatMap((one) => {
-    const member = one.state === 'started' ? members.find(({ id }) => id === one.work) : undefined;
+    if (one.learning?.workKind && !['working', 'blocked', 'unknown'].includes(one.learning.stage)) return [];
+    const member = improvementAgent(one, members);
     const goes = member && member.pr?.state !== 'MERGED' && (!isFinished(member) || left(member));
     return goes ? [{ one, member }] : [];
   });
@@ -642,9 +671,20 @@ export function standing({ member }: Improving, board: Reading) {
   return { text, over, ready: kind === 'done' && !over, mine: over || kind === 'done' || kind === 'waiting' };
 }
 
-/** How many things of the factory wait for the owner. */
-export const waitingIn = (page: OrderPage | undefined, board: Reading) =>
-  (page?.open ?? []).filter(isMine).length + (page?.open.some(isHalted) ? 1 : 0) + improvingOf(page, board).filter((one) => standing(one, board).mine).length;
+export function dueReviews(study: Study | undefined, now: string) {
+  const at = Date.parse(now);
+  return study?.improvements.filter((one) => one.state === 'started' && awaitsReview(one.learning, at)) ?? [];
+}
+
+/** An ended agent can both have an open PR and need a merge check. */
+export function waitingIn(page: OrderPage | undefined, board: Reading) {
+  const mine = new Set(dueReviews(page?.study, board.at).map((one) => one.id));
+  for (const active of improvingOf(page, board)) {
+    if (standing(active, board).mine) mine.add(active.one.id);
+  }
+  const open = page?.open ?? [];
+  return open.filter(isMine).length + (open.some(isHalted) ? 1 : 0) + mine.size;
+}
 
 /** An order that the Chief wrote, for the owner to start. */
 export interface OrderDraft {

@@ -186,14 +186,14 @@ export const offered = (page: Page, views: View[]) =>
   inViews(page, () => expect(page.getByRole('menuitem')).toHaveText(views.map((view) => new RegExp(`^${view}`))));
 
 // Playwright's clock advances the polls, but not Chromium's layout cycle.
-// Wait for one real delivery after the app's existing resize observers.
+// Wait for one real delivery after the app's existing resize observers, even when a sheet hides the workspace.
 export async function afterWorkspaceResize(page: Page) {
-  await page.locator('[data-part=workspace]').evaluate(el => new Promise<void>(resolve => {
+  await page.evaluate(() => new Promise<void>(resolve => {
     const observer = new ResizeObserver(() => {
       observer.disconnect();
       resolve();
     });
-    observer.observe(el);
+    observer.observe(document.documentElement);
   }));
 }
 
@@ -484,6 +484,11 @@ export async function open(
     if (chat.blockages.enabled) board.desktop.blockages = true;
     if (chat.factory.enabled) board.desktop.orders = true;
     if (chat.factory.acts) board.desktop.lines = true;
+    for (const member of chat.factory.threads) {
+      board.desktop.missions.push({
+        id: 'thread:' + member.id, name: member.project, fact: member.fact, members: [member], decisions: [],
+      });
+    }
     if (chat.queue.enabled || chat.access.enabled || chat.blockages.enabled || chat.factory.enabled)
       board.daemon = chat.queue.daemon;
     adjust?.(board);
@@ -820,7 +825,7 @@ export const settled = (page: Page) =>
     await Promise.allSettled(ending.map((one) => one.finished));
   });
 
-/** The pointer leaves the page. A card that kept its height under it gives it back, and the reading area has that room a frame or two later. */
+/** After the pointer leaves, the reading area needs a frame to take back the room of a card. */
 async function handsOff(page: Page) {
   await page.mouse.move(0, 0);
   await expect

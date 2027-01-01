@@ -464,13 +464,33 @@ None of them removes anything the recipe asks ([ADR 0056](adr/0056-a-project-may
 | The Threat review found something `high` | 2 orders | `threatAlways` |
 | The agent was woken until the order was held | 2 orders | One wake less |
 
-### fleet order study [--run | --start \<improvement-id\> | --dismiss \<improvement-id\>]
+For a rule about a named check, Fleet counts a pass only when the latest
+reading of every submitted commit shows that check passing. If several
+GitHub Apps supply it, all must pass. An unrelated pending check leaves
+that rule measurable, though the overall result is still unknown.
+A recorded failure still counts after a successful retry. A known test
+deletion also counts when Fleet could read only part of the diff.
 
-Shows what a reader found in the traces of the last orders: the last study, how many closed orders no study read yet, and the improvements it proposes. Once ten orders wait to be read, Fleet runs a study by itself.
+### fleet order study [--run | --start \<improvement-id\> | --dismiss \<improvement-id\> | --experiment \<improvement-id\> | --record-file \<file\>]
+
+Shows the last study, its proposals and how many closed orders have new evidence.
+An observation or correction after a study makes the order eligible again.
+Only a completed study consumes the revision it read. Multiple corrections
+before the next study count as one order. Once ten orders wait, Fleet runs
+a study by itself. If the study fails, Fleet retries automatically only if
+another order has closed since the study started. A closure during the
+study counts, even in the same millisecond. If Fleet stopped during the
+study, it waits for a closure after recovery. Corrections can move that
+order outside the next batch of ten. They cannot trigger a retry on their own.
+Older failed studies have no saved order count. Fleet can only detect
+closures dated strictly after their start time.
+Use `--run` to retry now.
 
 - `--run` reads the ones that wait now, ten at most. It answers at once, and the study goes on for some minutes.
-- `--start` starts an improvement that waits: an order when its project takes them, else a thread that opens a PR. One that changes Etabli is always a thread. You merge it.
+- `--start` starts a pending improvement as an order when its project takes them. Otherwise a thread opens a PR. Changes to Fleet or Etabli always go through a thread. You merge the PR.
 - `--dismiss` sets it aside. The next studies are told so.
+- `--record-file <file>` [records an observation](#record-an-observation), a decision or an experiment result.
+- `--experiment <improvement-id>` [prepares a synthetic test](#test-a-proposal) for a measured proposal.
 
 Each study says what it read, in numbers of orders. Look at it before the advice: what comes from one project or one tool may not hold for the others.
 
@@ -478,11 +498,189 @@ Each study says what it read, in numbers of orders. Look at it before the advice
 | --- | --- |
 | `projects` | The orders of each project |
 | `tools` | The orders that each tool worked on before they closed: `claude`, `codex`, `pi`. One that changed tool counts for each. `unknown`: none of its sessions is on record any more |
-| `traces` | `whole`: every transcript was read, condensed. `part`: some was left out, because it was too long, missing or from another tool than Claude Code. `none`: only the record of the order was read. `unknown`: the script did not say |
+| `traces` | `whole` means every attributed session was read in condensed form. `part` means at least one piece was missing or incomplete. `none` means only the recorded facts were available. `unknown` means the script did not say. The reader understands Claude Code, Codex and Pi |
+
+A study reads a session's transcripts from the harness home recorded at launch. Sessions with no recorded home count as missing trace coverage.
 
 An improvement names its `study`, and each quote the `order` and `project` it comes from. `earlier` has the studies of the improvements that do not come from the `last` one. `tools` and `traces` are `null` for a study that runs, failed, or is older than these counts: unknown, not zero.
 
+On upgrade, Fleet can recover a previously started order from a completed
+study. Its saved work id must match a stored order with the proposal's
+project and slug and an absolute repository path. If the order cannot be
+identified or its id also identifies a thread, the status stays unknown.
+Older thread launches keep their recorded decision. Their work stays unknown
+and cannot be activated.
+
+A recovered order's checkout remains unbound. Its recorded path may now
+point to a different directory. Before activation, [confirm the original
+checkout](#launch-an-older-proposal) from the owner terminal. If you cannot
+verify it, leave the checkout unbound.
+
+Older open proposals recorded only a project. Fleet cannot infer the
+checkout from the orders quoted in the study, which may concern a different
+repository. If you still want the original change, [confirm the current
+target](#launch-an-older-proposal) from the owner terminal. No further
+study or new order is needed to make that decision.
+
+The next study receives all pending proposals in scope and up to 20 recent
+decisions each for contributing repositories and for shared Fleet or Etabli
+targets. Fleet matches local history by project and checkout identity at
+admission. Another path to the same checkout keeps its history. A replacement
+at the same path or an unknown checkout cannot inherit it.
+A shared proposal must refer to the same checkout. An open proposal
+requires the route it was offered. Once work starts, Fleet uses the route
+recorded at launch, even if the change adds or removes the Fleet manifest.
+The project must still hold the original checkout for activation.
+The reader sees whether the owner edited a brief before launch. The verdict
+applies to the work as launched. A new verdict brings the proposal back to
+the top of recent decisions. The owner view also keeps the 20 most recently
+judged improvements visible, even after 20 more launches.
+You can still correct the outcomes of orders admitted before schema 109.
+Their original thread association is unknown after upgrade because the
+same thread identifier could have been reused. Fleet keeps their existing
+facts and leaves earlier sessions and questions unattributed. For an open
+order whose work must continue, abandon the old order and submit it again.
+Confirming a recovered order's checkout lets it establish a restart or a
+follow-up PR on that checkout. Comparisons and verdict witnesses require a
+checkout identity recorded at admission.
+
+An order can have complete counts even when the reader shortened a long
+digest. A later study with missing traces preserves previous complete counts.
+Repeated reads need identical explicit read arguments within one session.
+A possible edit by any participant separates them. Shell activity alone says
+nothing about file reads. The context measure uses `repeatedReads`. The
+tool measure uses `repeatedCalls` and `failedCalls`. Etabli includes repeated
+reads and searches in `repeatedCalls`, along with identical consecutive
+calls to other tools in one trace.
+Check why they happened before deciding whether a change would help.
+
 The script is `scripts/factory-study` of the Etabli checkout that the installed workflow links to. Improvements go to Etabli, to Fleet or to a repo the orders changed, when one of your projects holds it. The files of a study are removed once it is read. Nothing starts by itself ([ADR 0058](adr/0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md)).
+
+### Record an observation
+
+Use the owner terminal. Read `fleet order show <order-id>` for a closed order,
+or `fleet order study` for an improvement. Copy its `id` and
+`learning.revision`. Use the number returned even when a previous update
+advanced it by more than one. Store one JSON object in a private regular file
+of at most 64 KiB. For example, replace the id, revision and PR below with
+the ones you checked.
+
+```json
+{
+  "id": "order-17",
+  "revision": 0,
+  "change": {
+    "kind": "outcome",
+    "outcome": "corrected",
+    "cause": "plan",
+    "pr": 238
+  }
+}
+```
+
+Run `fleet order study --record-file observation.json`. Read the subject again
+before the next decision. If the record changed, check the newer assessment
+before correcting it. Each call appends one revision.
+
+| Subject and `change.kind` | Other fields of `change` |
+| --- | --- |
+| Closed order, `outcome` | `outcome` is `corrected`, `reverted`, `escaped` (a defect found after delivery), `clear` or `unknown`. Give one `cause` from `plan`, `execution`, `base`, `ci`, `review`, `changed-request`, `unknown`. Optional `pr` is a different, positive follow-up number in this repository. For a clear or unknown delivery use `cause: "unknown"` and omit the PR. For an abandonment use `outcome: "unknown"`, give the cause if known and optionally set `restart` to an order begun later in the same project and repository. |
+| Open improvement, `dismiss` | `reason` is `fixed`, `false-positive`, `costly`, `alternative`, `later` or `scope`. This closes the proposal. A later study can consider new evidence. |
+| Open improvement, `launch` | Optional `request` replaces the brief, up to 4,000 characters. Add `includeReport: true` to include a checked experiment summary. The project, repository and route stay fixed. If that target changed, study fresh work. |
+| Improvement from before schema 109, `launchLegacy` | [Confirm the checkout](#launch-an-older-proposal). This starts an open proposal. For a recovered order, it records the checkout and returns the existing order id. |
+| Merged improvement, `activate` | No other fields. Record that the change is now in use. If the thread ended while its PR was open, Fleet checks the original GitHub repository and PR number on demand. An unavailable or unconfirmed merge leaves the observation unchanged. |
+| Activated improvement, `verdict` | `verdict` is `helped`, `ineffective`, `harmed` or `inconclusive`. Give a `finding` of up to 2,000 characters and `orders`, an array of up to ten distinct ids. Cite closed orders begun after activation on a checkout that supplied evidence or that you confirmed for migrated work. Only an inconclusive finding may have an empty array. |
+
+### Launch an older proposal
+
+Read `fleet order study` and check the request, its proof, the target
+project and the state. Only older work with an eligible checkout offers
+`learning.legacyTarget`. Run `pwd -P` in its root to get the absolute path.
+
+- For an open proposal, check the route. An `order` runs the factory, while
+  `thread`, `fleet` and `etabli` leave the merge to you.
+- For a recovered order, verify the original order and its repository. Fleet
+  checks the configured checkout's creation date against the launch. If the
+  recorded path is gone, Fleet can offer the project's sole eligible checkout
+  after resolving aliases. The original route is unknown.
+- Older thread launches retain their recorded decision with an unknown work
+  status. Their reusable thread ids cannot establish which admission was launched.
+
+Copy the proposal id, its `learning.revision`, and the `route` and
+`confirmation` from `learning.legacyTarget` into a private file. Replace
+the example path with the one you checked.
+
+```json
+{
+  "id": "i1-1",
+  "revision": 0,
+  "change": {
+    "kind": "launchLegacy",
+    "repo": "/absolute/path/to/checkout",
+    "route": "order",
+    "confirmation": "copy the confirmation from this proposal"
+  }
+}
+```
+
+Run `fleet order study --record-file launch.json`. For an open proposal,
+Fleet records the binding and starts the work together. For work already
+started, Fleet records only your confirmation. Read the new revision and
+use `activate` separately once the merged change is in service.
+
+If the checkout or offer changes, read the study again before deciding.
+The usual `--start` cannot confirm a missing binding. You can still dismiss
+an open proposal. A confirmed target cannot be switched.
+
+### Test a proposal
+
+Use a trusted Etabli checkout. In its root, replace the example id with an
+open or started improvement from `fleet order study`.
+
+```sh
+umask 077
+dir=$(mktemp -d)
+fleet order study --experiment i1-1 > "$dir/case.json"
+node agent-evals/factory.mjs < "$dir/case.json"
+```
+
+This prints a task and a control without calling a model. The export has
+only the schema version, id, revision, binding, suite digest, target class, metric and
+counts. The [Etabli instructions](https://github.com/Tonours/etabli/blob/main/agent-evals/README.md#factory-experiments)
+explain how to prepare `$dir/experiment.json` with a trusted baseline,
+variants and trial limits. The preview above produces no importable record.
+
+With `--config`, passing `--claude FILE` runs an offline client. Etabli marks
+the result `offline` even for a single trial. Omitting `--claude FILE` starts
+paid trials. A complete single trial within budget, with passing controls
+and no regression, then gives `small_sample`. Neither result recommends a variant.
+
+After checking the budget, run the **paid trials** and save their result
+in the same shell and Etabli checkout. For an offline run, add
+`--claude /absolute/path/to/fixture` before the input redirection.
+
+```sh
+node agent-evals/factory.mjs --config "$dir/experiment.json" < "$dir/case.json" > "$dir/record.json"
+```
+
+For Fleet and Etabli to suggest a variant, run at least three trials. The
+variant must fix at least two failures. Every variant must keep all previous
+successes and pass every control, with complete measurements. For `cost`,
+the answer must fit within four tool calls and the variant must also use
+fewer fresh tokens in total. Savings alone do not qualify.
+
+Inspect the generated record. The owner can import a trusted result with
+`fleet order study --record-file "$dir/record.json"`. Fleet checks the case,
+supported suite and trial arithmetic again. It rejects a task or control
+scored as passed or failed beyond its time limit. An unfinished trial can
+still explain an inconclusive result. These checks cannot authenticate
+who ran the experiment. The binding covers the observations for every order
+in the study. A correction invalidates the report even if the counts stay
+the same. Fleet checks the binding at import and again when you attach a
+report to a launch. If the observations changed, export a fresh case and
+repeat the experiment before attaching the new report. Importing
+never starts work, changes a model or confirms an effect.
+See [how to follow the change](factory.md#check-whether-an-improvement-helped).
 
 ### Reviews of an order
 

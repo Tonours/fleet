@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { observedAgents } from '../src/agents.ts';
 import { present } from '../src/board.ts';
 import { waitingList } from '../src/waiting.ts';
-import { aloneOf, dayOf, gestures, haltOf, holding, onMachine, titleOf, worksIn } from '../src/works.ts';
+import { aloneOf, dayOf, gestures, haltOf, holding, onMachine, sheetQuestionsOf, titleOf, worksIn } from '../src/works.ts';
 import { cases, halts, order as made } from './factory.ts';
 
 const at = '2026-12-24T10:00:00Z';
@@ -693,4 +693,81 @@ test('a silent agent brings its order to the owner once, unless it was put aside
   assert.deepEqual(day.waits.map(({ gesture, mark, since, leads }) => [gesture, mark, since, leads]), [['free', 'attention', ago(14), { to: 'order', id: 'a' }]]);
   assert.deepEqual(day.going, []);
   assert.deepEqual(read({ members, orders: [order('a', { who: 'nobody', suspended: 'Demain' })] }).waits, []);
+});
+
+test('an order with an actionable question leads to its sheet when decisions are available', () => {
+  const members = [agent('t-a', asks)];
+  const orders = [order('a', mine('answer its question: `fleet context --question q1`'))];
+  const needs = { questions: [{ ...ask('q1', 'portail/t-a', 5), actionable: true }] };
+  const board = {
+    at,
+    paused: false,
+    sources: [],
+    needsYou: Object.fromEntries(['questions', 'proposals', 'unknown', 'blocked', 'trust'].map((name) => [name, { items: needs[name] ?? [], more: 0 }])),
+    threads: { items: [], more: 0 },
+    prs: { total: 0, read: 0, requests: [], groups: [] },
+    desktop: {
+      decisions: true,
+      missions: [{ id: 'm-a', name: 'a', fact: '', members, decisions: [] }],
+      others: [], agents: [], moreLive: 0, moreWork: 0, feed: { cursor: { epoch: 'e', seq: 1, witness: null } },
+    },
+  };
+  const { items } = observedAgents(board, { offline: false, target: 'local', connection: 'c', sleeping: true, finished: true });
+  const waits = waitingList(present(board, { committed: [] }), board);
+  const inline = dayOf({ board, agents: items, waits, orders });
+  assert.deepEqual(inline.waits.map(({ key, gesture, asks: keys, leads }) => [key, gesture, keys, leads]), [
+    ['t-a', 'answer', ['id:q1'], { to: 'order', id: 'a' }],
+  ]);
+
+  /** Without inline decisions capability, for a non-actionable question, or for a proposal check, it stays a request on the day. */
+  const older = read({ members, orders, needs });
+  assert.equal(older.waits[0].leads.to, 'request');
+  const readOnlyBoard = { ...board, needsYou: { ...board.needsYou, questions: { items: [{ ...ask('q1', 'portail/t-a', 5), actionable: false }], more: 0 } } };
+  const readOnly = dayOf({ board: readOnlyBoard, agents: items, waits: waitingList(present(readOnlyBoard, { committed: [] }), readOnlyBoard), orders });
+  assert.equal(readOnly.waits[0].leads.to, 'request');
+  const proposalBoard = { ...board, needsYou: { ...board.needsYou, questions: { items: [], more: 0 }, proposals: { items: [{ id: 'p1', agent: 'portail/t-a', summary: 'Publier ?' }], more: 0 } } };
+  const proposal = dayOf({
+    board: proposalBoard,
+    agents: items,
+    waits: waitingList(present(proposalBoard, { committed: [] }), proposalBoard),
+    orders,
+  });
+  assert.equal(proposal.waits[0].leads.to, 'request');
+});
+
+test('sheetQuestionsOf is the single source of truth shared with dayOf even when missions omit the agent', () => {
+  const ord = order('ci', {
+    project: 'portail',
+    slug: 'reparer-la-ci',
+    threadId: 't-ci',
+    who: 'fleet',
+    action: 'review.logic: round 1 runs',
+  });
+  const q = { ...ask('q-b8', 'portail/reparer-la-ci', 5), actionable: true };
+  const board = {
+    at,
+    paused: false,
+    sources: [],
+    needsYou: Object.fromEntries(['questions', 'proposals', 'unknown', 'blocked', 'trust'].map((name) => [name, { items: name === 'questions' ? [q] : [], more: 0 }])),
+    threads: { items: [], more: 0 },
+    prs: { total: 0, read: 0, requests: [], groups: [] },
+    desktop: {
+      decisions: true,
+      missions: [],
+      others: [], agents: [], moreLive: 0, moreWork: 0, feed: { cursor: { epoch: 'e', seq: 1, witness: null } },
+    },
+  };
+  const waits = waitingList(present(board, { committed: [] }), board);
+  const carried = sheetQuestionsOf(ord, board, waits);
+  assert.deepEqual(carried.map((one) => one.question?.id), ['q-b8']);
+  const day = dayOf({ board, agents: [], waits, orders: [ord] });
+  assert.deepEqual(day.waits[0].leads, { to: 'order', id: 'ci' });
+
+  /** Closed order, read-only question, or missing decisions capability yields none (unless kept). */
+  assert.deepEqual(sheetQuestionsOf({ ...ord, closedAt: at }, board, waits), []);
+  assert.deepEqual(sheetQuestionsOf(ord, { ...board, desktop: { ...board.desktop, decisions: false } }, waits), []);
+  const roBoard = { ...board, needsYou: { ...board.needsYou, questions: { items: [{ ...q, actionable: false }], more: 0 } } };
+  const roWaits = waitingList(present(roBoard, { committed: [] }), roBoard);
+  assert.deepEqual(sheetQuestionsOf(ord, roBoard, roWaits), []);
+  assert.deepEqual(sheetQuestionsOf(ord, roBoard, roWaits, 'q-b8').map((one) => one.question?.id), ['q-b8']);
 });

@@ -123,7 +123,7 @@ export const isPinned = (opening: Element) => getComputedStyle(opening).position
 
 /** What scrolls a request, and what shows of it there: over its own act, once it stays at the foot. */
 function around(request: Element) {
-  const main = request.closest<HTMLElement>('main, [data-part=day]')!;
+  const main = request.closest<HTMLElement>('main, [data-part=day], [data-part=sheet]')!;
   const { top, bottom } = clearing(main);
   const acts = request.querySelector<HTMLElement>('.acts');
   const pinned = acts && getComputedStyle(acts).position === 'sticky' ? acts : undefined;
@@ -184,6 +184,8 @@ function stands(request: Element) {
   const button = request.querySelector('[data-part=request-acts] button') ?? request;
   const view = around(request);
   const over = view.pinned?.previousElementSibling;
+  const above = over && (over.getBoundingClientRect().height ? over : request.querySelector('[data-part=question-answers]'));
+  const pad = view.bottom - view.top < 420 ? 8 : 24;
   const asked = words.getBoundingClientRect().bottom - enough(words);
   const linked = all.length > 1;
   const askedEnd = linked ? tail.getBoundingClientRect().top + enough(tail) : asked + enough(words);
@@ -192,10 +194,10 @@ function stands(request: Element) {
     room: view.bottom + lent(request, button) - view.top,
     words,
     linked,
-    first: request.getBoundingClientRect().top - 24,
+    first: request.getBoundingClientRect().top - pad,
     asked,
     askedEnd,
-    last: over ? over.getBoundingClientRect().bottom : button.getBoundingClientRect().bottom + 24,
+    last: above ? above.getBoundingClientRect().bottom : button.getBoundingClientRect().bottom + pad,
   };
 }
 

@@ -12,6 +12,7 @@ import type { OrderActs } from './FactoryLine';
 import { few, objections, weakens } from './flow';
 import { agentOf, deliverAgentMessage } from './Holding';
 import { saved } from './kept';
+import { vibrate } from './phone';
 import { Answer, Changed, Found, Sigil } from './OrderFlow';
 import {
   canSetAside, contradicted, fixBody, fixWent, forgetsAside, objectionStamp, readAside, withAside, writeAside,
@@ -315,6 +316,7 @@ export function Objection({
         says: 'Fleet transmet ta demande à l’agent. Tu peux aller ailleurs.',
         told: (wait) => setFixSend(sentKey, { key: sentKey, orderKey, stamp: sentStamp, to: sentTo, operation, sending: true, wait, problem: '' }),
       });
+      vibrate('confirm');
       const queued = member?.pane?.state === 'working' && member.pane.harness.toLowerCase() !== 'claude' ? 'later' : 'now';
       const nowOrder = liveOrders.get(orderKey);
       const stillSame = nowOrder?.stamp === sentStamp && nowOrder?.to === sentTo;
@@ -621,7 +623,12 @@ export function Objection({
                     atOnce
                     {...retryPress}
                     disabled={!acts.canRetry || retryPress.disabled}
-                    onClick={firstClick(() => void acts.send({ act: 'retry', id: order.id }, 'Fleet demande une relecture de plus. Tu peux aller ailleurs.'))}
+                    onClick={firstClick(
+                      () =>
+                        void acts
+                          .send({ act: 'retry', id: order.id }, 'Fleet demande une relecture de plus. Tu peux aller ailleurs.')
+                          .then((ok) => ok && vibrate('confirm')),
+                    )}
                   >
                     Faire vérifier
                   </Button>

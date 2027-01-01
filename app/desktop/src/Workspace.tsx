@@ -2206,7 +2206,6 @@ export const Workspace = memo(function Workspace(props: Props) {
               stopped={sheet && halted ? <></> : halted}
               atWork={atWork}
               wake={wake}
-              clearDecisions={() => props.drafts.clear()}
             />
             </Drafts.Provider>
           ) : (

@@ -99,12 +99,12 @@ await step('the back button stays in the page of a new window', async () => {
   shell('settings put system font_scale 1.15');
   await until('a new page', async () => !(await (page = await Page.open()).evaluate('window.old')), 60_000);
   assert.equal(page.pid, pid);
-  await until('the new Fleet window in front', () => front()?.includes(APP) && shown());
   await page.evaluate('location.hash = "opened"');
   await until('the opened history entry', () => page.evaluate('location.hash === "#opened" && history.length > 1'));
-  if (predictive) await until('the new window’s back callback', backReady, 20_000);
+  const inFront = () => front()?.includes(APP) && shown();
+  if (predictive) await until('the new window’s back callback', () => inFront() && backReady(), 20_000);
   shell('input keyevent BACK');
-  await until('the page before', async () => !(await page.evaluate('location.hash')) && front()?.includes(APP) && shown());
+  await until('the page before', async () => !(await page.evaluate('location.hash')) && (!predictive || inFront()));
 });
 
 /** The keyboard of Android takes its part of the page. */

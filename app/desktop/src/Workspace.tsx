@@ -509,7 +509,6 @@ export const Workspace = memo(function Workspace(props: Props) {
   const roomy = useMedia('(min-width: 75rem)');
   const thumb = useMedia(phone);
   const calm = useMedia('(prefers-reduced-motion: reduce)');
-  /** Keep visited sheets pre-mounted off desktop with motion enabled so back gestures start without rebuilding them. */
   /** Keep warm sheets only where the Android predictive back gesture exists (never on desktop of any width). */
   const keepSheets = !!host && !roomy && !calm;
   /** The window is wide enough to place the Chief beside a sheet (sideways phone and up). */

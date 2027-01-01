@@ -2516,6 +2516,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
     await expect(card).toBeVisible();
     await expect(card.getByRole('heading', { level: 2 })).toContainText('On corrige la cause de la panne');
     await expect(act(page).getByRole('button', { name: 'Répondre', exact: true })).toHaveCount(0);
+    await expect.poll(() => card.locator('[data-part=request-acts]').evaluate((el) => getComputedStyle(el).bottom)).toBe('0px');
 
     await awake(page);
     await title(page).focus();
@@ -2574,6 +2575,134 @@ test.describe('Answering a question inside the sheet of an order', () => {
       await card.getByRole('button', { name: /Envoyer/ }).tap();
       await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
       await expect(card).toHaveCount(0);
+    });
+
+    test('At 844 × 390, long options keep Envoyer sticky above the bar and keyboard, and .order-who has no grey band', { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width: 844, height: 390 });
+      await pocket(page);
+      const longAsk = {
+        ...cause,
+        text: (cause.text.split('. ').slice(0, 2).join('. ') + '. ').repeat(4) + 'On corrige ?',
+        options: Array.from({ length: 8 }, (_, i) => `Option ${i + 1}`),
+      };
+      const ci = askingOrder();
+      await onDay(page, {
+        subjects: [{ ...portal, state: 'working' }],
+        asks: [longAsk],
+        today: true,
+        prepare({ factory }) {
+          Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+        },
+      });
+      await visit(page, 'Usine');
+      await lineOf(page, 'ci').tap();
+      const card = sheet(page).locator('[data-part=ask-decision]');
+      await expect(card.locator('.choice-row').first()).toBeVisible();
+
+      /** B2: no grey band behind agent name at 844 x 390. */
+      const whoBg = await sheet(page).locator('.order-who').evaluate((el) => getComputedStyle(el).backgroundColor);
+      const sheetBg = await sheet(page).evaluate((el) => getComputedStyle(el).backgroundColor);
+      expect(whoBg === 'rgba(0, 0, 0, 0)' || whoBg === sheetBg).toBe(true);
+
+      /** M3: after picking option 2 on an 8-option question, Envoyer stays sticky in the viewport above the tab bar. */
+      await card.locator('.choice-row').nth(1).tap();
+      const sendBtn = card.getByRole('button', { name: /Envoyer/ });
+      await expect.poll(async () => {
+        const box = await sendBtn.boundingBox();
+        const barTop = await page.locator('header:has(#bar)').evaluate((el) => el.getBoundingClientRect().top);
+        return !!box && box.y >= 0 && box.y + box.height <= barTop + 1;
+      }).toBe(true);
+
+      /** Recalling an out-of-view question on a short screen keeps tight top margin (8 px, not 24 px). */
+      await sheet(page).evaluate((el) => el.scrollBy(0, 260));
+      await expect(card.locator('[data-part=asked-again]')).toBeVisible();
+      await card.locator('[data-part=asked-again]').tap();
+      await expect.poll(async () => {
+        const sTop = await sheet(page).evaluate((el) => el.getBoundingClientRect().top);
+        const cTop = await card.evaluate((el) => el.getBoundingClientRect().top);
+        return Math.round(cTop - sTop);
+      }).toBeLessThanOrEqual(16);
+
+      /** Keyboard open (844 x 190): field and Envoyer remain visible above the keyboard. */
+      await card.locator('[data-option-other]').tap();
+      await page.setViewportSize({ width: 844, height: 190 });
+      const field = card.getByRole('textbox');
+      await field.fill('Une réponse');
+      await expect.poll(async () => {
+        const f = await field.boundingBox();
+        const b = await sendBtn.boundingBox();
+        return !!f && !!b && f.y + f.height <= 190 && b.y + b.height <= 190;
+      }).toBe(true);
+    });
+
+    test('On phones (390 × 844 and 844 × 390), sheet question fields are at least 16 px and 44 px tall', { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await pocket(page);
+      const freeAsk = { ...cause, options: undefined, recommended: undefined };
+      const ci = askingOrder();
+      await onDay(page, {
+        subjects: [{ ...portal, state: 'working' }],
+        asks: [freeAsk],
+        today: true,
+        prepare({ factory }) {
+          Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+        },
+      });
+      await visit(page, 'Usine');
+      await lineOf(page, 'ci').tap();
+      const card = sheet(page).locator('[data-part=ask-decision]');
+      const field = card.getByRole('textbox');
+      await expect(field).toBeVisible();
+      for (const [w, h] of [[390, 844], [844, 390]] as const) {
+        await page.setViewportSize({ width: w, height: h });
+        const metrics = await field.evaluate((el) => ({
+          fontSize: parseFloat(getComputedStyle(el).fontSize),
+          rowHeight: el.closest('label')!.getBoundingClientRect().height,
+        }));
+        expect(metrics.fontSize).toBeGreaterThanOrEqual(16);
+        expect(metrics.rowHeight).toBeGreaterThanOrEqual(44);
+        expect(await unfit(page)).toEqual([]);
+      }
+    });
+
+    test('At 844 × 390, a question arriving above while scrolled lower shows a sticky foot act leading to it', { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width: 844, height: 390 });
+      await pocket(page);
+      const asks: typeof cause[] = [];
+      const ci = reviewing({ id: 'ci', title: 'Réparer la CI', threadId: portal.id });
+      const rig = await onDay(page, {
+        subjects: [{ ...portal, state: 'working' }],
+        asks,
+        today: true,
+        prepare({ factory }) {
+          Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+        },
+      });
+      await visit(page, 'Usine');
+      await lineOf(page, 'ci').tap();
+      await sheet(page).evaluate((el) => el.scrollTo(0, 400));
+      const checksTop = () => sheet(page).evaluate((el) => Math.round(el.querySelector('[data-step=checking]')!.getBoundingClientRect().top));
+      const beforeY = await checksTop();
+
+      rig.asks.push(cause);
+      Object.assign(rig.chat.factory.orders[0], askingOrder());
+      await poll(page);
+
+      const jump = act(page).getByRole('button', { name: 'Aller à la question' });
+      await expect(jump).toBeVisible();
+      await expect.poll(async () => {
+        const box = await jump.boundingBox();
+        const barTop = await page.locator('header:has(#bar)').evaluate((el) => el.getBoundingClientRect().top);
+        return !!box && box.y >= 0 && box.y + box.height <= barTop + 1;
+      }).toBe(true);
+      expect(Math.abs((await checksTop()) - beforeY)).toBeLessThanOrEqual(2);
+
+      await page.waitForTimeout(350);
+      await jump.tap();
+      await expect.poll(async () => {
+        const h2 = await sheet(page).locator('[data-part=ask-decision] h2').boundingBox();
+        return !!h2 && h2.y >= 0 && h2.y + h2.height <= 390;
+      }).toBe(true);
     });
   });
 

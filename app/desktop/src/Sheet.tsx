@@ -20,6 +20,7 @@ import { SheetMount } from './FactorySpace';
 import { asks, briefly, cautionOf, flowOf, heardOf, leftOf, markSays, objections, rereads, sameVersion, type Mark, type Place, type State, type Step, type StepPhase } from './flow';
 import { blocks } from './holds';
 import { agentOf, Choose, heldBy, Holding, Silent } from './Holding';
+import { clearing } from './inView';
 import { Act, actOf, addressOf, adrift, Margin, type Onward } from './Margin';
 import { beside, folded, useMedia } from './media';
 import { fixDraftAt, Objection } from './Objection';
@@ -485,6 +486,36 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     };
   }, []);
   const hasQuestionCard = !!(inlineQuestion || lostQuestion);
+  const [questionSeen, seeQuestion] = useState(true);
+  useLayoutEffect(() => {
+    if (!cardOnScreen || !hasQuestionCard || whole) {
+      seeQuestion(true);
+      return;
+    }
+    const root = box.current;
+    const card = root?.querySelector<HTMLElement>('[data-part=order-part][data-step=question]');
+    if (!root || !card) {
+      seeQuestion(true);
+      return;
+    }
+    const check = () => {
+      const r = root.getBoundingClientRect();
+      const c = card.getBoundingClientRect();
+      if (!r.height || !c.height) return;
+      const top = Math.max(r.top, clearing(root).top);
+      const visible = Math.min(c.bottom, r.bottom) - Math.max(c.top, top);
+      seeQuestion(visible >= Math.min(c.height * 0.35, 64));
+    };
+    check();
+    root.addEventListener('scroll', check, { passive: true });
+    const sizes = new ResizeObserver(check);
+    sizes.observe(root);
+    sizes.observe(card);
+    return () => {
+      root.removeEventListener('scroll', check);
+      sizes.disconnect();
+    };
+  }, [cardOnScreen, hasQuestionCard, inlineQuestion?.id, lostQuestion?.key, whole]);
   const started = !!pr || tally.versions > 0;
   const starts = isStarting(order);
   const objected = objections(version.order);
@@ -752,6 +783,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     ) : (
       actOf({
         order, state, acts, recalled, answer: hasQuestionCard || remitted ? undefined : answer, blocked,
+        question: hasQuestionCard && !questionSeen ? () => go('question') : undefined,
         objection: objectionMode === 'settle' ? { seen: objectionSeen, go: toObjection, fixSent } : undefined,
         next: onward.next,
       })
@@ -794,6 +826,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
       data-part="sheet"
       data-sheet-id={order.id}
       data-question={hasQuestionCard || undefined}
+      data-question-away={(hasQuestionCard && !questionSeen) || undefined}
       data-talk={whole || undefined}
       data-offline={offline || undefined}
       className="scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none] data-offline:**:data-[part=turning]:animate-none"

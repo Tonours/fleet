@@ -3027,7 +3027,7 @@
     }
   }
   /* On the sheet of an order the text is as large as the rest of the window, and what its agent says a little quieter. */
-  :is(.order-sheet, .order-notes) .text-base { font-size: 0.875rem; line-height: 1.25rem }
+  :is(.order-sheet, .order-notes) .text-base:not(.order-question *) { font-size: 0.875rem; line-height: 1.25rem }
   .order-notes .reading-copy { color: var(--say) }
   /* Its talk is read whole: its words are in ink, and as large as the ones that one writes on a phone. */
   .order-thread {
@@ -3052,6 +3052,9 @@
       align-items: stretch;
       gap: 0;
     }
+    @media (pointer: coarse) {
+      .choice-row { min-height: 2.75rem }
+    }
     @variant beside {
       [data-part=request-acts] { bottom: 0 }
       [data-part=request-acts], [data-part=request-acts] * { scroll-margin-bottom: calc(-1 * var(--end)) }
@@ -3068,46 +3071,50 @@
       .order-sheet { display: contents }
       .order-head { order: 0 }
       .order-margin { display: contents }
-      .order-who { order: 1; position: static; padding: 0.375rem 0 0.25rem }
+      .order-who { order: 1; position: static; padding: 0.375rem 0 0.25rem; background: transparent }
       .order-steps { order: 2; position: static }
       .order-held { order: 3 }
       .order-question { order: 4 }
       .order-body { order: 5 }
       .order-notes { order: 6 }
       .order-foot { order: 7; position: static; margin-inline: calc(-1 * var(--inset)) }
+      &[data-question-away] .order-foot { position: sticky; bottom: 0; background: var(--surface-subtle) }
       [data-part=levels] { display: none }
     }
   }
   @media (max-height: 35rem) {
     .order-question {
       @container question (width >= 48em) {
-        [data-part=ask-decision] {
-          display: grid;
-          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-          grid-template-rows: auto 1fr;
-          column-gap: 1.5rem;
-          align-items: start;
-        }
+        [data-part=ask-decision] { display: flow-root }
         [data-part=answer-page],
         [data-part=asking] { display: contents }
-        [data-part=question-prompt] { grid-column: 1; grid-row: 1 / span 2; min-width: 0 }
-        [data-part=question-answers] { grid-column: 2; grid-row: 1; min-width: 0 }
+        [data-part=question-prompt] { float: left; width: calc(50% - 0.75rem); min-width: 0 }
+        [data-part=question-answers] { margin-left: calc(50% + 0.75rem); min-width: 0 }
         [data-part=question-answers] > :first-child { margin-top: 0 }
         [data-part=answers],
         [data-part=question-answers] :is([role=radiogroup], [role=group]) { gap: 0.375rem }
         [data-part=question-answers] .choice-row { padding-block: 0.4375rem }
+        @media (pointer: coarse) {
+          [data-part=question-answers] .choice-row { min-height: 2.75rem; padding-block: 0.5625rem }
+        }
         [data-part=request-acts] {
-          grid-column: 2;
-          grid-row: 2;
-          align-self: start;
-          position: static;
-          margin: 0.375rem 0 0;
-          padding: 0;
-          border-top: 0;
-          background: var(--background);
+          margin: 0.375rem 0 0 calc(50% + 0.75rem);
+          padding: 0.5rem 0 0.375rem;
+          &[data-stays=true] {
+            position: sticky;
+            bottom: 0;
+            z-index: 11;
+            border-top: 1px solid var(--border);
+            background: var(--background);
+          }
+          &:not([data-stays=true]) {
+            position: static;
+            border-top: 0;
+            background: none;
+          }
           &::before { display: none }
         }
-        [data-part=request-next] { grid-column: 1 / -1 }
+        [data-part=request-next] { clear: both }
       }
     }
   }

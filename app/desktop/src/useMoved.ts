@@ -61,6 +61,9 @@ export function useMoved(
     threads: lists === null ? [] : lists?.visit === visit && present ? present.threads : null,
     /** The moved subjects with mission identity, failures first. */
     subjects: lists === null ? [] : lists?.visit === visit && present ? present.subjects : null,
+    /** What was decided for the owner over this opening, kept across marks. */
+    decided: present?.decided,
+    decidedBoard: held?.last.board,
     act,
   };
 }

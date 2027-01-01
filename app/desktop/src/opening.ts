@@ -747,8 +747,9 @@ export function keep(was: Held | undefined, last: Listed): Held {
 }
 /** The present of what moved, on the board of now. */
 export function presentOf({ last, closed }: Held, board: Reading) {
-  const { column, threads, subjects } = opening({ ...joined(closed, last), board });
-  return { column: { ...column, raised: last.raised }, threads, subjects };
+  const all = joined(closed, last);
+  const { column, threads, subjects } = opening({ ...all, board });
+  return { column: { ...column, raised: last.raised }, threads, subjects, decided: all.decided };
 }
 
 /**

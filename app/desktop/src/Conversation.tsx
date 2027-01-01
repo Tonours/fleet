@@ -73,6 +73,7 @@ import {
   saveAttachments,
   stoppedByOwner,
   submitsMessage,
+  type Attention,
   type Change,
   type Message,
   type Page,
@@ -114,6 +115,7 @@ import { fades, Lines } from './fades';
 import { doubtful, Followup } from './Followup';
 import { Leaving, until, useBehind } from './waiting-line';
 import { QueuedMessages, type ChiefQueue } from './ChiefQueue';
+import type { ChiefAttention } from './ChiefPage';
 
 export type DiscussionAction = { label: string; open: (ref: ChatReference) => void };
 
@@ -173,6 +175,14 @@ type Props = {
   onMessageAvailabilityChange?: (available: boolean) => void;
   /** Report whether a local conversation draft (text, attachment or reference) is currently held. */
   onDraftChange?: (hasDraft: boolean) => void;
+  /** Opens « Ce qu’il fait pour toi » from the Chief's menu. */
+  openChiefPage?: () => void;
+  /** « Ce qu’il fait pour toi » is showing now. */
+  onChiefPage?: boolean;
+  /** Shares the loaded watches, review follow-ups and silence policy with « Ce qu’il fait pour toi ». */
+  onAttention?: (state: { data?: ChiefAttention; error: boolean }) => void;
+  /** Lets « Ce qu’il fait pour toi » reload or apply watch changes against the same conversation state. */
+  chiefOps?: RefObject<{ reload: () => void; apply: (data: Attention) => void } | null>;
   /** What stops every message from here, said above the field. */
   stopped?: ReactNode;
   /** The agents at work, when nothing waits. */
@@ -921,6 +931,10 @@ export function Conversation({
   alertsVisit,
   onMessageAvailabilityChange,
   onDraftChange,
+  openChiefPage,
+  onChiefPage,
+  onAttention,
+  chiefOps,
   stopped,
   atWork,
   wake,
@@ -997,6 +1011,29 @@ export function Conversation({
   useEffect(() => {
     if (page) onDraftChange?.(hasDraft);
   }, [page, hasDraft, onDraftChange]);
+  const pageWatches = page?.watches;
+  const pageReviews = page?.reviews;
+  const pageQuiet = page?.quiet;
+  const hasError = !!error;
+  useEffect(() => {
+    onAttention?.({
+      data: pageWatches ? { watches: pageWatches, reviews: pageReviews ?? [], quiet: !!pageQuiet } : undefined,
+      error: hasError,
+    });
+  }, [pageWatches, pageReviews, pageQuiet, hasError, onAttention]);
+  useLayoutEffect(() => {
+    if (!chiefOps) return;
+    chiefOps.current = {
+      reload: () => reload((n) => n + 1),
+      apply: (data) => {
+        sequence.current++;
+        setPage((p) => p && { ...p, ...data });
+      },
+    };
+    return () => {
+      chiefOps.current = null;
+    };
+  }, [chiefOps]);
 
   function writeDraftAnchor(anchor: DraftDefaultAnchor | undefined, persist: boolean) {
     setDraftDefaultAnchor(anchor);
@@ -2470,6 +2507,9 @@ export function Conversation({
                     now: true,
                   }}
                 />
+                {openChiefPage && !subject && (
+                  <ToolLine tool={{ label: 'Ce qu’il fait pour toi', open: openChiefPage, current: onChiefPage }} />
+                )}
                 {clearKey && (
                   <>
                     <MenuRule />

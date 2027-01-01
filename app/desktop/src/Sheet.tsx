@@ -305,7 +305,6 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const [handled, under] = useState<HTMLElement | null>(null);
   /** How many files of the change its owner has not read, once some are there. */
   const [unread, count] = useState<number>();
-  const acts = useActs({ scope, order, listed: listing, offline, recalled, shown, acted });
   const { cause } = state;
   const holds = cause && heldBy(cause, { scope, order, full, member, by, now, start });
   const falls = useFalls(cause?.kind);
@@ -322,6 +321,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const waits = shown && isNext(read, latest);
   if (!waits && (read.order !== order || read.full !== full || read.seen !== seen)) turn(latest);
   const version = waits ? read : latest;
+  const acts = useActs({ scope, order, listed: listing, offline, recalled, shown, seen: version.order, acted });
   /** Who comes to the page has its last version. */
   const renew = useEffectEvent(() => waits && turn(latest));
   useLayoutEffect(() => void renew(), [aim, shown]);

@@ -86,12 +86,12 @@ const left = (key: string, listed?: object, row?: OrderRow) => {
  * what the list has of that order, another object at each reading, as the study is. A failure is forgotten once the last
  * place that `shows` it has left, or once its order has moved since.
  */
-export function useAct(scope: Scope, done: (order: string, act: Act) => void, { row, study, listed = study, shows = true, label }: { row?: OrderRow; study?: Study; listed?: OrderRow | Study; shows?: boolean; label?: (act: Act) => string | undefined } = {}) {
+export function useAct(scope: Scope, done: (order: string, act: Act) => void, { row, study, listed = study, shows = true, label, seen = row }: { row?: OrderRow; study?: Study; listed?: OrderRow | Study; shows?: boolean; label?: (act: Act) => string | undefined; seen?: OrderRow } = {}) {
   const own = useId();
   /** No order can have the name of the study. */
   const key = row || study ? cachePrefix(scope) + (row?.id ?? ':study') : own;
   const current = (row && lastRead(scope)) || listed;
-  const last = useSyncExternalStore(watch, () => left(key, current, row));
+  const last = useSyncExternalStore(watch, () => left(key, current, seen));
   const busy = !!last.done || last.wait?.since !== undefined;
   const sent: Sent = { ...last, busy };
   const now = useRef(listed);
@@ -101,7 +101,7 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, { 
     else sends.delete(key);
     for (const watcher of watchers) watcher();
   };
-  const moved = row && stateOfRow(row);
+  const moved = seen && stateOfRow(seen);
   useEffect(() => {
     const saved = sends.get(key);
     if (saved?.problem && saved.at && moved && saved.at !== moved) set(nothing);
@@ -116,7 +116,7 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, { 
   }, [key, shows]);
   /** Whether it is done, for sure. What goes `before` it leaves with it, and says what is still there when either fails. */
   async function send(act: Act, says = goesOn[act.act], before?: { call: (told: (wait?: Wait) => void) => Promise<void>; stays: () => string }) {
-    const { wait, done: did } = left(key, (row && lastRead(scope)) || now.current, row);
+    const { wait, done: did } = left(key, (row && lastRead(scope)) || now.current, seen);
     if (wait || did) return false;
     const name = label?.(act);
     const told = (wait?: Wait) => wait && set({ act, label: name, row, study, wait });
@@ -133,12 +133,12 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, { 
         },
       });
       const read = (row && lastRead(scope)) || now.current;
-      const at = row && stateOfRow(row);
+      const at = seen && stateOfRow(seen);
       set(order ? (read ? { act, row, study, done: read } : nothing) : { act, label: name, at, problem: [`${refusal(refused ?? 'Fleet a refusé')}.`, before?.stays()].filter(Boolean).join(' '), refused: true });
       if (order) done(order, act);
       return !!order;
     } catch (error) {
-      const at = row && stateOfRow(row);
+      const at = seen && stateOfRow(seen);
       set({ act, label: name, at, problem: unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. ${before?.stays() ?? stays[act.act] ?? 'Rien n’a changé.'}` });
       return false;
     }
@@ -192,7 +192,7 @@ type Stop = (typeof stops)[number]['act'];
  * What the owner can do of an order that goes on: the act that frees it, and those that stop it, which a menu asks for.
  * The one that was pressed, once its question has closed, has the place of the first until it is over, with what it waits for.
  */
-export function useActs({ scope, order, listed, offline, recalled, shown = true, acted }: { scope: Scope; order: OrderRow; listed: OrderRow; offline: boolean; recalled: boolean; shown?: boolean; acted: () => void }) {
+export function useActs({ scope, order, listed, offline, recalled, shown = true, seen = order, acted }: { scope: Scope; order: OrderRow; listed: OrderRow; offline: boolean; recalled: boolean; shown?: boolean; seen?: OrderRow; acted: () => void }) {
   const label = (act: Act) =>
     act.act === 'retry'
       ? objections(order) > 0
@@ -201,7 +201,7 @@ export function useActs({ scope, order, listed, offline, recalled, shown = true,
       : act.act === 'resume'
         ? 'Reprendre'
         : stops.find((one) => one.act === act.act)?.name;
-  const { wait, busy, problem, row = order, send, of } = useAct(scope, acted, { row: order, listed, shows: shown, label });
+  const { wait, busy, problem, row = order, send, of } = useAct(scope, acted, { row: order, listed, shows: shown, label, seen });
   /** What is asked about, and the `problem` that the page told then: behind its question the page stays as it was. `over` once it was done there, until the list is read again. */
   const [asked, put] = useState<{ act: Stop | 'over'; problem?: string }>();
   /** With the `reason` that its page gives, or for a work that goes on `alone`. A question keeps its words as it leaves. */

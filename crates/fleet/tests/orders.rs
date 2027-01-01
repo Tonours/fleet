@@ -8328,6 +8328,58 @@ fn a_wake_that_the_ci_canceled_is_none_of_those_before_a_stall() {
     });
 }
 
+/// What its agent was not told yet gives it three more wakes of the same change. A check
+/// that passes gives none back, and neither does one that comes back as it was. A fact of
+/// an earlier Fleet names no check: the read before it does.
+#[test]
+fn another_check_to_fix_gives_more_wakes_and_one_that_passes_gives_none() {
+    run(async {
+        for earlier in [false, true] {
+            let made = handed_to_macos().await;
+            let env = &made.line.env;
+            let on = |macos: &str, lint: &str| {
+                let all = [("macos", 15, macos), ("lint", 15, lint)];
+                needs(&made.line, &["macos", "lint"], &all)
+            };
+            let held = async |left: usize| {
+                let shown = made
+                    .asleep(|shown| wakes(env).len() > left || !shown["hold"].is_null())
+                    .await;
+                assert_eq!(wakes(env).len(), left, "{shown}");
+                let hold = shown["hold"].as_str().expect("hold");
+                assert!(hold.contains("brought nothing new"), "{hold}");
+            };
+            made.line.answer(&[on("FAILURE", "SUCCESS")]);
+            made.asleep(|shown| !shown["hold"].is_null()).await;
+            held(3).await;
+            if earlier {
+                let unnamed = "DROP TRIGGER factory_facts_fixed; UPDATE factory_facts SET body = json_remove(body, '$.checks') WHERE kind IN ('wake', 'stalled')";
+                db(env).execute_batch(unnamed).expect("an earlier Fleet");
+                held(3).await;
+            }
+
+            made.line.answer(&[on("FAILURE", "SKIPPED")]);
+            let shown = made.asleep(|_| wakes(env).len() == 4).await;
+            assert!(shown["hold"].is_null(), "{shown}");
+            assert!(wakes(env)[3].contains("lint was skipped"));
+
+            // It passes before the two others: macos had its three.
+            made.line.answer(&[on("FAILURE", "SUCCESS")]);
+            held(4).await;
+
+            made.line.answer(&[on("FAILURE", "SKIPPED")]);
+            made.asleep(|_| wakes(env).len() == 6).await;
+            held(6).await;
+
+            made.line.answer(&[on("FAILURE", "FAILURE")]);
+            made.asleep(|_| wakes(env).len() == 9).await;
+            held(9).await;
+            made.line.answer(&[on("SUCCESS", "FAILURE")]);
+            held(9).await;
+        }
+    });
+}
+
 /// A conflict came and went. Its agent got nothing new of it, unless the wake was typed
 /// or an earlier Fleet kept no key of it: that wake then ends the stall before it.
 #[test]

@@ -30,11 +30,13 @@ const BACK: &str = "back";
 /// What says that the owner put the order aside, or took it up again.
 const ASIDE: [&str; 2] = ["suspend", "resume"];
 
-/// The facts from the last one back, without the reads of the PR, the time aside
-/// and the losses of Fleet's own command: nothing of these is what the agent gave.
-fn given(facts: &[OrderFact]) -> impl Iterator<Item = &OrderFact> {
+/// The facts from the last one back, each with its place, without the reads of the PR,
+/// the time aside and the losses of Fleet's own command: nothing of these is what the
+/// agent gave.
+fn given(facts: &[OrderFact]) -> impl Iterator<Item = (usize, &OrderFact)> {
     let others = |kind: &str| ["pull", LOST, BACK].contains(&kind) || ASIDE.contains(&kind);
-    facts.iter().rev().filter(move |fact| !others(&fact.kind))
+    let all = facts.iter().enumerate().rev();
+    all.filter(move |(_, fact)| !others(&fact.kind))
 }
 
 /// Why its owner put the order aside, until they take it up again.
@@ -52,10 +54,64 @@ pub fn put_aside(storage: &Storage, thread: &str) -> Result<bool, StorageError> 
     Ok(suspended(&storage.order_facts(&order.id)?).is_some())
 }
 
-/// What a wake or a stall is about: the same pieces missing of the same change.
+/// What a wake or a stall is about: the same pieces missing of the same change, and the
+/// checks to fix among them.
 fn about(owed: &[(String, String)], pull: Option<&Pull>) -> Value {
     let names: Vec<&str> = owed.iter().map(|(name, _)| name.as_str()).collect();
-    json!({ "lacks": names, "change": pull.map(|pull| &pull.change) })
+    let change = pull.map(|pull| &pull.change);
+    json!({ "lacks": names, "change": change, "checks": to_fix(owed, pull) })
+}
+
+/// The checks that the agent is to act on, each with its state, when it owes them.
+fn to_fix(owed: &[(String, String)], pull: Option<&Pull>) -> Vec<Check> {
+    let asked = owed.iter().any(|(name, _)| name == CHECKS);
+    let own = pull.filter(|_| asked).map(actionable).unwrap_or_default();
+    own.into_iter()
+        .flat_map(|(_, held)| held)
+        .cloned()
+        .collect()
+}
+
+/// The PR as these facts last read it.
+fn last_read(facts: &[OrderFact]) -> Result<Option<Pull>, serde_json::Error> {
+    let read = facts.iter().rfind(|fact| fact.kind == "pull");
+    let pull = read.map(|fact| &fact.body["pull"]);
+    pull.filter(|pull| !pull.is_null())
+        .map(Pull::deserialize)
+        .transpose()
+}
+
+/// Whether the wake or the stall at this place told of the check in that state. One of an
+/// earlier Fleet kept no check: it told of those of the PR as read before it, and of any
+/// when nothing says which.
+fn told_of(facts: &[OrderFact], at: usize) -> impl Fn(&Check) -> bool {
+    let kept = facts[at].body.get("checks");
+    let told: Option<Vec<Check>> = match kept {
+        Some(kept) => Vec::deserialize(kept).ok(),
+        None => last_read(&facts[..at]).ok().flatten().map(|pull| {
+            let own = actionable(&pull).into_iter();
+            own.flat_map(|(_, held)| held).cloned().collect()
+        }),
+    };
+    move |check| told.as_ref().is_none_or(|told| told.contains(check))
+}
+
+/// How many wakes in a row asked for all that is left of this change: for its checks, as
+/// many as told of the one that they told of least. A check that passes gives none back.
+fn woken_for(facts: &[OrderFact], about: &Value, checks: &[Check]) -> usize {
+    let wakes: Vec<_> = given(facts)
+        .take_while(|(_, fact)| {
+            [WAKE, STALLED]
+                .iter()
+                .any(|kind| is_about(fact, kind, about))
+        })
+        .filter(|(_, fact)| fact.kind == WAKE)
+        .map(|(at, _)| told_of(facts, at))
+        .collect();
+    let each = checks
+        .iter()
+        .map(|check| wakes.iter().filter(|told| told(check)).count());
+    each.min().unwrap_or(wakes.len())
 }
 
 fn is_about(fact: &OrderFact, kind: &str, about: &Value) -> bool {
@@ -120,14 +176,16 @@ pub fn stalled(
     facts: &[OrderFact],
     pull: Option<&Pull>,
 ) -> Option<(HoldReason, String)> {
-    let last = given(facts).next()?;
+    let (at, last) = given(facts).next()?;
+    let owed = owed(evidence, pull);
+    let known = || to_fix(&owed, pull).iter().all(told_of(facts, at));
     let woken = last.body["woken"].as_u64().unwrap_or(WAKES as u64);
     let times = if woken == 1 {
         "once"
     } else {
         &format!("{woken} times")
     };
-    is_about(last, STALLED, &about(&owed(evidence, pull), pull)).then(|| {
+    (is_about(last, STALLED, &about(&owed, pull)) && known()).then(|| {
         let reason = match (first_lacking(evidence), pull) {
             (Some(piece), Some(pull)) if piece.name == RESERVED => match &pull.raised {
                 Some(file) => HoldReason::Reserved {
@@ -154,24 +212,15 @@ pub fn stalled(
 /// conflicts as before, nor does the time aside.
 pub fn still_due(order: &Order, facts: &[OrderFact], at: usize) -> bool {
     let left = |facts: &[OrderFact]| {
-        let read = facts.iter().rfind(|fact| fact.kind == "pull");
-        let pull = read
-            .map(|fact| &fact.body["pull"])
-            .filter(|pull| !pull.is_null());
-        let pull: Option<Pull> = pull.map(Pull::deserialize).transpose().ok()?;
+        let pull = last_read(facts).ok()?;
         let asked = asked_with(&order.recipe, facts).ok()?;
         let judged = judge(&asked.owed(pull.as_ref()), facts, pull.as_ref(), false);
         let mut owed = owed(&judged.evidence, pull.as_ref());
         // The reason names each check, so it changes with every one that passes.
-        let mut named: Vec<Check> = Vec::new();
+        let named = to_fix(&owed, pull.as_ref());
         if let Some((_, why)) = owed.iter_mut().find(|(name, _)| name == CHECKS)
-            && let Some(own) = pull.as_ref().map(actionable).filter(|own| !own.is_empty())
+            && !named.is_empty()
         {
-            named = own
-                .into_iter()
-                .flat_map(|(_, held)| held)
-                .cloned()
-                .collect();
             why.clear();
         }
         let version = pull.map(|pull| (pull.number, pull.head, pull.change));
@@ -309,8 +358,7 @@ impl Orders {
             return Ok(());
         }
         let got = reached(&self.storage, &order, &facts)?;
-        let woken = given(&got).take_while(|fact| is_about(fact, WAKE, &body));
-        let woken = woken.count();
+        let woken = woken_for(&got, &body, &to_fix(&owed, pull.as_ref()));
         let patience = REST_MS * [1, 3, 9][woken.min(2)];
         if rested < patience
             || (rested < LONGEST_MS && self.threads.works_aside(&order.thread).await?)

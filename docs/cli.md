@@ -574,7 +574,7 @@ before correcting it. Each call appends one revision.
 | Closed order, `outcome` | `outcome` is `corrected`, `reverted`, `escaped` (a defect found after delivery), `clear` or `unknown`. Give one `cause` from `plan`, `execution`, `base`, `ci`, `review`, `changed-request`, `unknown`. Optional `pr` is a different, positive follow-up number in this repository. For a clear or unknown delivery use `cause: "unknown"` and omit the PR. For an abandonment use `outcome: "unknown"`, give the cause if known and optionally set `restart` to an order begun later in the same project and repository. |
 | Open improvement, `dismiss` | `reason` is `fixed`, `false-positive`, `costly`, `alternative`, `later` or `scope`. This closes the proposal. A later study can consider new evidence. |
 | Open improvement, `launch` | Optional `request` replaces the brief, up to 4,000 characters. Add `includeReport: true` to include a checked experiment summary. The project, repository and route stay fixed. If that target changed, study fresh work. |
-| Improvement from before schema 109, `launchLegacy` | [Confirm the checkout](#launch-an-older-proposal). This starts an open proposal. For work already started, it records the checkout and returns the existing work id. |
+| Improvement from before schema 109, `launchLegacy` | [Confirm the checkout](#launch-an-older-proposal). This starts an open proposal. For a recovered order, it records the checkout and returns the existing order id. |
 | Merged improvement, `activate` | No other fields. Record that the change is now in use. If the thread ended while its PR was open, Fleet checks the original GitHub repository and PR number on demand. An unavailable or unconfirmed merge leaves the observation unchanged. |
 | Activated improvement, `verdict` | `verdict` is `helped`, `ineffective`, `harmed` or `inconclusive`. Give a `finding` of up to 2,000 characters and `orders`, an array of up to ten distinct ids. Cite closed orders begun after activation on a checkout that supplied evidence or that you confirmed for migrated work. Only an inconclusive finding may have an empty array. |
 
@@ -586,10 +586,11 @@ project and the state. Only older work with an eligible checkout offers
 
 - For an open proposal, check the route. An `order` runs the factory, while
   `thread`, `fleet` and `etabli` leave the merge to you.
-- For started work, verify the original order or thread and its repository.
-  The offer uses the recovered work kind (`order` or `thread`). The original
-  route is unknown. Fleet requires the project to hold the checkout at the
-  recorded path and rejects a known creation date after launch.
+- For a recovered order, verify the original order and its repository. Fleet
+  requires the project to hold the checkout at the recorded path and checks
+  the checkout's creation date against the launch. The original route is unknown.
+- Older thread launches retain their recorded decision with an unknown work
+  status. Their reusable thread ids cannot establish which admission was launched.
 
 Copy the proposal id, its `learning.revision`, and the `route` and
 `confirmation` from `learning.legacyTarget` into a private file. Replace

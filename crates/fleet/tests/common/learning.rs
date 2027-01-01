@@ -944,15 +944,10 @@ fn upgraded_work_requires_confirmation_when_a_missing_checkout_returns() {
 }
 
 #[test]
-fn upgraded_work_follows_the_original_order_or_thread_through_activation() {
+fn upgraded_work_follows_the_original_order_through_activation() {
     run(async {
-        for (takes, rollback, reused) in [
-            (true, true, false),
-            (true, false, false),
-            (false, false, false),
-            (false, false, true),
-        ] {
-            let made = Studied::new(1, takes, Some(&[improvement("one", "p1")]));
+        for rollback in [false, true] {
+            let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));
             let work = work(&made).await;
             let conn = db(&made.env);
             if rollback {
@@ -963,26 +958,13 @@ fn upgraded_work_follows_the_original_order_or_thread_through_activation() {
                 conn.execute("UPDATE factory_studies SET ended_at=?", [&ended])
                     .unwrap();
             }
-            if reused {
-                conn.execute(
-                    "UPDATE threads SET created_at='2099-01-01T00:00:00.000Z' WHERE id=?",
-                    [&work],
-                )
-                .unwrap();
-            }
             upgrade_learning(&made.env);
             let one = proposal(&made).await;
-            if reused {
-                assert_eq!(one["learning"]["stage"], "unknown");
-                assert!(one["learning"]["legacyTarget"].is_null());
-                continue;
-            }
-            let kind = if takes { "order" } else { "thread" };
-            assert_eq!(one["learning"]["workKind"], kind);
+            assert_eq!(one["learning"]["workKind"], "order");
             assert!(one["learning"]["route"].is_null());
             assert_eq!(one["learning"]["stage"], "working");
             assert_eq!(one["learning"]["bound"], false);
-            assert_eq!(one["learning"]["legacyTarget"]["route"], kind);
+            assert_eq!(one["learning"]["legacyTarget"]["route"], "order");
             assert_eq!(one["learning"]["needsConfirmation"], true);
             let page = made.orders.page(None).unwrap();
             let window = &page["study"]["improvements"][0]["learning"];
@@ -996,7 +978,7 @@ fn upgraded_work_follows_the_original_order_or_thread_through_activation() {
                     "repo",
                     json!(Path::new(&made.repo).with_extension("another")),
                 ),
-                ("route", json!(if takes { "thread" } else { "order" })),
+                ("route", json!("thread")),
                 ("confirmation", json!("a".repeat(64))),
             ] {
                 let mut invalid = confirm.clone();
@@ -1039,11 +1021,8 @@ fn upgraded_work_follows_the_original_order_or_thread_through_activation() {
             assert!(!one.to_string().contains(&made.repo));
             let activate = record("i1-1", revision(&one), json!({"kind":"activate"}));
             assert!(made.call(activate.clone()).await.is_err());
-            let merged = if takes {
-                "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?"
-            } else {
-                "UPDATE threads SET state='resolved',resolution='merged',resolved_at=created_at WHERE id=?"
-            };
+            let merged =
+                "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?";
             assert_eq!(conn.execute(merged, [&work]).unwrap(), 1);
             assert_eq!(proposal(&made).await["learning"]["stage"], "merged");
             let root = Path::new(&made.repo);
@@ -1078,6 +1057,38 @@ fn upgraded_work_follows_the_original_order_or_thread_through_activation() {
             }
             made.call(finding(json!(["o-next"]))).await.unwrap();
             assert_eq!(proposal(&made).await["learning"]["stage"], "evaluated");
+        }
+    });
+}
+
+#[test]
+fn upgraded_thread_launches_have_no_proven_admission() {
+    run(async {
+        for reused in [false, true] {
+            let made = Studied::new(1, false, Some(&[improvement("one", "p1")]));
+            let work = work(&made).await;
+            if reused {
+                // Only the replacement remains. Its clock happens to put
+                // it inside the study-to-decision window of the original.
+                db(&made.env).execute(
+                    "UPDATE threads SET created_at=(SELECT decided_at FROM factory_improvements WHERE id='i1-1'),
+                         task='Unrelated work', state='resolved', resolution='merged' WHERE id=?",
+                    [&work],
+                ).unwrap();
+            }
+            upgrade_learning(&made.env);
+            let one = proposal(&made).await;
+            assert_eq!(one["state"], "started");
+            assert_eq!(one["work"], work);
+            assert_eq!(one["learning"]["stage"], "unknown");
+            assert_eq!(one["learning"]["bound"], false);
+            assert!(one["learning"]["workKind"].is_null());
+            assert!(one["learning"]["legacyTarget"].is_null());
+            assert!(
+                made.call(record("i1-1", revision(&one), json!({"kind":"activate"})))
+                    .await
+                    .is_err()
+            );
         }
     });
 }

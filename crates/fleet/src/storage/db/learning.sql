@@ -84,29 +84,23 @@ END;
 -- Leave these unbound until the owner confirms the current target with
 -- launchLegacy. An evidence order may belong to a different project.
 -- For started work, schemas 104 through 108 kept the work id and decision time.
--- Recover a unique admission. Order ids are persistent even when the clock
--- moves back. Apply the study-to-decision window only to reusable thread ids.
--- Its work kind is known, but these versions did not record the route.
+-- Recover orders by their persistent primary key, even when the clock moves
+-- back. A reusable thread id proves no admission, even inside the original
+-- study-to-decision window, so keep those decisions without a launch binding.
 -- The original path is only a hint for an explicit owner confirmation.
 -- Even an older checkout could have replaced the original before upgrade.
-WITH work AS (
-    SELECT 'order' AS kind, id, project, slug, repo, created_at FROM factory_orders
-    UNION ALL
-    SELECT 'thread', id, project, slug, repo, created_at FROM threads
-), recovered AS (
+WITH recovered AS (
     SELECT i.id, i.decided_at, json_object(
-        'kind', w.kind, 'id', w.id, 'project', w.project, 'createdAt', w.created_at,
+        'kind', 'order', 'id', w.id, 'project', w.project, 'createdAt', w.created_at,
         'legacyRepo', w.repo
     ) AS event
     FROM factory_improvements i
     JOIN factory_studies s ON i.study = s.seq
-    JOIN work w ON i.work = w.id
+    JOIN factory_orders w ON i.work = w.id
     WHERE i.state = 'started' AND s.status = 'complete'
         AND w.project = json_extract(i.body, '$.target')
         AND w.slug = json_extract(i.body, '$.slug')
-        AND (w.kind = 'order' OR w.created_at BETWEEN s.ended_at AND i.decided_at)
         AND w.repo LIKE '/%'
-    GROUP BY i.id HAVING COUNT(*) = 1
 )
 INSERT INTO factory_learning(improvement, kind, body, recorded_at)
 SELECT id, 'launch', event, decided_at FROM recovered

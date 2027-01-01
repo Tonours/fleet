@@ -36,7 +36,7 @@ let html = """
             <div data-part="tabs">
               <div class="tab" data-marked="true"><button data-tab="work"><svg class="size-4.5 shrink-0"></svg><span data-part="tab-name">Thème sombre</span><span data-part="tab-word" class="fact">Écrit le code</span></button><button data-part="close-tab"></button></div>
             </div>
-            <div class="tab"><button data-tab="work"><span data-part="tab-name">Mes PR</span></button><button data-part="close-tab"></button></div>
+            <div class="tab"><button data-tab="work"><span data-part="tab-name">Reviews</span></button><button data-part="close-tab"></button></div>
             <button data-part="new-work" class="\(tool) mr-2 ml-2.5 max-w-[calc(2.1875rem+var(--words))] justify-start overflow-hidden"><svg class="size-3.75 shrink-0"></svg><span>Nouveau travail</span></button>
             <button data-part="views" class="\(tool) ml-auto max-w-[calc(2.1875rem+var(--views))] justify-start overflow-hidden"><svg class="size-3.75 shrink-0"></svg><span class="\(words)">Autres vues</span></button>
           </div>
@@ -59,8 +59,8 @@ let html = """
           </div>
           <div data-part="composer" class="foot"><form class="composer-box"><textarea></textarea></form></div>
         </section>
-        <section aria-label="Mes PR" hidden><div class="decision-desk" data-interactive="true">Mes PR</div></section>
-        <section aria-label="Reviews" hidden><div class="decision-desk" data-interactive="true">Reviews</div></section>
+        <section data-pull-space="personal" aria-label="Ta PR" hidden><div data-part="sheet" class="scroller h-full min-w-0 wrap-anywhere">Ta PR</div></section>
+        <section data-pull-space="reviews" aria-label="Reviews" hidden><div class="decision-desk" data-interactive="true">Reviews</div></section>
       </div></main>
     </div>
     <div id="side-pane"></div>
@@ -129,6 +129,7 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
             workspace.toggleAttribute('data-day', onDay);
             workspace.toggleAttribute('data-chief', chief);
             workspace.toggleAttribute('data-exchange', exchange);
+            workspace.toggleAttribute('data-personal-sheet', active === 1);
             sections.forEach((section, index) => section.hidden = index !== active);
             // Repeat Split's inset update after the selector and column width change.
             void pane.offsetWidth;

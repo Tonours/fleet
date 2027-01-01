@@ -98,14 +98,11 @@ async function visit(page: Page, save: (state: State) => Promise<void>) {
   await save('empty');
   await page.keyboard.press('Escape');
   await page.clock.runFor(100);
-  await page.getByRole('main').focus();
-  await page.keyboard.press('p');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await expect(page.getByRole('region', { name: 'Détail GitHub' }).getByText('Les droits suivent le rôle.')).toBeVisible();
   await save('detail');
-  await page.getByRole('region', { name: 'Détail GitHub' }).locator('[data-part=up]').click();
-  const longName = page.locator('[data-part=personal-desk]').getByRole('button', { name: /Navigation mobile/ });
-  await expect(longName).toContainText(repo);
+  await page.keyboard.press('0');
+  const longName = page.locator('[data-part=day]').getByRole('button', { name: /Navigation mobile/ });
   await page.evaluate(() => { document.documentElement.style.fontSize = '24px'; });
   await longName.press('Enter');
   const detail = page.getByRole('region', { name: 'Détail GitHub' });

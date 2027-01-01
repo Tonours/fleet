@@ -135,8 +135,7 @@ for (const name of ['sharing', 'publishing'] as const)
     const { chat } = await open(page, (b) => void (b.desktop.proofs = proofs), true, true);
     const dialog = page.getByRole('dialog');
     const title = dialog.getByRole('heading', { level: 1 });
-    await page.keyboard.press('p');
-    await page.getByText('Affiner les droits').click();
+    await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
     await page.getByRole('button', { name: 'Voir le résultat' }).click();
     await dialog.getByText('Voir les captures').click();
     const calls = journal(chat);
@@ -166,8 +165,7 @@ test('T3 · an observation frozen by an outage has no main action', { tag: '@flo
   let proofs = true;
   const { chat } = await open(page, (b) => void (b.desktop.proofs = proofs), true, true);
   const dialog = page.getByRole('dialog');
-  await page.keyboard.press('p');
-  await page.getByText('Affiner les droits').click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await page.getByRole('button', { name: 'Voir le résultat' }).click();
   await dialog.getByText('Demander une correction').click();
   await dialog.getByLabel('Ce qui doit changer').fill('Revoir la marge');
@@ -404,12 +402,11 @@ test('I3 · a different listed revision is identified on the first result read',
   const rig = await open(page, b => {
     b.prs!.groups![0].items[0].head = listed;
   }, true, true);
-  await page.keyboard.press('p');
-  await page.getByText('Affiner les droits').click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await page.getByRole('button', { name: 'Voir le résultat' }).click();
   const dialog = page.getByRole('dialog');
   const notice = dialog.locator('[data-part=revision-difference]');
-  await expect(notice).toContainText('Mes PR indique une autre révision · ' + listed.slice(0, 11));
+  await expect(notice).toContainText('GitHub indique une autre révision · ' + listed.slice(0, 11));
   await expect(notice).toBeInViewport({ ratio: 1 });
   await expect(dialog.getByText('Révision ' + tested.slice(0, 11), { exact: true })).toBeVisible();
   listed = tested;

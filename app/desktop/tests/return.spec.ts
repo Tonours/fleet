@@ -109,7 +109,7 @@ test('AC-3 · a failed acknowledgement leaves Lu recoverable, and leaving clears
   expect(marks).toHaveLength(2);
 
   // Leaving Aujourd’hui and coming back removes the already-read summary.
-  await page.keyboard.press('p');
+  await page.keyboard.press('r');
   await page.keyboard.press('0');
   await expect(block(page)).toHaveCount(0);
 });
@@ -576,7 +576,7 @@ test('AC-3 · the decisions stay as long as the card that tells them', { tag: '@
   await comeBack();
   await expect(page.locator('[data-part=return-error]')).toHaveCount(0);
   await expect(sentence(page), 'a reading that finds nothing new changes nothing').toHaveText('J’ai tranché deux questions pour toi.');
-  await page.keyboard.press('p');
+  await page.keyboard.press('r');
   reading(() => new Promise(() => {}));
   await page.keyboard.press('0');
   await expect(page.locator('[data-part=recaps-bar]')).toBeVisible();

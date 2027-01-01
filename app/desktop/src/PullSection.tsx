@@ -38,7 +38,7 @@ export function seenPull(member: Member, board: Reading): SeenPull | null {
   if (!pull) return null;
   const own = member.pr!.state;
   const seen: SeenPull = { ...pull, state: label(own), tone: own === 'MERGED' ? 'success' : undefined };
-  /** Merged or closed, its state is enough, even while « Mes PR » still lists it. */
+  /** Merged or closed, its state is enough, even while the GitHub PR overview still lists it. */
   if (own !== 'OPEN') return seen;
   for (const { key, items } of board.prs?.groups ?? []) {
     const row = items.find((pr) => identity(pr) === identity(pull));
@@ -91,7 +91,7 @@ function untouched() {
 /** The way to its files where Fleet does not read them. */
 export const ToFiles = ({ pull: { number, url } }: { pull: { number: number; url: string } }) => (
   <p className="m-0">
-    <WebLink href={`${url}/files`} text="Lire ses fichiers sur GitHub" label={`Lire les fichiers de la PR ${number} sur GitHub`} />
+    <WebLink href={`${url}/files`} text="Lire ses fichiers sur GitHub" label={`Lire les fichiers de la PR ${number} sur GitHub`} className="phone:inline-flex phone:min-h-11 phone:items-center" />
   </p>
 );
 

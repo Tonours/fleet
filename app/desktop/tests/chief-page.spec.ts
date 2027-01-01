@@ -157,7 +157,7 @@ test('Opening from search while a pending message is held back checks nothing by
   await field(page).fill('Vérifie les tests');
   await field(page).press('Enter');
   await expect.poll(op.waiting).toBe(true);
-  await visit(page, 'Mes PR');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   op.release('timeout');
   const before = calls.filter((q) => q.operation).length;
 

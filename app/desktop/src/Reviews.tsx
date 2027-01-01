@@ -845,7 +845,6 @@ export function Reviews({
               key={sheetKey}
               scope={scope}
               omitted={false}
-              outsideHour={false}
               pr={pr}
               review={info}
               hidden={!sheetOpen || sheetKey !== page?.key}

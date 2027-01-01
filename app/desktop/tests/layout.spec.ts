@@ -5,7 +5,7 @@ import { personal, personalPage } from './personal';
 test('Wide windows keep a readable column after switching desks', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1382 });
   await open(page, personal, true, true);
-  for (const view of ['Aujourd’hui', 'Mes PR', 'Aujourd’hui', 'Reviews'] as const) {
+  for (const view of ['Aujourd’hui', 'Reviews', 'Aujourd’hui'] as const) {
     await visit(page, view);
     const section = view === 'Aujourd’hui' ? page.locator('[data-part=day]') : page.locator('[data-part=workspace] > section:not([hidden])');
     expect(await section.evaluate((e) => e.clientWidth)).toBeGreaterThan(650);
@@ -54,8 +54,7 @@ test(
   async ({ page }) => {
     const rig = await open(page, personal, true);
     const request = rig.holdRequest('personal');
-    await page.keyboard.press('p');
-    await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+    await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
     await expect.poll(request.calls).toBe(1);
     const reply = personalPage({ head: 'a'.repeat(40) }, Date.now());
     if (!('detail' in reply)) throw new Error('Missing PR fixture');
@@ -114,8 +113,7 @@ test('PR headings distinguish the change from its scope', { tag: '@flow' }, asyn
     true,
     true,
   );
-  await page.keyboard.press('p');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Refresh expired sessions/ }).click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Refresh expired sessions/ }).click();
   await expect(page.getByRole('heading', { name: 'Refresh expired sessions', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Détail GitHub' }).getByText('Correction · auth')).toBeVisible();
   await page.keyboard.press('r');
@@ -211,11 +209,11 @@ test(
       true,
     );
     const request = rig.holdRequest('personal');
-    await page.keyboard.press('p');
-    const main = page.locator('main');
-    const row10 = page.locator('[data-part=personal-desk]').getByRole('button', { name: /Modification 10\b/ });
+    const day = page.locator('[data-part=day]');
+    await day.getByRole('region', { name: 'Relectures' }).getByRole('button', { name: /autres$/ }).click();
+    const row10 = day.getByRole('button', { name: /Modification 10\b/ });
     await row10.scrollIntoViewIfNeeded();
-    const offset = await main.evaluate((e) => e.scrollTop);
+    const offset = await day.evaluate((e) => e.scrollTop);
     expect(offset).toBeGreaterThan(200);
     await row10.click();
     await expect.poll(request.calls).toBe(1);
@@ -231,9 +229,9 @@ test(
     await sheet.evaluate((e) => (e.scrollTop = 1600));
     expect(await sheet.evaluate((e) => e.scrollTop)).toBeGreaterThan(1000);
     await expect.poll(() => head.evaluate((e) => e.getBoundingClientRect().top)).toBe(top);
-    await sheet.locator('[data-part=up]').click();
-    expect(await main.evaluate((e) => e.scrollTop)).toBe(offset);
-    await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Modification 12\b/ }).click();
+    await visit(page, 'Aujourd’hui');
+    expect(await day.evaluate((e) => e.scrollTop)).toBe(offset);
+    await day.getByRole('button', { name: /Modification 12\b/ }).click();
     await expect(page.getByRole('heading', { name: 'Modification 12' })).toBeVisible();
     expect(await page.getByRole('region', { name: 'Détail GitHub' }).evaluate((e) => e.scrollTop)).toBe(0);
   },
@@ -285,7 +283,7 @@ test(
   async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, personal, true, true);
-    for (const view of ['Aujourd’hui', 'Mes PR', 'Reviews'] as const) {
+    for (const view of ['Aujourd’hui', 'Reviews'] as const) {
       await visit(page, view);
       const state = await page.evaluate(() => {
         const bar = document.querySelector('header')!.getBoundingClientRect();
@@ -306,7 +304,8 @@ test(
       });
       expect(await readingLine(page), view).toBeNull();
     }
-    await page.keyboard.press('p');
+    await page.keyboard.press('0');
+    await page.keyboard.press('r');
     const main = page.getByRole('main');
     const focus = () =>
       main.evaluate((el) => ({
@@ -333,8 +332,7 @@ test(
     await page.setViewportSize({ width: 1512, height: 949 });
     const rig = await open(page, personal, true);
     const request = rig.holdRequest('personal');
-    await page.keyboard.press('p');
-    await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+    await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
     await expect.poll(request.calls).toBe(1);
     const reply = personalPage({ head: 'a'.repeat(40) }, Date.now());
     if (!('detail' in reply)) throw new Error('Missing PR fixture');
@@ -444,27 +442,25 @@ test(
     await reviewsSection.getByRole('searchbox', { name: 'Filtrer les reviews' }).fill('collegue 5');
     await expect(reviewsSection.locator('[data-item]')).toHaveCount(1);
 
-    // Partial read + PR filter never triggers false "PR absente du relevé partiel".
-    await visit(page, 'Mes PR');
-    const prSearch = page.getByRole('searchbox', { name: 'Filtrer mes PR' });
-    await prSearch.fill('PR sujet 5');
+    // Partial read on Aujourd’hui never triggers false "PR absente du relevé partiel".
+    await visit(page, 'Aujourd’hui');
     await expect(page.getByText(/PR absente du relevé partiel/)).toHaveCount(0);
-    await expect(page.locator('[data-part=personal-desk]').getByRole('button', { name: /PR sujet 5/ })).toBeVisible();
+    await page.locator('[data-part=day]').getByRole('region', { name: 'Relectures' }).getByRole('button', { name: /autres$/ }).click();
+    await expect(page.locator('[data-part=day]').getByRole('button', { name: /PR sujet 5/ })).toBeVisible();
 
     // Below 64rem, picking a PR via keyboard opens its sheet and focuses its heading.
-    await prSearch.fill('');
     await page.setViewportSize({ width: 900, height: 720 });
-    const prRow = page.locator('[data-part=personal-desk]').getByRole('button', { name: /PR sujet 2/ });
+    const prRow = page.locator('[data-part=day]').getByRole('button', { name: /PR sujet 2/ });
     await prRow.focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('heading', { name: 'PR sujet 2' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'PR sujet 2' })).toBeFocused();
 
-    // Below 64rem with list collapsed, jumping via palette from Fleet or Mes PR focuses the new PR heading.
-    for (const startKey of ['1', 'p'] as const) {
+    // Below 64rem, jumping via palette from Aujourd’hui or Reviews focuses the new PR heading.
+    for (const startKey of ['0', 'r'] as const) {
       await page.getByRole('main').focus();
       await page.keyboard.press(startKey);
-      const targetName = startKey === '1' ? 'PR sujet 5' : 'PR sujet 6';
+      const targetName = startKey === '0' ? 'PR sujet 5' : 'PR sujet 6';
       await page.keyboard.press('Control+k');
       await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill(targetName);
       await page.getByRole('option', { name: new RegExp(targetName) }).first().click();
@@ -787,10 +783,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
   test(`Keyboard focus stays visible in the PR and review lists, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {
     await page.emulateMedia({ colorScheme });
     await open(page, personal, true, true);
-    for (const view of ['Mes PR', 'Reviews'] as const) {
+    for (const view of ['Aujourd’hui', 'Reviews'] as const) {
       await visit(page, view);
       await page.keyboard.press('j');
-      const row = page.locator('[data-part=personal-desk] [data-item]:focus-visible, [data-part=reviews-desk] [data-item]:focus-visible, aside [data-item]:focus-visible');
+      const row = page.locator('[data-part=day] [data-item]:focus-visible, [data-part=reviews-desk] [data-item]:focus-visible, aside [data-item]:focus-visible');
       await expect(row).toBeVisible({ timeout: 2000 });
       expect(await focusMark(page, row)).toMatchObject({ ring: { width: 2 }, asked: { width: 2, ink: true } });
     }
@@ -824,8 +820,8 @@ test('A decision put first from the day leaves navigation shortcuts to Aujourd�
   await expect(headline(page)).toBeFocused();
   const question = page.locator('[data-part=ask-decision]');
   await expect(question).toContainText('On garde les raccourcis du menu précédent ?');
-  await page.keyboard.press('p');
-  await expect(page.locator('nav [aria-current]')).toHaveAccessibleName('Mes PR');
+  await page.keyboard.press('r');
+  await expect(page.locator('nav [aria-current]')).toHaveAccessibleName('Reviews');
   await page.getByRole('main').focus();
   await page.keyboard.press('0');
   await expect(question).toContainText('On garde les raccourcis du menu précédent ?');

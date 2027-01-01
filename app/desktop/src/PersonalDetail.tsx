@@ -40,7 +40,7 @@ import { limited, type ChatReference } from './writing';
 
 const command = /Mac|iP/.test(navigator.userAgent) ? '⌘' : 'Ctrl';
 const problemText = (isReview: boolean) => ({
-  changed: isReview ? 'La révision a changé. Actualise Reviews.' : 'La révision a changé. Actualise Mes PR.',
+  changed: isReview ? 'La révision a changé. Actualise Reviews.' : 'La révision a changé. Actualise le détail.',
   unavailable: isReview
     ? 'Lecture GitHub incomplète. Réessaie pour actualiser le détail.'
     : 'Lecture GitHub incomplète. Actualise le détail avant de poursuivre.',
@@ -279,7 +279,7 @@ function Handoff({
  */
 export const PersonalDetail = memo(
   function PersonalDetail({
-    scope, pr, hidden, active, up, upGesture, inspect, consult, discuss, talkAbout, onSent, omitted, outsideHour, review,
+    scope, pr, hidden, active, up, upGesture, inspect, consult, discuss, talkAbout, onSent, omitted, review,
   }: {
     scope: Scope;
     pr: Personal;
@@ -287,10 +287,9 @@ export const PersonalDetail = memo(
     hidden: boolean;
     active: boolean;
     omitted: boolean;
-    outsideHour: boolean;
-    /** Back to the list (`Mes PR` or `Reviews`) when opened from one of its rows. */
+    /** Back to the list (`Reviews`) when opened from one of its rows. */
     up?: () => void;
-    /** Back gesture for returning to « Mes PR ». */
+    /** Back gesture for returning to the list. */
     upGesture?: BackGesture;
     inspect?: ReviewResult;
     consult?: ReviewResult;
@@ -350,11 +349,14 @@ export const PersonalDetail = memo(
     const handDraft = draftAt<string>(`${cachePrefix(scope)}pull:${identity(pr)}:hand:draft`).use();
 
     const now = scope.board.at;
+    const snapshotOnly = !scope.board.desktop.personalDetail;
+    const githubStale = scope.board.sources.some((s) => s.name.toLowerCase() === 'github' && s.stale);
+    const readingStale = omitted || scope.disabled || githubStale;
     const { page, detail, fileTime, demo, busy, stale, valid, unread: detailUnread } = pull;
     const { item: demoLink } = useWebLink(demo?.demo ?? undefined);
     const unread = detail && unreadState.head === pr.head ? unreadState.left : undefined;
     const count = useCallback((left?: number) => setUnreadState({ head: pr.head ?? undefined, left }), [pr.head]);
-    const canReadPull = valid && !!scope.board.desktop.personalDetail;
+    const canReadPull = valid && !snapshotOnly;
     // Calm fallback only when the colleague PR has never been read yet; after a good reading, keep it dated and warn.
     const quietUnavailable = isReview && pull.problem === 'unavailable' && !detail;
     const visibleProblem = pull.problem === 'refused' || quietUnavailable ? undefined : pull.problem;
@@ -465,6 +467,9 @@ export const PersonalDetail = memo(
     const foot = colleagueFoot
       ? { ...colleagueFoot, needsRead: false, canAskReview: false }
       : ownerFoot!;
+    const openThreads = detail?.threads.filter((t) => t.resolved === false).length ?? 0;
+    const hasFeedback = isReview ? false : group === 'feedback' || openThreads > 0;
+    const showOwnerReview = !snapshotOnly || hasFeedback || group === 'announce' || group === 'blocked' || !!handDraft || handFocused;
     const steps = review
       ? reviewSteps({
           requested: !refused && !!review.requested,
@@ -478,7 +483,7 @@ export const PersonalDetail = memo(
           requestsUnavailable: review.requestsUnavailable,
           refused,
         })
-      : pullSteps({ group, detail, unread, canMerge: foot.canMerge, stale: !!foot.datedAt, result: resultStatus });
+      : pullSteps({ group, detail, unread, canMerge: foot.canMerge, stale: !!foot.datedAt, result: resultStatus, snapshotOnly, showReview: showOwnerReview });
     const acknowledgeHead = () => {
       flushSync(() => {
         if (!sided) open(false);
@@ -508,10 +513,8 @@ export const PersonalDetail = memo(
     const general = detail?.comments.items.length ?? 0;
     const threads = detail?.threads ?? [];
     const resolved = threads.filter((t) => t.resolved === true).length;
-    const openThreads = threads.filter((t) => t.resolved === false).length;
     const unknownThreads = threads.length - resolved - openThreads;
     const partialDiscussion = detail?.partial || detail?.comments.partial || threads.some((t) => t.discussion.partial);
-    const hasFeedback = isReview ? false : group === 'feedback' || openThreads > 0;
     const [domFeedback, setDomFeedback] = useState(hasFeedback);
     if (!bodyFocused && !handFocused && domFeedback !== hasFeedback) setDomFeedback(hasFeedback);
     const firstComment = threads.find((t) => t.resolved === false)?.discussion.items[0] ?? detail?.comments.items[0];
@@ -718,7 +721,7 @@ export const PersonalDetail = memo(
             )}
           </>
         )}
-        {!detail && !busy && !detailUnread && group !== 'announce' && !isReview && (
+        {!detail && !busy && !detailUnread && !snapshotOnly && group !== 'announce' && !isReview && (
           <p className="m-0 text-sm text-muted-foreground">Commentaires non lus.</p>
         )}
         {isReview && review.tracking}
@@ -874,14 +877,14 @@ export const PersonalDetail = memo(
             <ToFiles pull={{ number: pr.number, url: prUrl }} />
           )}
         </Part>
-        {(!isReview || !!detail) && (
+        {(!isReview && !snapshotOnly) || !!detail ? (
           <Part step="description" name="Description">
             {detail ? (
               detail.body.trim() ? <Markdown repo={pr.repo} body={detail.body} className="max-w-[78ch]" /> : <p className="m-0 text-sm text-muted-foreground">Aucune description.</p>
             ) : !busy && !detailUnread && <p className="m-0 text-sm text-muted-foreground">Description non lue.</p>}
           </Part>
-        )}
-        {!isReview && (
+        ) : null}
+        {!isReview && !snapshotOnly && (
           <Part step="demo" name="Démo">
             {demo?.at && (
               <p className="m-0 text-sm">
@@ -906,7 +909,7 @@ export const PersonalDetail = memo(
         )}
       </div>
     );
-    const sideColumn = (
+    const sideColumn = (isReview || !snapshotOnly) ? (
       <div key="side" className="lone-side">
         <Part step="checking" name="Contrôles" says={detail ? ciCounts || sample : undefined}>
           {detail ? (
@@ -941,12 +944,12 @@ export const PersonalDetail = memo(
           ) : !busy && !detailUnread && <p className="m-0 text-sm text-muted-foreground">Contrôles non lus.</p>}
         </Part>
       </div>
-    );
-    const reviewColumn = (
+    ) : null;
+    const reviewColumn = (isReview || showOwnerReview) ? (
       <div key="review" className="lone-review">
         {reviewBlock}
       </div>
-    );
+    ) : null;
 
     const footActions = (openResult || (openChief && !target)) && (
       <div className="flex flex-wrap gap-2">
@@ -964,10 +967,10 @@ export const PersonalDetail = memo(
       <section
         ref={box}
         hidden={hidden}
-        aria-label={isReview ? 'Détail de la review' : 'Détail GitHub'}
+        aria-label={isReview ? 'Détail de la review' : snapshotOnly ? 'PR GitHub' : 'Détail GitHub'}
         data-part="sheet"
         data-pull={identity(pr)}
-        data-target={isReview ? pullKey('reviews', pr) : undefined}
+        data-target={pullKey(isReview ? 'reviews' : 'personal', pr)}
         data-talk={whole || undefined}
         data-offline={scope.disabled || undefined}
         className="scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none] data-offline:**:data-[part=turning]:animate-none"
@@ -982,7 +985,7 @@ export const PersonalDetail = memo(
                 {up && (
                   <Button variant="ghost" data-part="up" className="gap-1 px-1.5 text-[0.78125rem]/4.5 font-normal" onClick={up}>
                     <ChevronLeft aria-hidden className="-ml-1.5 size-4" />
-                    {isReview ? 'Reviews' : 'Mes PR'}
+                    Reviews
                   </Button>
                 )}
                 <span>{pr.repo}</span>
@@ -1003,12 +1006,12 @@ export const PersonalDetail = memo(
                       align="end"
                       trigger={<Button variant="ghost" size="icon" aria-label="Autres actions"><Ellipsis aria-hidden className="size-4" /></Button>}
                     >
-                      {(!isReview || canReadPull) && (
+                      {canReadPull && (
                         <ToolLine tool={{ label: detail ? 'Actualiser le détail' : 'Lire sur GitHub', disabled: busy || stale || !valid, open: refreshDetail }} />
                       )}
                       {openResult && <ToolLine tool={{ label: 'Voir le résultat', open: openResult }} />}
                       {openReviewRequest && <ToolLine tool={{ label: 'Demander une relecture…', open: openReviewRequest }} />}
-                      {openChief && (<>{(!isReview || canReadPull) && <MenuRule />}<ToolLine tool={{ label: talkAbout?.label ?? 'En parler à Fleet', open: openChief }} /></>)}
+                      {openChief && (<>{(canReadPull || openResult || openReviewRequest) && <MenuRule />}<ToolLine tool={{ label: talkAbout?.label ?? 'En parler à Fleet', open: openChief }} /></>)}
                     </ToolMenu>
                   )}
                 </div>
@@ -1037,8 +1040,7 @@ export const PersonalDetail = memo(
                 ) : readsPull && (busy || detailUnread) ? <span role="status">Lecture en cours…</span> : null}
                 {pr.head ? <Revision head={pr.head} peers={peers} /> : isReview && review.revisionLabel && <span className="font-mono">{review.revisionLabel}</span>}
               </div>
-              {outsideHour && <p role="status" className="mt-2 text-sm/5">Hors du filtre « Dernière heure »</p>}
-              {!isReview && !valid && <p className="mt-2 text-sm">Lecture détaillée indisponible sans révision complète.</p>}
+              {!isReview && !snapshotOnly && !valid && <p className="mt-2 text-sm">Lecture détaillée indisponible sans révision complète.</p>}
               {busy && detail && <p role="status" className="sr-only">Lecture en cours…</p>}
               {refused && (
                 <p role="status" data-part="review-refused" className="mt-2 text-sm text-muted-foreground">
@@ -1046,7 +1048,7 @@ export const PersonalDetail = memo(
                   <WebLink href={prUrl} text="Ouvrir sur GitHub" label={`Ouvrir la PR ${pr.number} sur GitHub`} />
                 </p>
               )}
-              {(problem || (stale && (!isReview || detail))) && (
+              {(problem || (readingStale && (!isReview || detail))) && (
                 <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1">
                   <StatusLabel as="p" tone="warning" className="text-sm">
                     {problem || (detail
@@ -1062,7 +1064,7 @@ export const PersonalDetail = memo(
               )}
             </header>
 
-            {(valid || isReview) && <Steps ref={contents} row={pinned.steps} box={box} all={steps} go={go} />}
+            {(valid || isReview || snapshotOnly) && <Steps ref={contents} row={pinned.steps} box={box} all={steps} go={go} />}
 
             <div
               className="order-body lone-body"
@@ -1160,5 +1162,6 @@ export const PersonalDetail = memo(
       </section>
     );
   },
-  (was, now) => was.hidden && now.hidden,
+  (was, now) =>
+    was.hidden && now.hidden && was.scope.board.desktop.personalDetail === now.scope.board.desktop.personalDetail,
 );

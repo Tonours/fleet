@@ -315,9 +315,12 @@ const restOf = (part: Locator) =>
 async function result(page: Page, text = 1) {
   await open(page, undefined, true, true);
   if (text > 1) await enlarge(page, text);
-  await visit(page, 'Mes PR');
-  await page.locator('main').getByText('Affiner les droits').tap();
-  await page.getByRole('button', { name: 'Voir le résultat' }).tap();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).tap();
+  const entry = page.getByRole('button', { name: 'Voir le résultat' });
+  const sheet = page.locator('[data-part=sheet]');
+  await expect(sheet).toBeVisible();
+  if (!(await entry.isVisible())) await sheet.locator('.order-foot button').first().tap();
+  await entry.tap();
   return page.getByRole('dialog', { name: 'Résultat de la PR' });
 }
 
@@ -1301,10 +1304,17 @@ test('Enter starts a line, the button sends, so does Ctrl Enter, and no key is o
   const keys = page.locator('kbd:visible');
   await page.locator('[data-part=close-exchange]').tap();
   await page.getByRole('radio').first().tap();
+  await expect(page.getByRole('radio').first()).toBeChecked();
+  await awake(page);
   await expect(keys).toHaveCount(0);
-  await visit(page, 'Mes PR');
-  await expect(page.getByRole('checkbox', { name: 'Dernière heure' })).toBeVisible();
+  const row = page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ });
+  /** Once out of view, the question leaves its name among its acts: the card takes one more line before the finger comes. */
+  await row.scrollIntoViewIfNeeded();
+  await expect(page.locator('[data-part=request-acts] [data-variant=link]')).toBeVisible();
+  await row.tap();
+  await expect(page.getByRole('region', { name: 'PR GitHub' })).toBeVisible();
   await expect(keys).toHaveCount(0);
+  await page.locator('[data-tab=day]').tap();
   await expect((await menu(page)).getByRole('menuitem', { name: 'Raccourcis' })).toHaveCount(0);
   await expect(keys).toHaveCount(0);
   await page.keyboard.press('Escape');

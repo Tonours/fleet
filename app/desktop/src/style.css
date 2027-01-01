@@ -898,7 +898,7 @@
   :is(#side-pane > aside, [data-back-leave]) > [data-part=head] h2 { font-size: 0.875rem; line-height: 1.25rem }
   @media (min-width: 75rem) {
     #side-pane > aside { --inset: max(var(--column), calc((100vw - var(--measure)) / 2)) }
-    #side-pane > aside [data-part=agent-pull] > * { --inset: var(--column) }
+    #side-pane > aside :is([data-part=agent-pull], [data-part=draft-change]) > * { --inset: var(--column) }
     #side-pane > aside > [data-part=head] { min-height: var(--head, 3.5rem) }
   }
   /* The factory: its orders on the left, the conversation on the right. Under 75rem it is alone, and so is the sheet of an order. */
@@ -915,8 +915,7 @@
     padding-inline: 0;
   }
   :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) [data-part=workspace],
-  :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) section[aria-label="Mes PR"],
-  :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) section[aria-label="Reviews"] {
+  :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) section[data-pull-space] {
     height: 100%;
   }
   @media (min-width: 75rem) {
@@ -2350,18 +2349,19 @@
       padding: 0 0.625rem;
       border: 0;
       border-radius: calc(var(--radius-control) - 2px);
-      background: transparent;
+      background-color: transparent;
       color: var(--muted-foreground);
       font: 400 0.78125rem/1 var(--font-sans);
       white-space: nowrap;
       cursor: pointer;
       @media (pointer: coarse) { min-width: 2.75rem; min-height: 2.75rem; padding: 0 0.75rem }
-      @variant hover { color: var(--foreground) }
+      @variant hover { background-color: var(--surface-strong); color: var(--foreground) }
       &[aria-pressed="true"] {
-        background: var(--switched);
+        background-color: var(--switched);
         color: var(--foreground);
         box-shadow: var(--switched-depth);
         font-weight: var(--font-weight-medium);
+        @variant hover { background-color: color-mix(in srgb, var(--switched), var(--foreground) 6%) }
         @media (forced-colors: active) { text-decoration: underline }
       }
       &:focus-visible { outline-offset: -2px }
@@ -2667,6 +2667,77 @@
     @media (pointer: coarse) {
       [data-variant=ghost] { min-width: 2.75rem; min-height: 2.75rem }
     }
+  }
+  /* Draft worktree change (`DraftChange.tsx`), sharing `.lines` and `Fold` with published PR diffs. */
+  .draft-entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 0.75rem;
+  }
+  .draft-discreet {
+    padding-top: 0.125rem;
+  }
+  .draft-standalone {
+    margin-inline: calc(-1 * var(--inset));
+    border-top: 1px solid var(--border);
+  }
+  .draft-offer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 0.75rem;
+    padding: 0.875rem var(--inset);
+  }
+  .draft-change {
+    min-width: 0;
+  }
+  .draft-head {
+    display: grid;
+    gap: 0.375rem;
+    padding: 0.875rem var(--inset) 0.625rem;
+  }
+  .draft-title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 0.625rem;
+  }
+  .draft-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-left: auto;
+  }
+  .draft-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.0625rem 0.5rem;
+    border-radius: var(--radius-inside);
+    background: var(--secondary);
+    color: var(--foreground);
+    font-size: 0.78125rem;
+    line-height: 1.25rem;
+  }
+  .draft-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.875rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    color: var(--muted-foreground);
+  }
+  .draft-problem {
+    display: grid;
+    gap: 0.625rem;
+    padding: 0 var(--inset) 1rem;
+  }
+  .draft-problem-acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
   }
   /* What holds the order, then the ways out, over all the rest of its page and as wide. */
   .order-held {

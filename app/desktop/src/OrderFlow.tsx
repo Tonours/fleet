@@ -313,7 +313,7 @@ export function Plan({ step, look, order, by, skew, offline }: Shown & { look: L
 }
 
 /** The files of the version, as `children`, which count themselves in the `slot`, and the commit that they are of. What it still owes comes over them. */
-export function Change({ step, order, head, slot, children }: Shown & { head?: string; slot: Ref<HTMLDivElement>; children?: ReactNode }) {
+export function Change({ step, order, head, slot, draft, children }: Shown & { head?: string; slot: Ref<HTMLDivElement>; draft?: ReactNode; children?: ReactNode }) {
   const { pr } = order;
   const owed = step.pieces.filter((piece) => !isGiven(piece));
   /** Its agent pushed since, or Fleet did not see it yet. While a version is being written, that goes without saying. */
@@ -323,6 +323,7 @@ export function Change({ step, order, head, slot, children }: Shown & { head?: s
       {pr && <Proofs pieces={owed} mark={step.mark} />}
       {apart && <p className="m-0">Ces fichiers sont ceux de {shortRevision(head, [pr.head])}. Les contrôles et la relecture portent sur {shortRevision(pr.head!, [head])}.</p>}
       {children ?? (pr && <ToFiles pull={pr} />)}
+      {draft}
     </Part>
   );
 }

@@ -693,3 +693,28 @@ for (const [width, height] of [
     await expect(line(page)).toContainText('Aucun reçu pour le moment.');
     await looks();
   });
+
+test('A refused send re-reads a draft written by another window while it was in flight', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  const rig = await day(page, morning());
+  await writes(page);
+  await field(page).fill('Ancien message');
+  await answers(
+    rig,
+    'rejected',
+    () => field(page).press('Enter'),
+    async () => {
+      await expect(states(page).last()).toHaveText('Envoi…');
+      await page.evaluate(() => {
+        const key = Object.keys(localStorage).find((k) => k.endsWith(':draft') && !k.includes(':next:') && !k.includes(':about:') && !k.includes(':pasted:'))!;
+        const oldValue = localStorage.getItem(key);
+        localStorage.setItem(key, 'Brouillon autre fenêtre');
+        window.dispatchEvent(new StorageEvent('storage', { key, oldValue, newValue: 'Brouillon autre fenêtre', storageArea: localStorage }));
+      });
+    },
+  );
+  await expect(field(page)).toHaveValue('Brouillon autre fenêtre');
+  await field(page).focus();
+  await page.keyboard.type(' suite');
+  await expect(field(page)).toHaveValue('Brouillon autre fenêtre suite');
+});

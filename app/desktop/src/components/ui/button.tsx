@@ -180,7 +180,7 @@ export function Button({
             {act}
           </span>
           {/* One line. A word that has no room beside the mark goes to a second one, which nobody sees. */}
-          <span data-part="waits" className="appear absolute inset-x-1.5 top-1/2 flex h-lh -translate-y-1/2 flex-wrap content-start justify-center gap-x-2 overflow-hidden whitespace-nowrap">
+          <span data-part="waits" className="appear absolute inset-x-1.5 top-1/2 flex h-lh -translate-y-1/2 flex-wrap content-start justify-center gap-x-1.5 overflow-hidden whitespace-nowrap">
             <span className="flex h-lh items-center">
               <Turning />
             </span>

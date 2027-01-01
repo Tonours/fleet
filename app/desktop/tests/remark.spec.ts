@@ -765,7 +765,11 @@ test('The page stays where one has gone while the other commit was read', { tag:
   await section(page).getByRole('heading', { level: 3 }).evaluate((title) => title.scrollIntoView());
   await section(page).getByRole('heading', { level: 3 }).click();
   await expect(section(page)).toContainText('Lecture en cours…');
-  const before = await section(page).evaluate((el) => el.closest('.scroller')!.scrollTop);
+  // Without its files the page is short: it settles first, back at its top where the fonts make it fit.
+  const before = await section(page).evaluate(async (el) => {
+    for (let frame = 0; frame < 6; frame++) await new Promise((done) => requestAnimationFrame(done));
+    return el.closest('.scroller')!.scrollTop;
+  });
   await expect(section(page).getByRole('heading', { level: 3 })).toBeInViewport();
   go();
   await expect(line(page, 69)).toBeAttached();

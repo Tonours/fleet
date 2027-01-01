@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { personalPage } from './personal.ts';
 import { accessPeer } from './access.ts';
 import { blockagePeer } from './blockages.ts';
+import { draftChangePeer } from './draftChange.ts';
 import { factoryPeer } from './factory.ts';
 import { queuePeer } from './queue.ts';
 import fixture from './board.json' with { type: 'json' };
@@ -415,6 +416,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
   const queue = queuePeer(now);
   const access = accessPeer(now, queue);
   const blockages = blockagePeer(now, queue);
+  const draftChange = draftChangePeer(clock);
   const factory = factoryPeer(now);
   const turns: Turn[] = [];
   const direct: AgentMessage[] = [];
@@ -485,6 +487,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
       const end = before ? rows.findIndex(row => row.id === before) : rows.length;
       return {version:1, lines:rows.slice(Math.max(0,end-60),end),more:end>60,matched:true,partial:false};
     }
+    if (q['agent-change']) return draftChange.handle(q['agent-change']);
     if (q['agent-history']) {
       const { target, before, eventBefore } = q['agent-history'];
       if (!target) {
@@ -743,7 +746,7 @@ export function dialogue(now = Date.now(), { eligible = false }: { eligible?: bo
     }
     return { version: 1, turn: turn ?? null };
   }
-  return { handle, decisions, planning, proofs, queue, access, blockages, factory, state, turns, reads, archive, watches, direct, activity, stream };
+  return { handle, decisions, planning, proofs, queue, access, blockages, draftChange, factory, state, turns, reads, archive, watches, direct, activity, stream };
 }
 
 import type { Detail, Receipt, Prompt } from '../src/decisions';

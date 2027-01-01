@@ -35,6 +35,7 @@ import { shortName, wholeName } from './names';
 import { OptionImages } from './OptionPreview';
 import { assemble } from './pasted';
 import { PullSection, seenPull } from './PullSection';
+import { AgentDraftChange } from './DraftChange';
 import { watchdog } from './question';
 import { lastSaid, parted, worked, type Entry } from './session';
 import { SendBack } from './SendBack';
@@ -730,6 +731,7 @@ export const Subject = memo(
                   title={title}
                 />
               )}
+              {member && <AgentDraftChange scope={scope} member={member} hasPull={!!pull} opens={wide ? 1 : 0} />}
             </Exchange>
           </div>
         </div>

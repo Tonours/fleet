@@ -213,6 +213,26 @@ test('A letter redraws its box alone, and the page stays where it is', { tag: '@
   expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
 });
 
+test('A reading of the agent that brings nothing draws nothing again', { tag: '@flow' }, async ({ page }) => {
+  const { calls } = await start(page);
+  await corrects(page, line(page, 9), 'Une phrase');
+  const read = () => calls.filter((call) => call['agent-stream']).length;
+  const again = async () => {
+    const before = read();
+    await expect.poll(read, { timeout: 10_000 }).toBeGreaterThan(before + 1);
+  };
+  await again();
+  await beside(page).evaluate((side) => {
+    const seen: string[] = [];
+    Object.assign(window, { seen });
+    new MutationObserver((all) => {
+      for (const { target } of all) seen.push((target as Element).outerHTML?.slice(0, 80) ?? target.textContent);
+    }).observe(side, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+  await again();
+  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
+});
+
 test('A box keeps its place at the left while the code slides, and is as wide as its column', { tag: '@flow' }, async ({ page }) => {
   await start(page, written(), { width: 900, height: 944 });
   await unfolds(page, 'src/rates.ts');

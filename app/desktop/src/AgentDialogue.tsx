@@ -26,6 +26,7 @@ import { PastedRow, usePasted } from './PastedText';
 import { away, onReturn, onToField } from './phone';
 import type { Pull } from './proofs';
 import { inPlace } from './Remark';
+import { renewed } from './renewed';
 import { SendBack } from './SendBack';
 import type { Entry } from './session';
 import { until, whyNot } from './waiting-line';
@@ -348,7 +349,7 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
       show(previous => {
         const rows = new Map((restart ? [] : previous).map(m => [m.seq, m]));
         for (const message of page.messages) rows.set(message.seq, message);
-        return [...rows.values()].sort((a,b) => a.seq - b.seq);
+        return renewed(previous, [...rows.values()].sort((a,b) => a.seq - b.seq), (m) => m.seq);
       });
       if (old || restart || !page.more) setMore(page.more);
       setLive(page.live);
@@ -366,7 +367,7 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
       setStream(previous => {
         const rows = new Map((restart ? [] : previous).map(line => [line.id, line]));
         for (const line of page.lines) rows.set(line.id, line);
-        return [...rows.values()].sort((a,b) => a.at - b.at || a.id.localeCompare(b.id));
+        return renewed(previous, [...rows.values()].sort((a,b) => a.at - b.at || a.id.localeCompare(b.id)), (line) => line.id);
       });
     }
     return direct.status === 'fulfilled' && work.status === 'fulfilled';

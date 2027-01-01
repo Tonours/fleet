@@ -25,8 +25,6 @@ export interface Place {
   arrival?: Arrival;
   /** Closes this page and returns to where it was opened from. */
   close?: () => void;
-  /** Peeks passively behind a back gesture. */
-  peek?: boolean;
   /** Identifies this page element for back-gesture layering. */
   pageKey?: string;
 }
@@ -57,7 +55,6 @@ export function Page({
   hidden,
   arrival,
   close,
-  peek,
   pageKey,
   label,
   title,
@@ -128,7 +125,6 @@ export function Page({
     <aside
       ref={pane}
       hidden={hidden}
-      inert={peek || undefined}
       data-page-key={pageKey}
       data-list={list || undefined}
       data-settled={(covers && (!arrival || arrival.met || met === arrival)) || undefined}

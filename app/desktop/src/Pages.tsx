@@ -309,7 +309,6 @@ export function Pages({
   read,
   drop,
   search,
-  peek,
 }: {
   pages: ReturnType<typeof usePages>;
   scope: Scope;
@@ -335,20 +334,14 @@ export function Pages({
   /** Closes the tab of a work. */
   drop: (id: string) => void;
   search: () => void;
-  /** Page revealed passively behind a back gesture. */
-  peek?: { subject?: string; list?: boolean };
 }) {
   const { board } = scope;
   return (
     <>
-      {subjects.map(({ key, ref, item, waits, invalid: _, ...page }) => {
-        const peeking = page.hidden && peek?.subject === key;
-        return (
+      {subjects.map(({ key, ref, item, waits, invalid: _, ...page }) => (
         <Subject
           key={key}
           {...page}
-          hidden={page.hidden && !peeking}
-          peek={peeking}
           pageKey={key}
           scope={scope}
           roster={all}
@@ -358,12 +351,11 @@ export function Pages({
           respond={waits ? reach(waits) : undefined}
           talk={talk && ref && item ? (words) => talk({ ...reference(ref, item.name, board), ...words }) : undefined}
           onReferenced={referenced}
-          shown={shown && !peeking}
+          shown={shown}
           close={() => close('subject')}
           onSent={onSent}
         />
-        );
-      })}
+      ))}
       {absent && (
         <Absent
           key={absent.id}
@@ -382,9 +374,8 @@ export function Pages({
         <Listed
           key={list.key}
           list={list.list}
-          shown={shown && !(list.hidden && !!peek?.list)}
-          hidden={list.hidden && !peek?.list}
-          peek={list.hidden && !!peek?.list}
+          shown={shown}
+          hidden={list.hidden}
           pageKey={list.key}
           arrival={list.arrival}
           close={() => close('list')}
@@ -447,7 +438,7 @@ function Listed({
   list,
   children,
   ...place
-}: { list: List; children: (list: List) => ReactNode } & Pick<Parameters<typeof Page>[0], 'shown' | 'hidden' | 'peek' | 'pageKey' | 'arrival' | 'close'>) {
+}: { list: List; children: (list: List) => ReactNode } & Pick<Parameters<typeof Page>[0], 'shown' | 'hidden' | 'pageKey' | 'arrival' | 'close'>) {
   const heading = useRef<HTMLHeadingElement>(null);
   const name = listName(list);
   return (

@@ -122,18 +122,18 @@ function Tab({ active, from, immediateHide, children }: { active: boolean; from:
   return active || (immediateHide && stillShown) || from !== drawn || !later ? children : later;
 }
 
-type PeekState =
+type BackTarget =
   | { kind: 'space'; space: Space; tab?: string; order?: string; exchange?: boolean }
   | { kind: 'side'; subject?: string; list?: boolean };
 
-interface PeekStore {
-  get: () => PeekState | undefined;
-  set: (next: PeekState | undefined) => void;
+interface SnapshotStore {
+  get: () => boolean;
+  set: (next: boolean) => void;
   subscribe: (fn: () => void) => () => void;
 }
 
-function createPeekStore(): PeekStore {
-  let value: PeekState | undefined;
+function createSnapshotStore(): SnapshotStore {
+  let value = false;
   const listeners = new Set<() => void>();
   return {
     get: () => value,
@@ -149,10 +149,10 @@ function createPeekStore(): PeekStore {
   };
 }
 
-/** Subscribes a single slot to `PeekStore` so starting a back gesture never re-renders `Workspace`. */
-function PeekWhen<T>({ store, select, children }: { store: PeekStore; select: (peek: PeekState | undefined) => T; children: (value: T) => ReactNode }) {
-  const value = useSyncExternalStore(store.subscribe, () => select(store.get()));
-  return <>{children(value)}</>;
+/** Subscribes `Today`'s decision slot to the passive snapshot flag without re-rendering `Workspace`. */
+function SnapshotWhen({ store, of: holder }: { store: SnapshotStore; of: HTMLElement }) {
+  const show = useSyncExternalStore(store.subscribe, store.get);
+  return show ? <Snapshot of={holder} /> : null;
 }
 
 type DialogState = 'help' | 'search' | { kind: 'pulls'; pulls: readonly MovedPull[] } | 'queue';
@@ -455,7 +455,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             ? '[data-part=day]'
             : '[data-sheet-page]',
     );
-  const [peekStore] = useState(createPeekStore);
+  const [daySnapshot] = useState(createSnapshotStore);
   const seenSheets = useRef(new Set<Space>());
   if (isSheet(space)) seenSheets.current.add(space);
   const entire = !!d.attention;
@@ -514,7 +514,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     positions.current.reviews = { top: 0, focus: positions.current.reviews?.focus };
     if (main.current) main.current.scrollTop = 0;
   }, [main]);
-  const landed = useRef<{ focus: Element | null; top: number }>(null);
+  const landed = useRef<{ focus: Element | null; top: number; mainTop: number }>(null);
   const [picked, pick] = useState<Waiting>();
   /** The request that the owner opened: it goes before all. */
   const [brought, bring] = useState<string>();
@@ -873,7 +873,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       !(host && last.matches('input, textarea')) &&
       (work
         ? last.getClientRects().length || (from === 'agent' && last.isConnected && !!last.closest('#side-pane > aside:not([data-list])'))
-        : pane?.contains(last) || (isSheet(from) && main.current.contains(last)));
+        : pane?.contains(last) || (isSheet(from) && last !== main.current && main.current.contains(last)));
     const focus = own ? last : work ? undefined : positions.current[key]?.focus;
     const page = work && from !== 'agent' ? pageOf(from) : undefined;
     const left = page ? leave(page, focus) : undefined;
@@ -991,6 +991,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   function toRequest(item?: Waiting, decision?: Held, quiet = false, linked = false) {
     flushSync(() => {
       setDialog(undefined);
+      positions.current.day = undefined;
       toAnswer(quiet, linked);
       bring(item?.key);
       if (pending && (item || decision)) {
@@ -1244,7 +1245,7 @@ export const Workspace = memo(function Workspace(props: Props) {
           ? from
           : (behind.at(-1) ?? { space: 'day' as const });
       const closed = kind === 'subject' ? shownTab.current : undefined;
-      go(back.space, false, true, back.tab);
+      go(back.space, deferred, true, back.tab);
       if (closed) positions.current[placeOf('agent', closed)] = undefined;
       if (back.exchange && isSheet(back.space)) setExchange(true);
     });
@@ -1262,7 +1263,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       setTrail(kept ? behind.slice(0, -2) : behind.slice(0, -1));
     }
   }
-  const backTarget: PeekState = (() => {
+  const backTarget: BackTarget = (() => {
     if (space === 'agent' && pages.opened) {
       const from = pages.from;
       if (from) {
@@ -1298,7 +1299,9 @@ export const Workspace = memo(function Workspace(props: Props) {
       exchange: !!(leaving?.exchange && isSheet(to) && !sided && d.dialogue),
     };
   })();
-  const exchangeBehind = space === 'agent' && pages.fromExchange;
+  const exchangeBehind =
+    (space === 'agent' && pages.fromExchange) ||
+    (keepSheets && space === 'factory' && backTarget.kind === 'space' && !!backTarget.exchange);
   /** Behind sheet already kept laid out behind another space on Android so gesture start does zero layout work. */
   const warmSheet: 'day' | 'settled' | undefined =
     keepSheets &&
@@ -1317,7 +1320,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       ? 'strip'
       : 'pane'
     : undefined;
-  const mainHidden = warmKind === 'strip';
+  const mainHidden = warmKind === 'strip' || (!home && exchangeBehind);
 
   const pageGesture: BackGesture = {
     kind: 'page',
@@ -1338,10 +1341,10 @@ export const Workspace = memo(function Workspace(props: Props) {
           if (!front) return null;
           const alreadyWarm = keepSheets && (target.space === 'day' || target.space === 'settled') && seenSheets.current.has(target.space);
           if (!alreadyWarm) return { container: daySlot, front, under: null };
-          if (target.space === 'day' && request && stands) flushSync(() => peekStore.set(target));
+          if (target.space === 'day' && request && stands) flushSync(() => daySnapshot.set(true));
           const under = dayPage(target.space);
           if (!under || under === front) {
-            if (peekStore.get()) flushSync(() => peekStore.set(undefined));
+            if (daySnapshot.get()) flushSync(() => daySnapshot.set(false));
             return { container: daySlot, front, under: null };
           }
           const wantedTop = positions.current[target.space]?.top ?? 0;
@@ -1369,6 +1372,12 @@ export const Workspace = memo(function Workspace(props: Props) {
                 : mainPane;
         if (!front) return null;
 
+        // Already-mounted list (`#side-pane > aside[data-list]`) behind an open agent on narrow screens.
+        if (target.kind === 'side' && target.list && space === 'agent' && paneSlot) {
+          const listAside = paneSlot.querySelector<HTMLElement>(':scope > aside[data-list]');
+          if (listAside && listAside !== front) return { container: split, front, under: listAside, side: true };
+        }
+
         // Two views sharing `#main-pane`'s single `<main>` scroller stay calm during drag.
         if (
           front === mainPane &&
@@ -1382,14 +1391,14 @@ export const Workspace = memo(function Workspace(props: Props) {
         if (target.kind === 'space' && !target.exchange && warmSheet === target.space && daySlot) {
           const page = dayPage(target.space);
           if (page) page.setAttribute('data-peek-shown', '');
-          if (target.space === 'day' && request && stands) flushSync(() => peekStore.set(target));
+          if (target.space === 'day' && request && stands) flushSync(() => daySnapshot.set(true));
           const extra = front !== mainPane && warmKind === 'strip' ? mainPane : undefined;
           return { container: split, front, under: daySlot, extra, day: !!extra };
         }
 
-        // Already-mounted `#main-pane` behind an open `#side-pane > aside` (phone « Échange »).
-        if (front !== mainPane && target.kind === 'space' && target.exchange && exchangeBehind) {
-          return { container: split, front, under: mainPane };
+        // Already-mounted `#main-pane` behind an open page (phone « Échange » behind an agent, order, or « Ce qu’il fait pour toi »).
+        if (front !== mainPane && target.kind === 'space' && target.exchange && (exchangeBehind || sheet)) {
+          return { container: split, front, under: mainPane, exchange: !!(target.exchange && sheet) };
         }
 
         // Any other behind page is not warm: slide the leaving page over the plain ground of the window without building it at start.
@@ -1397,7 +1406,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       },
       close() {
         daySlot?.querySelector('[data-peek-shown]')?.removeAttribute('data-peek-shown');
-        if (peekStore.get()) flushSync(() => peekStore.set(undefined));
+        if (daySnapshot.get()) flushSync(() => daySnapshot.set(false));
       },
     }),
   };
@@ -1680,8 +1689,10 @@ export const Workspace = memo(function Workspace(props: Props) {
         restore(main.current, work && was?.left ? { ...was, focus: comeBack(work, was.left) } : was);
       } else if (sheet) {
         const anew = late.current.has(space);
-        if (anew) place.start();
-        else place.back();
+        if (!at || at.mainTop === main.current.scrollTop) {
+          if (anew) place.start();
+          else place.back();
+        }
         const left = anew ? undefined : was;
         // The day and the Chief's page are drawn again each time: their rows are other elements.
         const row = left?.focus?.closest<HTMLElement>('[data-work]')?.dataset.work;
@@ -1700,7 +1711,7 @@ export const Workspace = memo(function Workspace(props: Props) {
         if (!focus?.closest('main [data-part=composer]')) (shows ?? title.current)?.focus({ preventScroll: true });
       }
     }
-    landed.current = settled === space ? null : { focus: document.activeElement, top: page.scrollTop };
+    landed.current = settled === space ? null : { focus: document.activeElement, top: page.scrollTop, mainTop: main.current.scrollTop };
     move.current = settled !== space;
     if (!move.current) late.current.delete(space);
   }, [space, tab, settled, main, place]);
@@ -2077,7 +2088,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             <Button
               variant="ghost"
               data-part="close-exchange"
-              className={d.dialogue && !forSettled ? '-mr-2 px-2 py-1 text-[0.78125rem]/4.5 font-normal phone:min-h-11' : 'ml-auto -mr-2 px-2 py-1 text-[0.78125rem]/4.5 font-normal phone:min-h-11'}
+              className={d.dialogue && !forSettled ? '-mr-2 px-2 py-1 font-normal phone:min-h-11' : 'ml-auto -mr-2 px-2 py-1 font-normal phone:min-h-11'}
               onClick={closeExchange}
             >
               <X aria-hidden className="size-4" />
@@ -2179,13 +2190,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               headingId: askedId,
               label,
               chosen,
-              card: day ? (
-                <Stage card={holder} shows={stage} />
-              ) : (
-                <PeekWhen store={peekStore} select={(p) => p?.kind === 'space' && p.space === 'day'}>
-                  {(show) => (show ? <Snapshot of={holder} /> : null)}
-                </PeekWhen>
-              ),
+              card: day ? <Stage card={holder} shows={stage} /> : <SnapshotWhen store={daySnapshot} of={holder} />,
             }
           : undefined
       }
@@ -2211,16 +2216,11 @@ export const Workspace = memo(function Workspace(props: Props) {
   );
   const today =
     daySlot &&
+    (day || dayKept) &&
     createPortal(
-      day || dayKept ? (
-        <Tab active={day} from={from} immediateHide>
-          {todayNode}
-        </Tab>
-      ) : (
-        <PeekWhen store={peekStore} select={(p) => p?.kind === 'space' && p.space === 'day'}>
-          {(show) => (show ? todayNode : null)}
-        </PeekWhen>
-      ),
+      <Tab active={day} from={from} immediateHide>
+        {todayNode}
+      </Tab>,
       daySlot,
     );
   const listOf = (part: 'access' | 'blockages', offered: boolean) => ({
@@ -2234,44 +2234,39 @@ export const Workspace = memo(function Workspace(props: Props) {
     openQueue: wanted.part === part && wanted.queue ? openQueue : undefined,
   });
   const machine =
+    space === 'machine' &&
     daySlot &&
     createPortal(
-      <PeekWhen store={peekStore} select={(p) => p?.kind === 'space' && p.space === 'machine'}>
-        {(peeking) =>
-          space === 'machine' || peeking ? (
-            <Machine
-              target={props.target}
-              board={board}
-              error={props.error}
-              freshness={props.freshness}
-              day={works}
-              agents={roster.items}
-              acts={ofOrders}
-              skew={factory.skew}
-              reading={reading}
-              whole={orders ? !!factory.page && !factory.failure : !!(d.dialogue || d.decisions)}
-              visit={visit.count}
-              unfolded={unfolded}
-              heading={space === 'machine' ? dayTitle : undefined}
-              shown={space === 'machine'}
-              strip={!props.error && strip}
-              run={stopped?.run && <Run {...stopped.run} on={hostOf(props.target)} />}
-              notes={lacking}
-              lists={
-                <Fragment key={wanted.times}>
-                  <Blockages {...listOf('blockages', blockages)} />
-                  <Access {...listOf('access', checks)} />
-                </Fragment>
-              }
-              kept={drafted}
-              retry={props.refresh}
-              open={(work) => (openBlockages && inTerminal(work) ? openBlockages() : openWork(work))}
-              create={order}
-              write={d.dialogue ? writeToChief : undefined}
-            />
-          ) : null
+      <Machine
+        target={props.target}
+        board={board}
+        error={props.error}
+        freshness={props.freshness}
+        day={works}
+        agents={roster.items}
+        acts={ofOrders}
+        skew={factory.skew}
+        reading={reading}
+        whole={orders ? !!factory.page && !factory.failure : !!(d.dialogue || d.decisions)}
+        visit={visit.count}
+        unfolded={unfolded}
+        heading={dayTitle}
+        shown
+        strip={!props.error && strip}
+        run={stopped?.run && <Run {...stopped.run} on={hostOf(props.target)} />}
+        notes={lacking}
+        lists={
+          <Fragment key={wanted.times}>
+            <Blockages {...listOf('blockages', blockages)} />
+            <Access {...listOf('access', checks)} />
+          </Fragment>
         }
-      </PeekWhen>,
+        kept={drafted}
+        retry={props.refresh}
+        open={(work) => (openBlockages && inTerminal(work) ? openBlockages() : openWork(work))}
+        create={order}
+        write={d.dialogue ? writeToChief : undefined}
+      />,
       daySlot,
     );
   const settledKept = keepSheets && seenSheets.current.has('settled');
@@ -2304,16 +2299,11 @@ export const Workspace = memo(function Workspace(props: Props) {
   const chiefPage =
     d.dialogue &&
     daySlot &&
+    (space === 'settled' || settledKept) &&
     createPortal(
-      space === 'settled' || settledKept ? (
-        <Tab active={space === 'settled'} from={from} immediateHide>
-          {chiefPageNode}
-        </Tab>
-      ) : (
-        <PeekWhen store={peekStore} select={(p) => p?.kind === 'space' && p.space === 'settled'}>
-          {(show) => (show ? chiefPageNode : null)}
-        </PeekWhen>
-      ),
+      <Tab active={space === 'settled'} from={from} immediateHide>
+        {chiefPageNode}
+      </Tab>,
       daySlot,
     );
   const backPage = space === 'back' && daySlot && createPortal(
@@ -2540,30 +2530,25 @@ export const Workspace = memo(function Workspace(props: Props) {
         />
       )}
       {paneSlot && createPortal(
-        <PeekWhen store={peekStore} select={(p) => (p?.kind === 'side' ? p : undefined)}>
-          {(peekSide) => (
-            <Tab active={space === 'agent' || !!peekSide} from={from} immediateHide>
-              <Pages
-                pages={pages}
-                scope={props}
-                waits={waits}
-                shown={space === 'agent'}
-                peek={peekSide}
-                open={(ref) => inspectAgent({ exactRef: ref })}
-                close={closePage}
-                reach={reach}
-                talk={d.dialogue ? talkAbout : undefined}
-                takeBack={d.dialogue ? correct : undefined}
-                onSent={moved.act}
-                openQueue={openQueue}
-                openBlockages={openBlockages}
-                read={retry}
-                drop={closeTab}
-                search={search}
-              />
-            </Tab>
-          )}
-        </PeekWhen>,
+        <Tab active={space === 'agent'} from={from} immediateHide>
+          <Pages
+            pages={pages}
+            scope={props}
+            waits={waits}
+            shown={space === 'agent'}
+            open={(ref) => inspectAgent({ exactRef: ref })}
+            close={closePage}
+            reach={reach}
+            talk={d.dialogue ? talkAbout : undefined}
+            takeBack={d.dialogue ? correct : undefined}
+            onSent={moved.act}
+            openQueue={openQueue}
+            openBlockages={openBlockages}
+            read={retry}
+            drop={closeTab}
+            search={search}
+          />
+        </Tab>,
         paneSlot,
       )}
       {today}
@@ -2641,8 +2626,12 @@ export const Workspace = memo(function Workspace(props: Props) {
       )}
       {d.dialogue && (() => {
         const peekSheet = !exchangeOpen && !exchangeBehind && warmKind === 'strip';
-        const showFleet = home || peekSheet;
-        const forSettled = space === 'settled' || (!sheet && !exchangeBehind && warmSheet === 'settled');
+        const showFleet = home || peekSheet || exchangeBehind;
+        const exchangeTarget = backTarget.kind === 'space' && !!backTarget.exchange;
+        const forSettled = exchangeTarget
+          ? backTarget.space === 'settled'
+          : space === 'settled' || (!sheet && !exchangeBehind && warmSheet === 'settled');
+        const fleetOpening = sheetOpening(forSettled, exchangeOpen || exchangeTarget);
         const stripAlone = ((sheet && !sided) || (peekSheet && !canSide)) && !exchangeOpen && !exchangeBehind;
         return (
           <section hidden={!showFleet} inert={mainHidden || undefined} aria-label="Fleet" className="flex min-h-[calc(100cqh-var(--over,0px))] flex-col">
@@ -2660,7 +2649,7 @@ export const Workspace = memo(function Workspace(props: Props) {
                   deferred={deferred}
                   settle={() => defer(false)}
                   place={place}
-                  opening={sheetOpening(forSettled, exchangeOpen)}
+                  opening={fleetOpening}
                   pinned={((sided || flanked) && (tall || thumb)) || exchangeOpen || exchangeBehind || (peekSheet && canSide && (tall || thumb))}
                   alone={stripAlone}
                   openExchange={stripAlone ? openExchange : undefined}
@@ -2721,28 +2710,24 @@ export const Workspace = memo(function Workspace(props: Props) {
         </Tab>
       </section>
 
-      <PeekWhen store={peekStore} select={(p) => p?.kind === 'space' && p.space === 'reviews'}>
-        {(peekReviews) => (
-          <section hidden={space !== 'reviews' && !peekReviews} aria-label="Reviews">
-            <Tab active={(space === 'reviews' && (settled === 'reviews' || !complete)) || peekReviews} from={from}>
-              {(complete || space === 'reviews') && (
-              <Reviews
-                {...props}
-                active={settled === 'reviews'}
-                loaded={loaded}
-                pages={attempts}
-                setPages={setAttempts}
-                jump={reviewJump}
-                readAnother={readAnotherReview}
-                onReading={readReview}
-                chose={chose}
-                talkAbout={discussion}
-              />
-              )}
-            </Tab>
-          </section>
-        )}
-      </PeekWhen>
+      <section hidden={space !== 'reviews'} aria-label="Reviews">
+        <Tab active={space === 'reviews' && (settled === 'reviews' || !complete)} from={from}>
+          {(complete || space === 'reviews') && (
+            <Reviews
+              {...props}
+              active={settled === 'reviews'}
+              loaded={loaded}
+              pages={attempts}
+              setPages={setAttempts}
+              jump={reviewJump}
+              readAnother={readAnotherReview}
+              onReading={readReview}
+              chose={chose}
+              talkAbout={discussion}
+            />
+          )}
+        </Tab>
+      </section>
       {/* After the page that holds it, so that it is in its place when it measures itself. */}
       {(stands || reading) && createPortal(requestCard, holder)}
     </div>

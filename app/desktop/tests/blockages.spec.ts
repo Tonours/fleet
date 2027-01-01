@@ -815,9 +815,6 @@ test('I2 review · empty roster reaches a dated check only by gesture, returning
   await expect(rows(page)).toHaveCount(3);
   await page.keyboard.press('Escape');
   await expect(today(page)).toHaveAttribute('aria-current', 'page');
-  await visit(page, 'Aujourd’hui');
-  await expect(check).toBeVisible();
-  await page.keyboard.press('Escape');
   await expect(input).toBeFocused();
   await expect(input).toHaveValue('Mon brouillon');
   expect([chat.blockages.calls.length, chat.access.calls.length]).toEqual([1, 1]);

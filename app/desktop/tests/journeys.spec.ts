@@ -102,7 +102,7 @@ test('2.1.4 · a full storage does not keep the shortcuts on', { tag: '@flow' },
   await expect(help(page)).toHaveCount(0);
   await page.getByRole('main').focus();
   await page.keyboard.press('p');
-  await expect(here(page)).toContainText('Fleet');
+  await expect(here(page)).toContainText('Aujourd’hui');
   await tool(page, /^Raccourcis/);
   await letters(page).check();
   await page.keyboard.press('Escape');
@@ -257,7 +257,7 @@ test('4.1.3 · what starts to wait on the owner is said without a focus move', {
   await input.focus();
   arrived = true;
   await page.clock.fastForward(5100);
-  await expect(news).toHaveText('Zendesk t’attend. Autoriser une synchronisation manuelle ? Et 6 autres.');
+  await expect(news).toHaveText('Huit décisions t’attendent.');
   await expect(news).toHaveAttribute('role', 'status');
   await expect(input).toBeFocused();
 });

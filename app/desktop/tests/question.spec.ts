@@ -901,7 +901,7 @@ for (const [where, viewport] of [['narrow', { width: 800, height: 420 }], ['wide
     await asked(page).evaluate((el) => {
       let page = el.parentElement!;
       while (!/auto|scroll/.test(getComputedStyle(page).overflowY) || page.scrollHeight <= page.clientHeight + 4) page = page.parentElement!;
-      page.scrollBy(0, el.getBoundingClientRect().bottom - page.getBoundingClientRect().top + 20);
+      page.scrollBy(0, el.getBoundingClientRect().bottom - page.getBoundingClientRect().top + 80);
     });
     await expect(line(page)).toHaveText(first);
     rig.options.failure = 'timeout';

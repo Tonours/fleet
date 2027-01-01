@@ -1258,6 +1258,7 @@ test('the keyboard opens for the owner who writes, never for the one who reads',
     needsYou.questions.items = [];
   };
   const { chat } = await open(page, adjust, true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  await page.getByRole('button', { name: 'Échange', exact: true }).tap();
   await expect(page.locator('[data-part=message]').last()).toContainText('Tour 11');
   const field = page.getByRole('textbox', { name: 'Message à Fleet' });
   await page.getByRole('main').evaluate((el) => (el.scrollTop = 0));
@@ -1294,6 +1295,7 @@ test('Enter starts a line, the button sends, so does Ctrl Enter, and no key is o
   await sent.toEqual(['Une ligne\nUne autre', 'Au clavier']);
 
   const keys = page.locator('kbd:visible');
+  await page.locator('[data-part=close-exchange]').tap();
   await page.getByRole('radio').first().tap();
   await expect(keys).toHaveCount(0);
   await visit(page, 'Mes PR');

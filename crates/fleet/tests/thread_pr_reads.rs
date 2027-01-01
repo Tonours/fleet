@@ -655,6 +655,147 @@ fn an_offline_sweep_costs_one_call_and_the_next_one_catches_up() {
     });
 }
 
+fn ci_reads(t: &T) -> Vec<(String, String, bool)> {
+    let raw = rusqlite::Connection::open(format!("{}/fleet.sqlite", t.env.dir)).expect("open");
+    let mut reads = raw
+        .prepare("SELECT thread,read_at,unobserved FROM ci_reads ORDER BY thread")
+        .expect("reads");
+    reads
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .expect("rows")
+        .collect::<rusqlite::Result<_>>()
+        .expect("read fences")
+}
+
+#[test]
+fn a_write_error_rolls_back_the_group_before_reporting_it() {
+    run(async {
+        for offline in [false, true] {
+            let t = setup().await;
+            if offline {
+                t.gh.set(&json!({ "graphql": { "stderr": OFFLINE } }));
+            }
+            let before = ci_reads(&t);
+            let log = t.env.log();
+            let raw =
+                rusqlite::Connection::open(format!("{}/fleet.sqlite", t.env.dir)).expect("open");
+            raw.execute_batch(
+                "CREATE TRIGGER reject_read BEFORE UPDATE ON ci_reads
+                 WHEN NEW.thread = 't2'
+                 BEGIN SELECT RAISE(ABORT, 'reject t2'); END;",
+            )
+            .expect("reject one write");
+            let error = t.env.threads.pr_sweep().await.expect_err("storage error");
+            assert!(error.message().contains("reject t2"));
+            assert_eq!(ci_reads(&t), before);
+            assert_eq!(t.env.log(), log);
+            raw.execute_batch("DROP TRIGGER reject_read")
+                .expect("repair writes");
+            t.sweep().await;
+            for ((id, at, unobserved), (old_id, old_at, _)) in ci_reads(&t).into_iter().zip(before)
+            {
+                assert_eq!(id, old_id);
+                assert!(at > old_at);
+                assert_eq!(unobserved, offline);
+            }
+        }
+    });
+}
+
+#[test]
+fn a_partial_query_and_a_failed_fallback_keep_the_other_reads() {
+    run(async {
+        let t = setup().await;
+        let before = ci_reads(&t);
+        t.gh.set(&json!({
+            "prs": [pull(1, "SUCCESS"), pull(3, "SUCCESS")],
+            "routes": [{ "argv": ["pr", "list"], "stderr": OFFLINE, "exit": 1 }],
+        }));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+        for ((id, at, unobserved), (_, old_at, _)) in ci_reads(&t).into_iter().zip(before) {
+            assert!(at > old_at);
+            assert_eq!(unobserved, id == "t2");
+        }
+    });
+}
+
+#[test]
+fn a_thread_ended_during_a_shared_outage_keeps_its_previous_read() {
+    run(async {
+        let t = setup().await;
+        let before = ci_reads(&t);
+        t.gh.set(&json!({
+            "graphql": { "stderr": OFFLINE, "delayMs": 400 },
+            "routes": [{ "argv": ["pr", "list"], "stderr": OFFLINE, "exit": 1 }],
+        }));
+        t.sweep_while(async { t.state("t2", ThreadState::Resolved) })
+            .await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+        for (current, previous) in ci_reads(&t).into_iter().zip(before) {
+            if current.0 == "t2" {
+                assert_eq!(current, previous);
+            } else {
+                assert!(current.1 > previous.1);
+                assert!(current.2);
+            }
+        }
+    });
+}
+
+#[test]
+fn an_answer_older_than_the_ci_fence_cannot_change_the_pr() {
+    run(async {
+        let t = setup_quiet(0);
+        use fleet::storage::db::CiChecks;
+        for id in ["t2", "t3"] {
+            t.state(id, ThreadState::Resolved);
+        }
+        let mut answer = on_branch(1, "FAILURE");
+        answer["delayMs"] = json!(400);
+        t.gh.set(&json!({ "routes": [answer] }));
+        let newer = "9999-01-01T00:00:00.000Z";
+        t.sweep_while(async {
+            t.env
+                .storage
+                .observe_ci("t1", "acme/app#1", "new", CiChecks::Running, newer)
+                .expect("record the newer read");
+        })
+        .await;
+        assert_eq!(ci_reads(&t), [("t1".into(), newer.into(), false)]);
+        assert_eq!(t.waiting("t1"), None);
+        assert!(t.env.storage.ci_incidents("t1").expect("CI").is_empty());
+
+        t.gh.set(&json!({ "stderr": OFFLINE, "exit": 1 }));
+        t.sweep().await;
+        assert_eq!(ci_reads(&t), [("t1".into(), newer.into(), false)]);
+    });
+}
+
+#[test]
+fn ci_recovery_continues_the_incident_after_a_shared_outage() {
+    run(async {
+        let t = setup().await;
+        t.github(&[pull(1, "FAILURE"), pull(2, "SUCCESS"), pull(3, "SUCCESS")]);
+        t.sweep().await;
+        t.gh.forget_calls();
+        t.gh.set(&json!({ "graphql": { "stderr": OFFLINE } }));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql"]);
+        assert!(ci_reads(&t).iter().all(|(_, _, unobserved)| *unobserved));
+        t.github(&[pull(1, "SUCCESS"), pull(2, "SUCCESS"), pull(3, "SUCCESS")]);
+        t.sweep().await;
+        let incident = t.env.storage.ci_incidents("t1").expect("CI");
+        assert_eq!(incident.len(), 1);
+        assert!(
+            incident[0]
+                .timeline("9999")
+                .contains("CI passed on the original commit")
+        );
+        assert!(ci_reads(&t).iter().all(|(_, _, unobserved)| !unobserved));
+    });
+}
+
 #[test]
 fn an_answer_dropped_because_the_thread_changed_is_asked_again() {
     run(async {

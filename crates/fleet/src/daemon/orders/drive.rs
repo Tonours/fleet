@@ -82,12 +82,13 @@ fn last_read(facts: &[OrderFact]) -> Result<Option<Pull>, serde_json::Error> {
 }
 
 /// The checks that an earlier Fleet named in a wake, with the PR as it read it: those in
-/// the first state alone, and none while another ran, was unread or could still come.
+/// the first state alone, and none while another ran or was unread, or while a base that
+/// requires none could still get one. A required one yet to come held no wake back: it
+/// named the failed ones all the same.
 fn told_earlier(pull: &Pull) -> Vec<Check> {
     let mut states = pull.checks.iter().map(|check| check.state);
     let unsettled = states.any(|state| matches!(state, CheckState::Running | CheckState::Unread))
-        || pull.unruled.as_ref().is_some_and(|unruled| unruled.waits)
-        || pull.awaited.is_some();
+        || pull.unruled.as_ref().is_some_and(|unruled| unruled.waits);
     let first = actionable(pull).into_iter().next().filter(|_| !unsettled);
     let held = first.map(|(_, held)| held).unwrap_or_default();
     held.into_iter().cloned().collect()
@@ -519,11 +520,6 @@ mod tests {
         let mut open = pull(&red);
         open["unruled"] = json!({"head": 1, "since": 1, "waits": true});
         assert!(told(open, &red).is_empty());
-        let absent = [("lint", Failed), ("macos", Missing)];
-        assert_eq!(told(pull(&absent), &absent), ["lint"]);
-        let mut open = pull(&absent);
-        open["awaited"] = json!({"runs": ["optional"], "since": 1, "late": false});
-        assert!(told(open, &absent).is_empty());
         for unknown in [Value::Null, json!({"number": "none"})] {
             assert!(told(unknown, &red).is_empty());
         }

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
-import { readTabs, writeTabs, type Tabs } from './inHand';
-import { localKeys, localStore } from './localKeys';
-import { host } from './phone';
+import { readTabs, writeTabs, type Tabs } from './inHand.ts';
+import { localKeys, localStore } from './localKeys.ts';
+import { host } from './phone.ts';
 
 /** Who draws a value that several parts of the page share. `useOf` draws again for what it takes of it alone. */
 function watched<T>(get: () => T) {

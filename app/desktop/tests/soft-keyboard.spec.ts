@@ -100,9 +100,11 @@ test('a talk read to its end leaves nothing under its message as the keyboard of
   const up = await top(field(page));
   await tell(page, left, full);
   await page.setViewportSize({ width, height: full });
+  await afterWorkspaceResize(page);
   await expect(page.locator('[data-compact]')).toHaveCount(1);
   await draw(page, 0);
-  await expect.poll(() => top(field(page))).toBe(up);
+  // The keyboard transform can round to a neighboring pixel at the resize boundary.
+  await expect.poll(async () => Math.abs(await top(field(page)) - up)).toBeLessThanOrEqual(1);
   await draw(page, 1);
   await expect.poll(() => top(field(page))).toBe(before);
 });

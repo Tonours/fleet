@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pocket, small } from './phone';
-import { afterWorkspaceResize, open, scrolls, seedMessages, visit } from './rig';
+import { afterWorkspaceResize, open, scrolls, seedMessages, settled, visit } from './rig';
 
 test.use(small);
 
@@ -123,15 +123,20 @@ test('a finger leads the field and the slash list, even over an earlier message'
   await expect(list).toBeVisible();
   await scrolls(page.getByRole('main'), 0);
   const read = await top(last(page));
-  const between = async () => (await field(page).boundingBox())!.y - (await list.evaluate((el) => el.getBoundingClientRect().bottom));
-  const gap = await between();
+  // The list slides into place as it opens.
+  await settled(page);
+  const input = await field(page).elementHandle();
+  const readGap = () => list.evaluate((menu, input) =>
+    input.getBoundingClientRect().top - menu.getBoundingClientRect().bottom, input);
+  const gap = await readGap();
   const finger = (to: number) => page.evaluate((to) => {
     dispatchEvent(new CustomEvent('fleet:keyboard', { detail: { from: 780, to, held: 456, time: 0, since: Date.now(), curve: [0, 1] } }));
   }, to);
   await finger(780);
   await finger(600);
   await expect.poll(() => bottom(box(page))).toBe(600);
-  await expect.poll(async () => Math.abs((await between()) - gap)).toBeLessThan(1);
+  // The keyboard and menu transforms can settle at fractional CSS pixels.
+  await expect.poll(async () => Math.abs(await readGap() - gap)).toBeLessThanOrEqual(1);
   await finger(456);
   await expect.poll(async () => [await top(last(page)), await bottom(box(page))]).toEqual([read, 456]);
   await finger(680);

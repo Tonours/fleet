@@ -657,6 +657,7 @@ fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
     }
     let command = step[0]["run"].as_str().expect("verdict command");
     let given = |results: [&str; 4], [daemon, window]: [&str; 2], signed: [&str; 4]| {
+        let android = if daemon == "true" || window == "true" { "true" } else { "false" };
         let values = [
             ("needs.scope.result", results[0]),
             ("needs.interface.result", results[1]),
@@ -664,6 +665,7 @@ fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
             ("needs.android.result", results[3]),
             ("needs.scope.outputs.daemon", daemon),
             ("needs.scope.outputs.window", window),
+            ("needs.scope.outputs.android", android),
             ("needs.interface.outputs.Linux", signed[0]),
             ("needs.interface.outputs.macOS", signed[1]),
             ("needs.native.outputs.Linux", signed[2]),
@@ -686,13 +688,16 @@ fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
     // GitHub gives an empty string for a system that signed nothing. The Macs do not sign for what a change leaves alone.
     for case in 0..144 {
         let answer = |place: u32| ["true", "", "false"][case / 16 / 3_usize.pow(place) % 3];
-        let scope @ [_, window] = [0, 1].map(answer);
+        let scope @ [daemon, window] = [0, 1].map(answer);
+        let android = if daemon == "true" || window == "true" { "true" } else { "false" };
         let signed = [0, 1, 2, 3].map(|place| ["passed", ""][case >> place & 1]);
         let [linux, mac, native_linux, native_mac] = signed.map(|name| name == "passed");
         let interface = linux && (mac || window == "false");
         let native = native_linux && (native_mac || scope == ["false"; 2]);
+        // When the scope leaves the APK alone, the android job is skipped, not successful.
+        let android_result = if android == "false" { "skipped" } else { "success" };
         assert_eq!(
-            given(["success"; 4], scope, signed),
+            given(["success", "success", "success", android_result], scope, signed),
             interface && native,
             "scope {scope:?}, signed {signed:?}"
         );
@@ -755,7 +760,10 @@ fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
 fn a_pull_request_takes_a_mac_only_for_what_it_touches() {
     use serde_json::json;
     let [ci, desktop] = ["ci.yml", "desktop.yml"].map(workflow_file);
-    for (workflow, outputs) in [(&ci, &["daemon"][..]), (&desktop, &["daemon", "window"])] {
+    for (workflow, outputs, step_ids) in [
+        (&ci, &["daemon"][..], &["scope"][..]),
+        (&desktop, &["daemon", "window", "android"][..], &["scope", "android"][..]),
+    ] {
         let job = &workflow["jobs"]["scope"];
         for key in ["if", "needs", "continue-on-error", "env", "defaults"] {
             assert!(job[key].is_null(), "{key} on the scope");
@@ -763,17 +771,20 @@ fn a_pull_request_takes_a_mac_only_for_what_it_touches() {
         let given = pairs(&job["outputs"]);
         assert!(given.iter().map(|(name, _)| name).eq(outputs));
         for (name, value) in given {
-            assert_eq!(value, format!("${{{{ steps.scope.outputs.{name} }}}}"));
+            let step_id = if name == "android" { "android" } else { "scope" };
+            assert_eq!(value, format!("${{{{ steps.{step_id}.outputs.{name} }}}}"));
         }
         let steps = steps(workflow, "scope");
-        let [checkout, scope] = steps.as_slice() else {
-            panic!("checkout, then the script: {steps:?}");
-        };
+        assert_eq!(steps.len(), 1 + step_ids.len(), "checkout + {step_ids:?}");
+        let checkout = &steps[0];
         assert_eq!(action(checkout), "actions/checkout");
         assert_eq!(checkout["with"]["fetch-depth"].as_u64(), Some(2));
-        assert_eq!(scope["id"].as_str(), Some("scope"));
+        for (i, id) in step_ids.iter().enumerate() {
+            let step = &steps[i + 1];
+            assert_eq!(step["id"].as_str(), Some(*id));
+        }
         assert_eq!(
-            commands(scope),
+            commands(&steps[1]),
             [r#"sh scripts/mac-scope.sh >> "$GITHUB_OUTPUT""#]
         );
     }

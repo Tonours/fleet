@@ -1406,7 +1406,7 @@
       > :not(:last-child) { order: 1 }
     }
   }
-  :is([data-part=day], [data-part=machine], [data-part=chief-page]) {
+  :is([data-part=day], [data-part=machine], [data-part=chief-page], [data-sheet-page]) {
     container: day / inline-size;
     --inset: var(--column);
     --foot: -2.5rem;
@@ -1478,7 +1478,7 @@
     .work { align-content: center; min-height: 2.75rem }
   }
   /* Under a hand each text keeps the lines that it had. */
-  :is([data-part=day], [data-part=machine])[data-hand] :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
+  :is([data-part=day], [data-part=machine], [data-sheet-page])[data-hand] :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
   /* It waited when the hand came, and keeps its place under it. What became of it is in ink, to be read there. */
   [data-part=works] :is([data-left] > .work, p[data-left]), [data-part=lead][data-left] > * { opacity: 0.55 }
   [data-left] > .work .fact { color: var(--foreground) }
@@ -1542,6 +1542,67 @@
         grid-template-columns: minmax(0, 1fr);
         > [data-variant] { justify-self: start; min-width: min(100%, 9.375rem); margin-top: 0.5rem }
       }
+    }
+  }
+  [data-part=evening] {
+    .evening-way {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: start;
+      gap: 0.5rem 1.25rem;
+      padding-block: 0.625rem;
+      &[data-left] { opacity: 0.55 }
+      > [data-variant], > div > [data-variant] { min-width: 8rem }
+    }
+    .evening-open {
+      margin: -0.25rem -0.375rem;
+      padding: 0.25rem 0.375rem;
+      border: 0;
+      border-radius: var(--radius-sm);
+      background-color: transparent;
+      cursor: pointer;
+      @variant hover { background-color: var(--accent) }
+      &:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
+    }
+    .evening-way + .evening-way { border-top: 1px solid var(--border) }
+    @media (pointer: coarse) {
+      .evening-way :is(> [data-variant], > div > [data-variant]) { min-height: 2.75rem }
+      .evening-open { min-height: 2.75rem }
+    }
+    @container day (width < 30rem) {
+      .evening-way {
+        grid-template-columns: minmax(0, 1fr);
+        > [data-variant], > div > [data-variant] { width: 100%; min-width: 0; min-height: 2.75rem }
+      }
+    }
+  }
+  [data-part=finished] {
+    .only {
+      display: flex;
+      gap: 0.25rem;
+      margin: 0.625rem -0.25rem -0.25rem;
+      padding: 0.25rem;
+      overflow-x: auto;
+      scrollbar-width: none;
+      > button {
+        flex-shrink: 0;
+        min-height: 2rem;
+        padding: 0.25rem 0.625rem;
+        border: 0;
+        border-radius: var(--radius-inside);
+        background-color: transparent;
+        font-size: 0.875rem;
+        line-height: 1.25rem;
+        font-weight: var(--font-weight-medium);
+        color: var(--muted-foreground);
+        cursor: pointer;
+        @variant hover { background-color: var(--accent); color: var(--foreground) }
+        &[aria-pressed=true] { background-color: var(--chosen); color: var(--foreground) }
+      }
+    }
+    @media (pointer: coarse) {
+      .only > button { min-height: 2.75rem; padding-inline: 0.75rem }
+      [data-part=load-more] { min-height: 2.75rem }
     }
   }
   /* The gesture stands over its rows. */

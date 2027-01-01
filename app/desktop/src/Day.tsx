@@ -70,6 +70,8 @@ interface Props {
   open: (work: Work) => void;
   /** Leads to what puts Fleet's own command back. */
   repair: () => void;
+  /** Quiet links at the foot of the day (« À ton retour », « Ce soir », « Travaux finis »). */
+  links?: readonly { label: string; open: () => void }[];
   /** Writes a new work. */
   create?: () => void;
   /** Goes to the field for the Chief. */
@@ -463,7 +465,7 @@ const Then = ({ works }: { works: readonly Work[] }) =>
  * What waits for the owner, by what they do of it, and what goes on without them. The first one stands open at the top.
  * Nothing changes place under a hand, so that a press never lands on another work.
  */
-export function Today({ day, acts, skew, offline, reading, whole, visit, unfolded, heading, tools, keys, request, strip, notes, open, repair, create, write }: Props) {
+export function Today({ day, acts, skew, offline, reading, whole, visit, unfolded, heading, tools, keys, request, strip, notes, open, repair, links, create, write }: Props) {
   const page = useRef<HTMLElement>(null);
   const over = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -637,6 +639,15 @@ export function Today({ day, acts, skew, offline, reading, whole, visit, unfolde
             {group('halted', 'À l’arrêt', halted, many, <p data-left={halted.every(({ left }) => left) || undefined}>{haltOf(halted.filter(({ end }) => !end))}</p>)}
           </div>
           <div ref={ghosts} aria-hidden inert className="pointer-events-none absolute inset-0" />
+        </div>
+      )}
+      {!reading && links && links.length > 0 && (
+        <div role="group" aria-label="Autres repères" data-part="day-links" className="mt-4 flex flex-wrap gap-x-5 gap-y-1 border-t border-border pt-3">
+          {links.map(({ label, open }) => (
+            <Button key={label} variant="link" className="border-0 px-0 py-1 font-normal no-underline phone:min-h-11" onClick={open}>
+              {label}
+            </Button>
+          ))}
         </div>
       )}
       {row.menu}

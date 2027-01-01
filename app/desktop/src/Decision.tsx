@@ -1313,6 +1313,7 @@ export function Decision({
       else settleSend.current?.(entry);
     };
     entry.notify = listener;
+    if (entry.wait !== undefined) tell(entry.wait);
     if (entry.done) settleSend.current?.(entry);
     return () => {
       if (entry.notify === listener) entry.notify = undefined;

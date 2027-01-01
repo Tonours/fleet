@@ -383,8 +383,9 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const { pr, tally, expectations: expected } = version.order;
   const newer = order.tally.versions > tally.versions ? order.tally.versions : undefined;
   const came = newer ? `Version ${newer} est là` : 'Un nouveau commit est là';
-  const { shown: sheetActive, visit } = useContext(SheetMount);
-  const cardOnScreen = shown && sheetActive;
+  const mount = useContext(SheetMount);
+  const cardOnScreen = shown && mount >= 0;
+  const visit = Math.max(0, mount);
   const closed = order.closedAt !== null;
   const orderQid = questionOf(order);
   const carried = !closed && question ? question.items : [];

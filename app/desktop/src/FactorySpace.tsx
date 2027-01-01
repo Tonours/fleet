@@ -111,8 +111,8 @@ function useSlide(ids: string, shown: boolean) {
   return list;
 }
 
-/** Whether a kept sheet is the active one, and how many times it became visible again. */
-export const SheetMount = createContext<{ shown: boolean; visit: number }>({ shown: true, visit: 0 });
+/** Visit counter of a kept sheet while active, or `-1` while hidden. Primitive so hidden sheets never redraw. */
+export const SheetMount = createContext(0);
 
 /** The sheet of a work in hand stays as its owner left it while they read another one. */
 function Kept({ shows, children }: { shows: boolean; children: ReactNode }) {
@@ -125,7 +125,7 @@ function Kept({ shows, children }: { shows: boolean; children: ReactNode }) {
   }
   if (shows && children !== last) keep(children);
   return (
-    <SheetMount value={{ shown: shows, visit }}>
+    <SheetMount value={shows ? visit : -1}>
       <Activity mode={shows ? 'visible' : 'hidden'}>
         <Hearing hears={shows}>{shows ? children : last}</Hearing>
       </Activity>

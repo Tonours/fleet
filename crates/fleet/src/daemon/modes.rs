@@ -136,6 +136,16 @@ pub(super) fn env_value<'a>(env: &'a [(String, String)], key: &str) -> Option<&'
         .map(|(_, value)| value.as_str())
 }
 
+fn home_setting<'a>(
+    kind: TranscriptKind,
+    configured: &'a Option<String>,
+    env: &'a [(String, String)],
+) -> Option<&'a str> {
+    configured
+        .as_deref()
+        .or_else(|| env_value(env, kind.home_env()))
+}
+
 /// A mode setting takes precedence over the daemon's base environment.
 pub fn homes_env(homes: &ConfiguredHomes, env: &[(String, String)]) -> Vec<(String, String)> {
     [
@@ -146,7 +156,7 @@ pub fn homes_env(homes: &ConfiguredHomes, env: &[(String, String)]) -> Vec<(Stri
     .into_iter()
     .filter_map(|(kind, home)| {
         let key = kind.home_env();
-        let value = home.as_deref().or_else(|| env_value(env, key))?;
+        let value = home_setting(kind, home, env)?;
         Some((key.to_string(), value.to_string()))
     })
     .collect()
@@ -252,13 +262,13 @@ fn launch_text(launch: &Launch, defaults: &Homes) -> String {
     value.to_string()
 }
 
-fn inherited_trace_homes(env: &[(String, String)]) -> Homes {
-    let home = |kind: TranscriptKind| env_value(env, kind.home_env()).map(str::to_string);
+pub(super) fn transcript_homes(homes: &ConfiguredHomes, env: &[(String, String)]) -> Homes {
+    let home = |kind, configured| home_setting(kind, configured, env).map(str::to_string);
     resolve_homes(
         &ConfiguredHomes {
-            claude: home(TranscriptKind::Claude),
-            codex: home(TranscriptKind::Codex),
-            pi: home(TranscriptKind::Pi),
+            claude: home(TranscriptKind::Claude, &homes.claude),
+            codex: home(TranscriptKind::Codex, &homes.codex),
+            pi: home(TranscriptKind::Pi, &homes.pi),
         },
         env_value(env, "HOME"),
     )
@@ -317,7 +327,7 @@ impl Moves {
         Self {
             configs,
             active,
-            trace_homes: inherited_trace_homes(env),
+            trace_homes: transcript_homes(&ConfiguredHomes::default(), env),
         }
     }
 
@@ -675,13 +685,18 @@ mod tests {
             ("HOME".into(), "/owner".into()),
             ("CODEX_HOME".into(), "/isolated".into()),
         ];
+        let defaults = ConfiguredHomes::default();
         let record: serde_json::Value =
-            serde_json::from_str(&launch_text(&launch, &inherited_trace_homes(&env))).unwrap();
+            serde_json::from_str(&launch_text(&launch, &transcript_homes(&defaults, &env)))
+                .unwrap();
         assert_eq!(record["traceHome"], "/isolated");
-        assert_eq!(inherited_trace_homes(&env[..1]).codex, "/owner/.codex");
         assert_eq!(
-            inherited_trace_homes(&[]),
-            resolve_homes(&Default::default(), None)
+            transcript_homes(&defaults, &env[..1]).codex,
+            "/owner/.codex"
+        );
+        assert_eq!(
+            transcript_homes(&defaults, &[]),
+            resolve_homes(&defaults, None)
         );
         assert!(record["home"].is_null());
         assert!(launch_value(&launch).get("traceHome").is_none());

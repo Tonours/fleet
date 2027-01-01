@@ -52,7 +52,7 @@ use crate::harness::run::{
 };
 use crate::harness::skills::skill_dirs;
 use crate::harness::transcripts::{
-    Budget, ContextSize, Homes, homedir, read_context_size, read_turn, resolve_homes,
+    Budget, ContextSize, Homes, homedir, read_context_size, read_turn,
 };
 use crate::harness::trust::create_trust_reader;
 use crate::host::alive::alive;
@@ -1509,7 +1509,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     if !shadow_processes.recover().await? {
         log("ahead: unreaped process identities retained; shadow execution waits");
     }
-    let homes = resolve_homes(&config.homes, None);
+    let homes = super::modes::transcript_homes(&config.homes, &base_env);
     let claude_home = config.homes.claude.clone().unwrap_or_else(homedir);
     let untrusted = Arc::new(Mutex::new(create_trust_reader(
         Path::new(&claude_home).join(".claude.json"),
@@ -3164,13 +3164,9 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let log = Rc::clone(&log);
         let threads = Rc::clone(&threads);
         let projects = fleet.projects.clone();
-        let skills = skill_dirs(
-            HarnessKind::Claude,
-            &resolve_homes(&config.homes, None),
-            &homedir(),
-        )
-        .into_iter()
-        .next();
+        let skills = skill_dirs(HarnessKind::Claude, &core.homes, &homedir())
+            .into_iter()
+            .next();
         let fallbacks: Vec<Option<String>> = config
             .slack
             .as_ref()

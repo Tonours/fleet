@@ -805,7 +805,7 @@ export async function tour(page: Page, visit: Visit) {
 }
 
 /** What opens, or goes off after a moment, is measured once it is there. A mark that turns has no end. */
-const settled = (page: Page) =>
+export const settled = (page: Page) =>
   page.evaluate(async () => {
     const ending = document.getAnimations().filter((one) => one.effect?.getComputedTiming().endTime !== Infinity);
     await Promise.allSettled(ending.map((one) => one.finished));

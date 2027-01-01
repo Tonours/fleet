@@ -34,6 +34,10 @@ test('inOpenFence detects open backtick and tilde fences while ignoring closed f
   assert.equal(inOpenFence('````\n```\n', 9), true, '3 backticks do not close a 4-backtick fence');
   assert.equal(inOpenFence('```inline```\n', 13), false, 'backtick in info string is inline code, not a fence');
   assert.equal(inOpenFence('hello\nworld', 11), false);
+  assert.equal(inOpenFence('```ts\ncode\n```', 14), false, 'backtick fence closed on the caret line');
+  assert.equal(inOpenFence('~~~sh\nhi\n~~~  ', 14), false, 'tilde fence closed on the caret line with trailing spaces');
+  assert.equal(inOpenFence('```ts\ncode\n``', 13), true, 'incomplete closing fence on the caret line stays open');
+  assert.equal(inOpenFence('```ts\ncode\n```foo', 14), true, 'closing ticks followed by text on the same line do not close the fence');
 });
 
 test('assemble joins words then chips in paste order with blank lines, and no leading blank line when words are empty', () => {

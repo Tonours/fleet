@@ -118,14 +118,33 @@ const message = '[data-part=composer] textarea';
 async function turnBack() {
   const full = await page.evaluate('innerHeight');
   const top = () => page.evaluate(`document.querySelector('${message}').getBoundingClientRect().top`);
-  await page.evaluate(`addEventListener('fleet:keyboard', () => {
-    window.beforeKeyboard = document.querySelector('${message}').getBoundingClientRect().top;
-  }, { once: true })`);
+  const before = await page.ask('textbox', /^Message à Fleet$/, function () {
+    this.scrollIntoView({ block: 'center' });
+    return this.getBoundingClientRect().top;
+  });
+  const position = () => page.evaluate(`(() => {
+    const field = document.querySelector('${message}');
+    return {
+      height: innerHeight,
+      top: field.getBoundingClientRect().top,
+      focused: document.activeElement === field,
+      moving: !!document.querySelector('[data-clips]'),
+    };
+  })()`);
   const going = () => page.evaluate(`innerHeight === ${full} && !!document.querySelector('[data-clips]')`);
-  await page.touch('textbox', /^Message à Fleet$/);
-  const before = await until('the field on its way up with the page still whole', async () => {
-    const start = await page.evaluate('window.beforeKeyboard');
-    return (await going()) && (await top()) < start - 4 && start;
+  let pressed = 0;
+  let retried = false;
+  await until('the field on its way up with the page still whole', async () => {
+    const seen = await position();
+    if (seen.height === full && seen.moving && seen.top < before - 4) return true;
+    // Rotation can swallow the first press. Retry only while the field
+    // has no focus and the keyboard has not started moving.
+    if (!pressed || (!retried && !seen.focused && !seen.moving && seen.height === full && Date.now() - pressed > 700)) {
+      retried = !!pressed;
+      await page.touch('textbox', /^Message à Fleet$/);
+      pressed = Date.now();
+    }
+    throw new Error(JSON.stringify({ before, ...seen }));
   });
   shell('input keyevent BACK');
   await until('back where it started', async () => !(await going()) && !(await typing()) && Math.abs(await top() - before) < 2);

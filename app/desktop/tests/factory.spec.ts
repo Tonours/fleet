@@ -2126,7 +2126,7 @@ const studyPage = (page: Page) => view(page).getByRole('article', { name: 'Analy
 const proposals = (page: Page) => studyPage(page).getByRole('region', { name: 'Propositions' }).locator(':scope > ul > li');
 const decision = (page: Page, title: string) => studyPage(page).getByRole('region', { name: 'Déjà décidées' }).locator('details').filter({ hasText: title }).first();
 
-function clippedControls(page: Page) {
+function horizontallyClippedControls(page: Page) {
   return view(page).evaluate((area) => {
     const controls = area.querySelectorAll('button, input, select, textarea, table, summary, p, h5, code');
     const outside = [area, ...controls].filter(el => {
@@ -2145,17 +2145,17 @@ function clippedControls(page: Page) {
 }
 
 async function fits(page: Page) {
-  expect(await clippedControls(page)).toEqual([]);
+  expect(await horizontallyClippedControls(page)).toEqual([]);
 }
 
-test('Factory learning detects a clipped control inside the factory or beyond the viewport', { tag: '@component' }, async ({ page }) => {
+test('Factory learning detects horizontal clipping inside the factory or beyond the viewport', { tag: '@component' }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await page.setContent(`<section aria-label="Usine" style="width: 500px">
     <button style="margin-left: 400px">Outside</button>
     <div style="width: 30px; overflow: hidden"><button style="width: 80px">Clipped</button></div>
     <button>Visible</button>
   </section>`);
-  expect(await clippedControls(page)).toEqual([
+  expect(await horizontallyClippedControls(page)).toEqual([
     expect.stringContaining('<section'), expect.stringContaining('>Outside<'), expect.stringContaining('>Clipped<'),
   ]);
 });

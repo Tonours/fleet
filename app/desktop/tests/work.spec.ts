@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Attempt, HistoryKey, Watch } from '../src/desktop';
-import { journal, open, poll, visit } from './rig';
+import { journal, open, poll, scrolls, visit } from './rig';
 
 const own = (page: Page) => page.getByRole('region', { name: 'Mes PR' });
 
@@ -583,10 +583,11 @@ for (const away of [false, true])
       const title = detail.locator('h1');
       const passage = detail.locator('[data-part=outcome]').filter({ hasText: rows[read].head });
       await expect(title).toHaveText('atelier/docs #1');
-      await passage.evaluate((el, above) => {
+      const to = await passage.evaluate((el, above) => {
         const scroller = el.closest<HTMLElement>('[data-part=sheet]')!;
-        scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - above;
+        return scroller.scrollTop + el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - above;
       }, above);
+      await scrolls(detail, to);
       const place = () =>
         passage.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest<HTMLElement>('[data-part=sheet]')!.getBoundingClientRect().top));
       expect(await place()).toBe(above);

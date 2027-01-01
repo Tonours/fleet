@@ -1350,7 +1350,11 @@ test('a large message covers the pinned question, keeps the reply and gives Esca
   await expand(box).click();
   await expect(question).toBeHidden();
   await expect(box.locator('[data-part=answers]')).toContainText(/Le Chief.*Garder le tri \?/);
-  await expect.poll(() => writing(field)).toMatchObject({ talk });
+  // The words make the page lower for a frame, and its end further: it is then back at the end that it has.
+  await expect.poll(() => field.evaluate((el, talk) => {
+    const scroller = el.closest('.scroller')!;
+    return Math.abs(scroller.scrollTop - Math.min(talk, scroller.scrollHeight - scroller.clientHeight));
+  }, talk)).toBeLessThanOrEqual(1);
   await field.fill('');
   await expect(reduce(box)).toBeVisible();
   await field.press('/');

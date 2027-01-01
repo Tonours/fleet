@@ -7,6 +7,7 @@ import { cn } from '#lib/utils';
 import { useBack } from './back';
 import { dateLabel, dated } from './board';
 import { CallRow, Hearing } from './Call';
+import { useLeftToSend } from './corrections';
 import type { Member, Scope } from './desktop';
 import { providerLabel, type DiscussionAction } from './Conversation';
 import { dueReviews, improvementsOf, improvingOf, isHalted, isMine, ordersOf, outageOf, ranked, sinceOf, waitingIn, type OrderRow } from './factory';
@@ -21,6 +22,10 @@ import { Marks, PullButton, Since } from './OrderFlow';
 import { OrderOutcome } from './OrderOutcome';
 import { Sheet } from './Sheet';
 import { useOrder, type Orders } from './useOrders';
+
+function Merge({ scope, pr }: { scope: Scope; pr: NonNullable<OrderRow['pr']> }) {
+  return useLeftToSend(scope, pr.url) ? <span>À renvoyer</span> : <PullButton pr={pr} merge short />;
+}
 
 type View = 'open' | 'closed' | 'study' | 'lines' | 'new';
 
@@ -369,7 +374,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
           {/* One array for both: an order that goes from one part to the other keeps the focus on its name. */}
           {[...lines.map((one) => {
             const flow = flowOf(one);
-            const { word, mark, act } = stateOf(one, byOf(one));
+            const { word, mark, act } = stateOf(one, byOf(one), memberOf(one));
             const mine = one.who === 'owner';
             const reach = mine && asks(one) ? answer(one.threadId) : undefined;
             const left = leftOf(one);
@@ -386,7 +391,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
                 <span className="order-doing">
                   {/* What the owner can do at once says more than the state. */}
                   {act === 'Fusionner' && one.pr ? (
-                    <PullButton pr={one.pr} merge short />
+                    <Merge scope={scope} pr={one.pr} />
                   ) : reach ? (
                     <Button variant="outline" className="py-0.25" onClick={reach}>
                       Répondre
@@ -580,7 +585,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
                 <OrderOutcome scope={scope} order={row} record={read.order.learning} offline={offline || recalled || !!lost} acted={orders.act} />
               )}
               listing={listing!}
-              state={stateOf(row, byOf(row))}
+              state={stateOf(row, byOf(row), memberOf(row))}
               member={memberOf(row)}
               by={byOf(row)}
               now={now}
@@ -592,6 +597,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
               answer={answer(row.threadId)}
               blocked={failure && isHalted(row) ? toOutage : undefined}
               work={work(row.threadId)}
+              start={own ? () => show('new') : undefined}
               up={back}
               onward={onward}
               aim={came}

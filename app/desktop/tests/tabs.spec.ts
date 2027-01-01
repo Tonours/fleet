@@ -1222,7 +1222,7 @@ test.describe('place', () => {
 
   test('A control that has left meanwhile leaves the keyboard to its page, and not to another one', { tag: '@flow' }, async ({ page }) => {
     const { chat } = await start(page, several().map((order) => ({ ...order, ...halted })));
-    const restarts = act(page).getByRole('button', { name: 'Relancer' });
+    const restarts = sheet(page).getByRole('button', { name: 'Relancer' });
     await visit(page, 'Usine');
     await look(page, 'Garder la session');
     await look(page, 'Thème sombre');
@@ -2030,7 +2030,7 @@ test.describe('place', () => {
     await before.focus();
     await visit(page, 'Usine');
     await look(page, 'Garder la session');
-    const restarts = act(page).getByRole('button', { name: 'Relancer' });
+    const restarts = sheet(page).getByRole('button', { name: 'Relancer' });
     await restarts.focus();
     await visit(page, 'Mes PR');
     await pullRow(page, 'Partager un lien').click();

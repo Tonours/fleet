@@ -43,7 +43,7 @@ export function useWalk(pages: ReturnType<typeof usePages> & { enter: (id: strin
       const column = every.findIndex((one) => one?.contains(at));
       const arrow = key.startsWith('Arrow');
       /** What scrolls keeps the keys that scroll it. The changes of a file also go left and right. */
-      if (arrow && (column < 0 || at.matches('pre') || (at.matches('.scroller') && /Up|Down/.test(key)))) return false;
+      if (arrow && (column < 0 || at.closest('pre') || (at.matches('.scroller') && /Up|Down/.test(key)))) return false;
       const names = every.flatMap((one, column) =>
         [...(one ? one.querySelectorAll<HTMLElement>(one === main.current ? named : '[data-item]') : [])]
           .filter((name) => !name.matches(idle) && (one === main.current ? shows(name) : name.getClientRects().length))

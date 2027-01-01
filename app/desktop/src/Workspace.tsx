@@ -77,6 +77,7 @@ import type { Pull } from './proofs';
 import { identity } from './requests';
 import { takeBack } from './correction';
 import { Calling, CallRow, useCall, useVoice, type Seat } from './Call';
+import { useCorrectionCounts } from './corrections';
 import { Conversation } from './Conversation';
 import { Stage, Today } from './Day';
 import { Machine } from './Machine';
@@ -165,7 +166,7 @@ interface Position {
 const placeOf = (space: Space, tab?: string) => (tab ? `${space}/${tab}` : space);
 
 /** What scrolls sideways keeps the arrows that move it. */
-const slides = (el: HTMLElement) => el.matches('pre') || (el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX));
+const slides = (el: HTMLElement) => !!el.closest('pre') || (el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX));
 
 const READABLE_BLOCK_SELECTOR = 'h1, h2, h3, h4, p, li, pre, blockquote, [data-part=web-link]';
 
@@ -509,9 +510,10 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** The orders are on their way. Without them the day would count too few works. */
   const reading = orders && !factory.page && !factory.failure;
   const closedOrders = factory.closed;
+  const corrections = useCorrectionCounts(props);
   const works = useMemo(
-    () => dayOf({ board, agents: roster.items, waits, orders: openOrders ?? [], past: closedOrders }),
-    [board, roster, waits, openOrders, closedOrders],
+    () => dayOf({ corrections, board, agents: roster.items, waits, orders: openOrders ?? [], past: closedOrders }),
+    [corrections, board, roster, waits, openOrders, closedOrders],
   );
   const known = picked && waits.find(({ key }) => key === picked.key);
   const lost = picked?.question?.id && d.decisions && picked.question.actionable &&
@@ -1452,7 +1454,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const key = useEffectEvent((e: KeyboardEvent) => {
     if (composing(e) || !(e.target instanceof HTMLElement)) return;
     const undoKey = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z';
-    if (undoKey && (listed || !behindModal(e)) && !e.defaultPrevented && !e.target.matches('input:not([type=checkbox], [type=radio]), textarea') && !e.target.isContentEditable) {
+    if (undoKey && (listed || !behindModal(e)) && !e.target.matches('input:not([type=checkbox], [type=radio]), textarea') && !e.target.isContentEditable) {
       if (undo.take()) e.preventDefault();
       return;
     }
@@ -1671,6 +1673,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       ) : first?.check ? (
         <Check
           item={first.check}
+          refresh={retry}
           name={first.name}
           whole={first.whole}
           target={props.target}

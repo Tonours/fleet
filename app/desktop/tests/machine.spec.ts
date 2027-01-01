@@ -483,7 +483,7 @@ test('Under a hand a work that asks something is still there, and a second one o
   const closed = { who: 'owner', action: 'PR #12 is closed: reopen it or abandon the order' } as const;
   chat.factory.orders = [session(), { ...theme(), ...closed }, one('suite', 'building', 'Suite de la session', { pr })];
   await expect.poll(() => names(page)).toEqual([...all, 'Suite de la session']);
-  await expect(work(page, 'Thème sombre du site').locator('[data-part=says]')).toHaveText('La PR #12 est fermée.');
+  await expect(work(page, 'Thème sombre du site').locator('[data-part=says]')).toHaveText('Sa PR a été fermée sans être fusionnée.');
 });
 
 /** This many agents blocked in a terminal, and repositories that Claude Code does not trust. */

@@ -286,6 +286,10 @@ test('an agent has a message: the text that made it leaves, and no other', () =>
   assert.deepEqual(delivered(typed(both, same + ', merci'), letter(tarifs, same)), typed(both, same + ', merci'));
   const under = propose(both, menu, []);
   assert.deepEqual(delivered(under, letter(tarifs, same)), propose({ own: same, proposals: [] }, menu, []), 'under a newer one too');
+  const [told, word] = ['1. src/a.ts:8\n   Un', { own: same, proposals: [] }];
+  assert.deepEqual(delivered(word, letter(undefined, told, same), told), { ...word, own: '' }, 'what was told over it is no text of its field');
+  assert.deepEqual(delivered(both, letter(tarifs, told, same), told), { own: same, proposals: [] });
+  assert.deepEqual(delivered(word, told, told), word, 'they left without it');
 });
 
 test('a take-back updates a touched question draft metadata while preserving the owner words', () => {

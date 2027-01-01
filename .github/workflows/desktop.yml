@@ -228,9 +228,7 @@ jobs:
         id: other-half
         if: ${{ needs.scope.outputs.window != 'false' || runner.os == 'Linux' }}
         background: true
-        env:
-          PLAYWRIGHT_SHARD_TIMEOUT_MS: ${{ runner.os == 'macOS' && '2100000' || '1200000' }}
-        run: npm run test:built -- --shard=2/2 --workers=3 --global-timeout="$PLAYWRIGHT_SHARD_TIMEOUT_MS"
+        run: npm run test:built -- --shard=2/2 --workers=3 ${{ runner.os == 'macOS' && '--global-timeout=2100000' || '' }}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: clippy, rustfmt

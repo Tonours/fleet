@@ -2004,13 +2004,21 @@ for (const [what, width, height] of [
   ['an answer in columns too low to hold it with its question', 1280, 570],
   ['the review of linked answers in a window too low for it', 1280, 350],
   ['the review of linked answers in a window that shows one at a time', 1280, 320],
+  ['the review of three long linked questions at 1280 x 560', 1280, 560],
 ] as const)
   test(`AC-2 · ${what} leaves once every question has shown again`, { tag: '@flow' }, async ({ page }) => {
     const linked = what.startsWith('the review');
+    const longLinked = what.includes('three long');
     await page.setViewportSize({ width, height });
     const rig = await open(page, undefined, true, true, {
       prepare: (chat) => {
         if (!linked) return long(chat);
+        if (longLinked) {
+          for (const q of chat.decisions.entries) {
+            q.text = `${q.text} Voici les conséquences détaillées pour la revue avant d’envoyer la réponse. `.repeat(5).trim();
+          }
+          return;
+        }
         // Keep the first question out of sight at the foot of the compact review.
         if (height >= 640) chat.decisions.item.options[0].label += '\nContacts\nDossiers\nÉquipes\nProjets\nMessages';
       },

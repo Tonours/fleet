@@ -1,6 +1,7 @@
 import { CopyButton } from './copy-button';
 
-function edges(box: HTMLPreElement | null) {
+/** Marks horizontal overflow on both edges of a scrollable `<pre>` for edge fades. */
+export function edges(box: HTMLPreElement | null) {
   if (!box) return;
   const read = () => {
     box.toggleAttribute('data-before', box.scrollLeft > 1);
@@ -9,7 +10,7 @@ function edges(box: HTMLPreElement | null) {
   read();
   const resize = new ResizeObserver(read);
   resize.observe(box);
-  resize.observe(box.firstElementChild!);
+  if (box.firstElementChild) resize.observe(box.firstElementChild);
   box.addEventListener('scroll', read, { passive: true });
   return () => {
     resize.disconnect();

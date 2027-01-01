@@ -3369,6 +3369,7 @@ fn moves_with(active: &str, extra: &str) -> Rc<fleet::daemon::modes::Moves> {
     Rc::new(Moves::new(
         Rc::new(ModeConfigs::new(&config, &loaded)),
         Some(active.to_string()),
+        &[],
     ))
 }
 

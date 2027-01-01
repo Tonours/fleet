@@ -1,4 +1,4 @@
-import { ArrowUpRight, ChevronLeft, CornerDownLeft, Ellipsis, GitBranch, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, CornerDownLeft, Ellipsis, GitBranch, RefreshCw } from 'lucide-react';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { CopyButton } from '#components/copy-button';
@@ -7,7 +7,7 @@ import { StatusLabel } from '#components/status-label';
 import { MenuRule, ToolLine, ToolMenu } from '#components/tool-menu';
 import { Button, firstClick } from '#components/ui/button';
 import { Textarea } from '#components/ui/textarea';
-import { useBack, type BackGesture } from './back';
+import { useBack } from './back';
 import { dated, dateLabel } from './board';
 import { providerLabel, type DiscussionAction } from './Conversation';
 import { useLeftToSend } from './corrections';
@@ -40,7 +40,7 @@ import { limited, type ChatReference } from './writing';
 
 const command = /Mac|iP/.test(navigator.userAgent) ? '⌘' : 'Ctrl';
 const problemText = (isReview: boolean) => ({
-  changed: isReview ? 'La révision a changé. Actualise Reviews.' : 'La révision a changé. Actualise le détail.',
+  changed: 'La révision a changé. Actualise le détail.',
   unavailable: isReview
     ? 'Lecture GitHub incomplète. Réessaie pour actualiser le détail.'
     : 'Lecture GitHub incomplète. Actualise le détail avant de poursuivre.',
@@ -279,7 +279,7 @@ function Handoff({
  */
 export const PersonalDetail = memo(
   function PersonalDetail({
-    scope, pr, hidden, active, up, upGesture, inspect, consult, discuss, talkAbout, onSent, omitted, review,
+    scope, pr, hidden, active, inspect, consult, discuss, talkAbout, onSent, omitted, review,
   }: {
     scope: Scope;
     pr: Personal;
@@ -287,16 +287,12 @@ export const PersonalDetail = memo(
     hidden: boolean;
     active: boolean;
     omitted: boolean;
-    /** Back to the list (`Reviews`) when opened from one of its rows. */
-    up?: () => void;
-    /** Back gesture for returning to the list. */
-    upGesture?: BackGesture;
     inspect?: ReviewResult;
     consult?: ReviewResult;
     discuss?: Discuss;
     talkAbout?: DiscussionAction;
     onSent?: () => void;
-    /** Present for a colleague's PR opened from Reviews / Aujourd’hui / À ton retour: reuses this sheet without merge or owner-only acts. */
+    /** Present for a colleague's PR opened from Aujourd’hui / À ton retour: reuses this sheet without merge or owner-only acts. */
     review?: ReviewSheetInfo;
   }) {
     const box = useRef<HTMLElement>(null);
@@ -565,7 +561,6 @@ export const PersonalDetail = memo(
       if (adrift() || document.activeElement?.matches('[data-hides=field] textarea')) heading.current?.focus({ preventScroll: true });
     }, [talking]);
 
-    useBack(active && !!up, () => up!(), 'sheet', upGesture);
     useBack(active && whole, closeTalk, 'sheet');
 
     function go(step: string) {
@@ -590,8 +585,7 @@ export const PersonalDetail = memo(
       if (e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent) || behindModal(e.nativeEvent) || !e.currentTarget.contains(e.target as Node)) return;
       const writes = e.target instanceof HTMLTextAreaElement;
       if (whole && !(writes && sided)) closeTalk();
-      else if (!writes && !up) return;
-      else if (!writes) up!();
+      else if (!writes) return;
       if (writes) heading.current?.focus({ preventScroll: true });
       e.preventDefault();
     }
@@ -982,12 +976,6 @@ export const PersonalDetail = memo(
           <div className="order-sheet">
             <header className="order-head">
               <div data-part="meta">
-                {up && (
-                  <Button variant="ghost" data-part="up" className="gap-1 px-1.5 text-[0.78125rem]/4.5 font-normal" onClick={up}>
-                    <ChevronLeft aria-hidden className="-ml-1.5 size-4" />
-                    Reviews
-                  </Button>
-                )}
                 <span>{pr.repo}</span>
                 <PullLink pr={{ number: pr.number, url: prUrl }} />
                 {(isReview ? review.latestAt : pr.updatedAt) && (

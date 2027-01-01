@@ -2216,6 +2216,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         adversaries: config.relay.adversaries.clone(),
         intake: config.linear.as_ref().map(|linear| linear.project.clone()),
         moves: Some(Rc::clone(&moves)),
+        status_dir: Some(options.data_dir.join("worktree-status")),
         one_shot: Some({
             let core = Rc::clone(&core);
             let herdr = Rc::clone(&herdr);

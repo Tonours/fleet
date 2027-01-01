@@ -56,6 +56,7 @@ pub fn git(cwd: &str, args: &[&str]) -> String {
     let output = Command::new(git_path())
         .args(["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t"])
         .args(args)
+        .env("GIT_LFS_SKIP_SMUDGE", "1")
         .output()
         .expect("run git");
     assert!(
@@ -628,6 +629,7 @@ fn make_deps(
         one_shot: None,
         intake: None,
         moves: None,
+        status_dir: None,
         size_ms: None,
         sweep_ms: None,
         pr_sweep_ms: None,

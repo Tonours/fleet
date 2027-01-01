@@ -102,7 +102,9 @@ export function fresh(tabs: Tabs, works: readonly Work[], unread = false, read?:
   const all = tabs.map((tab) => {
     const work = unread && tab.order ? undefined : same(works, tab);
     if (!work) return tab;
-    const { name, order = tab.order, thread = tab.thread, pr = tab.pr, at = tab.at } = work;
+    const { order = tab.order, thread = tab.thread, pr = tab.pr, at = tab.at } = work;
+    const fallback = work.pr && tab.pr === work.pr && work.name.toLowerCase() === work.pr.slice(work.pr.indexOf(':') + 1);
+    const name = fallback ? tab.name : work.name;
     const known = tab.name === name && tab.order === order && tab.thread === thread && tab.pr === pr && tab.at === at;
     return known ? tab : { ...tab, name, order, thread, pr, at };
   });
@@ -187,6 +189,7 @@ export function told(
     unknown,
     followed,
     requestsUnavailable,
+    requestsPartial,
     remembered,
     shown,
     drafted,
@@ -195,10 +198,12 @@ export function told(
     late?: Late;
     /** The same for what the orders say, which are read apart. */
     stale?: Late;
-    /** The pull requests of « Reviews », whether or not somebody asks for one still, and whether its review came to its end. */
+    /** The pull requests that Fleet follows for review, whether or not somebody asks for one still, and whether its review came to its end. */
     followed?: ReadonlyMap<string, boolean>;
     /** GitHub review requests could not be read in this snapshot. */
     requestsUnavailable?: boolean;
+    /** GitHub review requests were truncated in this snapshot (`requestsMore > 0`). */
+    requestsPartial?: boolean;
     /** Last known tab word per tab id, kept when review requests are unavailable. */
     remembered?: ReadonlyMap<string, string>;
     /** The orders that its owner launched since the window opened, and the one that its page could not read. */
@@ -225,6 +230,15 @@ export function told(
       };
     }
     const read = isReview ? followed?.get(tab.pr!) : undefined;
+    if (isReview && read === undefined && requestsPartial) {
+      return {
+        word: remembered?.get(tab.id) ?? 'Liste partielle',
+        says: 'La liste des demandes de review est partielle.',
+        mark: 'resting',
+        at: tab.at,
+        waits: false,
+      };
+    }
     const why = unread ?? (tab.at === line.length ? 'merged' : read !== undefined ? (read ? 'reviewed' : 'followed') : met ? 'lost' : launched?.has(tab.order!) ? 'starts' : tab.id === shown ? 'reading' : 'lost');
     return { ...lacks[why], at: tab.at, waits: false };
   }

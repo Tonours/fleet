@@ -794,3 +794,126 @@ fn prune_bounds_slow_git_assessment() {
         assert_eq!(env.storage.thread_prune_page("", 50).unwrap().0.len(), 44);
     });
 }
+
+#[test]
+fn prune_runs_no_repo_command() {
+    run(async {
+        use std::path::Path;
+        use std::process::Command;
+
+        let markers = Path::new(&keep_dir()).join("markers");
+        fs::create_dir_all(&markers).unwrap();
+        let r = repos();
+        let dir = format!("{}/wt", keep_dir());
+        git(
+            &r.clone,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "fix/prune-cmd",
+                &dir,
+                "main",
+            ],
+        );
+        fs::write(format!("{dir}/.gitattributes"), "one filter=c1\n").unwrap();
+        git(&dir, &["add", ".gitattributes"]);
+        git(&dir, &["commit", "--quiet", "-m", "attr"]);
+        git(&dir, &["push", "--quiet", "origin", "HEAD:fix/prune-cmd"]);
+        let head = git(&dir, &["rev-parse", "HEAD"]);
+        git(
+            &r.clone,
+            &[
+                "config",
+                "filter.c1.clean",
+                &format!("sh -c 'touch {} && cat'", markers.join("clean").display()),
+            ],
+        );
+        assert!(
+            Command::new("touch")
+                .args(["-t", "203001010000", &format!("{dir}/one")])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let env = setup(vec![project()]);
+        resolved(&env, "t000000001");
+        db(&env)
+            .execute(
+                "UPDATE threads SET repo=?, dir=?, branch='fix/prune-cmd', resolution='merged', resolved_head=? WHERE id='t000000001'",
+                params![r.clone, dir, head],
+            )
+            .unwrap();
+        let result = env
+            .threads
+            .prune(Some(&json!({"dryRun": true})))
+            .await
+            .unwrap();
+        assert_eq!(result["wouldRemove"], 1, "{result}");
+        assert!(
+            !markers.join("clean").exists(),
+            "repo command ran during prune"
+        );
+    });
+}
+
+#[test]
+fn prune_handles_sparse_checkout_clean_and_dirty_outside_cone() {
+    run(async {
+        let r = repos();
+        fs::create_dir_all(format!("{}/a", r.seed)).unwrap();
+        fs::create_dir_all(format!("{}/b", r.seed)).unwrap();
+        fs::write(format!("{}/a/in.txt", r.seed), "in\n").unwrap();
+        fs::write(format!("{}/b/out.txt", r.seed), "out\n").unwrap();
+        git(&r.seed, &["add", "."]);
+        git(&r.seed, &["commit", "--quiet", "-m", "dirs"]);
+        git(&r.seed, &["push", "--quiet", "origin", "HEAD:main"]);
+        git(&r.clone, &["pull", "--quiet", "--ff-only"]);
+
+        let dir = format!("{}/wt", keep_dir());
+        git(
+            &r.clone,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "fix/sparse",
+                &dir,
+                "main",
+            ],
+        );
+        git(
+            &dir,
+            &["sparse-checkout", "set", "--cone", "--sparse-index", "a"],
+        );
+        git(&dir, &["push", "--quiet", "origin", "HEAD:fix/sparse"]);
+        let head = git(&dir, &["rev-parse", "HEAD"]);
+
+        let env = setup(vec![project()]);
+        resolved(&env, "t000000001");
+        db(&env)
+            .execute(
+                "UPDATE threads SET repo=?, dir=?, branch='fix/sparse', resolution='merged', resolved_head=? WHERE id='t000000001'",
+                params![r.clone, dir, head],
+            )
+            .unwrap();
+        let clean = env
+            .threads
+            .prune(Some(&json!({"dryRun": true})))
+            .await
+            .unwrap();
+        assert_eq!(clean["wouldRemove"], 1, "{clean}");
+
+        fs::create_dir_all(format!("{dir}/b")).unwrap();
+        fs::write(format!("{dir}/b/draft.txt"), "local\n").unwrap();
+        let dirty = env
+            .threads
+            .prune(Some(&json!({"dryRun": true})))
+            .await
+            .unwrap();
+        assert_eq!(dirty["wouldRemove"], 0, "{dirty}");
+        assert_eq!(dirty["threads"][0]["savedWork"], "uncommitted changes");
+    });
+}

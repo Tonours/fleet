@@ -10,37 +10,39 @@
 use super::ahead_sandbox::CREDENTIAL_NAMES;
 use super::dispatch::Dispatcher;
 use super::machine_link::LinkError;
+use super::private_git::{
+    COMMON_ENV, Env, FsError, GitExecError, GitRaw, ID_FLAGS, MAX_PATH_BYTES, PRIV_FLAGS,
+    PrivateGitConfig, STATUS_FLAGS, ScratchDir, git_env, global_ignore_env, is_oid, mkdir700,
+    open_dir_nofollow as open_dir_nofollow_raw, os, parse_global_ignore_output, priv_env,
+    read_fd_bounded, run_git_raw, run_git_stream, safe_rel_segments,
+    setup_private_git as setup_private_git_raw, sweep_runtime_dir, write_private,
+};
 use super::proofs::{cut_bytes, is_bidi};
 use super::socket::{CallError, CallResult};
 use crate::harness::run::AbortSignal;
 use crate::harness::trust_check::{LinkedWorktree, LinkedWorktreeError, linked_worktree};
-use crate::peer::native::{kill, open_at_bytes};
+use crate::peer::native::open_at_bytes;
 use crate::storage::db::{DispatchState, Storage, ThreadKind, ThreadRecord, ThreadState};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
-use std::fmt::Write as _;
-use std::fs::{self, DirBuilder, File};
-use std::io::{ErrorKind, Read, Write};
+use std::fs::{self, File};
+use std::io::ErrorKind;
 use std::ops::ControlFlow;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime};
-use tokio::io::AsyncReadExt;
-use tokio::process::{Child, Command};
+use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::{Instant, timeout_at};
 
 pub const METHOD: &str = "desktop-agent-change";
 
 const PAGE_SIZE: usize = 20;
 const MAX_PAGES: usize = 150;
-const MAX_PATH_BYTES: usize = 1024;
 const MAX_PATCH_CHARS: usize = 4000;
 const MAX_FILE_BYTES: u64 = 512 * 1024;
 const MAX_META_BYTES: usize = 1024 * 1024;
@@ -49,23 +51,10 @@ const MAX_TREE_ENTRY_BYTES: usize = 64 * 1024;
 const MAX_SECRET_BLOBS: usize = 16_384;
 const MAX_CHILDREN: usize = 32;
 const CONCURRENCY: usize = 4;
-const REAP_GRACE: Duration = Duration::from_millis(250);
-const ID_FLAGS: &str = "--no-pager --no-optional-locks --no-replace-objects \
-    -c advice.graftFileDeprecated=false -c core.hooksPath=/dev/null \
-    -c core.fsmonitor=false -c core.pager=cat -c protocol.allow=never";
-const PRIV_FLAGS: &str =
-    "--no-pager --no-optional-locks --no-replace-objects -c core.attributesFile=/dev/null";
 const DIFF_BASE: &str = "diff-index --no-ext-diff --no-textconv --no-color \
     --ignore-submodules=dirty --submodule=short -M";
-const STATUS_FLAGS: &str = "--no-pager --no-replace-objects -c core.attributesFile=/dev/null";
 const STATUS_BASE: &str = "status --porcelain=v1 -z --untracked-files=all --ignored=no \
     --ignore-submodules=dirty --no-renames";
-const COMMON_ENV: &str = "LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-    GIT_ATTR_NOSYSTEM=1 GIT_TEMPLATE_DIR= GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 \
-    GIT_ALLOW_PROTOCOL=fleet-none GIT_GRAFT_FILE=/dev/null GIT_TERMINAL_PROMPT=0 \
-    GIT_ASKPASS=/usr/bin/false SSH_ASKPASS_REQUIRE=never GIT_PAGER=cat PAGER=cat";
-
-static REQUEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -126,7 +115,6 @@ struct RawFile {
     tracked: bool,
 }
 
-type Env = Vec<(OsString, OsString)>;
 enum WorktreeRead {
     File(Vec<u8>, bool),
     TooLarge,
@@ -139,16 +127,30 @@ enum StagedSlot {
     TooLarge,
     None,
 }
-enum GitRaw {
-    Exited(Option<i32>, Vec<u8>),
-    Truncated(Vec<u8>),
-}
 #[derive(Debug)]
 enum ReadError {
     Cancelled,
     Gone,
     Refused,
     Unavailable,
+}
+
+impl From<FsError> for ReadError {
+    fn from(e: FsError) -> Self {
+        match e {
+            FsError::Gone => Self::Gone,
+            FsError::IndexTooLarge | FsError::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
+impl From<GitExecError> for ReadError {
+    fn from(e: GitExecError) -> Self {
+        match e {
+            GitExecError::Cancelled => Self::Cancelled,
+            GitExecError::TimedOut | GitExecError::Unavailable => Self::Unavailable,
+        }
+    }
 }
 
 /// Shared reader for `desktop-agent-change` requests.
@@ -325,15 +327,39 @@ impl DraftChange {
         let (head, base) = r.resolve_commits(dir, base_ref).await?;
         let rt = self.runtime_dir.clone();
         let scratch = Arc::new(
-            run_blocking(deadline, signal, permit, move || ScratchDir::create(&rt)).await?,
+            run_blocking(deadline, signal, permit, move || {
+                ScratchDir::create(&rt).map_err(ReadError::from)
+            })
+            .await?,
         );
         let (global_ign, ign_partial) = r.resolve_global_ignore(&scratch.0).await?;
         let sha256 = head.len() == 64;
-        let (priv_git, exclude, excl_partial) = run_blocking(deadline, signal, permit, {
+        let priv_setup = run_blocking(deadline, signal, permit, {
             let (s, wt, h) = (Arc::clone(&scratch), wt.clone(), head.clone());
-            move || setup_private_git(&s.0, &wt, &h, sha256, global_ign.as_deref())
+            move || {
+                setup_private_git_raw(
+                    &s.0,
+                    &PrivateGitConfig {
+                        gitdir: &wt.gitdir,
+                        common: &wt.common,
+                        head: &h,
+                        sha256,
+                        global_ignore: global_ign.as_deref(),
+                        global_attributes: None,
+                        sparse_checkout: true,
+                        extra_core: "",
+                        copy_info_attributes: false,
+                    },
+                )
+                .map_err(ReadError::from)
+            }
         })
         .await?;
+        let (priv_git, exclude, excl_partial) = (
+            priv_setup.git_dir,
+            priv_setup.exclude_file,
+            priv_setup.exclude_partial,
+        );
         let (list_env, repo_env) = (priv_env(&priv_git, dir), priv_env(&priv_git, &scratch.0));
 
         let mut partial = excl_partial || ign_partial;
@@ -347,7 +373,7 @@ impl DraftChange {
             .run(dir, STATUS_FLAGS, &s_args, &st_env, MAX_META_BYTES)
             .await?
         {
-            GitRaw::Exited(Some(0), b) => b,
+            GitRaw::Exited(Some(0), b, _) => b,
             GitRaw::Truncated(b) => {
                 partial = true;
                 trim_nul(&b).to_vec()
@@ -495,7 +521,7 @@ impl PageCtx<'_> {
         args.push(OsStr::from_bytes(&item.raw_path).into());
 
         let bytes = match r.run(wt, PRIV_FLAGS, &args, env, 512 * 1024).await? {
-            GitRaw::Exited(Some(0), b) => b,
+            GitRaw::Exited(Some(0), b, _) => b,
             GitRaw::Truncated(_) => {
                 e.too_large = true;
                 return Ok(());
@@ -640,10 +666,28 @@ impl PageCtx<'_> {
                 )
                 .await?
             {
-                GitRaw::Exited(Some(0), out) => {
-                    for ((idx, _), line) in to_hash.iter().zip(out.split(|&b| b == b'\n')) {
-                        if self.sb.contains(line.trim_ascii_end()) {
-                            blob_secrets.insert(*idx);
+                GitRaw::Exited(Some(0), out, _) => {
+                    let trimmed = out.strip_suffix(b"\n").unwrap_or(&out);
+                    let hashes: Vec<&[u8]> = if trimmed.is_empty() {
+                        Vec::new()
+                    } else {
+                        trimmed
+                            .split(|&b| b == b'\n')
+                            .map(|line| line.trim_ascii_end())
+                            .collect()
+                    };
+                    if hashes.len() != to_hash.len()
+                        || hashes
+                            .iter()
+                            .any(|h| !std::str::from_utf8(h).is_ok_and(is_oid))
+                    {
+                        sb_ok = false;
+                        *top_partial = true;
+                    } else {
+                        for ((idx, _), hash) in to_hash.iter().zip(hashes) {
+                            if self.sb.contains(hash) {
+                                blob_secrets.insert(*idx);
+                            }
                         }
                     }
                 }
@@ -748,222 +792,6 @@ async fn run_blocking<T: Send + 'static>(
     }
 }
 
-fn sweep_runtime_dir(runtime_dir: &Path) {
-    if !fs::symlink_metadata(runtime_dir).is_ok_and(|m| m.file_type().is_dir()) {
-        return;
-    }
-    for e in fs::read_dir(runtime_dir).into_iter().flatten().flatten() {
-        if e.file_name().as_bytes().starts_with(b"req-") && e.file_type().is_ok_and(|t| t.is_dir())
-        {
-            let _ = fs::remove_dir_all(e.path());
-        }
-    }
-}
-
-/// Private 0700 per-request folder under the daemon runtime directory, removed on drop.
-struct ScratchDir(PathBuf);
-impl ScratchDir {
-    fn create(runtime_dir: &Path) -> Result<Self, ReadError> {
-        let real_dir = |p| fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir());
-        match fs::symlink_metadata(runtime_dir) {
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                if let Some(p) = runtime_dir.parent() {
-                    let _ = fs::create_dir_all(p);
-                }
-                if let Err(e) = mkdir700(runtime_dir)
-                    && !real_dir(runtime_dir)
-                {
-                    return Err(e);
-                }
-            }
-            Ok(m) if m.file_type().is_dir() => {}
-            _ => return Err(ReadError::Unavailable),
-        }
-        let _ = open_dir_nofollow(runtime_dir, ReadError::Unavailable)?
-            .set_permissions(fs::Permissions::from_mode(0o700));
-        let seq = REQUEST_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = runtime_dir.join(format!(
-            "req-{}-{seq}-{}",
-            std::process::id(),
-            crate::ids::uuid_v4()
-        ));
-        mkdir700(&path)?;
-        Ok(Self(path))
-    }
-}
-impl Drop for ScratchDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn mkdir700(path: &Path) -> Result<(), ReadError> {
-    DirBuilder::new()
-        .mode(0o700)
-        .create(path)
-        .map_err(|_| ReadError::Unavailable)
-}
-fn write_private(
-    path: &Path,
-    bytes: &[u8],
-    mode: u32,
-    mtime: Option<SystemTime>,
-) -> Result<(), ReadError> {
-    let mut f = File::options()
-        .write(true)
-        .create_new(true)
-        .mode(mode)
-        .open(path)
-        .map_err(|_| ReadError::Unavailable)?;
-    f.write_all(bytes).map_err(|_| ReadError::Unavailable)?;
-    if let Some(t) = mtime {
-        let _ = f.set_modified(t);
-    }
-    Ok(())
-}
-fn read_at_opt(
-    dir: &File,
-    name: &[u8],
-    max: u64,
-) -> Result<Option<(Vec<u8>, Option<SystemTime>)>, ReadError> {
-    match open_at_bytes(dir, name, libc::O_RDONLY | libc::O_NONBLOCK)
-        .and_then(|f| read_fd_bounded(f, max))
-    {
-        Ok((b, _, mtime)) => Ok(Some((b, mtime))),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(ReadError::Unavailable),
-    }
-}
-
-fn copy_shared_index(
-    real_fd: &File,
-    gd: &Path,
-    idx: &[u8],
-    sha256: bool,
-    rem: u64,
-) -> Result<(), ReadError> {
-    let oid_len = if sha256 { 32 } else { 20 };
-    if idx.len() < 12 + oid_len * 2 {
-        return Ok(());
-    }
-    let limit = idx.len() - oid_len;
-    let (mut pos, mut tries) = (limit.saturating_sub(8 + oid_len), 0usize);
-    loop {
-        if &idx[pos..pos + 4] == b"link"
-            && let Ok(raw_len) = idx[pos + 4..pos + 8].try_into()
-        {
-            let ext_len = u32::from_be_bytes(raw_len) as usize;
-            let oid = &idx[pos + 8..pos + 8 + oid_len];
-            if ext_len >= oid_len && pos + 8 + ext_len <= limit && oid.iter().any(|&b| b != 0) {
-                let mut name = String::from("sharedindex.");
-                for &b in oid {
-                    let _ = write!(name, "{b:02x}");
-                }
-                if let Some((sb, smtime)) = read_at_opt(real_fd, name.as_bytes(), rem)? {
-                    return write_private(&gd.join(&name), &sb, 0o600, smtime);
-                }
-                tries += 1;
-                if tries >= 4 {
-                    return Ok(());
-                }
-            }
-        }
-        if pos == 0 {
-            return Ok(());
-        }
-        pos -= 1;
-    }
-}
-
-fn setup_private_git(
-    scratch: &Path,
-    wt: &LinkedWorktree,
-    head: &str,
-    sha256: bool,
-    global_ignore: Option<&Path>,
-) -> Result<(PathBuf, PathBuf, bool), ReadError> {
-    let (gd, obj_info) = (scratch.join("git"), scratch.join("git/objects/info"));
-    for sub in [
-        gd.as_path(),
-        &gd.join("refs"),
-        &gd.join("objects"),
-        &obj_info,
-    ] {
-        mkdir700(sub)?;
-    }
-    let real_objs = wt.common.join("objects");
-    let alt_b = real_objs.as_os_str().as_bytes();
-    if alt_b.contains(&b'\n') {
-        return Err(ReadError::Unavailable);
-    }
-    write_private(
-        &obj_info.join("alternates"),
-        &[alt_b, b"\n"].concat(),
-        0o600,
-        None,
-    )?;
-    write_private(
-        &gd.join("HEAD"),
-        format!("{head}\n").as_bytes(),
-        0o600,
-        None,
-    )?;
-    let ext = if sha256 {
-        "[extensions]\n\tobjectFormat = sha256\n"
-    } else {
-        ""
-    };
-    let cfg = format!(
-        "[core]\n\trepositoryformatversion = {}\n\tbare = false\n\tquotePath = false\n\tsparseCheckout = true\n\tfsmonitor = false\n\tuntrackedCache = false\n\thooksPath = /dev/null\n\tpager = cat\n{ext}[advice]\n\tsparseIndexExpanded = false\n\tgraftFileDeprecated = false\n[protocol]\n\tallow = never\n",
-        usize::from(sha256)
-    );
-    write_private(&gd.join("config"), cfg.as_bytes(), 0o600, None)?;
-    let real_fd = open_dir_nofollow(&wt.gitdir, ReadError::Unavailable)?;
-    let rem = 64 * 1024 * 1024u64;
-    if let Some((idx, mtime)) = read_at_opt(&real_fd, b"index", rem)? {
-        write_private(&gd.join("index"), &idx, 0o600, mtime)?;
-        copy_shared_index(
-            &real_fd,
-            &gd,
-            &idx,
-            sha256,
-            rem.saturating_sub(idx.len() as u64),
-        )?;
-    }
-    let mut excl = Vec::new();
-    let mut excl_partial = false;
-    if let Some(p) = global_ignore.filter(|&p| p != Path::new("/dev/null")) {
-        match File::options()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC)
-            .open(p)
-            .and_then(|f| read_fd_bounded(f, 256 * 1024))
-        {
-            Ok((b, _, _)) => {
-                excl.extend_from_slice(&b);
-                if !excl.is_empty() && !excl.ends_with(b"\n") {
-                    excl.push(b'\n');
-                }
-            }
-            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
-            Err(_) => excl_partial = true,
-        }
-    }
-    let common_fd = open_dir_nofollow(&wt.common, ReadError::Unavailable)?;
-    match open_at_bytes(&common_fd, b"info", libc::O_RDONLY | libc::O_DIRECTORY) {
-        Ok(fd) => match read_at_opt(&fd, b"exclude", 256 * 1024) {
-            Ok(Some((b, _))) => excl.extend_from_slice(&b),
-            Ok(None) => {}
-            Err(_) => excl_partial = true,
-        },
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(_) => excl_partial = true,
-    }
-    let excl_path = scratch.join("exclude");
-    write_private(&excl_path, &excl, 0o600, None)?;
-    Ok((gd, excl_path, excl_partial))
-}
-
 fn copy_to_wt(wt: &Path, rel: &[u8], bytes: &[u8], exec: bool) -> Result<PathBuf, ReadError> {
     let segs = safe_rel_segments(rel).ok_or(ReadError::Unavailable)?;
     let mut target = wt.to_path_buf();
@@ -978,46 +806,11 @@ fn copy_to_wt(wt: &Path, rel: &[u8], bytes: &[u8], exec: bool) -> Result<PathBuf
     Ok(target)
 }
 
-fn safe_rel_segments(rel: &[u8]) -> Option<Vec<&[u8]>> {
-    let segs: Vec<&[u8]> = rel.split(|&b| b == b'/').collect();
-    let ok = |s: &&[u8]| {
-        !s.is_empty()
-            && *s != b"."
-            && *s != b".."
-            && !s.eq_ignore_ascii_case(b".git")
-            && !s.contains(&0)
-    };
-    (!segs.is_empty() && segs.iter().all(ok)).then_some(segs)
-}
-
 fn open_dir_nofollow(path: &Path, other_err: ReadError) -> Result<File, ReadError> {
-    let mut o = File::options();
-    o.read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC);
-    o.open(path).map_err(|e| {
-        if e.kind() == ErrorKind::NotFound {
-            ReadError::Gone
-        } else {
-            other_err
-        }
+    open_dir_nofollow_raw(path).map_err(|e| match e {
+        FsError::Gone => ReadError::Gone,
+        FsError::IndexTooLarge | FsError::Unavailable => other_err,
     })
-}
-
-fn read_fd_bounded(file: File, max: u64) -> std::io::Result<(Vec<u8>, bool, Option<SystemTime>)> {
-    let meta = file.metadata()?;
-    if !meta.is_file() {
-        return Err(std::io::Error::other("not regular"));
-    }
-    if meta.len() > max {
-        return Err(ErrorKind::FileTooLarge.into());
-    }
-    let (mtime, exec) = (meta.modified().ok(), meta.permissions().mode() & 0o111 != 0);
-    let mut buf = Vec::with_capacity((meta.len() as usize).min(64 * 1024));
-    file.take(max + 1).read_to_end(&mut buf)?;
-    if buf.len() as u64 > max {
-        return Err(ErrorKind::FileTooLarge.into());
-    }
-    Ok((buf, exec, mtime))
 }
 
 /// Walks every path segment from `root` with `O_NOFOLLOW`, rejecting symlinks,
@@ -1059,9 +852,6 @@ fn read_regular_file(root: &File, rel: &[u8]) -> WorktreeRead {
 
 fn state(name: &str) -> Value {
     json!({ "version": 1, "state": name })
-}
-fn is_oid(oid: &str) -> bool {
-    matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit())
 }
 fn clean_inline(s: &str, max: usize) -> bool {
     s.len() <= max && !s.chars().any(|c| c.is_control() || is_bidi(c))
@@ -1178,51 +968,12 @@ pub(crate) fn is_secret_path(path: &str) -> bool {
             }))
 }
 
-fn os(args: &[&str]) -> Vec<OsString> {
-    args.iter().map(OsString::from).collect()
-}
 fn diff_args(extra: &[&str]) -> Vec<OsString> {
     DIFF_BASE
         .split_whitespace()
         .chain(extra.iter().copied())
         .map(OsString::from)
         .collect()
-}
-
-fn priv_env(gd: &Path, wt: &Path) -> Env {
-    let (idx, objs) = (gd.join("index"), gd.join("objects"));
-    git_env(
-        COMMON_ENV,
-        &[
-            ("GIT_DIR", gd.as_os_str()),
-            ("GIT_OBJECT_DIRECTORY", objs.as_os_str()),
-            ("GIT_INDEX_FILE", idx.as_os_str()),
-            ("GIT_WORK_TREE", wt.as_os_str()),
-        ],
-    )
-}
-
-fn git_env(pairs: &str, extra: &[(&str, &OsStr)]) -> Env {
-    let path = std::env::var_os("PATH")
-        .unwrap_or_else(|| "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin".into());
-    let mut env = vec![("PATH".into(), path)];
-    env.extend(
-        pairs
-            .split_whitespace()
-            .filter_map(|p| p.split_once('='))
-            .map(|(k, v)| (k.into(), v.into())),
-    );
-    env.extend(extra.iter().map(|&(k, v)| (k.into(), v.to_owned())));
-    env
-}
-
-struct GroupGuard(Option<i32>);
-impl Drop for GroupGuard {
-    fn drop(&mut self) {
-        if let Some(pgid) = self.0.take() {
-            let _ = kill(-pgid, libc::SIGKILL);
-        }
-    }
 }
 
 struct GitRunner<'a> {
@@ -1263,7 +1014,8 @@ impl GitRunner<'_> {
         } {
             let spec = format!("{pfx}{base}^{{commit}}");
             let args = os(&["rev-parse", "HEAD^{commit}", &spec]);
-            let GitRaw::Exited(Some(0), out) = self.run(dir, ID_FLAGS, &args, &env, 4096).await?
+            let GitRaw::Exited(Some(0), out, _) =
+                self.run(dir, ID_FLAGS, &args, &env, 4096).await?
             else {
                 continue;
             };
@@ -1280,11 +1032,11 @@ impl GitRunner<'_> {
         let (head, tip) = pair.ok_or(ReadError::Unavailable)?;
         let mb = os(&["merge-base", "--", &tip, &head]);
         let base_oid = match self.run(dir, ID_FLAGS, &mb, &env, 4096).await? {
-            GitRaw::Exited(Some(0), b) => {
+            GitRaw::Exited(Some(0), b, _) => {
                 let s = String::from_utf8_lossy(&b).trim().to_owned();
                 is_oid(&s).then_some(s).ok_or(ReadError::Unavailable)?
             }
-            GitRaw::Exited(Some(1), _) => tip,
+            GitRaw::Exited(Some(1), _, _) => tip,
             _ => return Err(ReadError::Unavailable),
         };
         Ok((head, base_oid))
@@ -1295,17 +1047,9 @@ impl GitRunner<'_> {
         &mut self,
         scratch: &Path,
     ) -> Result<(Option<PathBuf>, bool), ReadError> {
-        let mut env = git_env(
-            "LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat PAGER=cat",
-            &[("GIT_CEILING_DIRECTORIES", scratch.as_os_str())],
-        );
-        env.extend(
-            ["HOME", "XDG_CONFIG_HOME"]
-                .into_iter()
-                .filter_map(|k| std::env::var_os(k).map(|v| (k.into(), v))),
-        );
+        let env = global_ignore_env(scratch);
         let args = os(&["config", "--global", "--path", "--get", "core.excludesFile"]);
-        let unset = match self
+        let raw = self
             .run(
                 scratch,
                 "--no-pager --no-optional-locks",
@@ -1313,25 +1057,8 @@ impl GitRunner<'_> {
                 &env,
                 MAX_PATH_BYTES * 4,
             )
-            .await?
-        {
-            GitRaw::Exited(Some(0), b) => {
-                let raw = b.strip_suffix(b"\n").unwrap_or(&b);
-                let path = (!raw.is_empty()).then(|| PathBuf::from(OsStr::from_bytes(raw)));
-                return Ok((path, false));
-            }
-            GitRaw::Exited(code, _) => code == Some(1),
-            GitRaw::Truncated(_) => false,
-        };
-        let env_p = |k, sub| {
-            std::env::var_os(k)
-                .filter(|v| !v.is_empty())
-                .map(|d| PathBuf::from(d).join(sub))
-        };
-        let path =
-            env_p("XDG_CONFIG_HOME", "git/ignore").or_else(|| env_p("HOME", ".config/git/ignore"));
-        let partial = !unset && path.is_some();
-        Ok((path, partial))
+            .await?;
+        Ok(parse_global_ignore_output(raw))
     }
 
     async fn collect_secret_blobs(
@@ -1404,7 +1131,7 @@ impl GitRunner<'_> {
         partial: &mut bool,
     ) -> Result<Vec<u8>, ReadError> {
         match self.run(cwd, PRIV_FLAGS, args, env, MAX_META_BYTES).await? {
-            GitRaw::Exited(Some(0), b) => Ok(b),
+            GitRaw::Exited(Some(0), b, _) => Ok(b),
             GitRaw::Truncated(b) => {
                 *partial = true;
                 Ok(trim_nul(&b).to_vec())
@@ -1421,22 +1148,21 @@ impl GitRunner<'_> {
         env: &Env,
         max_bytes: usize,
     ) -> Result<GitRaw, ReadError> {
-        let mut out = Vec::new();
-        let code = self
-            .run_stream(cwd, flags, args, env, max_bytes, |chunk| {
-                if out.len() + chunk.len() > max_bytes {
-                    out.extend_from_slice(&chunk[..max_bytes - out.len()]);
-                    ControlFlow::Break(())
-                } else {
-                    out.extend_from_slice(chunk);
-                    ControlFlow::Continue(())
-                }
-            })
-            .await?;
-        Ok(match code {
-            Some(c) => GitRaw::Exited(Some(c), out),
-            None => GitRaw::Truncated(out),
-        })
+        let deadline = self.take_slot()?;
+        run_git_raw(
+            self.git,
+            cwd,
+            flags,
+            args,
+            env,
+            None,
+            deadline,
+            Some(self.signal),
+            Some(self.permit),
+            max_bytes,
+        )
+        .await
+        .map_err(ReadError::from)
     }
 
     async fn run_stream(
@@ -1449,79 +1175,22 @@ impl GitRunner<'_> {
         on_out: impl FnMut(&[u8]) -> ControlFlow<()>,
     ) -> Result<Option<i32>, ReadError> {
         let deadline = self.take_slot()?;
-        let mut cmd = Command::new(self.git);
-        cmd.args(flags.split_whitespace())
-            .arg("-C")
-            .arg(cwd)
-            .args(args)
-            .env_clear()
-            .envs(env.iter().map(|(k, v)| (k, v)))
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .process_group(0)
-            .kill_on_drop(true);
-        let mut child = crate::exec::spawn(&mut cmd)
-            .await
-            .map_err(|_| ReadError::Unavailable)?;
-        let guard = GroupGuard(child.id().and_then(|p| i32::try_from(p).ok()));
-        let res = tokio::select! {
-            biased;
-            () = self.signal.wait_aborted() => Err(ReadError::Cancelled),
-            r = timeout_at(deadline, drain_child(&mut child, max_err, on_out)) => r.unwrap_or(Err(ReadError::Unavailable)),
-        };
-        drop(guard);
-        if !matches!(res, Ok(Some(_))) {
-            let wait = async move {
-                let _ = child.wait().await;
-            };
-            reap(wait, self.permit).await;
-        }
-        res
-    }
-}
-
-/// Waits a moment for a killed child. One that the kernel still holds keeps
-/// its permit, so stuck reads stay bounded, but no longer keeps the request.
-async fn reap(wait: impl Future<Output = ()> + Send + 'static, permit: &Arc<OwnedSemaphorePermit>) {
-    let mut wait = Box::pin(wait);
-    if timeout(REAP_GRACE, &mut wait).await.is_err() {
-        let hold = Arc::clone(permit);
-        tokio::spawn(async move {
-            wait.await;
-            drop(hold);
-        });
-    }
-}
-
-async fn drain_child(
-    child: &mut Child,
-    max_err: usize,
-    mut on_out: impl FnMut(&[u8]) -> ControlFlow<()>,
-) -> Result<Option<i32>, ReadError> {
-    let (Some(mut out_r), Some(mut err_r)) = (child.stdout.take(), child.stderr.take()) else {
-        return Err(ReadError::Unavailable);
-    };
-    let (mut err_n, mut o_open, mut e_open) = (0usize, true, true);
-    let (mut ob, mut eb) = ([0u8; 16384], [0u8; 4096]);
-    while o_open || e_open {
-        tokio::select! {
-            r = out_r.read(&mut ob), if o_open => match r {
-                Ok(0) | Err(_) => o_open = false,
-                Ok(n) if on_out(&ob[..n]).is_break() => return Ok(None),
-                Ok(_) => {}
-            },
-            r = err_r.read(&mut eb), if e_open => match r {
-                Ok(0) | Err(_) => e_open = false,
-                Ok(n) => { err_n += n; if err_n > max_err { return Ok(None); } }
-            },
-        }
-    }
-    child
-        .wait()
+        run_git_stream(
+            self.git,
+            cwd,
+            flags,
+            args,
+            env,
+            None,
+            deadline,
+            Some(self.signal),
+            Some(self.permit),
+            max_err,
+            on_out,
+        )
         .await
-        .map(|s| Some(s.code().unwrap_or(1)))
-        .map_err(|_| ReadError::Unavailable)
+        .map_err(ReadError::from)
+    }
 }
 
 fn record_secret_blob(entry: &[u8], empty: &[u8], blobs: &mut HashSet<Vec<u8>>) -> bool {
@@ -1827,11 +1496,11 @@ mod tests {
         let slots = Arc::new(Semaphore::new(1));
         let permit = Arc::new(Arc::clone(&slots).acquire_owned().await.unwrap());
         let (end, ended) = tokio::sync::oneshot::channel::<()>();
-        let reaped = reap(
+        let reaped = super::super::private_git::reap(
             async move {
                 let _ = ended.await;
             },
-            &permit,
+            Some(&permit),
         );
         tokio::time::timeout(Duration::from_secs(5), reaped)
             .await

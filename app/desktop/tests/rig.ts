@@ -142,7 +142,7 @@ export const here = (page: Page) => places(page).locator('[aria-current=page]');
 /** The day, first along the top. It says how many works wait there after its name. */
 export const today = (page: Page) => places(page).locator('[data-tab=day]');
 /** The views of before. One menu holds them. */
-export type View = 'Usine' | 'Reviews';
+export type View = 'Usine';
 export const viewOf = (page: Page, view: View) => page.getByRole('menuitem', { name: new RegExp(`^${view}`) });
 export const otherViews = (page: Page) => page.getByRole('button', { name: 'Autres vues' });
 /** Goes to the day, or to one of the other views. Without an order, Usine writes the first one. */
@@ -759,15 +759,12 @@ export async function tour(page: Page, visit: Visit) {
   rig.chat.decisions.flags.change = 'none';
 
   await page.getByRole('main').focus();
-  await page.keyboard.press('r');
-  await visit('Reviews', null);
   for (const key of ['?', 'Control+k']) {
     await page.keyboard.press(key);
     await visit(key === '?' ? 'Aide' : 'Recherche', null);
     await page.keyboard.press('Escape');
   }
 
-  await page.keyboard.press('0');
   await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await visit('Ta PR · détail', null);
   const entry = page.getByRole('button', { name: 'Voir le résultat' });

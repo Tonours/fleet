@@ -100,14 +100,15 @@ import { cancelLeaving, consumeBackScroll, consumeLeft, type BarSwipeSpec } from
 import { PullsDialog } from './Moved';
 import { QueuedMessages, useChiefQueue } from './ChiefQueue';
 import { useReturn } from './Return';
-import { followedReviews, Reviews } from './Reviews';
+import { FollowedReviews, Reviews, useReviewArchive } from './Reviews';
+import { followedReviews, reviewPartial, reviewRequestsCapped } from './reviewState';
 import { Pages, usePages, type List } from './Pages';
 import { watchdog } from './Titles';
 import { Undo, useUndo } from './undo';
 import { useAnswers } from './useAnswers';
 import { useMoved } from './useMoved';
 import { named, useWalk } from './useWalk';
-import { useNews, useVisit } from './visits';
+import { useVisit } from './visits';
 import { about, agentOf, countOf, firstAsked, handed, waitingList, type Waiting } from './waiting';
 import { Personal } from './Work';
 import { dayOf, inTerminal, sheetQuestionsOf, type Mine, type Work } from './works';
@@ -306,7 +307,7 @@ const pageOf = (space: Space) =>
 /** What stands beside a work in its view and shows something else there: the list, its filter, the head, the way back to them. The row of the work itself is a part of it. */
 const isBeside = (el: Element) =>
   !el.matches('[data-item][aria-current=true]') &&
-  !!(el.closest('#factory-pane') ? !el.closest('.order-one') || el.matches('[data-part=up]') : el.closest('.decision-desk > aside:first-child, [data-list]') || el.matches('[type=search]'));
+  !!(el.closest('#factory-pane') ? !el.closest('.order-one') || el.matches('[data-part=up]') : el.closest('[data-list]') || el.matches('[type=search]'));
 
 export const Workspace = memo(function Workspace(props: Props) {
   const { board, main, retry, announce, offer, tools: slot, entries, stopped } = props;
@@ -501,7 +502,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const roster = useMemo(() => observedAgents(board, {
     offline: props.disabled, target: props.target, connection: daemonKey, sleeping: true, finished: true,
   }), [board, props.disabled, props.target, daemonKey, props.day]);
-  const [reviewJump, setReviewJump] = useState<{ target?: string; seq: number; here?: boolean }>();
+  const [reviewJump, setReviewJump] = useState<{ target?: string; seq: number }>();
   const [personalJump, setPersonalJump] = useState<{ pull: string; seq: number }>();
   const [notice, setNotice] = useState(d.feed.reset);
   /** By view, and by work in hand. */
@@ -764,9 +765,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     return () => place.removeEventListener('pointerleave', leave);
   }, [day, lost, known, top]);
 
-  const news = useNews(props, space);
   useLayoutEffect(() => {
-    if ((space === 'factory' && !orders) || (space === 'settled' && !d.dialogue) || (space === 'personal' && !tab)) go('day');
+    if ((space === 'factory' && !orders) || (space === 'settled' && !d.dialogue) || ((space === 'personal' || space === 'reviews') && !tab)) go('day');
   }, [space, orders, d.dialogue, tab]);
 
   /** A title that takes the focus shows it once a key was used: not when the app opens, nor after a click. */
@@ -825,9 +825,10 @@ export const Workspace = memo(function Workspace(props: Props) {
   const seen = (hour: string): Late => ({ of: dated('de', hour, new Date().toISOString()), at: dated('à', hour, new Date().toISOString()) });
   /** The order that Usine was asked for and could not read. */
   const [unknown, lose] = useState<string>();
-  /** The older attempts that « Reviews » was asked for. */
+  /** The older attempts that colleague review tracking was asked for. */
   const [attempts, setAttempts] = useState<HistoryPage[]>([]);
-  const followed = useMemo(() => followedReviews(board, attempts.flatMap(({ items }) => items)), [board, attempts]);
+  const reviewArchive = useReviewArchive(props, day || space === 'reviews', attempts, setAttempts, retry, loaded);
+  const followed = useMemo(() => followedReviews(board, reviewArchive.archive.flatMap(({ items }) => items)), [board, reviewArchive.archive]);
   const [personalRead, readPersonal] = useState<string>();
   const [reviewRead, readReview] = useState<string>();
   const pull = space === 'personal' ? personalRead : space === 'reviews' ? reviewRead : undefined;
@@ -851,6 +852,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     unknown,
     followed,
     requestsUnavailable: !board.prs?.requests,
+    requestsPartial: reviewPartial(board),
     orders: reading ? 'reading' : orders && !factory.page ? 'failed' : undefined,
     late: props.disabled ? seen(hour) : undefined,
     stale: orders && factory.failure && factory.page ? seen(factory.page.at) : undefined,
@@ -881,7 +883,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** The sheet of an order takes the whole window. */
   const alone = !!sheeted && !(led?.starts && led.id === sheeted && begun !== led);
   /** The sheet of a lone PR or a colleague's PR takes the whole window too. */
-  const personalSheet = (space === 'personal' && !!tab) || (space === 'reviews' && !!d.dialogue && !!tab);
+  const personalSheet = (space === 'personal' || space === 'reviews') && !!tab;
   const flanked = roomy && space === 'factory' && !alone && !!d.dialogue;
   const home = (!!d.dialogue || outbox.items.length > 0) && (sheet || flanked);
   const chiefVisible = !!d.dialogue && (flanked || (sheet && (sided || exchangeOpen)));
@@ -933,7 +935,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   function handOver(to: Space, work: string, target?: string) {
     const reads = target && main.current?.querySelector(`[data-target="${CSS.escape(target)}"][aria-current=true]`);
     if (reads && positions.current[to]) positions.current[placeOf(to, work)] ??= { ...positions.current[to], target };
-    if (to !== 'personal' && (to !== 'reviews' || !d.dialogue)) positions.current[to] = undefined;
+    if (to !== 'personal' && to !== 'reviews') positions.current[to] = undefined;
   }
 
   /** Goes to a view, for itself or for a work in hand. Inside Fleet the page that comes takes the focus by itself. */
@@ -1640,7 +1642,10 @@ export const Workspace = memo(function Workspace(props: Props) {
       };
     }
     const reviewTarget = pullKey('reviews', parsed);
-    if (board.prs?.requests?.some((item) => pullKey('reviews', item) === reviewTarget)) {
+    if (
+      board.prs?.requests?.some((item) => pullKey('reviews', item) === reviewTarget) ||
+      reviewArchive.items.some(({ group }) => pullKey('reviews', group) === reviewTarget)
+    ) {
       return () => {
         setDialog(undefined);
         follow({ space: 'reviews', target: reviewTarget });
@@ -1686,12 +1691,12 @@ export const Workspace = memo(function Workspace(props: Props) {
     return take(work, { to: 'pull', space }, subject ? capital(subject) : target.slice(space.length + 1));
   }
 
-  /** Opens a colleague's pull request from a row of « Reviews » as a work on the shared sheet. */
+  /** Opens a colleague's pull request as a work on the shared sheet. */
   function openReview(pr: { repo: string; number: number }) {
     const target = pullKey('reviews', pr);
     const work = takePull('reviews', target);
     go('reviews', false, true, work);
-    setReviewJump((was) => ({ target, seq: (was?.seq ?? 0) + 1, here: true }));
+    setReviewJump((was) => ({ target, seq: (was?.seq ?? 0) + 1 }));
     aim({ space: 'reviews', target });
   }
 
@@ -1699,7 +1704,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const soughtIn = (space: Space) => (space === 'reviews' ? reviewJump?.target : space === 'personal' && personalJump ? `personal:${personalJump.pull}` : undefined);
   /** Shows a pull request in its view, whatever was filtered there. */
   function seek(space: Space, target?: string) {
-    if (space === 'reviews') setReviewJump((was) => ({ target, seq: (was?.seq ?? 0) + 1, here: false }));
+    if (space === 'reviews') setReviewJump((was) => ({ target, seq: (was?.seq ?? 0) + 1 }));
     if (space !== 'personal' || !target) return;
     setPersonalJump((was) => ({ pull: target.slice(space.length + 1), seq: (was?.seq ?? 0) + 1 }));
   }
@@ -1773,10 +1778,11 @@ export const Workspace = memo(function Workspace(props: Props) {
       return;
     }
 
-    go(to.space, to.space === 'day', true, to.target && takePull(to.space, to.target, work), linked);
+    const dest: Space = (to.space === 'personal' || to.space === 'reviews') && !to.target ? 'day' : to.space;
+    go(dest, dest === 'day', true, to.target && takePull(dest, to.target, work), linked);
     setDialog(undefined);
-    seek(to.space, to.target);
-    aim(to);
+    seek(dest, to.target);
+    aim({ ...to, space: dest });
   }
 
   useLayoutEffect(() => {
@@ -1874,7 +1880,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     came.current = space;
     if (from === space || consumeLeft()) return;
     const split = main.current?.closest('[data-part=split]');
-    const places: Space[] = [...all, 'personal', 'machine', 'settled', 'back', 'evening', 'finished'];
+    const places: Space[] = [...all, 'personal', 'reviews', 'machine', 'settled', 'back', 'evening', 'finished'];
     arrive(sheet ? daySlot : space === 'factory' ? factorySlot : roomy ? split : split?.firstElementChild, places.indexOf(space) > places.indexOf(from));
   }, [space]);
   /** The keys of the answers act as soon as the app opens. */
@@ -1922,13 +1928,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     const row: HTMLElement | null =
       (found && (found.querySelector<HTMLElement>(':scope > :is(summary, h1, h2)') ?? found)) || null;
     if (row) {
-      const isPullRow = row.matches('[data-part="reviews-desk"] button[data-pull]');
-      const target =
-        isPullRow && !row.getClientRects().length
-          ? section?.querySelector<HTMLElement>('[data-part=sheet]:not([hidden]) h1') ?? row
-          : row.matches('[data-part=sheet]')
-            ? row.querySelector<HTMLElement>('h1') ?? row
-            : row;
+      const target = row.matches('[data-part=sheet]') ? row.querySelector<HTMLElement>('h1, [data-part=missing-pull]') ?? row : row;
       if (!target.matches('button, summary') && target.tabIndex < 0) target.tabIndex = -1;
       if (!target.closest('[data-part=sheet]')) target.scrollIntoView({ block: 'center' });
       target.focus({ preventScroll: true });
@@ -2334,7 +2334,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const n = works.waits.length + (works.outage ? 1 : 0);
   /** What goes on from a work that is over: the first one that waits for its owner, but for itself. */
   const upNext = works.waits.find((work) => inHand.on && !same([inHand.on], work));
-  const atLeast = !!board.prs && board.prs.read < board.prs.total;
+  const atLeast = (!!board.prs && board.prs.read < board.prs.total) || reviewRequestsCapped(board) || d.requestsMore > 0;
   const toMe = (n: number, more = false) => (n ? { word: `${more ? 'au moins ' : ''}${n} pour toi`, mine: true } : {});
   const counted = reading
     ? { word: 'lecture…', mine: false }
@@ -2365,7 +2365,6 @@ export const Workspace = memo(function Workspace(props: Props) {
       letters={letters}
       news={{
         factory: inFactory.word,
-        reviews: news.reviews && 'nouvelle demande',
       }}
       go={(id) => {
         if (id === 'factory' && writes) setLed({});
@@ -2373,13 +2372,11 @@ export const Workspace = memo(function Workspace(props: Props) {
       }}
     />
   );
-  const listedRequests = useMemo(() => {
-    if (!inspect) return [];
-    return [...works.waits, ...works.going, ...works.halted].flatMap((work) => {
+  const listedIn = (rows: readonly Work[]) =>
+    !inspect ? [] : rows.flatMap((work) => {
       const match = work.pr && /^personal:(.+)#(\d+)$/.exec(work.pr);
       return match ? [{ repo: match[1], number: Number(match[2]) }] : [];
     });
-  }, [inspect, works]);
   const ofOrders: WorkActs = {
     scope: props,
     orders: d.lines ? openOrders : undefined,
@@ -2430,7 +2427,16 @@ export const Workspace = memo(function Workspace(props: Props) {
           {!d.dialogue && outbox.items.length > 0 && <QueuedMessages queue={outbox} held />}
         </>
       }
-      requests={consult && <Requests scope={props} active={day && !result} listed={listedRequests} consult={consult} />}
+      requests={consult && ((rows) => <Requests scope={props} active={day && !result} listed={listedIn(rows)} consult={consult} />)}
+      followedReviews={(rows) => (
+        <FollowedReviews
+          scope={props}
+          data={reviewArchive}
+          shown={rows}
+          unfolded={unfolded}
+          open={openReview}
+        />
+      )}
       open={openWork}
       repair={() => openOrder({})}
       links={[
@@ -2983,15 +2989,13 @@ export const Workspace = memo(function Workspace(props: Props) {
               visible={settled === 'reviews'}
               {...props}
               active={settled === 'reviews'}
-              loaded={loaded}
-              pages={attempts}
-              setPages={setAttempts}
+              items={reviewArchive.items}
               jump={reviewJump}
               held={keptTabs}
               tab={space === 'reviews' ? tab : undefined}
-              open={openReview}
+              toDay={toDay}
+              drop={tab ? () => closeTab(tab) : undefined}
               onReading={readReview}
-              chose={() => go('reviews')}
               talkAbout={discussion}
               onSent={moved.act}
             />

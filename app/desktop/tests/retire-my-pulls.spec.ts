@@ -19,10 +19,7 @@ test('Mes PR is retired from navigation, shortcuts, help, and search', { tag: '@
     true,
     { now },
   );
-  await offered(page, ['Reviews']);
-  await otherViews(page).click();
-  await expect(page.getByRole('menuitem', { name: /Mes PR/ })).toHaveCount(0);
-  await page.keyboard.press('Escape');
+  await expect(otherViews(page)).toHaveCount(0);
 
   await page.locator('[data-part=day] h1').focus();
   for (const key of ['p', 'h', '3']) {
@@ -211,6 +208,125 @@ test('A stored personal tab reopens on its sheet and handles partial and removed
   await expect(missingSheet.getByRole('button', { name: 'Fermer l’onglet' })).toBeVisible();
   await missingSheet.getByRole('button', { name: 'Retour à Aujourd’hui' }).click();
   await expect(here(page)).toHaveText(/^Aujourd’hui/);
+});
+
+test('A PR that a whole reading no longer had stays gone until a reading has it again', { tag: '@flow' }, async ({ page }) => {
+  let state: 'present' | 'gone' | 'partial' | 'none' = 'present';
+  const rig = await open(
+    page,
+    (b) => {
+      personal(b);
+      if (state === 'none') b.prs = null;
+      else if (state !== 'present') Object.assign(b.prs!, { groups: [], read: 0, total: state === 'partial' ? 2 : 0 });
+    },
+    true,
+    true,
+    { now },
+  );
+  await page.evaluate(() => {
+    localStorage.setItem(
+      'fleet:in-hand:local',
+      JSON.stringify([{ id: 'pr:personal:atelier/portail#42', pr: 'personal:atelier/portail#42', name: 'Affiner les droits', page: { to: 'pull', space: 'personal' } }]),
+    );
+  });
+  await page.reload();
+  await page.locator('[data-tab]').filter({ hasText: 'Affiner les droits' }).click();
+  const heading = pullSheet(page).getByRole('heading', { level: 1, name: 'Affiner les droits' });
+  const missing = page.getByRole('region', { name: 'PR introuvable' }).locator('[data-part=missing-pull]');
+  await expect(heading).toBeVisible();
+  state = 'gone';
+  await rig.refresh();
+  await expect(missing).toContainText('absente du dernier relevé');
+  for (state of ['partial', 'none', 'gone', 'partial'] as const) {
+    await rig.refresh();
+    await expect(missing, state).toContainText('absente du dernier relevé');
+    await expect(heading, state).toHaveCount(0);
+  }
+  state = 'present';
+  await rig.refresh();
+  await expect(heading).toBeVisible();
+  await expect(missing).toHaveCount(0);
+});
+
+test('Each of two PRs keeps what the last whole reading said of it, whichever one shows', { tag: '@flow' }, async ({ page }) => {
+  const own = (number: number) => ({
+    repo: 'atelier/portail', number, title: `PR ${number}`, fact: 'Changes requested', head: 'c'.repeat(40), updatedAt: new Date(now).toISOString(), forYou: true,
+  });
+  let read = [42, 43];
+  let total = 2;
+  const rig = await open(
+    page,
+    (b) => {
+      personal(b);
+      Object.assign(b.prs!, { groups: [{ key: 'feedback', items: read.map(own) }], read: read.length, total });
+    },
+    true,
+    true,
+    { now },
+  );
+  await page.evaluate(() => {
+    localStorage.setItem(
+      'fleet:in-hand:local',
+      JSON.stringify([42, 43].map((n) => ({ id: `pr:personal:atelier/portail#${n}`, pr: `personal:atelier/portail#${n}`, name: `PR ${n}`, page: { to: 'pull', space: 'personal' } }))),
+    );
+  });
+  await page.reload();
+  const missing = page.getByRole('region', { name: 'PR introuvable' }).locator('[data-part=missing-pull]');
+  const shows = async (n: number, here: boolean) => {
+    await page.locator('[data-tab]').filter({ hasText: `PR ${n}` }).click();
+    if (here) await expect(pullSheet(page).getByRole('heading', { level: 1, name: `PR ${n}` })).toBeVisible();
+    else await expect(missing).toContainText(`atelier/portail #${n} est absente du dernier relevé`);
+  };
+  const reads = async (now: number[], of: number) => {
+    read = now;
+    total = of;
+    await rig.refresh();
+  };
+  await shows(43, true);
+  await shows(42, true);
+  await reads([], 0);
+  await shows(43, false);
+  await reads([], 2);
+  await shows(42, false);
+  await shows(43, false);
+  await reads([42, 43], 2);
+  await shows(43, true);
+  await reads([43], 2);
+  await shows(42, true);
+});
+
+test('An existing request stays within reach until the row of its PR shows', { tag: '@flow' }, async ({ page }) => {
+  const own = (number: number, title: string) => ({
+    repo: 'atelier/portail', number, title, fact: 'Changes requested', head: 'c'.repeat(40), updatedAt: new Date(now).toISOString(), forYou: true,
+  });
+  let items = [own(10, 'Premier retour')];
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions.items = [];
+      b.desktop.missions = [];
+      b.desktop.agents = [];
+      b.desktop.proofs = true;
+      b.desktop.reviewRequest = true;
+      b.prs = { total: items.length, read: items.length, readAt: new Date(now).toISOString(), requests: [], groups: [{ key: 'feedback', items }] };
+    },
+    true,
+    true,
+    { now, today: true, prepare: (chat) => void chat.proofs.request('delivered') },
+  );
+  const request = page.getByRole('button', { name: /Consulter la demande existante · atelier\/portail #42/ });
+  await expect(request).toBeVisible();
+  const list = page.locator('[data-part=day]');
+  await list.locator('[data-part=lead]').getByRole('paragraph').hover();
+  await expect(list).toHaveAttribute('data-hand');
+  items = [...items, own(42, 'Affiner les droits')];
+  await poll(page);
+  await expect(list).toContainText('1 travail');
+  await expect(list.locator('[data-work]')).toHaveCount(0);
+  await expect(request).toBeVisible();
+  await list.getByRole('heading', { level: 1 }).hover();
+  await expect(list.locator('[data-work]')).toHaveCount(1);
+  await expect(request).toHaveCount(0);
 });
 
 test('N PR lues sur M stays visible in Machine readings when GitHub read is partial', { tag: '@flow' }, async ({ page }) => {

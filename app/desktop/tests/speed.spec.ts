@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
+import { order } from './factory';
 import { large } from './phone';
 import { open } from './rig';
 
@@ -15,7 +16,7 @@ const SNAPSHOT_MS = 98;
 /** What the owner reads first in each space, and how many of it fit a 1280x800 window. */
 const CONTENT = {
   'Aujourd’hui': { selector: '[data-part=ask-decision] label:has(input:enabled)', count: 2 },
-  Reviews: { selector: '[data-part=workspace] [data-item]', count: 1, text: 'Corriger les exemples' },
+  Usine: { selector: '#factory-pane ul[aria-label="Ordres"] button[data-item]', count: 5 },
 };
 type Content = { selector: string; count: number; text?: string };
 
@@ -54,6 +55,7 @@ function reachable({ selector, count, text }: Content) {
 function chosen() {
   const el = window.pressed!;
   if (el.matches('summary')) return (el.parentElement as HTMLDetailsElement).open;
+  if (el.matches('button[data-item]')) return !!document.querySelector('section[aria-label="Ordre"]');
   return el.querySelector('input')?.checked ?? el.getAttribute('aria-current') === 'true';
 }
 
@@ -100,7 +102,18 @@ async function launch(browser: Browser, dist: string, probe: boolean) {
     busy(board);
     if (probe) secondReview(board);
   };
-  await open(page, adjust, true, true, { dist, snapshotMs: SNAPSHOT_MS });
+  const now = Date.parse('2026-12-16T08:45:00Z');
+  await open(page, adjust, true, true, {
+    dist,
+    snapshotMs: SNAPSHOT_MS,
+    now,
+    prepare(chat) {
+      chat.factory.enabled = true;
+      chat.factory.orders = Array.from({ length: 30 }, (_, i) =>
+        order('o' + i, 'building', now, { title: 'Ordre ' + i }),
+      );
+    },
+  });
   await page.waitForFunction(() => window.usable !== undefined);
   // The click came at the measured moment: a list that only looked ready ignored it.
   expect(await page.evaluate(() => window.before), 'before the click').toBe(false);
@@ -145,14 +158,13 @@ async function change(page: Page, key: string, label: keyof typeof CONTENT, prob
   await page.waitForFunction(() => window.settled !== undefined);
   if (probe) expect(await page.evaluate(() => window.before), label + ' before the click').toBe(false);
   if (probe) await expect.poll(() => page.evaluate(() => window.chosen()), label).toBe(true);
-  if (probe && label === 'Reviews') await expect(page.getByLabel('Détail de la review')).toContainText('#43');
   return page.evaluate(() => window.settled!);
 }
 
 test('P6 · opening and changing space', { tag: '@speed' }, async ({ browser }) => {
   test.setTimeout(900_000);
   const opened = builds.map((): number[] => []);
-  const spaces = [['1', 'Reviews'], ['0', 'Aujourd’hui']] as const;
+  const spaces = [['u', 'Usine'], ['0', 'Aujourd’hui']] as const;
   const changed = builds.map(() => spaces.map((): number[] => []));
   // The first round warms the browser and the file cache, and proves that each space answers.
   for (let trial = 0; trial <= TRIALS; trial++)
@@ -329,16 +341,24 @@ for (const [size, sizes] of Object.entries(SIZES))
         keep('a key', ...(await page.evaluate(() => window.took)).slice(1));
         await field.fill('');
 
-        const space = (key: string, name: string) =>
-          page.evaluate(([key, name, phone]) => {
+        await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).first().click();
+        await expect(page.locator('section[aria-label="Ta PR"]')).toBeVisible();
+        await page.keyboard.press('0');
+        await expect(page.locator(phone ? '[data-part=composer]' : '[data-part=transcript]')).toBeVisible();
+
+        const space = (spec: string, name: string) =>
+          page.evaluate(([spec, name, phone]) => {
+            const altKey = spec.startsWith('Alt+');
+            const key = altKey ? spec.slice(4) : spec;
+            const code = altKey && /^\d$/.test(key) ? `Digit${key}` : '';
             const from = performance.now();
-            document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+            document.body.dispatchEvent(new KeyboardEvent('keydown', { key, code, altKey, bubbles: true }));
             const seen = phone ? '[data-part=composer]' : '[data-part=transcript]';
             return window.after(from, () => !!document.querySelector('nav [aria-current=page]')?.textContent?.startsWith(name) &&
               !!document.querySelector(seen)?.getClientRects().length === (name === 'Aujourd’hui'));
-          }, [key, name, phone] as const);
+          }, [spec, name, phone] as const);
         for (let turn = 0; turn < 6; turn++) {
-          await space('r', 'Reviews');
+          await space('Alt+1', 'Affiner les droits');
           keep('back to Aujourd’hui', await space('0', 'Aujourd’hui'));
         }
 

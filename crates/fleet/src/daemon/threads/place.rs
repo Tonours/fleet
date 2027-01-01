@@ -662,8 +662,13 @@ impl Threads {
             let removed = if worktree::holds_mount(&thread.dir).await {
                 Err(format!("something is mounted in {}", thread.dir))
             } else {
-                self.git(&["-C", repo, "worktree", "remove", &thread.dir])
-                    .await
+                self.git_at(
+                    repo,
+                    &["worktree", "remove", &thread.dir],
+                    false,
+                    GIT_TIMEOUT_MS,
+                )
+                .await
             };
             if let Err(error) = removed {
                 self.log(&format!(
@@ -677,16 +682,24 @@ impl Threads {
             return;
         };
         let tip = |name: String| async move {
-            self.git(&["-C", repo, "rev-parse", "--verify", "--quiet", &name])
-                .await
-                .ok()
-                .map(|sha| sha.trim().to_string())
+            self.git_at(
+                repo,
+                &["rev-parse", "--verify", "--quiet", &name],
+                false,
+                GIT_TIMEOUT_MS,
+            )
+            .await
+            .ok()
+            .map(|sha| sha.trim().to_string())
         };
         let head = tip(format!("refs/heads/{branch}^{{commit}}")).await;
         if head.is_none() || head != tip(format!("{base}^{{commit}}")).await {
             return;
         }
-        match self.git(&["-C", repo, "branch", "-D", branch]).await {
+        match self
+            .git_at(repo, &["branch", "-D", branch], false, GIT_TIMEOUT_MS)
+            .await
+        {
             Ok(_) => self.log(&format!(
                 "thread {}: deleted the branch {branch} of a failed start",
                 thread.id

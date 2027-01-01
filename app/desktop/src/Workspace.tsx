@@ -94,7 +94,7 @@ import { Machine } from './Machine';
 import { Tabs, ThumbTabs } from './Tabs';
 import { useInHand } from './useInHand';
 import { arrive, riseFrom } from './motion';
-import { cancelLeaving, consumeBackScroll, consumeLeft } from './leaving';
+import { cancelLeaving, consumeBackScroll, consumeLeft, type BarSwipeSpec } from './leaving';
 import { PullsDialog } from './Moved';
 import { QueuedMessages, useChiefQueue } from './ChiefQueue';
 import { useReturn } from './Return';
@@ -1136,7 +1136,8 @@ export const Workspace = memo(function Workspace(props: Props) {
    */
   function openTab(id: string, from: Stand = { space: 'day' }) {
     const wasExchange = exchangeRef.current;
-    const held = inHand.find(id)!;
+    const held = inHand.find(id);
+    if (!held) return;
     const { order, thread = '', name } = held;
     /** A daemon that gives no order has no page for one: its agent tells it. */
     const page = held.page.to === 'order' && !orders ? pageIn(held, 'agent') : held.page;
@@ -1410,6 +1411,80 @@ export const Workspace = memo(function Workspace(props: Props) {
       },
     }),
   };
+  const barSwipe: BarSwipeSpec = {
+    lit: () => lit,
+    blocked: () => roomy || modalOpen() || listed || lit === 'apart',
+    target(side) {
+      const places: ('day' | string)[] = ['day', ...inHand.tabs.map(({ id }) => id)];
+      const i = places.indexOf(lit);
+      return i >= 0 ? places[i + side] : undefined;
+    },
+    open(to) {
+      const split = main.current?.closest<HTMLElement>('[data-part=split]');
+      const mainPane = main.current?.parentElement;
+      if (!split || !mainPane || lit === 'apart') return null;
+
+      // Leaving `Aujourd'hui`: move `#day-pane` and `#main-pane` (Chief strip upright or Chief beside) together unless `Échange` covers it.
+      if (lit === 'day') {
+        if (exchangeOpen) return { container: split, front: mainPane, under: null, close() {} };
+        if (!daySlot) return null;
+        const held = to ? inHand.find(to) : undefined;
+        const dest = held ? (held.page.to === 'order' && !orders ? pageIn(held, 'agent') : held.page) : undefined;
+        const keepWarmDay = keepSheets && (dest?.to === 'order' || dest?.to === 'agent');
+        const freezeDay =
+          keepWarmDay && request && stands
+            ? (on: boolean) => {
+                if (on) daySnapshot.set(true);
+                else if (daySnapshot.get()) daySnapshot.set(false);
+              }
+            : undefined;
+        return { container: split, front: daySlot, frontExtra: mainPane, under: null, fromDay: true, keepWarmDay, freezeDay, close() {} };
+      }
+
+      const front =
+        space === 'agent' && pages.opened
+          ? paneSlot?.querySelector<HTMLElement>(':scope > aside:not([hidden])') ?? null
+          : space === 'factory'
+            ? factorySlot
+            : mainPane;
+      if (!front) return null;
+
+      // Only reveal `Aujourd'hui` behind when it is already kept warm on Android; otherwise slide over plain window ground.
+      if (to === 'day' && warmSheet === 'day' && daySlot) {
+        const page = dayPage('day');
+        if (request && stands) flushSync(() => daySnapshot.set(true));
+        const extra = front !== mainPane && warmKind === 'strip' ? mainPane : undefined;
+        return {
+          container: split,
+          front,
+          under: daySlot,
+          underPage: page,
+          extra,
+          close() {
+            if (daySnapshot.get()) flushSync(() => daySnapshot.set(false));
+          },
+        };
+      }
+
+      return { container: split, front, under: null, close() {} };
+    },
+    go(to) {
+      flushSync(() => bar.open(to, true));
+    },
+    arrived(to) {
+      const mainPane = main.current?.parentElement ?? null;
+      if (to === 'day') return [daySlot, mainPane].filter((el): el is HTMLElement => !!el?.isConnected);
+      const held = inHand.find(to);
+      if (!held) return [];
+      const page = held.page.to === 'order' && !orders ? pageIn(held, 'agent') : held.page;
+      if (page.to === 'order') return factorySlot?.isConnected ? [factorySlot] : [];
+      if (page.to === 'agent') {
+        const aside = paneSlot?.querySelector<HTMLElement>(':scope > aside:not([hidden])');
+        return aside?.isConnected ? [aside] : [];
+      }
+      return mainPane?.isConnected ? [mainPane] : [];
+    },
+  };
   const exchangeGesture: BackGesture = {
     kind: 'page',
     peek: () => ({
@@ -1678,9 +1753,12 @@ export const Workspace = memo(function Workspace(props: Props) {
   useLayoutEffect(() => {
     settling.current = unsettled;
   }, [unsettled]);
+  /** Keeps `consumeBackScroll()` across both the immediate and settled layout effects of one arrival. */
+  const backScroll = useRef(false);
   useLayoutEffect(() => {
     if (!move.current || !main.current) return;
-    const fromBack = consumeBackScroll();
+    if (consumeBackScroll()) backScroll.current = true;
+    const fromBack = backScroll.current;
     // What the space draws once settled can move the reading position. It is
     // placed again, unless the reader has moved in between.
     const at = landed.current;
@@ -1722,7 +1800,10 @@ export const Workspace = memo(function Workspace(props: Props) {
     }
     landed.current = settled === space ? null : { focus: document.activeElement, top: page.scrollTop, mainTop: main.current.scrollTop };
     move.current = settled !== space;
-    if (!move.current) late.current.delete(space);
+    if (!move.current) {
+      backScroll.current = false;
+      late.current.delete(space);
+    }
   }, [space, tab, settled, main, place]);
   /** The conversation is back beside the orders, on the lines where it was. */
   useLayoutEffect(() => {
@@ -2495,7 +2576,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       {nav &&
         createPortal(
           thumb ? (
-            <ThumbTabs {...bar} listed={listed} list={list} undo={undo} />
+            <ThumbTabs {...bar} listed={listed} list={list} undo={undo} swipe={barSwipe} />
           ) : (
             <>
               <Tabs {...bar} letters={letters} views={views} />

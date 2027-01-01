@@ -906,7 +906,6 @@
     [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-factory]) > #main-pane { display: none }
   }
   [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-sheet]) > #main-pane { display: none }
-  [data-part=split]:has(> :where(#main-pane) [data-part=workspace]:is([data-day], [data-factory]):not([data-chief])) > #main-pane { display: none }
   /* A lone PR opened on its sheet fills #main-pane directly, with its own scroller. */
   :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) > main {
     overflow: hidden;
@@ -1089,6 +1088,8 @@
       }
     }
   }
+  /* Without the Chief, its column never shows. Apart from `[data-sheet]` above: the build would join them, and the stronger one would hide the strip. */
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace]:is([data-day], [data-factory]):where(:not([data-chief]))) > #main-pane { display: none }
   /* Shared theme tokens for the warm/peeking Chief strip so adding `data-leaving=day` never invalidates inherited custom properties. */
   [data-part=split]:is([data-leaving=day], :has(> :where(#main-pane) [data-part=workspace][data-warm-day=strip])) > #main-pane {
     --secondary: var(--rail);
@@ -1105,7 +1106,7 @@
       border-left: 1px solid var(--border);
     }
   }
-  /* Android 14+ predictive back gesture: two isolated layers above the still bar, with its own shade box between them. */
+  /* Android 14+ predictive back gesture and phone bar swipe: isolated layers above the still bar. */
   [data-part=split]:is([data-leaving], [data-flying]) {
     overflow: hidden;
     background: var(--background);
@@ -1187,6 +1188,7 @@
     isolation: isolate;
     pointer-events: none;
     animation: none !important;
+    will-change: transform;
   }
   #day-pane[data-layer=under] {
     display: grid !important;
@@ -1202,6 +1204,14 @@
     background: var(--background);
     border-radius: 1.625rem;
     box-shadow: 0 0 0 1px var(--border), 0 12px 40px rgb(0 0 0 / 0.18);
+    will-change: transform;
+  }
+  [data-layer=swipe-card] {
+    grid-area: 1 / 1 / -1 / -1 !important;
+    z-index: 30 !important;
+    isolation: isolate;
+    overflow: hidden;
+    background: var(--background);
     will-change: transform;
   }
   [data-layer=gone] {
@@ -1335,6 +1345,7 @@
     display: flex;
     flex: 1 1 0;
     min-width: 0;
+    touch-action: pan-y;
     .tab > :is([data-tab], [data-ghost]) { min-height: 3.625rem; padding: 0.25rem 0.625rem }
     > .tab {
       flex: 1 1 0;

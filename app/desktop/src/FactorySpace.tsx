@@ -23,8 +23,10 @@ import { asideOf } from './Objection';
 import { withAside } from './settle';
 import { githubStaleAt } from './lonePull';
 import { Marks, PullButton, Since } from './OrderFlow';
-import { Sheet } from './Sheet';
+import { Sheet, type SheetQuestion } from './Sheet';
+import { SheetMount } from './sheetMount';
 import { useOrder, type Orders } from './useOrders';
+import type { Waiting } from './waiting';
 
 function Merge({ scope, pr }: { scope: Scope; pr: NonNullable<OrderRow['pr']> }) {
   return useLeftToSend(scope, pr.url) ? <span>À renvoyer</span> : <PullButton pr={pr} merge short />;
@@ -53,6 +55,8 @@ interface Props {
   shown: boolean;
   /** Leads to the question that the agent of an order asks, when it waits for an answer. */
   answer: (thread?: string) => (() => void) | undefined;
+  /** Resolves actionable questions belonging to an order, to answer directly inside its sheet. */
+  question?: Omit<SheetQuestion, 'items'> & { of: (order: OrderRow) => readonly Waiting[] };
   /** Opens the terminal of the agent of an order. */
   work: (thread?: string) => (() => void) | undefined;
   /** The order in hand that shows. None when its owner is there for all of them. */
@@ -111,16 +115,24 @@ function useSlide(ids: string, shown: boolean) {
 /** The sheet of a work in hand stays as its owner left it while they read another one. */
 function Kept({ shows, children }: { shows: boolean; children: ReactNode }) {
   const [last, keep] = useState(children);
+  const [visit, bump] = useState(0);
+  const [was, setWas] = useState(shows);
+  if (shows !== was) {
+    setWas(shows);
+    if (shows) bump((n) => n + 1);
+  }
   if (shows && children !== last) keep(children);
   return (
-    <Activity mode={shows ? 'visible' : 'hidden'}>
-      <Hearing hears={shows}>{shows ? children : last}</Hearing>
-    </Activity>
+    <SheetMount value={shows ? visit : -1}>
+      <Activity mode={shows ? 'visible' : 'hidden'}>
+        <Hearing hears={shows}>{shows ? children : last}</Hearing>
+      </Activity>
+    </SheetMount>
   );
 }
 
 /** The factory: every order on one line, and each one on its sheet. The daemon alone moves an order, and this space follows it. */
-export function Factory({ scope, connection, orders, shown, answer, work, order, held, aim, open: opens, started, chose, onward, arrived, creates, names, loses, missing, talk, begins, onSent }: Props) {
+export function Factory({ scope, connection, orders, shown, answer, question, work, order, held, aim, open: opens, started, chose, onward, arrived, creates, names, loses, missing, talk, begins, onSent }: Props) {
   const { page, past, skew } = orders;
   const [chosen, setView] = useState<View>('open');
   const [line, setLine] = useState<string>();
@@ -438,7 +450,8 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
             const flow = flowOf(one);
             const { word, mark, act } = stateOf(one, byOf(one), memberOf(one));
             const mine = one.who === 'owner';
-            const reach = mine && asks(one) ? answer(threadOfOrder(one)) : undefined;
+            const asked = mine && asks(one) ? answer(threadOfOrder(one)) : undefined;
+            const reach = asked && (question?.of(one).length ? () => opens(one.id) : asked);
             const left = leftOf(one);
             const note = one.closedAt === null ? left.length > 0 && { tone: left[0].tone, words: briefly(left) } : optionalOf(one);
             return (
@@ -622,6 +635,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
       {whole && !row && <CallRow here="sheet" />}
       {sheets.map((id) => {
         const active = id === row?.id;
+        const carried = active && row && question ? question.of(row) : [];
         return (
         <Kept key={id} shows={active}>
           {active && row && listing && (
@@ -642,6 +656,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
               shown={shown}
               recalled={recalled}
               answer={answer(threadOfOrder(row))}
+              question={question ? { ...question, items: carried } : undefined}
               blocked={failure && isHalted(row) ? toOutage : undefined}
               work={work(threadOfOrder(row))}
               start={own ? () => (setLine(undefined), show('new')) : undefined}

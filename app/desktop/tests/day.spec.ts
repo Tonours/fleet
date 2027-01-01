@@ -2086,9 +2086,9 @@ test.describe('on a phone', () => {
     await ask.getByRole('button', { name: 'Fermer' }).tap();
     await expect(ask).toHaveCount(0);
     await row.tap();
-    await expect(lead(page)).toContainText('Deux agents ont besoin de la même règle');
+    await expect(sheet(page)).toContainText('Deux agents ont besoin de la même règle');
     await page.clock.runFor(16_000);
-    await expect(lead(page).getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+    await expect(sheet(page).getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
   });
 
   test('An act that waits finishes once Fleet has answered, whichever page is open meanwhile', { tag: '@flow' }, async ({ page }) => {

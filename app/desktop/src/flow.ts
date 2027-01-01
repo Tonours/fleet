@@ -11,8 +11,8 @@ import { causeOf, silentSince, type Cause } from './holds.ts';
 /** `bad` sent the change back. `again` was done on a version that is being replaced. */
 export type Mark = 'done' | 'now' | 'mine' | 'bad' | 'again' | 'next' | 'stopped';
 export type StepPhase = (typeof line)[number]['phase'];
-/** What a step leads to: what holds the order and the ways out, what the owner asked to see, or what one of its five steps gives. */
-export type Place = 'held' | 'ways' | 'result' | StepPhase;
+/** What a step leads to: a question its agent asks, what holds the order and the ways out, what the owner asked to see, or what one of its five steps gives. */
+export type Place = 'question' | 'held' | 'ways' | 'result' | StepPhase;
 
 export interface Step {
   phase: StepPhase;

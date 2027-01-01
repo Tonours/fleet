@@ -5,7 +5,7 @@ import type { Proof } from '../src/proofs';
 import { day, morning, now, renders, place as placeAsk } from './beside';
 import { small } from './phone';
 import { changed, codeIn, lineIn } from './pull';
-import { poll } from './rig';
+import { poll, visit } from './rig';
 import { agent, links, part, pr, read, ready, second, sheet, step, stepsAre } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -1269,3 +1269,62 @@ test.describe('R2 short: 44 px coarse touch targets in Résultat', () => {
     await checkControls('desktop view on phone with fold button');
   });
 });
+
+for (const interruption of ['phone-exchange', 'offline', 'tab-switch'] as const)
+  test(`H1 · Essayer la démo is fetched again if dropped during ${interruption}`, { tag: '@flow' }, async ({ page }) => {
+    const viewport = interruption === 'phone-exchange' ? { width: 390, height: 844 } : { width: 1440, height: 900 };
+    await page.setViewportSize(viewport);
+    let demoCalls = 0;
+    let releaseFirst!: () => void;
+    const rig = await read(page, ready(), {
+      adjust(board) {
+        board.desktop.proofs = true;
+      },
+      prepare(chat) {
+        const base = chat.handle.bind(chat);
+        chat.handle = (q) => {
+          if (q.personal?.demo) {
+            demoCalls++;
+            const answer = {
+              version: 1 as const,
+              state: 'ok' as const,
+              head: q.personal.head,
+              base: '0'.repeat(40),
+              at: new Date(now).toISOString(),
+              demo: 'https://demo.example.org/pr-241',
+              availability: null,
+            };
+            if (demoCalls === 1) return new Promise((resolve) => { releaseFirst = () => resolve(answer); });
+            return answer;
+          }
+          return base(q);
+        };
+      },
+    });
+    await expect.poll(() => demoCalls).toBe(1);
+
+    if (interruption === 'phone-exchange') {
+      await sheet(page).getByRole('button', { name: 'Échange', exact: true }).click();
+      await expect(sheet(page).getByRole('button', { name: /^Fermer/ }).first()).toBeVisible();
+      releaseFirst();
+      await sheet(page).getByRole('button', { name: /^Fermer/ }).first().click();
+    } else if (interruption === 'offline') {
+      rig.state.offline = true;
+      await poll(page);
+      await expect(sheet(page)).toHaveAttribute('data-offline', 'true');
+      releaseFirst();
+      rig.state.offline = false;
+      await poll(page);
+      await expect(sheet(page)).not.toHaveAttribute('data-offline', 'true');
+    } else {
+      await visit(page, 'Aujourd’hui');
+      await expect(sheet(page)).toBeHidden();
+      await page.clock.runFor(50);
+      releaseFirst();
+      await page.locator('[data-part=tabs] [data-tab]').last().click();
+      await expect(sheet(page)).toBeVisible();
+    }
+
+    await expect(sheet(page).getByRole('link', { name: /Essayer la démo/ })).toBeVisible();
+    expect(demoCalls).toBe(2);
+  });

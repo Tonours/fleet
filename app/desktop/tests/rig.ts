@@ -51,7 +51,9 @@ export const choose = async (page: Page, name: string) =>
 /** The page of a machine, from the menu. */
 export async function machine(page: Page, name = 'Ce poste') {
   await choose(page, name);
-  return page.getByRole('region', { name, exact: true });
+  const region = page.getByRole('region', { name, exact: true });
+  await region.waitFor();
+  return region;
 }
 
 /** The « + » of the field, open: a file, and the ways to start again. */
@@ -62,6 +64,7 @@ export async function plus(page: Page) {
 
 /** How many times each page read the board. */
 const readings = new WeakMap<Page, number>();
+export const readingsOf = (page: Page) => readings.get(page) ?? 0;
 
 /**
  * A reading that nobody asked for, as when the window comes back. The focus stays where it is.
@@ -506,7 +509,7 @@ export async function open(
   }, now ?? readAt);
   void today;
   await page.goto('https://fleet.test');
-  if (drawn) await expect(page.getByRole('navigation')).toBeVisible();
+  if (drawn) await expect(page.getByRole('navigation').first()).toBeVisible();
   /** What a test adds from here on is news: the conversation was read once. */
   if (drawn && read) await expect(page.getByText(/^(Lecture de la conversation…|Dialogue indisponible pour le moment\.)$/)).toHaveCount(0);
   /** Over once the menu has gone too: as it leaves, the focus goes back to its button. */

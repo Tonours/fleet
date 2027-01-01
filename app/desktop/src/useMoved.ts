@@ -51,6 +51,8 @@ export function useMoved(
       /** The words of an opening are on the page. */
       drew: (nth: number) => void (drawn.current = Math.max(drawn.current, nth)),
     },
+    /** What moved in the interval, for « À ton retour ». Undefined while reading, null when unavailable. */
+    column: lists ? present?.column : lists,
     /** What was decided for the owner: matches the Chief's link even after a quiet return. */
     decided: hasOwnDecided ? ownDecided : (told?.decided?.decided ?? ownDecided),
     decidedBoard: hasOwnDecided ? held?.last.board : (told?.decided?.board ?? held?.last.board),

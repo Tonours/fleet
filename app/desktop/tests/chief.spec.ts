@@ -223,6 +223,7 @@ test('AC-4 · Mes PR and Reviews say what the message is about, in a line that l
 
   // From Mes PR → En parler à Fleet.
   await page.keyboard.press('p');
+  await page.getByRole('button', { name: /Affiner les droits/ }).click();
   await page.getByRole('button', { name: 'En parler à Fleet' }).click();
   await expect(here(page)).toHaveAccessibleName(/^Aujourd’hui/);
   await expect(about(page)).toHaveText('À propos de la PR #42 · atelier/portail');
@@ -256,6 +257,7 @@ for (const kept of [true, false])
     await expect.poll(() => !!answer).toBe(true);
 
     await visit(page, 'Mes PR');
+    await page.getByRole('button', { name: /Affiner les droits/ }).click();
     await page.getByRole('button', { name: 'En parler à Fleet' }).click();
     await expect(composer(page)).toHaveValue('Puis préviens-moi.');
     answer!();
@@ -1059,6 +1061,7 @@ test(
     await page.reload();
 
     await visit(page, 'Mes PR');
+    await page.getByRole('button', { name: /Affiner les droits/ }).click();
     await page.getByRole('button', { name: 'En parler à Fleet' }).click();
     await expect(about(page)).toContainText('À propos de la PR #42');
 
@@ -1317,6 +1320,7 @@ test(
 
     // Attach a PR reference from Mes PR.
     await visit(page, 'Mes PR');
+    await page.getByRole('button', { name: /Affiner les droits/ }).click();
     await page.getByRole('button', { name: 'En parler à Fleet' }).click();
     await expect(about(page)).toContainText('À propos de la PR #42');
 

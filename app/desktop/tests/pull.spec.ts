@@ -557,7 +557,7 @@ test('A page that is hidden reads nothing, and reads again when it shows', { tag
   /** « Mes PR » opens on the same PR, and reads it for itself. */
   const list = async () => {
     await visit(page, 'Mes PR');
-    await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Mes PR' })).toBeVisible();
   };
   for (const [red, fact, leave, back] of [
     ['espace', 'Draft', list, () => opens(page, 'Iris')],

@@ -1800,3 +1800,28 @@ test('Ctrl Enter presses the act under a field, not one that came over it', { ta
   await dialog.getByLabel('Ce qui doit changer').press('Control+Enter');
   await expect.poll(() => peer.flags.correct).toBe(1);
 });
+
+test('An enlarged field on a sheet scrolled up after turning does not jump back to the end when reduced', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await read(page, checking());
+  const box = agent(page).locator('.composer-box');
+  const field = box.getByRole('textbox');
+  await field.fill('Un\nDeux\nTrois');
+  await expect(expand(box)).toBeVisible();
+  const scroller = page.getByRole('region', { name: 'Ordre', exact: true });
+  const maxScroll = await scroller.evaluate((el) => el.scrollHeight - el.clientHeight);
+  expect(maxScroll).toBeGreaterThan(80);
+  await scrolls(scroller, maxScroll);
+  await expand(box).click();
+  await expect(reduce(box)).toBeVisible();
+
+  // Turn wider so the sheet stands beside the enlarged composer, scroll the sheet up, then turn back and reduce.
+  await page.setViewportSize({ width: 920, height: 520 });
+  await expect(reduce(box)).toBeVisible();
+  await scrolls(scroller, 0);
+  await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await reduce(box).click();
+  await expect(expand(box)).toBeVisible();
+  await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeLessThan(50);
+});

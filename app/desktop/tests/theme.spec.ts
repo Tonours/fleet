@@ -151,14 +151,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.mouse.move(0, 0);
     await page.mouse.up();
     await page.getByRole('main').focus();
-    for (const [key, list] of [
-      ['p', 'Liste des PR'],
-      ['r', 'Liste des reviews'],
-    ]) {
-      await page.keyboard.press(key);
-      const current = page.getByRole('complementary', { name: list }).locator('[aria-current=true]');
-      await expect.poll(() => relief(current), list).toBeGreaterThanOrEqual(8);
-    }
+    await page.keyboard.press('p');
+    const prRow = page.locator('[data-part=personal-desk] [data-item]').first();
+    await prRow.hover();
+    await expect.poll(() => relief(prRow), 'Liste des PR').toBeGreaterThanOrEqual(8);
+    await page.keyboard.press('r');
+    const current = page.getByRole('complementary', { name: 'Liste des reviews' }).locator('[aria-current=true]');
+    await expect.poll(() => relief(current), 'Liste des reviews').toBeGreaterThanOrEqual(8);
   });
 
   test(`G2 · the keyboard shows in a message and on what the pointer covers, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {

@@ -199,17 +199,24 @@ export const spaces = {
   machine: 'Machine',
   settled: 'Le Chief',
   agent: 'Agent',
+  back: 'À ton retour',
+  evening: 'Ce soir',
+  finished: 'Travaux finis',
 };
 export type Space = keyof typeof spaces;
-/** Machine, what the Chief does, and an open agent page open from their own entries: none has a place in the bar. */
-export type InBar = Exclude<Space, 'machine' | 'settled' | 'agent'>;
+/** Pages drawn in the day sheet beside the Chief, opened from their own entries rather than the views menu. */
+export type SheetSpace = 'day' | 'machine' | 'settled' | 'back' | 'evening' | 'finished';
+const sheetSpaces: ReadonlySet<Space> = new Set<SheetSpace>(['day', 'machine', 'settled', 'back', 'evening', 'finished']);
+/** The page of a machine, the sheet pages, and an open agent page open from their own entries: none has a place in the views menu. */
+export type InBar = Exclude<Space, Exclude<SheetSpace, 'day'> | 'agent'>;
 /** The spaces of the bar, in its order. Without a daemon that has orders there is no factory. */
 export const spacesOf = ({ orders }: Pick<Desktop, 'orders'>) =>
   (Object.keys(spaces) as Space[]).filter(
-    (space): space is InBar => space !== 'machine' && space !== 'settled' && space !== 'agent' && (space !== 'factory' || !!orders),
+    (space): space is InBar => (space === 'day' || (!sheetSpaces.has(space) && space !== 'agent')) && (space !== 'factory' || !!orders),
   );
 /** The conversation stands beside its page, or its field alone under it. */
-export const isSheet = (space: Space) => space === 'day' || space === 'machine' || space === 'settled';
+export const isSheet = (space: Space): space is SheetSpace => sheetSpaces.has(space);
+export const isSheetLabel = (label?: string) => !!label && [...sheetSpaces].some((space) => spaces[space] === label);
 const letters: Record<string, Space> = { a: 'day', f: 'settled', u: 'factory', p: 'personal', r: 'reviews' };
 /** The space that a key opens: its letter, or its place in the bar, from 0. */
 export function spaceAt(key: string, all: Space[], dialogue = false): Space | undefined {

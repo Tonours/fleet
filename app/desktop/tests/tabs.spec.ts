@@ -1412,38 +1412,36 @@ test.describe('place', () => {
       if (q.personal) read++;
       return handle(q);
     };
-    const main = page.getByRole('main');
     const detail = page.getByRole('region', { name: 'Détail GitHub' });
     await visit(page, 'Mes PR');
-    await expect(detail).toContainText('PR 239');
-    await reads(main, 300);
+    await expect(page.getByRole('heading', { name: 'Mes PR' })).toBeVisible();
     await place(page, 'Affiner les droits').click();
     await expect(detail).toContainText('PR 239');
-    const line = await reads(main, 640);
+    const line = await reads(detail, 640);
     expect(line).toBe(640);
     await place(page, 'Affiner les droits').click();
-    expect(await main.evaluate((el) => el.scrollTop), 'the lit place moves nothing').toBe(line);
+    expect(await detail.evaluate((el) => el.scrollTop), 'the lit place moves nothing').toBe(line);
     await place(page, 'Partager un lien').click();
     await expect(detail).toContainText('PR 241');
-    expect(await main.evaluate((el) => el.scrollTop), 'the other one starts from its first line').toBeLessThan(200);
-    await detail.getByRole('button', { name: 'Fichiers' }).click();
-    await detail.getByRole('button', { name: 'Lire les fichiers' }).click();
-    await detail.locator('summary').click();
+    expect(await detail.evaluate((el) => el.scrollTop), 'the other one starts from its first line').toBeLessThan(200);
+    const file = detail.locator('[data-row] summary').first();
+    await expect(file).toBeVisible();
+    const wasOpen = await detail.locator('[data-row] details[open]').count();
+    await file.click();
+    const nowOpen = await detail.locator('[data-row] details[open]').count();
+    expect(nowOpen).not.toBe(wasOpen);
     const before = read;
 
     await place(page, 'Affiner les droits').click();
     await expect(detail).toContainText('PR 239');
-    expect(await main.evaluate((el) => el.scrollTop)).toBe(line);
+    expect(await detail.evaluate((el) => el.scrollTop)).toBe(line);
     await place(page, 'Partager un lien').click();
-    await expect(detail.locator('summary')).toBeFocused();
-    await expect(detail.locator('details[open]')).toHaveCount(1);
-    await expect(detail.getByRole('button', { name: 'Fichiers' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(file).toBeFocused();
+    await expect(detail.locator('[data-row] details[open]')).toHaveCount(nowOpen);
     expect(read, 'nothing is read again').toBe(before);
-    await detail.getByRole('button', { name: 'Description' }).click();
-    await expect(detail).toContainText('PR 241');
     await visit(page, 'Mes PR');
-    await expect(detail).toContainText('#241');
-    expect(await main.evaluate((el) => el.scrollTop), 'the line of another work is none of this one').toBe(0);
+    await expect(page.getByRole('heading', { name: 'Mes PR' })).toBeVisible();
+    expect(await page.getByRole('main').evaluate((el) => el.scrollTop), 'the line of another work is none of this one').toBe(0);
   });
 
   test('Two agents of one pull request are two works, and the row of each one leads to its own', { tag: '@flow' }, async ({ page }) => {
@@ -1469,24 +1467,35 @@ test.describe('place', () => {
       pr: { number: 239, state: 'OPEN', url: 'https://github.com/atelier/portail/pull/239' },
     });
     await start(page, [], { ...pulls, subjects: [idle(search), idle(guests)] });
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
     await pane(page).getByRole('button', { name: 'Lire le retour' }).click();
-    await section(page, 'Fichiers').click();
+    await expect(detail).toContainText('PR 239');
+    const demo = detail.getByRole('button', { name: 'Chercher une démo' });
+    await demo.focus();
     await place(page, 'Aujourd’hui').click();
     await row(page, 'Droits des invites').click();
     await expect(lit(page)).toContainText('Droits des invites');
-    await expect(section(page, 'Description')).toHaveAttribute('aria-pressed', 'true');
-    await section(page, 'CI').click();
+    await expect(detail).toContainText('PR 239');
+    await expect(demo).not.toBeFocused();
+    const refresh = detail.getByRole('button', { name: 'Actualiser le détail' });
+    await refresh.focus();
     await place(page, 'Filtres de recherche').click();
-    await expect(section(page, 'Fichiers')).toHaveAttribute('aria-pressed', 'true');
+    await expect(demo).toBeFocused();
     await place(page, 'Droits des invites').click();
-    await expect(section(page, 'CI')).toHaveAttribute('aria-pressed', 'true');
+    await expect(refresh).toBeFocused();
   });
 
   test('The section of a pull request waits while one reads the agent of the same work', { tag: '@flow' }, async ({ page }) => {
     await start(page, [], { ...pulls, subjects: [{ ...search, pr: { ...search.pr!, number: 239, url: pull(239).url } }] });
     const detail = page.getByRole('region', { name: 'Détail GitHub' });
     await find(page, 'Affiner les droits');
-    await section(page, 'Fichiers').click();
+    await expect(detail).toContainText('PR 239');
+    const file = detail.locator('[data-row] summary').first();
+    await expect(file).toBeVisible();
+    const wasOpen = await detail.locator('[data-row] details[open]').count();
+    await file.click();
+    const nowOpen = await detail.locator('[data-row] details[open]').count();
+    expect(nowOpen).not.toBe(wasOpen);
     await find(page, 'Nora');
     await expect(name(page)).toHaveText('Nora');
     await expect(lit(page)).toContainText('Filtres de recherche');
@@ -1496,7 +1505,7 @@ test.describe('place', () => {
     await find(page, 'Affiner les droits');
     await expect(lit(page)).toContainText('Filtres de recherche');
     await expect(detail).toContainText('#239');
-    await expect(section(page, 'Fichiers')).toHaveAttribute('aria-pressed', 'true');
+    await expect(detail.locator('[data-row] details[open]')).toHaveCount(nowOpen);
   });
 
   test('A checkbox leaves the undo shortcut to the window', { tag: '@flow' }, async ({ page }) => {
@@ -1514,25 +1523,27 @@ test.describe('place', () => {
 
   test('A pull request that one closed and opens again starts anew', { tag: '@flow' }, async ({ page }) => {
     await start(page, several(), pulls);
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
     for (const elsewhere of [false, true]) {
       await find(page, 'Affiner les droits');
-      await expect(section(page, 'Description')).toHaveAttribute('aria-pressed', 'true');
-      await section(page, 'Fichiers').click();
+      await expect(detail).toContainText('PR 239');
+      expect(await detail.evaluate((el) => el.scrollTop)).toBe(0);
+      await reads(detail, 500);
       if (elsewhere) await place(page, 'Aujourd’hui').click();
       await cross(page, 'Affiner les droits').click();
       await expect(pane(page)).toBeVisible();
       expect(await names(page)).toEqual([]);
     }
     await find(page, 'Affiner les droits');
-    await expect(section(page, 'Description')).toHaveAttribute('aria-pressed', 'true');
+    await expect(detail).toContainText('PR 239');
+    expect(await detail.evaluate((el) => el.scrollTop)).toBe(0);
 
-    // Its tab goes while « Mes PR » shows it by itself: what one reads there stays.
-    await section(page, 'CI').click();
+    // Its tab goes while « Mes PR » shows the list: closing it stays on the list.
     await visit(page, 'Mes PR');
-    await expect(section(page, 'CI')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('heading', { name: 'Mes PR' })).toBeVisible();
     await cross(page, 'Affiner les droits').click();
     await expect(cross(page, 'Affiner les droits')).toHaveCount(0);
-    await expect(section(page, 'CI')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('heading', { name: 'Mes PR' })).toBeVisible();
   });
 
   test('An agent, a pull request and a review that one takes back are as one left them', { tag: '@flow' }, async ({ page }) => {
@@ -1562,10 +1573,12 @@ test.describe('place', () => {
     await expect.poll(() => field.evaluate((el: HTMLTextAreaElement) => [el.value, el.selectionStart, el.selectionEnd])).toEqual(['Une moitié de phrase', 4, 10]);
 
     await place(page, 'Affiner les droits').click();
-    await section(page, 'Fichiers').click();
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
+    await expect(detail).toContainText('PR 239');
+    const demo = detail.getByRole('button', { name: 'Chercher une démo' });
+    await demo.focus();
     await again('Affiner les droits', 'Affiner les droits\u00a0: onglet ferméAnnuler');
-    await expect(section(page, 'Fichiers')).toHaveAttribute('aria-pressed', 'true');
-    await expect(section(page, 'Fichiers')).toBeFocused();
+    await expect(demo).toBeFocused();
 
     await place(page, 'Corriger les exemples').click();
     const older = page.getByRole('region', { name: 'Détail de la review' }).locator('summary', { hasText: 'Essais précédents' });
@@ -1579,12 +1592,16 @@ test.describe('place', () => {
   test('The row that one presses takes no place in the work that one leaves', { tag: '@flow' }, async ({ page }) => {
     await kept(page, [{ id: 'personal:atelier/portail#239', name: 'Affiner les droits', to: 'pull' }, { id: 'reviews:atelier/docs#17', name: 'Corriger les exemples', to: 'pull' }]);
     await start(page, several(), pulls);
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
     await place(page, 'Affiner les droits').click();
-    await section(page, 'Fichiers').focus();
+    await expect(detail).toContainText('PR 239');
+    const demo = detail.getByRole('button', { name: 'Chercher une démo' });
+    await demo.focus();
+    await visit(page, 'Mes PR');
     await pullRow(page, 'Partager un lien').click();
-    await expect(page.getByRole('region', { name: 'Détail GitHub' })).toContainText('PR 241');
+    await expect(detail).toContainText('PR 241');
     await place(page, 'Affiner les droits').click();
-    await expect(section(page, 'Fichiers')).toBeFocused();
+    await expect(demo).toBeFocused();
 
     await place(page, 'Corriger les exemples').click();
     const older = page.getByRole('region', { name: 'Détail de la review' }).locator('summary', { hasText: 'Essais précédents' });
@@ -1598,13 +1615,16 @@ test.describe('place', () => {
   test('The row of the work itself is a part of it, and has the keyboard again', { tag: '@flow' }, async ({ page }) => {
     await kept(page, [{ id: 'personal:atelier/portail#239', name: 'Affiner les droits', to: 'pull' }]);
     await start(page, several(), pulls);
-    const own = pullRow(page, 'ffiner les droits');
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
     await place(page, 'Affiner les droits').click();
-    await own.focus();
+    await expect(detail).toContainText('PR 239');
+    const refresh = detail.getByRole('button', { name: 'Actualiser le détail' });
+    await refresh.focus();
+    await visit(page, 'Mes PR');
     await pullRow(page, 'artager un lien').click();
     await expect(lit(page)).not.toContainText('Affiner les droits');
     await place(page, 'Affiner les droits').click();
-    await expect(own).toBeFocused();
+    await expect(refresh).toBeFocused();
   });
 
   test('An order that takes the pull request of another tab is one work with it, where one reads it', { tag: '@flow' }, async ({ page }) => {
@@ -1613,13 +1633,15 @@ test.describe('place', () => {
     const detail = page.getByRole('region', { name: 'Détail GitHub' });
     await hold(page, 'Thème sombre', 'Exporter en CSV');
     await find(page, 'Partager un lien');
-    await section(page, 'Fichiers').click();
+    await expect(detail).toContainText('PR 241');
+    const demo = detail.getByRole('button', { name: 'Chercher une démo' });
+    await demo.focus();
     expect(await names(page)).toEqual(['Thème sombre', 'Exporter en CSV', 'Partager un lien']);
     chat.factory.orders = [dark(241), csv];
     await expect.poll(() => names(page)).toEqual(['Exporter en CSV', 'Thème sombre']);
     await expect(lit(page)).toHaveText('Thème sombreÉcrit le code');
     await expect(detail).toContainText('#241');
-    await expect(section(page, 'Fichiers')).toHaveAttribute('aria-pressed', 'true');
+    await expect(demo).toBeFocused();
   });
 
   test('An order that takes another pull request leads to it from its place, and what one reads stays', { tag: '@flow' }, async ({ page }) => {
@@ -1932,14 +1954,17 @@ test.describe('place', () => {
         group.items.push(...Array.from({ length: 5 }, (_, i) => ({ ...group.items[0], number: 250 + i, title: `feat(liens): partager la page ${i}` })));
       },
     });
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
     const field = page.getByRole('searchbox', { name: 'Filtrer mes PR' });
     await place(page, 'Affiner les droits').click();
-    await section(page, 'Fichiers').focus();
+    await expect(detail).toContainText('PR 239');
+    const demo = detail.getByRole('button', { name: 'Chercher une démo' });
+    await demo.focus();
+    await visit(page, 'Mes PR');
     await field.fill('affiner');
-    await expect(lit(page)).toContainText('Affiner les droits');
     await place(page, 'Aujourd’hui').click();
     await place(page, 'Affiner les droits').click();
-    await expect(section(page, 'Fichiers')).toBeFocused();
+    await expect(demo).toBeFocused();
     // The filter is a part of the view, which has it again when it shows for itself.
     await visit(page, 'Mes PR');
     await field.focus();
@@ -2098,7 +2123,7 @@ test.describe('place', () => {
     state.offline = true;
     await poll(page);
 
-    await visit(page, 'Mes PR');
+    await place(page, 'Partager un lien').click();
     await expect(again).toHaveJSProperty('disabled', true);
     await expect(page.getByRole('main')).toBeFocused();
     await visit(page, 'Aujourd’hui');

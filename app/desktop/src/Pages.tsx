@@ -269,13 +269,14 @@ export function usePages(
       if (!leaves) return;
       const back = kind === 'subject' && subject?.back ? subject.back : leaves.arrival?.back;
       const before = document.activeElement;
-      if (back) back();
+      back?.();
       flushSync(() => {
         leave(kind);
-        then?.(leaves.from);
+        if (leaves.from?.exchange) then?.(leaves.from);
       });
       const { activeElement: active } = document;
       if (active instanceof HTMLElement && active !== document.body && ((back && (active === before || active.matches('h1, main'))) || !active.getClientRects().length)) active.blur();
+      if (!leaves.from?.exchange) then?.(leaves.from);
       return leaves.from;
     },
   };

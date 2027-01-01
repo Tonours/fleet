@@ -110,6 +110,7 @@ test('GitHub task lists keep nested checked and unchecked states in PRs, comment
   await observeLinks(page);
   const request = rig.holdRequest('personal');
   await page.keyboard.press('p');
+  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
   await expect.poll(request.calls).toBe(1);
   const reply = personalPage({ head: 'a'.repeat(40) }, Date.now());
   if (!('detail' in reply)) throw new Error('missing fixture');
@@ -118,7 +119,11 @@ test('GitHub task lists keep nested checked and unchecked states in PRs, comment
   request.release(reply);
   const panel = page.getByRole('region', { name: 'Détail GitHub' });
   const review = page.getByRole('region', { name: 'Détail de la review' });
-  for (const [step, section] of [panel, panel, review].entries()) {
+  for (const [step, section] of [
+    panel.locator('[data-step=description]'),
+    panel.locator('[data-step=reviewing]'),
+    review,
+  ].entries()) {
     const boxes = section.getByRole('checkbox');
     await expect(boxes).toHaveCount(3);
     await expect(boxes.nth(0)).toBeChecked();
@@ -126,9 +131,8 @@ test('GitHub task lists keep nested checked and unchecked states in PRs, comment
     await expect(boxes.nth(2)).toBeChecked();
     await expect(boxes.nth(0)).toBeDisabled();
     await expect(section).not.toContainText('[x]');
-    await section.getByRole('link', {name: '#57'}).click();
-    if (step === 0) await panel.getByRole('button', { name: /Commentaires/ }).click();
-    else if (step === 1) await page.keyboard.press('r');
+    await section.getByRole('link', { name: '#57' }).click();
+    if (step === 1) await page.keyboard.press('r');
   }
   expect(await opened(page)).toEqual(['portail','portail','docs'].map(repo => 'https://github.com/atelier/' + repo + '/pull/57'));
 });

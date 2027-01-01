@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { blocks, cases, evidence, halts, only, order, plain, said, type factoryPeer } from './factory';
 import { enlarge, pocket, small, unfit } from './phone';
-import { here, offered, open, places, viewSays, visit } from './rig';
+import { here, offered, open, places, projectPage, toProject, viewSays, visit } from './rig';
 import { act, agent, look, other, part, sheet, step, steps, stepsAre, title, up } from './sheet';
 import type { FullOrder, Improvement, OrderPhase } from '../src/factory';
 import type { Member, Reading } from '../src/desktop';
@@ -299,13 +299,18 @@ for (const [when, phases, where] of lives) {
       if (acts !== 'Fusionner') await expect(word === stopped ? list(page).locator('.order-halted') : line.locator('.order-doing')).toContainText(word);
       await line.locator('[data-item]').click();
       const says = now.replace('Claude', 'Son agent');
-      /** What one can merge says what it stands on, and what is merged its title. */
-      await expect(act(page)).toContainText(acts === 'Fusionner' || every[i].phase === 'delivered' ? word : says);
-      if (acts) await expect(act(page).getByRole('heading', { level: 2 })).toHaveText(word);
-      const offers = act(page).locator('[data-part=does] [data-variant]');
-      await expect.poll(() => offers.count(), `${word}: one act at most`).toBeLessThanOrEqual(1);
-      const { pr, hold } = every[i];
-      if (acts === 'Débloquer' && pr && !hold?.includes('fleet order retry')) await expect(offers).toHaveText(`Ouvrir #${pr.number} sur GitHub`);
+      if (acts === 'Débloquer' || word === 'En pause') {
+        await expect(part(page, says.slice(0, -1)).getByRole('heading', { level: 2 })).toHaveText(says.slice(0, -1));
+        const ways = sheet(page).getByRole('list', { name: 'Façons de repartir' });
+        await expect(ways.getByRole('listitem').first()).toBeVisible();
+        await expect.poll(() => ways.locator('[data-variant=default]').count()).toBeLessThanOrEqual(1);
+      } else {
+        /** What one can merge says what it stands on, and what is merged its title. */
+        await expect(act(page)).toContainText(acts === 'Fusionner' || every[i].phase === 'delivered' ? word : says);
+        if (acts) await expect(act(page).getByRole('heading', { level: 2 })).toHaveText(word);
+        const offers = act(page).locator('[data-part=does] [data-variant]');
+        await expect.poll(() => offers.count(), `${word}: one act at most`).toBeLessThanOrEqual(1);
+      }
       await expect(sheet(page).getByRole('status').filter({ hasText: `Ordre cas-${i} : ` })).toContainText(`Ordre cas-${i} : ${says}`);
       if (then) await expect(act(page)).toContainText(then.replace('Seul Claude', 'Seul son agent').replace('Claude', 'son agent'));
       if (own.who === 'owner') {
@@ -628,6 +633,10 @@ test('A version pushed since its order was read is not said to be sent back', { 
   await expect(sheet(page)).toContainText('Le journal et les remarques datent de');
   await expect(sheet(page).getByRole('complementary')).toContainText('Complète la PR');
   await expect(step(page, 'Changement')).toHaveAccessibleName('Changement, en cours');
+  const next = sheet(page).getByRole('button', { name: 'Un nouveau commit est là' });
+  await expect(next).toBeVisible();
+  await expect(step(page, 'Relecture')).toHaveAccessibleName('Relecture, renvoyé');
+  await next.click();
   await expect(step(page, 'Relecture')).toHaveAccessibleName('Relecture, à venir');
   await expect(sheet(page)).not.toContainText('renvoyé');
   // What the last reading has is still there, with its date.
@@ -647,7 +656,7 @@ test('The step of the review says what it still owes while its order waits for i
     order('tests', 'reviewing', now, held(closed, { 'review.logic': only('logic'), 'review.attack_tests': { state: 'missing', why: 'the threat review lists 2 attack tests: keep them in the suite' } })),
   ]);
   await enter(page);
-  for (const [name, says, mark = 'à toi'] of [
+  for (const [name, says, mark = 'arrêté ici'] of [
     ['Ordre read', 'La relecture n’a plus rien de bloquant contre cette version.'],
     ['Ordre checked', 'La relecture n’a plus rien de bloquant contre cette version.', 'à venir'],
     ['Ordre due', 'Un agent qui n’a rien écrit du changement doit le relire.'],
@@ -688,8 +697,8 @@ test('An order whose base requires no check says so from its start', { tag: '@fl
   await enter(page);
   const weaker = part(page, 'Contrôles').getByText('Preuve plus faible : main n’exige aucun contrôle sur GitHub.');
   await look(page, 'Garder le menu ouvert');
-  await expect(act(page)).toContainText('Aucun contrôle n’a tourné sur la PR #7, et main n’en exige aucun.');
-  await expect(act(page)).toContainText('Sans être administrateur, tu peux sortir la PR du brouillon');
+  await expect(part(page, 'Aucun contrôle n’a tourné')).toContainText('main n’en demande aucun');
+  await expect(sheet(page).getByRole('heading', { name: 'Sortir la PR du brouillon' })).toBeVisible();
   await expect(weaker).toBeVisible();
 
   await look(page, 'Arrondir la TVA');
@@ -1006,6 +1015,8 @@ test('What the owner settles comes from one reading of the order, and never gree
 
   chat.factory.lost = undefined;
   await page.clock.runFor(21_000);
+  await expect(arbiter(page)).toContainText('# Corrigé');
+  await sheet(page).getByRole('button', { name: 'Un nouveau commit est là' }).click();
   await expect(arbiter(page)).toContainText('Corrigé autrement.');
   await expect(changed(page)).toHaveText(/^Ce qui a changé depuis, de b2b2b2b2 à d4d4d4d4/);
 });
@@ -1244,11 +1255,15 @@ const factory = (page: Page, orders: FullOrder[], more: (peer: Factory) => void 
       more(chat.factory);
     },
   });
-const editor = (page: Page) => view(page).getByRole('article', { name: 'Ligne de web' });
+const editor = projectPage;
+const fields = async (page: Page) => {
+  for (const name of ['Code', 'Réservé']) await editor(page).getByRole('button', { name: 'Changer · ' + name }).click();
+};
 const edit = async (page: Page) => {
   await enter(page);
-  await show(page, /^Lignes/);
-  await expect(editor(page).getByRole('list', { name: 'Étapes de la ligne' }).locator(':scope > li')).toHaveCount(5);
+  await toProject(page);
+  await expect(editor(page).getByRole('list', { name: 'Étapes' }).locator(':scope > li')).toHaveCount(6);
+  await fields(page);
 };
 
 test('A project asks for more, reviewed part by part before it is saved', { tag: '@flow' }, async ({ page }) => {
@@ -1263,11 +1278,12 @@ test('A project asks for more, reviewed part by part before it is saved', { tag:
   await expect(editor(page).getByRole('alert')).toContainText('minuscules, chiffres et tirets : « Journal »');
   await expect(editor(page).getByRole('button', { name: /Revoir/ })).toBeDisabled();
   await editor(page).getByLabel('Nom de l’étape 1').fill('journal');
-  await editor(page).getByLabel('Relecture de sécurité à chaque changement').check();
+  await editor(page).getByRole('button', { name: 'Changer · Relecture' }).click();
+  await page.getByRole('menuitemradio', { name: 'À chaque changement' }).click();
   await editor(page).getByRole('button', { name: 'Revoir les 3 changements' }).click();
   await expect(editor(page).getByLabel('Changements')).toContainText('journal : ajoute une ligne à CHANGELOG.md');
   await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
-  await expect(editor(page).getByRole('status')).toContainText('Les prochains ordres suivront cette ligne');
+  await expect(editor(page).locator('form > [role=status]')).toContainText('Les prochains travaux suivront ces étapes');
   expect(chat.factory.lines.web.workflow).toEqual({
     threatAlways: true, keep: [], reviewers: [], wakes: null,
     steps: [{ name: 'journal', ask: 'ajoute une ligne à CHANGELOG.md' }], guidance: ['Utilise npm.', 'Écris en anglais.'], dismissed: [],
@@ -1279,6 +1295,7 @@ test('A line that changed elsewhere is never written over unseen, and a draft ou
   const { chat } = await factory(page, []);
   await edit(page);
   await editor(page).getByLabel('Fichiers et dossiers réservés').fill('migrations');
+  await editor(page).getByRole('button', { name: 'Usine' }).click();
   await visit(page, 'Fleet');
   await expect(view(page)).toBeHidden();
   await edit(page);
@@ -1286,12 +1303,13 @@ test('A line that changed elsewhere is never written over unseen, and a draft ou
   chat.factory.lines.web = { revision: 'r9', workflow: { ...plain, guidance: ['Utilise pnpm.'] } };
   await editor(page).getByRole('button', { name: 'Revoir le changement' }).click();
   await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
-  await expect(editor(page).getByRole('alert')).toContainText('a changé depuis ton brouillon');
+  await expect(editor(page).getByRole('alert')).toContainText('ont changé depuis ton brouillon');
   expect(chat.factory.lines.web.revision).toBe('r9');
   // What it would undo is shown first.
   await editor(page).getByRole('button', { name: 'Revoir les 2 changements' }).click();
   await expect(editor(page).getByLabel('Changements')).toContainText('Utilise pnpm.');
   await editor(page).getByRole('button', { name: 'Repartir de la version actuelle' }).click();
+  await fields(page);
   await expect(editor(page).getByLabel('Consignes pour l’agent')).toHaveValue('Utilise pnpm.');
   await expect(editor(page).getByLabel('Fichiers et dossiers réservés')).toHaveValue('');
 });
@@ -1320,11 +1338,12 @@ test('A line saved by an editor that was left leaves the next one open to write'
   await review.click();
   await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
   await expect.poll(() => !!save).toBe(true);
-  await show(page, 'En cours');
-  await show(page, /^Lignes/);
+  await editor(page).getByRole('button', { name: 'Usine' }).click();
+  await toProject(page);
   await review.click();
   await expect(guidance).toHaveCount(0);
   save!();
+  await fields(page);
   await expect(guidance).toHaveValue('');
   await guidance.pressSequentially('Utilise npm.');
   await expect(guidance).toHaveValue('Utilise npm.');
@@ -1333,18 +1352,13 @@ test('A line saved by an editor that was left leaves the next one open to write'
 test('A line that was saved without an answer does not undo what the line becomes', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await factory(page, []);
   const { handle } = chat;
-  let silent = false;
-  chat.handle = (q) => {
-    if (q.line?.workflow) handle(q);
-    silent ||= !!q.line?.workflow;
-    return q.line && silent ? 'timeout' : handle(q);
-  };
   await edit(page);
+  chat.handle = (q) => q.line?.workflow ? (handle(q), 'timeout') : q.line ? 'timeout' : handle(q);
   await editor(page).getByLabel('Consignes pour l’agent').fill('Utilise pnpm.');
   await editor(page).getByRole('button', { name: 'Revoir le changement' }).click();
   await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
   await expect(editor(page).getByRole('alert')).toBeVisible();
-  silent = false;
+  chat.handle = handle;
   for (const guidance of ['Utilise pnpm.', 'Utilise npm.']) {
     chat.factory.lines.web = { revision: 'r9', workflow: { ...plain, guidance: [guidance] } };
     await page.reload();
@@ -1359,7 +1373,7 @@ test('A line that cannot be read is mended as it shows', { tag: '@flow' }, async
   await edit(page);
   await editor(page).getByRole('button', { name: 'Revoir le changement' }).click();
   await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
-  await expect(editor(page).getByRole('status')).toContainText('Enregistré');
+  await expect(editor(page).locator('form > [role=status]')).toContainText('Enregistré');
   expect(chat.factory.lines.web).toMatchObject({ revision: 'r2', workflow: plain });
 });
 
@@ -1584,10 +1598,10 @@ test('An order that stopped is started again or given up, with its reason', { ta
   await enter(page);
   await look(page, 'Exporter');
   await expect(sheet(page)).not.toContainText(/Faire vérifier|seul son agent/);
-  await act(page).getByRole('button', { name: 'Relancer' }).click();
+  await sheet(page).getByRole('button', { name: 'Relancer' }).click();
   await expect(act(page)).toContainText('Un autre agent relit le changement.');
-  await expect(act(page).getByRole('button', { name: 'Relancer' })).toHaveCount(0);
-  await expect(act(page), 'the focus of the button that left').toBeFocused();
+  await expect(sheet(page).getByRole('button', { name: 'Relancer' })).toHaveCount(0);
+  await expect(title(page), 'the focus of the button that left').toBeFocused();
   await (await other(page, 'Abandonner…')).click();
   const ask = page.getByRole('alertdialog');
   await expect(ask.getByRole('button', { name: 'Abandonner' })).toBeDisabled();
@@ -1616,7 +1630,9 @@ test('An order is put aside with its reason and taken up again, where the daemon
   await ask.getByLabel('Pourquoi').fill('Après la livraison.');
   await ask.getByRole('button', { name: 'Suspendre' }).click();
   await expect(act(page)).toContainText('Cet ordre est suspendu.');
-  await expect(act(page)).toContainText('Pourquoi : Après la livraison. Fleet ne réveille plus son agent');
+  await expect(sheet(page).locator('.order-who')).toContainText('Suspendu : Après la livraison.');
+  await expect(sheet(page).getByText(/Après la livraison/)).toHaveCount(1);
+  await expect(act(page)).toContainText('Fleet ne réveille plus son agent');
   await expect(step(page, 'Changement')).toHaveAccessibleName('Changement, arrêté ici');
   await up(page);
   await expect(rows(page).filter({ hasText: 'Exporter' })).toHaveAccessibleName(/Code arrêté ici/);
@@ -1641,35 +1657,39 @@ test('What came back in the last orders is proposed, and only the owner adds it'
     peer.effects = [{ id: 'threat', kind: 'threat', value: null, before: { seen: 3, of: 10 }, after: { seen: 1, of: 4 } }];
   });
   await enter(page);
-  await show(page, 'Lignes 2 propositions');
-  const proposed = editor(page).getByRole('region', { name: 'Propositions' }).getByRole('listitem');
+  await expect(view(page).getByRole('button', { name: 'Projets 2 propositions' })).toBeVisible();
+  await toProject(page);
+  const proposed = editor(page).getByRole('region', { name: 'Propositions du projet' }).getByRole('listitem');
   await expect(proposed).toHaveCount(2);
-  await expect(proposed.first()).toContainText('2 des 6 derniers ordres : export, menu');
+  await expect(proposed.first()).toContainText('2 des 6 derniers travaux : export, menu');
   // Another window changed the line: that is said, and nothing is left stuck.
   chat.factory.lines.web = { revision: 'r7', workflow: { ...plain, keep: ['db'] } };
   await proposed.last().getByRole('button', { name: 'Écarter' }).click();
-  await expect(editor(page).getByRole('alert')).toContainText('Cette ligne a changé entre-temps');
+  await expect(editor(page).getByRole('alert')).toContainText('Ces étapes ont changé entre-temps');
   await expect(proposed.last().getByRole('button', { name: 'Écarter' })).toBeEnabled();
-  await proposed.first().getByRole('button', { name: 'Ajouter à la ligne' }).click();
-  await expect(proposed).toHaveCount(1);
+  await proposed.first().getByRole('button', { name: 'Ajouter' }).click();
+  await expect(proposed.first().getByRole('button', { name: 'Revoir' })).toBeVisible();
+  await expect(proposed.getByRole('button', { name: 'Ajouter' })).toHaveCount(1);
+  await fields(page);
   await expect(editor(page).getByLabel('Consignes pour l’agent')).toHaveValue(guidance);
   expect(chat.factory.lines.web.revision).toBe('r7');
   // Putting one aside sends no part of the draft, and keeps it.
   await proposed.getByRole('button', { name: 'Écarter' }).click();
-  await expect(proposed).toHaveCount(0);
-  await expect(editor(page).getByRole('status')).toContainText('Proposition écartée');
+  await expect(proposed.getByRole('button', { name: 'Ajouter' })).toHaveCount(0);
+  await expect(editor(page).locator('form > [role=status]')).toContainText('Proposition écartée');
   expect(chat.factory.lines.web.workflow).toEqual({ ...plain, keep: ['db'], dismissed: ['stall'] });
   await editor(page).getByRole('button', { name: 'Revoir le changement' }).click();
   await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
-  await expect(editor(page).getByRole('status')).toContainText('Enregistré');
+  await expect(editor(page).locator('form > [role=status]')).toContainText('Enregistré');
   expect(chat.factory.lines.web.workflow).toEqual({ ...plain, keep: ['db'], guidance: [guidance], dismissed: ['stall'] });
   await editor(page).getByText('Ce que tes ajouts ont changé').click();
-  await expect(editor(page)).toContainText('avant, 3 sur 10 ordres ; depuis, 1 sur 4 ordres');
+  await expect(editor(page)).toContainText('Avant, 3 travaux sur 10. Depuis, 1 travail sur 4.');
+  await fields(page);
   // What another window put aside meanwhile stays aside.
   await editor(page).getByLabel('Consignes pour l’agent').fill('Utilise npm.');
   chat.factory.lines.web = { ...chat.factory.lines.web, revision: 'elsewhere', workflow: { ...plain, dismissed: ['stall', 'tests'] } };
   for (let i = 0; i < 2; i++) {
-    await editor(page).getByRole('button', { name: /^Revoir/ }).click();
+    await editor(page).locator('form').getByRole('button', { name: /^Revoir/ }).click();
     await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
     await expect(editor(page).getByRole('button', { name: 'Enregistrer' })).toHaveCount(0);
   }
@@ -1688,8 +1708,8 @@ test('What the traces show is proposed with its proof, and starts only when the 
     peer.study = { every: 10, unread: 3, last: null, improvements: [] };
   });
   await enter(page);
-  await show(page, 'Améliorer');
-  const study = view(page).getByRole('article', { name: 'Analyse des traces' });
+  await toProject(page);
+  const study = projectPage(page).getByRole('article', { name: 'Analyse des traces' });
   await expect(study).toContainText('Aucune analyse pour l’instant.');
   await study.getByRole('button', { name: 'Analyser maintenant' }).click();
   await expect(study).toContainText('Analyse de 3 ordres en cours');
@@ -1700,10 +1720,12 @@ test('What the traces show is proposed with its proof, and starts only when the 
     last: { status: 'complete', orders: 3, startedAt: now, endedAt: now, reason: null, model: 'gpt-x', partial: 1 },
     improvements: [found('i1-1', 'web', 'Dire comment lancer les tests'), found('i1-2', 'etabli', 'Raccourcir la consigne')],
   };
+  await projectPage(page).getByRole('button', { name: 'Usine' }).click();
   await visit(page, 'Fleet');
   await enter(page);
   await page.clock.runFor(21_000);
-  await expect(view(page).getByRole('button', { name: 'Améliorer 2 propositions' })).toBeVisible();
+  await expect(view(page).getByRole('button', { name: 'Projets 2 propositions' })).toBeVisible();
+  await toProject(page);
   await expect(study).toContainText('Traces incomplètes pour 1 ordre');
   const proposed = study.getByRole('region', { name: 'Propositions' }).locator(':scope > ul > li');
   await proposed.first().getByText('Ce que montrent les traces · 1 extrait').click();
@@ -1711,25 +1733,31 @@ test('What the traces show is proposed with its proof, and starts only when the 
   await proposed.first().getByText('Ce que recevra l’agent').click();
   await expect(proposed.first().getByText('Écris la commande dans le README.')).toBeVisible();
 
+  await expect(proposed).toHaveCount(1);
+  await projectPage(page).getByRole('button', { name: 'Usine' }).click();
+  await toProject(page, 'etabli');
   chat.factory.refusal = 'order study refused: no project holds etabli any more';
   await page.clock.runFor(300);
   await proposed.last().getByRole('button', { name: 'Lancer sur etabli' }).click();
   await expect(study.getByRole('alert')).toContainText('Fleet n’a plus de projet pour etabli.');
   chat.factory.refusal = undefined;
   await proposed.last().getByRole('button', { name: 'Écarter' }).click();
+  await expect(proposed).toHaveCount(0);
+  await projectPage(page).getByRole('button', { name: 'Usine' }).click();
+  await toProject(page);
   await expect(proposed).toHaveCount(1);
   await page.clock.runFor(300);
   const list = holdRequest('orders');
   await proposed.first().getByRole('button', { name: 'Lancer sur web' }).click();
   // The order that starts is in hand at once, by the name that Fleet gives it, and its owner still reads the study.
   const tabs = places(page).locator('[data-part=tab-name]');
-  await expect(tabs).toHaveText(['Aujourd’hui', 'Écris la commande dans le README.', 'Usine']);
-  await expect(here(page)).toContainText('Usine');
+  await expect(tabs).toHaveText(['Aujourd’hui', 'Écris la commande dans le README.', 'web']);
+  await expect(here(page)).toContainText('web');
   list.pass();
   await expect(proposed).toHaveCount(0);
   await page.clock.runFor(300);
   expect(chat.factory.acted.map((one) => one.act)).toEqual(['study', 'improve', 'dismiss', 'improve']);
-  await expect(tabs).toHaveText(['Aujourd’hui', 'Écris la commande dans le README.', 'Usine']);
+  await expect(tabs).toHaveText(['Aujourd’hui', 'Écris la commande dans le README.', 'web']);
   await study.getByText('Dire comment lancer les tests · lancée sur web').click();
   await study.getByRole('button', { name: 'Voir l’ordre' }).click();
   await expect(title(page)).toHaveText('Écris la commande dans le README.');
@@ -1752,10 +1780,10 @@ test('A study says what it read before what it proposes, and an earlier one does
     };
   });
   await enter(page);
-  await show(page, 'Améliorer');
-  const study = view(page).getByRole('article', { name: 'Analyse des traces' });
+  await toProject(page);
+  const study = projectPage(page).getByRole('article', { name: 'Analyse des traces' });
   await expect(study.getByRole('region', { name: 'Propositions' }).getByRole('button', { name: 'Lancer sur web' })).toHaveCount(2);
-  const read = (await study.innerText()).replace(/\s+/g, ' ');
+  const read = async () => (await study.innerText()).replace(/\s+/g, ' ');
   const order = [
     /10 ordres analysés [^.]*, par gpt-x\./,
     /Projet web pour 7 ordres, api pour 3 Agent Claude Code pour 8 ordres, Codex pour 3 \(un ordre qui change d’agent compte pour chacun\) Traces lues pour 7 ordres, seulement le journal pour 2, lues en partie pour 1/,
@@ -1768,7 +1796,7 @@ test('A study says what it read before what it proposes, and an earlier one does
     /Raccourcir la consigne/,
     /S’appuie sur 1 des 4 ordres lus : export \(web\)\./,
   ];
-  expect(read).toMatch(new RegExp(order.map(({ source }) => source).join('.*')));
+  await expect.poll(read).toMatch(new RegExp(order.map(({ source }) => source).join('.*')));
 });
 
 test('A started improvement of the rules stays in progress until its PR is merged', { tag: '@flow' }, async ({ page }) => {
@@ -1811,10 +1839,10 @@ test('A started improvement of the rules stays in progress until its PR is merge
   await expect(going.last().getByRole('link', { name: 'Fusionner #31' })).toBeVisible();
   await expect(view(page)).not.toContainText('Aucun ordre en cours');
 
-  await show(page, 'Améliorer');
-  await view(page).getByText('Prévoir les tests aux frontières · en cours sur etabli').click();
-  await expect(view(page).getByRole('button', { name: 'Voir son agent' })).toBeVisible();
-  await show(page, 'En cours');
+  await toProject(page, 'etabli');
+  await projectPage(page).getByText('Prévoir les tests aux frontières · en cours sur etabli').click();
+  await expect(projectPage(page).getByRole('button', { name: 'Voir son agent' })).toBeVisible();
+  await projectPage(page).getByRole('button', { name: 'Usine' }).click();
 
   /** Its agent is over and its PR is not merged: the owner sees to it. The other one ended with no PR. */
   members[0].state = 'resolved';
@@ -1837,7 +1865,7 @@ test('A started improvement of the rules stays in progress until its PR is merge
 
 test('A view that is no longer there gives way to the orders', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await factory(page, [reading], (peer) => { peer.follows = true; });
-  await edit(page);
+  await expect(await writing(page)).toBeVisible();
   chat.factory.projects = [];
   chat.factory.orders = [{ ...reading, movedAt: now }];
   await expect(rows(page)).toHaveText([/Exporter/]);
@@ -1957,6 +1985,28 @@ test('An order says what it cost, and each step its own', { tag: '@flow' }, asyn
   await expect(spent).toContainText('« Au moins » : une partie n’a pas pu être comptée.');
   await page.keyboard.press('Escape');
   await expect(sheet(page)).toContainText(/fusionné à/);
+});
+
+test('A held work that left the list keeps its ways disabled until it is read again', { tag: '@flow' }, async ({ page }) => {
+  const id = 'o7k2m9x4qa';
+  const why = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry o7k2m9x4qa`';
+  const work = order(id, 'reviewing', now, { who: 'owner', action: why, hold: why });
+  const { chat } = await answered(page, 'Voir `o7k2m9x4qa`.', [work], (peer) => {
+    const { handle } = peer;
+    peer.handle = async (asked) => {
+      const answer = await handle(asked);
+      return typeof answer === 'object' && 'open' in answer ? { ...answer, open: [] } : answer;
+    };
+  });
+  const link = page.getByRole('link', { name: 'Ouvrir l’ordre o7k2m9x4qa' });
+  await link.click();
+  const restart = sheet(page).getByRole('button', { name: 'Relancer la relecture' });
+  await expect(restart).toBeEnabled();
+  await visit(page, 'Fleet');
+  chat.factory.lost = id;
+  await link.click();
+  await expect(restart).toBeDisabled();
+  await expect(sheet(page).getByRole('button', { name: 'Abandonner…' })).toBeDisabled();
 });
 
 test('An older order asked for offline waits for the connection', { tag: '@flow' }, async ({ page }) => {

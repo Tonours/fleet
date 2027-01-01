@@ -24,7 +24,7 @@ const mine = (action, edit = {}) => ({ who: 'owner', action, ...edit });
 
 /** A day, from what the daemon gives. `answered` has left the window and not the reading yet. Agents that share `decisions` are of one mission. */
 const read = (given) => reading(given).day;
-function reading({ members = [], decisions, orders = [], past = [], needs = {}, groups = {}, requests = [], answered = [] }) {
+function reading({ corrections, members = [], decisions, orders = [], past = [], needs = {}, groups = {}, requests = [], answered = [] }) {
   const mission = (id, members, decisions = []) => ({ id: `m-${id}`, name: id, fact: '', members, decisions });
   const list = (items = []) => ({ items, more: 0 });
   const board = {
@@ -40,7 +40,7 @@ function reading({ members = [], decisions, orders = [], past = [], needs = {}, 
     },
   };
   const { items } = observedAgents(board, { offline: false, target: 'local', connection: 'c', sleeping: true, finished: true });
-  return { agents: items, day: dayOf({ board, agents: items, waits: waitingList(present(board, { committed: answered }), board), orders, past }) };
+  return { agents: items, day: dayOf({ corrections, board, agents: items, waits: waitingList(present(board, { committed: answered }), board), orders, past }) };
 }
 
 /** The page as it reads: each gesture, then its rows as « name: why ». */
@@ -71,6 +71,16 @@ test('an order, its agent and its PR are one work, under a name that does not ch
   assert.deepEqual(reads(read({ orders: [order('a', { threadId: undefined })], members })), {
     'Sans toi': ['Ordre a: Écrit le code'],
   });
+});
+
+test('the day and the tab count only corrections waiting on this PR', () => {
+  const orders = [order('a', { pr: { number: 7, url: url(7), weakened: [] } }), order('b')];
+  for (const [count, says] of [[1, '1 correction non envoyée'], [2, '2 corrections non envoyées']]) {
+    const { going } = read({ orders, corrections: new Map([['personal:atelier/portail#7', count]]) });
+    assert.equal(going[0].word, 'À renvoyer');
+    assert.equal(going[0].says, says);
+    assert.equal(going[1].word, 'Écrit le code');
+  }
 });
 
 test('two orders of one project are two works', () => {
@@ -104,7 +114,7 @@ test('an order waits under what its owner does of it, or goes on', () => {
   });
   const { own, now: says } = cases.find(({ word }) => word === 'Deux objections');
   assert.deepEqual(waits({ ...own, phase: 'reviewing' }), { Fusionner: [`Ordre a: ${says}`] });
-  assert.deepEqual(waits(mine('PR #7 is closed: reopen it or abandon the order')), { Débloquer: ['Ordre a: La PR #7 est fermée.'] });
+  assert.deepEqual(waits(mine('PR #7 is closed: reopen it or abandon the order')), { Débloquer: ['Ordre a: Sa PR a été fermée sans être fusionnée.'] });
   assert.deepEqual(waits({ who: 'github', action: 'checks.required: 2 of 3 still run', phase: 'checking' }), { 'Sans toi': ['Ordre a: Contrôles'] });
 });
 
@@ -296,7 +306,7 @@ test('a check goes with the agent that it names, and has its own row when nobody
   });
   assert.deepEqual(day.waits.map(({ key, gesture, mark, leads }) => [key, gesture, mark, leads.to]), [
     ['tva', 'answer', 'attention', 'request'],
-    ['x1', 'free', 'destructive', 'request'],
+    ['x1', 'free', 'attention', 'request'],
     ['ask:unknown:u1', 'free', 'attention', 'request'],
     ['ask:trust:d1', 'free', 'attention', 'request'],
   ]);
@@ -422,8 +432,8 @@ test('it is also one work with the order that goes on with the PR', () => {
   assert.deepEqual(reads(read({ orders: [order('a', { pr })], members: [old], groups })), { Fusionner: ['PR 5: Approuvée'], 'Sans toi': ['Ordre a: Écrit le code'] });
   // What the order itself waits for goes first.
   const closed = order('a', mine('PR #7 is closed: reopen it or abandon the order', { pr }));
-  assert.deepEqual(reads(read({ orders: [closed], requests })), { Débloquer: ['Ordre a: La PR #7 est fermée.'] });
-  assert.deepEqual(reads(read({ ...other, orders: [closed] })), { Débloquer: ['Ordre a: La PR #7 est fermée.'], ...review });
+  assert.deepEqual(reads(read({ orders: [closed], requests })), { Débloquer: ['Ordre a: Sa PR a été fermée sans être fusionnée.'] });
+  assert.deepEqual(reads(read({ ...other, orders: [closed] })), { Débloquer: ['Ordre a: Sa PR a été fermée sans être fusionnée.'], ...review });
   assert.deepEqual(reads(read({ orders: [order('a', { pr })], requests, needs: { questions: [ask('q', 't-a')] } })), { Répondre: ['Ordre a: On garde q ?'] });
 });
 
@@ -511,7 +521,7 @@ test('under a hand every row keeps its place, and says what became of its work',
     ['ask:unknown:u1', 'free', '', true],
   ]);
   assert.deepEqual(rows(held.going), [
-    ['t-d', undefined, 'La PR #100 est fermée.', true],
+    ['t-d', undefined, 'Sa PR a été fermée sans être fusionnée.', true],
     ['t-e', undefined, 'Terminé', true],
   ]);
   assert.deepEqual(rows(held.halted), [
@@ -671,4 +681,12 @@ test('what is over or put aside is in no row, and says so to who still has it in
     ['b', 'Fusionné', 5],
     ['c', 'Abandonné', 0],
   ]);
+});
+
+test('a silent agent brings its order to the owner once, unless it was put aside', () => {
+  const members = [agent('t-a', { activity: { tool: 'Bash', at: new Date(ago(14)).toISOString(), stalled: true } })];
+  const day = read({ members, orders: [order('a')] });
+  assert.deepEqual(day.waits.map(({ gesture, mark, since, leads }) => [gesture, mark, since, leads]), [['free', 'attention', ago(14), { to: 'order', id: 'a' }]]);
+  assert.deepEqual(day.going, []);
+  assert.deepEqual(read({ members, orders: [order('a', { who: 'nobody', suspended: 'Demain' })] }).waits, []);
 });

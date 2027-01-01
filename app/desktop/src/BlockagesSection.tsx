@@ -60,7 +60,7 @@ function Says({ list: { counts, partial, omitted, next }, words }: { list: Block
       {counts.open > 0 && !partial && <p>Aucun agent n’attend dans un terminal. Toutes les sessions ont été lues.</p>}
       {counts.blocked > 0 && (
         <p>
-          <span className="text-foreground">{plural(counts.blocked, words.one, words.many)}.</span> Ce relevé ne dit ni depuis quand, ni ce que l’agent attend.
+          <span className="text-foreground">{plural(counts.blocked, words.one, words.many)}.</span> Ce relevé ne dit ni depuis quand, ni ce que l’agent attend. Ouvre son terminal sur cette machine, puis relève à nouveau les sessions.
         </p>
       )}
       {omitted > 0 && !next && (
@@ -88,7 +88,7 @@ function Says({ list: { counts, partial, omitted, next }, words }: { list: Block
 function Entry({ row, board }: { row: SeenBlockage; board: Reading }) {
   return (
     <li tabIndex={-1} data-reference={row.reference} className="grid scroll-my-4 grid-cols-[1.125rem_minmax(0,1fr)] gap-x-3 py-2">
-      <StatusMark tone="warning" className="h-lh w-4.5" />
+      <StatusMark tone={row.state === 'blocked' ? 'attention' : 'warning'} className="h-lh w-4.5" />
       <span className="grid">
         <span className="font-medium" title={row.agent ? wholeName(row.agent, board) : undefined}>
           {nameOf(row, board)}

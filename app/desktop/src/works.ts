@@ -81,6 +81,7 @@ export interface Day {
 export const worksIn = ({ waits, going, halted, aside }: Omit<Day, 'outage'>): Work[] => [...waits, ...going, ...halted, ...aside];
 
 interface Read {
+  corrections?: ReadonlyMap<string, number>;
   board: Reading;
   agents: readonly ObservedAgent[];
   waits: readonly Waiting[];
@@ -142,7 +143,7 @@ function asking([first, ...others]: readonly Waiting[]) {
   const same = 1 + others.filter((one) => !!one.question === !!question && one.check?.kind === check?.kind).length;
   return {
     ...ofState[answers ? 'Répondre' : 'Débloquer'],
-    mark: check?.kind === 'blocked' ? 'destructive' : 'attention',
+    mark: 'attention' as const,
     says: others.length ? `${words}${/[?!…]$/.test(words) ? '' : point(words)} ${more}` : words,
     word: question ? capital(some(same, 'question')) : checked[check!.kind](same),
     since: Number.isFinite(at) ? at : undefined,
@@ -171,7 +172,7 @@ function pullOf({ pr }: OrderRow) {
 }
 
 /** Every work of the reading, once. */
-export function dayOf({ board, agents, waits, orders, past = [] }: Read): Day {
+export function dayOf({ corrections, board, agents, waits, orders, past = [] }: Read): Day {
   const { missions } = board.desktop;
   const members = new Map<string, Member>(missions.flatMap((mission) => mission.members.map((member) => [member.id, member] as const)));
   const day: Day = { waits: [], going: [], halted: [], aside: [], outage: outageOf([...orders]) };
@@ -242,7 +243,7 @@ export function dayOf({ board, agents, waits, orders, past = [] }: Read): Day {
     const its = pullOf(order) ?? (agent && memberPull(agent));
     if (its) pulls.add(prOf(its));
     const review = reviewOf(its);
-    const { word, mark, act } = stateOf(order, 'Son agent');
+    const { word, mark, act, quiet, now } = stateOf(order, 'Son agent', agent);
     const work = {
       key: thread, name: order.title || slug, project, pull: pr?.number, pr: its ? prOf(its) : undefined,
       order: id, thread: thread.startsWith('order:') ? undefined : thread, at: flowOf(order).at, word, leads: { to: 'order', id } as const,
@@ -264,6 +265,7 @@ export function dayOf({ board, agents, waits, orders, past = [] }: Read): Day {
     else if (review) day.waits.push({ ...work, ...review, key: work.key, name: work.name, whole: undefined });
     else if (settled) day.going.push({ ...work, mark: 'running', says: settled, word: known.has(question) ? 'Reprend' : settled });
     else if (calls && !read.has(thread)) day.waits.push({ ...work, ...calling(agent), says: memberState(agent, board).text });
+    else if (quiet) day.waits.push({ ...work, ...ofState.Débloquer, mark, says: now, since: Date.parse(quiet), asks: [] });
     // Its owner put it aside: it neither waits for them nor goes on.
     else day[typeof order.suspended === 'string' ? 'aside' : 'going'].push({ ...work, mark, says: word });
   }
@@ -352,6 +354,15 @@ export function dayOf({ board, agents, waits, orders, past = [] }: Read): Day {
     });
   }
 
+  if (corrections?.size) {
+    for (const work of worksIn(day)) {
+      const n = work.pr && corrections.get(work.pr);
+      if (!n) continue;
+      work.word = 'À renvoyer';
+      work.says = n === 1 ? '1 correction non envoyée' : `${n} corrections non envoyées`;
+      if ('gesture' in work && 'act' in work && work.gesture === 'merge') work.act = 'Relire les corrections';
+    }
+  }
   const turns = Object.keys(gestures);
   const since = ({ since }: Mine) => since ?? Number.MAX_SAFE_INTEGER;
   day.waits.sort((a, b) => turns.indexOf(a.gesture) - turns.indexOf(b.gesture) || (a.priority ?? 2) - (b.priority ?? 2) || since(a) - since(b));

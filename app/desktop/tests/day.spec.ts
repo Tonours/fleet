@@ -118,7 +118,7 @@ test('A row opens the page of its work, and leaving that page gives it back', { 
   const opens: [string, () => Promise<void>][] = [
     ['Importer les contacts', async () => {
       await expect(chosen(page)).toHaveText(/Importer les contacts/);
-      await expect(act(page)).toContainText(/réveillé 3 fois sans rien apporter de nouveau/);
+      await expect(sheet(page)).toContainText(/Fleet a réveillé .* trois fois.*rien de nouveau/);
     }],
     ['Navigation au clavier', () => expect(name(page)).toHaveText('Navigation au clavier')],
     ['Affiner les droits', () => expect(page.locator('main :focus')).toContainText('affiner les droits')],
@@ -1999,8 +1999,8 @@ test.describe('on a phone', () => {
     chat.factory.refusal = 'order retry refused: order contacts is closed';
     await row.tap();
     await expect(chosen(page)).toHaveText(/Importer les contacts/);
-    await act(page).getByRole('button', { name: 'Relancer' }).tap();
-    await expect(act(page)).toContainText('déjà terminé');
+    await sheet(page).getByRole('button', { name: 'Relancer' }).tap();
+    await expect(sheet(page)).toContainText('déjà terminé');
     await visit(page, 'Aujourd’hui');
     await expect(said).toHaveText('Relancer : Cet ordre est déjà terminé.');
   });

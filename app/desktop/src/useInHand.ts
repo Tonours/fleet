@@ -91,6 +91,6 @@ export function useInHand(
       return same(store.get(), closed.tab)!.id;
     },
     /** Whether its owner has this order in hand, or closed its tab. */
-    met: (order: string) => store.closed.has(order) || !!same(store.get(), { order }),
+    met: (order: string) => same(store.get(), { order }) ? 'open' : store.closed.has(order) ? 'closed' : undefined,
   };
 }

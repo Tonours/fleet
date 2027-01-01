@@ -805,7 +805,7 @@ export async function tour(page: Page, visit: Visit) {
 }
 
 /** What opens, or goes off after a moment, is measured once it is there. A mark that turns has no end. */
-const settled = (page: Page) =>
+export const settled = (page: Page) =>
   page.evaluate(async () => {
     const ending = document.getAnimations().filter((one) => one.effect?.getComputedTiming().endTime !== Infinity);
     await Promise.allSettled(ending.map((one) => one.finished));
@@ -923,6 +923,8 @@ export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
  */
 export async function unmarked(page: Page) {
   await page.mouse.move(0, 0);
+  // A question keeps its height while the pointer is over it. Once it leaves, the page under it moves in the next frame.
+  await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
   // A script moves the focus like the keyboard once a key was the last thing pressed.
   await page.keyboard.press('Shift');
   await settled(page);

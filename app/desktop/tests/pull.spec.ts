@@ -1234,8 +1234,12 @@ async function diffPositions(page: Page, skipped?: boolean) {
   if (skipped) await expect.poll(invisible).toEqual([false, true]);
   else if (skipped === false) expect(await invisible()).toEqual([false, false]);
   let before = await geometry();
+  /** The field takes its height a frame after the text does: two reads within one frame would agree too soon. */
   await expect(async () => {
     const last = before;
+    await scroll.evaluate(async () => {
+      for (let i = 0; i < 2; i++) await new Promise((done) => requestAnimationFrame(done));
+    });
     before = await geometry();
     expect(before).toEqual(last);
   }, 'the page has settled').toPass();

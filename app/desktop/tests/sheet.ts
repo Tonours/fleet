@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import type { Expectation, FullOrder, OrderPhase, Piece } from '../src/factory';
 import { day, now, type Subject } from './beside';
-import { evidence, only, order, unread } from './factory';
+import { blocks, evidence, only, order, unread } from './factory';
 import { changed, pulls } from './pull';
 import { visit } from './rig';
 
@@ -29,12 +29,14 @@ const logic: FullOrder['reviews'][number] = {
   questions: [{ severity: 'low', text: 'Une adresse sans page demandée mène-t-elle bien à l’accueil ?' }],
 };
 
-/** Its agent starts: nothing of it is written. */
-export const starting = () =>
-  one('admitted', {
-    who: 'fleet', action: 'starts its agent', threadId: undefined, tally: { ...one('admitted', {}).tally, versions: 0, plans: 0 }, facts: [],
-    evidence: evidence(missing('plan.ready', 'checks.local', 'checks.required', 'review.logic', 'review.spec', 'review.threat', 'review.attack_tests', 'plan.archived')),
+/** Fleet starts its agent: nothing of it is written. */
+export const starting = (own: Partial<FullOrder> = {}) =>
+  one('planning', {
+    who: 'fleet', action: 'starts its agent', thread: 'starting', createdAt: now, movedAt: now, tally: { ...one('planning', {}).tally, versions: 0, plans: 0 }, facts: [],
+    evidence: evidence(missing('plan.ready', 'checks.local', 'checks.required', 'review.logic', 'review.spec', 'review.threat', 'review.attack_tests', 'plan.archived')), ...own,
   });
+/** Its agent is there, and writes the plan. */
+export const planning = (own: Partial<FullOrder> = {}) => starting({ who: 'agent', action: 'its agent writes the plan', thread: 'working', ...own });
 /** GitHub checks its version. */
 export const checking = (own: Partial<FullOrder> = {}) =>
   one('checking', {
@@ -47,6 +49,12 @@ export const reviewing = (own: Partial<FullOrder> = {}) =>
   one('reviewing', {
     who: 'fleet', action: 'review.logic: round 1 runs', pr: { ...pr, checks: passed('build', 'types', 'tests') },
     evidence: evidence({ 'review.logic': { state: 'waiting', why: 'round 1 runs' } }), expectations: expects('unchecked', 'unchecked'), ...own,
+  });
+/** Its agent mends the version that a review sent back. */
+export const mending = (own: Partial<FullOrder> = {}) =>
+  one('reviewing', {
+    who: 'agent', action: `review.logic: ${blocks('logic', 1).why}`, pr: { ...pr, checks: passed('build', 'types', 'tests') }, evidence: evidence({ 'review.logic': blocks('logic', 1) }),
+    expectations: expects('shown', 'unchecked'), reviews: [{ ...logic, findings: [{ severity: 'high', text: 'Une adresse d’un autre site est suivie après la connexion.' }] }], ...own,
   });
 /** All is given but its merge. */
 export const ready = (own: Partial<FullOrder> = {}) =>
@@ -71,6 +79,8 @@ export const contested = (own: Partial<FullOrder> = {}) =>
     expectations: expects('shown', 'unchecked'), tally: { ...one('reviewing', {}).tally, logic: 2, threat: 1 }, answer: 'La connexion ne rend jamais cette page : l’adresse est vérifiée avant.',
     reviews: [{ ...logic, round: 2, findings: [{ severity: 'high', text: 'Une adresse d’un autre site est suivie après la connexion.' }], questions: [] }], ...own,
   });
+/** The same once its agent handed its second version. */
+export const second = (one: FullOrder): FullOrder => ({ ...one, movedAt: now + 1, pr: { ...one.pr!, head: '2'.repeat(40) }, tally: { ...one.tally, versions: 2 } });
 
 /** The app with these orders and the agent of the first one, whose PR changes three files. Each of them shows once the daemon tells of it. */
 export async function works(page: Page, orders: FullOrder[], more: Omit<Parameters<typeof pulls>[0] & {}, 'subjects'> & { subjects?: Subject[] } = {}) {

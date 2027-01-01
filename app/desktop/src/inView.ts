@@ -30,13 +30,74 @@ export function broughtBack(target: HTMLElement) {
 /** What shows of the reading area, between what is pinned at its top and the field pinned at its foot. */
 export function clearing(main: HTMLElement) {
   let { top, bottom } = main.getBoundingClientRect();
-  for (const part of main.querySelectorAll<HTMLElement>('[data-part=head], [data-part=factory-head], .foot')) {
+  for (const part of main.querySelectorAll<HTMLElement>('[data-part=head], [data-part=factory-head], .order-steps, .order-who, .foot')) {
     if (!part.getClientRects().length || getComputedStyle(part).position !== 'sticky') continue;
     const box = part.getBoundingClientRect();
     if (part.matches('.foot')) bottom = Math.min(bottom, box.top);
     else top = Math.max(top, box.bottom);
   }
   return { top, bottom };
+}
+
+/** Brings what stands from `first` to `last` on the screen into what shows of its page, which goes no further than that. */
+function brings(page: HTMLElement, first: number, last: number) {
+  const { top, bottom } = clearing(page);
+  page.scrollTop += Math.min(first - top, Math.max(0, last - bottom));
+}
+
+/** A line of code that a key goes to shows with two others over it and under it. */
+export function showLine(line: HTMLElement) {
+  const { top, bottom, height } = line.getBoundingClientRect();
+  brings(line.closest<HTMLElement>('.scroller')!, top - 2 * height, bottom + 2 * height);
+}
+
+/** The line or picture pin that a correction is about: it stands over it, or is level with it. */
+export function lineOf(card: Element) {
+  const level = card.getAttribute('data-level');
+  if (level)
+    return (
+      card.closest('.scroller')?.querySelector<HTMLElement>(
+        `[data-line][data-target="${CSS.escape(level)}"], [data-pin][data-target="${CSS.escape(level)}"]`,
+      ) ?? undefined
+    );
+  const id = card.getAttribute('data-remark');
+  if (id) {
+    const pin = card.closest('[data-step=result]')?.querySelector<HTMLElement>(`[data-pin="${CSS.escape(id)}"]`);
+    if (pin) return pin;
+  }
+  let over = card.previousElementSibling;
+  while (over?.matches('[data-part=remark]')) over = over.previousElementSibling;
+  return over instanceof HTMLElement && over.matches('[data-line]') ? over : undefined;
+}
+
+/**
+ * The box of a correction shows whole with its line or pin, 12 px from the edge of the page, or over what fades above a foot that is
+ * pinned there. With no room for both it is the box, and its end in a page that is lower yet.
+ */
+export function showRemark(card: HTMLElement) {
+  const page = card.closest<HTMLElement>('.scroller')!;
+  const target = lineOf(card);
+  const pan = target?.closest<HTMLElement>('.result-pan');
+  if (pan && target) {
+    const pRect = pan.getBoundingClientRect();
+    const tRect = target.getBoundingClientRect();
+    pan.scrollLeft += tRect.left + tRect.width / 2 - (pRect.left + pRect.width / 2);
+  }
+  const { top, bottom } = clearing(page);
+  const beside = card.matches('[data-level]') && target?.getBoundingClientRect();
+  /** In the margin the foot covers no line, and the box goes up over it as far as it can. */
+  if (beside) {
+    page.scrollTop += Math.min(beside.top - top, Math.max(0, beside.bottom - page.getBoundingClientRect().bottom));
+    const { top: first, bottom: last } = card.getBoundingClientRect();
+    return brings(page, first, last);
+  }
+  const box = card.getBoundingClientRect();
+  const first = target?.getBoundingClientRect().top ?? box.top;
+  const room = bottom - top;
+  /** Give up the space over the foot before letting the header cover the line. */
+  const gap = bottom < page.getBoundingClientRect().bottom ? 24 : 12;
+  const last = box.bottom + Math.min(gap, Math.max(0, room - (box.bottom - first)));
+  brings(page, Math.max(first, last - room), last);
 }
 
 /**

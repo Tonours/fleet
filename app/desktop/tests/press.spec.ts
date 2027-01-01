@@ -4,7 +4,7 @@ import { personal } from './personal';
 import { small } from './phone';
 import { entries } from './queue';
 import { find, headline, open, plus, seedMessages, today, tour, visit } from './rig';
-import { act, look, other, sheet, steps } from './sheet';
+import { look, other, sheet, steps } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -73,7 +73,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     // The name of an order has its whole line as a target, and the line says it.
     await pressed(view(page).locator('[data-order=menu] [data-item]'), press, view(page).locator('[data-order=menu]'));
     await look(page, 'Exporter');
-    await pressed(act(page).getByRole('button', { name: 'Relancer' }), main);
+    await pressed(sheet(page).getByRole('button', { name: 'Relancer' }), main);
     await pressed(sheet(page).getByRole('button', { name: 'Autres actions' }));
     await pressed(steps(page).nth(1));
     await page.keyboard.press('Control+k');
@@ -90,7 +90,7 @@ const mute = (page: Page) =>
       return [backgroundImage.includes('rgba(0, 0, 0, 0)') ? 'none' : backgroundImage, textDecorationLine === 'none' || textDecorationColor].join();
     };
     const hand = (el: Element, type: string) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'mouse' }));
-    return [...document.querySelectorAll<HTMLElement>('button, a, summary, .choice-row:not(:has(textarea)), [role=option], [role^=menuitem]')]
+    return [...document.querySelectorAll<HTMLElement>('button, a, summary, select, .choice-row:not(:has(textarea)), [role=option], [role^=menuitem]')]
       .filter((el) => el.checkVisibility({ visibilityProperty: true }) && !el.matches(':disabled, [aria-disabled=true]'))
       .filter((el) => {
         hand(el, 'pointerdown');
@@ -428,4 +428,41 @@ test.describe('under a finger', () => {
     expect(await shade(fold)).toBe(over(shades.light.press));
     await touch('touchEnd');
   });
+});
+
+test('A list of choices looks pressed under the hand, and lets go when its menu takes the release', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true, {
+    now,
+    prepare({ factory, queue: q }) {
+      Object.assign(factory, { enabled: true, acts: true, projects: ['portail', 'api'], orders: [] });
+      q.enabled = true;
+      q.items = entries('proposal', 2, now, 'p');
+      q.proposals = {
+        p0: {
+          ...{ id: 'p0', agent: 'ops', project: 'portail', tool: 'github.comment', args: { number: 42 }, summary: 'Répondre' },
+          ...{ preconditions: [], status: 'pending', createdAt: new Date(now - 60_000).toISOString() },
+          expiresAt: new Date(now + 3_600_000).toISOString(),
+        },
+      };
+    },
+  });
+  await page.getByRole('button', { name: 'Nouveau travail' }).click();
+  const pick = page.getByRole('combobox', { name: 'Projet' });
+  const word = pick.locator('..');
+  await pick.dispatchEvent('pointerdown', { bubbles: true, pointerType: 'touch' });
+  await expect(word).toHaveAttribute('data-press', '');
+  expect(await shade(word)).toBe(over(shades.light.press));
+  await pick.dispatchEvent('change', { bubbles: true });
+  await expect(page.locator('[data-press]')).toHaveCount(0);
+
+  await find(page, 'Toutes les demandes');
+  const list = page.getByRole('dialog', { name: 'Toutes les demandes' });
+  await list.locator('[data-reference]').first().click();
+  await list.getByRole('radio', { name: /Refuser/ }).check();
+  const reason = list.getByRole('combobox', { name: 'Raison' });
+  await reason.dispatchEvent('pointerdown', { bubbles: true, pointerType: 'touch' });
+  await expect(reason).toHaveAttribute('data-press', '');
+  expect(await shade(reason)).toBe(over(shades.light.press));
+  await reason.dispatchEvent('blur');
+  await expect(page.locator('[data-press]')).toHaveCount(0);
 });

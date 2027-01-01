@@ -151,14 +151,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.mouse.move(0, 0);
     await page.mouse.up();
     await page.getByRole('main').focus();
-    for (const [key, list] of [
-      ['p', 'Liste des PR'],
-      ['3', 'Liste des reviews'],
-    ]) {
-      await page.keyboard.press(key);
-      const current = page.getByRole('complementary', { name: list }).locator('[aria-current=true]');
-      await expect.poll(() => relief(current), list).toBeGreaterThanOrEqual(8);
-    }
+    await page.keyboard.press('p');
+    const prRow = page.locator('[data-part=personal-desk] [data-item]').first();
+    await prRow.hover();
+    await expect.poll(() => relief(prRow), 'Liste des PR').toBeGreaterThanOrEqual(8);
+    await page.keyboard.press('3');
+    const current = page.getByRole('complementary', { name: 'Liste des reviews' }).locator('[aria-current=true]');
+    await expect.poll(() => relief(current), 'Liste des reviews').toBeGreaterThanOrEqual(8);
   });
 
   test(`G2 · the keyboard shows in a message and on what the pointer covers, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {
@@ -260,6 +259,12 @@ test(
     for (const shadow of ['0 1px 3px #0003', '0 1px 2px 20px #0003', '20px 0 0 #0003'])
       expect(await fault(`${composer} { box-shadow: ${shadow} !important }`, shapes)).toEqual([expect.stringContaining('ombre')]);
     expect(await fault('.bleed { box-shadow: 20px 0 0 #0003 !important }', shapes)).toContainEqual(expect.stringContaining('ombre'));
+    const narrow = page.viewportSize()!;
+    await page.setViewportSize({ width: 360, height: 640 });
+    expect(await fault('html { font-size: 24px !important } .bleed { box-shadow: 18px 0 0 #0003 !important }', shapes)).toContainEqual(
+      expect.stringContaining('ombre'),
+    );
+    await page.setViewportSize(narrow);
     const mark = '[data-part=opening] [data-part=dot]';
     await expect(page.locator(mark)).toHaveCount(1);
     for (const corner of ['0px', '5%'])

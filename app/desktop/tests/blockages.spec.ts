@@ -105,6 +105,8 @@ test('G5c · homonyms read apart, dated, and no row leads anywhere', { tag: '@fl
   // What was seen at one time says neither since when, nor what the agent needs.
   await expect(view(page)).not.toContainText(/depuis \d|attend ton aide|attend ta réponse/i);
   await expect(view(page)).toContainText('Ce relevé ne dit ni depuis quand, ni ce que l’agent attend.');
+  await expect(view(page)).toContainText('Ouvre son terminal sur cette machine, puis relève à nouveau les sessions.');
+  await expect(rows(page).locator('[data-tone=attention]')).toHaveCount(3);
   // Inspection only: the whole list has no way to act on an agent.
   await expect(rows(page).locator('button, a, [role=button], code')).toHaveCount(0);
   await expect(view(page).getByRole('button')).toHaveText(['Relever à nouveau']);

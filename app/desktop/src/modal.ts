@@ -65,9 +65,9 @@ const visible = '[data-part=workspace] > section:not([hidden]) ';
 
 /** Last resort for focus: the title of the visible space. */
 export function focusTitle() {
-  const title = [':is([data-part=day], [data-part=machine]) h1', visible + 'h1']
+  const title = [':is([data-part=day], [data-part=machine], [data-part=chief-page]) h1', visible + 'h1']
     .flatMap((titles) => [...document.querySelectorAll<HTMLElement>(titles)])
-    .find((title) => title.getClientRects().length);
+    .find((title) => title.getClientRects().length && !title.closest('[inert]') && getComputedStyle(title).visibility !== 'hidden');
   if (title) title.tabIndex = -1;
   title?.focus();
 }

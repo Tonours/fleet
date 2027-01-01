@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  answers, delivered, endOf, housed, inField, inOne, joins, letter, limited, over, propose, putAway, received, remaining, restored,
+  answers, budgetOf, delivered, endOf, fullField, housed, inField, inOne, joins, letter, limited, over, pastesOf, propose, putAway, received, remaining, restored,
   sending, startOf, surplus, toSend, typed, uncovered,
 } from '../src/writing.ts';
 
@@ -286,6 +286,10 @@ test('an agent has a message: the text that made it leaves, and no other', () =>
   assert.deepEqual(delivered(typed(both, same + ', merci'), letter(tarifs, same)), typed(both, same + ', merci'));
   const under = propose(both, menu, []);
   assert.deepEqual(delivered(under, letter(tarifs, same)), propose({ own: same, proposals: [] }, menu, []), 'under a newer one too');
+  const [told, word] = ['1. src/a.ts:8\n   Un', { own: same, proposals: [] }];
+  assert.deepEqual(delivered(word, letter(undefined, told, same), told), { ...word, own: '' }, 'what was told over it is no text of its field');
+  assert.deepEqual(delivered(both, letter(tarifs, told, same), told), { own: same, proposals: [] });
+  assert.deepEqual(delivered(word, told, told), word, 'they left without it');
 });
 
 test('a take-back updates a touched question draft metadata while preserving the owner words', () => {
@@ -392,5 +396,48 @@ test('what one answers is told by its last sentences, without their marks', () =
   assert.equal(endOf(`${long}Et ${'a'.repeat(300)}.`), `… Et ${'a'.repeat(300)}.`, 'the last one is whole, however long');
   assert.equal(endOf('# Reste\n\n- le tri\n- [les filtres](https://exemple.fr/a_b)\n\n```ts\nconst a = 1;\n```\n'), 'Reste le tri les filtres');
   assert.equal(endOf('```\nnpm test\n```'), '');
+  assert.equal(endOf('Voilà la cause.\n\n```ts\nconst x = 1;\nreturn x;'), 'Voilà la cause.');
+  assert.equal(endOf('```ts\nconst x = 1;'), '');
+  assert.equal(endOf('```npm test``` passe.'), 'npm test passe.');
   assert.equal(endOf('1. lance `npm run un_test`\n2. dis-moi'), 'lance npm run un_test dis-moi');
+  assert.equal(
+    endOf('Intro.\n\n```ts\nconst a = 1;\n\nconst b = 2;\n```\n\nTout est prêt.'),
+    'Intro. Tout est prêt.',
+    'blank lines inside a backtick fence do not close it early',
+  );
+  assert.equal(
+    endOf('Intro.\n\n~~~sh\necho un\n\necho deux\n~~~\n\nTout est prêt.'),
+    'Intro. Tout est prêt.',
+    'blank lines inside a tilde fence do not close it early',
+  );
+});
+
+test('folded pastes travel with drafts, proposals, receipts and other-window sends', () => {
+  const paste = { id: 'p1', text: 'LONG' };
+  const withPaste = typed({ own: 'Avant', proposals: [] }, 'Avant', [paste]);
+  assert.equal(fullField(withPaste), 'Avant\n\nLONG');
+  assert.equal(toSend(withPaste), 'Avant\n\nLONG');
+  assert.deepEqual(pastesOf(withPaste), [paste]);
+  assert.deepEqual(restored(withPaste.own, '[]', undefined, JSON.stringify([paste])), withPaste);
+  assert.equal(budgetOf(undefined), 8192);
+  // H1: with a proposal on top, own pastes never leak into the proposal.
+  const proposedOverOwn = propose(withPaste, tarifs, []);
+  assert.deepEqual(pastesOf(proposedOverOwn), []);
+  assert.equal(toSend(proposedOverOwn), tarifs.text);
+  assert.equal(fullField(putAway(proposedOverOwn)), 'Avant\n\nLONG');
+  // Proposal with its own folded paste is treated as touched and survives another reference.
+  const onProp = typed(propose(mine, started, []), 'Finalement, ', [{ id: 'p2', text: 'DETAILS' }]);
+  assert.equal(toSend(onProp), 'Finalement, \n\nDETAILS');
+  assert.equal(fullField(putAway(propose(onProp, menu, []))), 'Finalement, \n\nDETAILS');
+  assert.deepEqual(uncovered(typed(propose(mine, menu, []), '', [{ id: 'p3', text: 'SEUL' }])).proposals.length, 1);
+  // Receipt and remaining match assembled text and clear pastes too.
+  assert.deepEqual(delivered(withPaste, 'Avant\n\nLONG'), { own: '', proposals: [] });
+  assert.deepEqual(
+    received(withPaste, { ...pending, draft: 'Avant\n\nLONG', message: 'Avant\n\nLONG' }, [], true),
+    { own: '', proposals: [] },
+  );
+  assert.deepEqual(
+    remaining(withPaste, { own: '', proposals: [] }, ['Avant\n\nLONG'], () => false),
+    { own: '', proposals: [] },
+  );
 });

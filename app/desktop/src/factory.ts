@@ -88,6 +88,8 @@ export interface OrderRow {
   remarks?: number;
   /** Left out when its owner said nothing at the start. */
   expectations?: Expectation[];
+  /** Set aside on this device for this exact version and review round. Never sent to the daemon. */
+  setAside?: boolean;
   createdAt: number;
   closedAt: number | null;
   movedAt: number | null;
@@ -321,41 +323,13 @@ const plural = (n: number | string, one: string, many: string) => `${n} ${Number
 const lost =
   /^Fleet's own command does not run, so every command of its agent is refused: (?:(\/(?:(?!\/fleet (?:answers|failed:|timed|printed) ).)*\/fleet) is gone|(.+))\. Once it runs again, Fleet goes on by itself$/s;
 
-/** What the daemon says of an order: `daemon/orders.rs`, `orders/judge.rs`, `review.rs` and `drive.rs`. */
+/** What the daemon says of an order: `daemon/orders.rs`, `orders/judge.rs`, `review.rs` and `drive.rs`. What holds it is in `holds.ts`. */
 const said: [RegExp, (...values: string[]) => string][] = [
-  // What waits for the owner. The way out comes with the reason.
-  [/^(.+)\. Mend it, then `fleet order retry .*`$/s, (why) => `${say(why)}. Corrige la cause, puis relance les relectures`],
-  [/^PR #(\d+) is closed: reopen it or abandon the order$/, (n) => `La PR #${n} est fermée. Rouvre-la ou abandonne l’ordre`],
-  [
-    /^(\d+) open PRs come from its folder: (.+)\. Only #(\d+) carries the order\. .+$/s,
-    (n, names, own) =>
-      `${n} PR ouvertes viennent de son dossier. Les voici : ${names}. L’ordre ne porte que la #${own}. Ferme toute autre PR sur GitHub sans la fusionner, car sa fusion terminerait l’ordre. Son travail peut repartir d’une branche que ce dossier n’a jamais eue`,
-  ],
-  // An older daemon names none of them.
-  [/^its branch has (\d+) open PRs: keep one$/, (n) => `Sa branche a ${n} PR ouvertes. Gardes-en une seule`],
-  [/^it changes (.+), which no order may: put it back .+$/, (path) => `Il touche ${path}, réservé. Son agent doit le remettre comme il était. Si la demande en a besoin, abandonne l’ordre : la PR reste, hors de la ligne`],
-  // An older daemon holds every order of such a branch.
-  [
-    /^(.+) requires no status check, so nothing proves the change: add a rule on GitHub$/,
-    (base) => `${base} n’exige aucun contrôle, rien ne prouve donc le changement. Ajoute une règle sur GitHub`,
-  ],
-  [
-    /^no check ran on PR #(\d+) and (.+) requires none, so nothing proves the change\. .+$/s,
-    (n, base) =>
-      `Aucun contrôle n’a tourné sur la PR #${n}, et ${base} n’en exige aucun. Rien ne prouve donc le changement. Sans être administrateur, tu peux sortir la PR du brouillon si sa CI ignore les brouillons, lancer un workflow sur sa branche, ou en ajouter un à ${base} puis reprendre ${base} dans la branche. L’ordre repart seul dès qu’un contrôle apparaît`,
-  ],
+  [/^it changes (.+), which no order may: put it back .+$/, (path) => `Il touche ${path}, réservé. Son agent doit le remettre comme il était, sauf si tu autorises sa modification`],
   [
     /^(.+) requires no check on GitHub, so every one that reports on the PR counts instead\. .+$/s,
     (base) =>
       `Preuve plus faible : ${base} n’exige aucun contrôle sur GitHub. Fleet compte tous ceux qui tournent sur la PR, mais ne verrait pas qu’elle en retire ou en désactive un`,
-  ],
-  [
-    /^its agent was woken once and .+$/,
-    () => 'Son agent a été réveillé une fois sans rien apporter de nouveau. Regarde son travail, puis relance l’ordre',
-  ],
-  [
-    /^its agent was woken (\d+) times and brought nothing new: look at its thread, then `fleet order retry .*`$/,
-    (n) => `Son agent a été réveillé ${n} fois sans rien apporter de nouveau. Regarde son travail, puis relance l’ordre`,
   ],
   [
     lost,
@@ -393,14 +367,9 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [/^the order is \w+$/, () => 'Plus rien à faire'],
   [/^its agent builds the change$/, () => 'Écrit le changement'],
   [/^its agent writes the plan$/, () => 'Écrit le plan'],
-  [/^its thread is gone: .+$/, () => 'Son agent n’existe plus. Abandonne l’ordre, puis relance-le'],
-  [/^its thread is resolved: .+$/, () => 'Son travail a été clos. Abandonne l’ordre, puis relance-le'],
-  [/^its thread failed: .+$/, () => 'Son agent est en échec. Clos son travail, abandonne l’ordre, puis relance-le'],
-  [/^Fleet is paused: `fleet resume` .+$/s, () => 'Fleet est en pause. Reprends pour que son agent continue'],
   [/^its agent is starting; .+$/, () => 'Son agent démarre. Si cela dure, regarde son terminal'],
   [/^answer its question: .+$/, () => 'Réponds à la question de son agent'],
   [/^the Chief answers its question, or hands it to you: .+$/, () => 'Le Chief regarde d’abord la question de son agent'],
-  [/^its agent is blocked: .+$/, () => 'Son agent est bloqué. Regarde son terminal'],
   [/^sleeps until Fleet wakes it for (.+)$/s, (work) => `En veille. Fleet le réveillera pour ceci : ${lower(say(work))}`],
   [/^([a-z]+\.[a-z0-9_-]+): (.+)$/s, (name, why) => `${pieceName(name)} : ${lower(say(why))}`],
   // Why a piece is missing.
@@ -543,6 +512,8 @@ export const sinceOf = ({ waitsSince, movedAt, createdAt }: OrderRow) => waitsSi
  * daemon does not try the command for it, and gives it the read to wait for.
  */
 export const isHalted = ({ who, hold }: OrderRow) => who === 'owner' && lost.test(hold ?? '');
+/** Fleet has it on record, and its agent is not there yet. */
+export const isStarting = ({ who, action }: OrderRow) => who === 'fleet' && action === 'starts its agent';
 /** Its owner has the next move. */
 export const isMine = (order: OrderRow) => order.who === 'owner' && !isHalted(order);
 

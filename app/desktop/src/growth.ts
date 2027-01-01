@@ -51,21 +51,37 @@ function twinOf(field: HTMLTextAreaElement, text: string) {
     host.attachShadow({ mode: 'closed' }).append(twin);
     document.documentElement.append(host);
   }
-  const { font, letterSpacing, padding, width } = getComputedStyle(field);
-  Object.assign(twin.style, { boxSizing: 'border-box', whiteSpace: 'pre-wrap', overflowWrap: 'break-word', font, letterSpacing, padding, width });
+  const { font, letterSpacing, padding, width, tabSize } = getComputedStyle(field);
+  Object.assign(twin.style, { boxSizing: 'border-box', whiteSpace: 'pre-wrap', overflowWrap: 'break-word', font, letterSpacing, padding, width, tabSize });
   twin.textContent = text;
   return twin.firstChild!;
 }
 
 /** Where the line of the caret stands in its field, from its top edge. */
 export function lineOf(field: HTMLTextAreaElement) {
-  const { value, selectionEnd: at, scrollTop } = field;
-  /** A mark without width, which breaks no word, tells it after the last letter too. */
-  const words = twinOf(field, value.slice(0, at) + '\u2060' + value.slice(at));
+  const { value, selectionStart, selectionEnd, selectionDirection, scrollTop } = field;
+  const at = selectionDirection === 'backward' ? selectionStart : selectionEnd;
   const range = document.createRange();
-  range.setStart(words, at);
-  range.setEnd(words, at + 1);
-  const { top, height } = range.getBoundingClientRect();
+  const next = value[at];
+  const prev = value[at - 1];
+  if (next !== undefined && next !== '\n') {
+    const words = twinOf(field, value);
+    const step = (value.codePointAt(at) ?? 0) > 0xffff ? 2 : 1;
+    range.setStart(words, at);
+    range.setEnd(words, Math.min(value.length, at + step));
+  } else if (prev !== undefined && prev !== '\n') {
+    const words = twinOf(field, value);
+    const step = at >= 2 && (value.codePointAt(at - 2) ?? 0) > 0xffff ? 2 : 1;
+    range.setStart(words, Math.max(0, at - step));
+    range.setEnd(words, at);
+  } else {
+    /** An empty line (start, end, or between line breaks): a zero-width space cannot alter any wrap. */
+    const words = twinOf(field, value.slice(0, at) + '\u200b' + value.slice(at));
+    range.setStart(words, at);
+    range.setEnd(words, at + 1);
+  }
+  const rects = range.getClientRects();
+  const { top, height } = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
   const half = parseFloat(getComputedStyle(field).lineHeight) / 2;
   const middle = top + height / 2 - scrollTop;
   return { top: middle - half, bottom: middle + half };
@@ -84,11 +100,11 @@ export function showLine(field: HTMLTextAreaElement) {
 /** Past so much of it, what is too long is one block: a browser would draw thousands of lines each time. */
 const most = { characters: 4000, lines: 60 };
 
-/** What does not fit, from `data-past` on, is tinted where it is: one layer for each line, behind the words. */
+/** What does not fit, from `data-past` to `data-until`, is tinted where it is: one layer for each line, behind the words. */
 function tint(field: HTMLTextAreaElement) {
   const { value, dataset, style } = field;
   const start = Number(dataset.past);
-  const end = value.trimEnd().length;
+  const end = dataset.until ? Math.min(value.length, Number(dataset.until)) : value.trimEnd().length;
   if (!dataset.past || start >= end) return void style.removeProperty('--excess');
   const words = twinOf(field, value.slice(0, start + most.characters));
   const range = document.createRange();
@@ -123,7 +139,7 @@ function tint(field: HTMLTextAreaElement) {
 export function grow(field: HTMLTextAreaElement, added = false, typed = false) {
   const taller = fit(field, added);
   edges(field);
-  if (!typed || !field.dataset.past) tint(field);
+  if (!field.dataset.past || (!typed && field.value.length <= most.characters)) tint(field);
   else if (added || !later.has(field)) {
     clearTimeout(later.get(field));
     const draws = () => {

@@ -5,9 +5,10 @@ import { Running } from '#components/turning';
 import { Button, usePast, type Variant } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import type { Member } from './desktop';
-import { age, axes, contestedIn, expectationNames, factText, fails, isContested, isGiven, pieceName, say, severity, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
+import { age, axes, contestedIn, expectationNames, factText, fails, isContested, isGiven, isStarting, pieceName, say, severity, sinceOf, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
 import { objections, owedOf, sameVersion, waived, type Flow, type Heard, type Mark, type Place, type Step, type StepPhase } from './flow';
 import { Exactly } from './ProposalDetail';
+import { ToFiles } from './PullSection';
 import { shortRevision } from './Revision';
 import { useSecond } from './useOrders';
 import { useWebLink, WebLink } from './WebLink';
@@ -61,6 +62,9 @@ export function PullButton({ pr, merge, variant = 'outline', short, className }:
         variant={variant}
         role="link"
         className={cn('whitespace-nowrap', short && 'py-0.25', className)}
+        onKeyDown={(e) => {
+          if (e.repeat && /^(Enter| )$/.test(e.key)) e.preventDefault();
+        }}
         onClick={() => {
           const now = Date.now();
           ask({ since: waits ? asked!.since : now, last: now });
@@ -130,7 +134,7 @@ const toneOf = (piece: Piece, mark: Mark): Look =>
   fails(piece) ? 'destructive' : isGiven(piece) ? 'success' : piece.state === 'unread' ? 'muted' : mark === 'mine' && isContested(piece) ? 'warning' : / runs$/.test(piece.why ?? '') ? 'running' : 'next';
 
 /** One line of a part: its sign, its name, what is said of it at the right, and under them what is longer. */
-function Fact({ tone, name, says, children }: { tone: Look; name: ReactNode; says?: ReactNode; children?: ReactNode }) {
+export function Fact({ tone, name, says, children }: { tone: Look; name: ReactNode; says?: ReactNode; children?: ReactNode }) {
   return (
     <li>
       <Sigil tone={tone} />
@@ -141,14 +145,15 @@ function Fact({ tone, name, says, children }: { tone: Look; name: ReactNode; say
   );
 }
 
-/** A part of the page of an order, where one of its steps leads. What it holds can say more itself in the `slot` beside its title. */
-function Part({ step, name, says, slot, children }: { step?: Place; name: string; says?: ReactNode; slot?: Ref<HTMLDivElement>; children?: ReactNode }) {
+/** A part of the page of an order, where one of its steps leads. What it holds can say more itself in `header` or `slot` beside its title. */
+export function Part({ step, name, says, header, slot, children }: { step?: string; name: string; says?: ReactNode; header?: ReactNode; slot?: Ref<HTMLDivElement>; children?: ReactNode }) {
   const id = useId();
   return (
     <section data-part="order-part" data-step={step} data-target={step ?? name} aria-labelledby={id}>
       <div>
         <h2 id={id} tabIndex={-1}>{name}</h2>
         {says && <p>{says}</p>}
+        {header}
         {slot && <div ref={slot} className="contents" />}
       </div>
       {children}
@@ -170,30 +175,30 @@ const hears: Record<Heard, string> = {
   never: 'sans réponse de la relecture',
 };
 
-/** What the owner wrote at the start, each with the word of the review once it ran. */
-export function Result({ all, heard }: { all: Expectation[]; heard: Heard }) {
+/** The expectations list alone, for `ResultSection`. */
+export function Expectations({ all, heard }: { all: Expectation[]; heard: Heard }) {
   return (
-    <Part step="result" name="Résultat" says={`tes attentes, ${hears[heard]}`}>
-      <ul aria-label="Tes attentes" className="order-facts">
-        {all.map(({ name, text, state, place }) => {
-          const [tone, says] = heard === 'read' ? stands[state] : unheard[heard];
-          return (
-            <Fact
-              key={name}
-              tone={tone}
-              name={
-                <>
-                  <span className="text-muted-foreground">{expectationNames[name] ?? name} :</span> {text}
-                </>
-              }
-              says={(heard === 'read' || heard === 'again') && [says, place?.replace(/:(\d+)$/, ', ligne $1')].filter(Boolean).join(', ')}
-            />
-          );
-        })}
-      </ul>
-    </Part>
+    <ul aria-label="Tes attentes" className="order-facts">
+      {all.map(({ name, text, state, place }) => {
+        const [tone, says] = heard === 'read' ? stands[state] : unheard[heard];
+        return (
+          <Fact
+            key={name}
+            tone={tone}
+            name={
+              <>
+                <span className="text-muted-foreground">{expectationNames[name] ?? name} :</span> {text}
+              </>
+            }
+            says={(heard === 'read' || heard === 'again') && [says, place?.replace(/:(\d+)$/, ', ligne $1')].filter(Boolean).join(', ')}
+          />
+        );
+      })}
+    </ul>
   );
 }
+
+export const resultHeard = (heard: Heard) => `tes attentes, ${hears[heard]}`;
 
 function Proofs({ pieces, mark }: { pieces: Piece[]; mark: Mark }) {
   if (!pieces.length) return null;
@@ -262,12 +267,48 @@ const said = ({ phase, mark }: Step) => leads[phase][mark] ?? leads[phase].next;
 /** Before a step starts, all that it owes is said in one sentence. */
 const quiet = ({ mark, pieces }: Step) => mark === 'next' && pieces.every((piece) => !isGiven(piece) && !isContested(piece) && !fails(piece));
 
-/** The plan, as long as no version follows from it. */
-export const Plan = ({ step }: { step: Step }) => (
-  <Part step="planning" name={step.name} says={said(step)}>
-    {!quiet(step) && <Proofs pieces={step.pieces} mark={step.mark} />}
-  </Part>
-);
+/** Its agent is there, as far as the daemon says. */
+const isThere = ({ thread }: OrderRow) => !!thread && !['starting', 'failed'].includes(thread);
+/** Which of its two steps the plan is at: its agent starts, then writes it. */
+export const planAt = ({ mark }: Step, order: OrderRow) => (mark === 'now' || mark === 'mine' ? `étape ${isThere(order) ? 2 : 1} sur 2` : undefined);
+
+/** A start that goes on longer than most of them. */
+function Slow({ since, skew }: { since: number; skew: number }) {
+  return useSecond() + skew - since < 30_000 ? null : (
+    <p role="status" className="arrive m-0 text-muted-foreground">
+      Plus long que d’habitude. Fleet essaie encore tout seul, tu n’as rien à faire.
+    </p>
+  );
+}
+
+/** The plan, as long as no version follows from it: its agent, that Fleet starts, then what it writes. The one that it is at has the `look` of its step. */
+export function Plan({ step, look, order, by, skew, offline }: Shown & { look: Look; by: string; skew: number; offline: boolean }) {
+  const starts = !offline && isStarting(order);
+  const agent = by === 'Son agent' ? 'son agent' : by;
+  const there = isThere(order) || step.mark === 'done';
+  const asked = 'Lire le code concerné et écrire le plan';
+  return (
+    <Part step="planning" name={step.name} says={step.mark === 'now' ? 'pas encore écrit' : said(step)}>
+      <ul aria-label="Étapes du plan" className="order-facts">
+        <Fact
+          tone={there ? 'success' : look}
+          name={there ? `${by} lancé` : <b>{starts ? 'Fleet lance' : 'Lancer'} {agent}</b>}
+          says={starts && <Since at={sinceOf(order)} skew={skew} />}
+        />
+        {step.pieces.map((piece) => (
+          <Fact
+            key={piece.name}
+            tone={isGiven(piece) || fails(piece) ? toneOf(piece, step.mark) : there ? look : 'next'}
+            name={isGiven(piece) ? pieceName(piece.name) : there ? <b>{asked}</b> : asked}
+          >
+            {!isGiven(piece) && piece.why && say(piece.why)}
+          </Fact>
+        ))}
+      </ul>
+      {starts && <Slow since={sinceOf(order)} skew={skew} />}
+    </Part>
+  );
+}
 
 /** The files of the version, as `children`, which count themselves in the `slot`, and the commit that they are of. What it still owes comes over them. */
 export function Change({ step, order, head, slot, children }: Shown & { head?: string; slot: Ref<HTMLDivElement>; children?: ReactNode }) {
@@ -279,7 +320,7 @@ export function Change({ step, order, head, slot, children }: Shown & { head?: s
     <Part step="building" name={pr || order.tally.versions > 0 ? 'Changement' : step.name} says={children || (pr && step.mark === 'done') ? undefined : said(step)} slot={slot}>
       {pr && <Proofs pieces={owed} mark={step.mark} />}
       {apart && <p className="m-0">Ces fichiers sont ceux de {shortRevision(head, [pr.head])}. Les contrôles et la relecture portent sur {shortRevision(pr.head!, [head])}.</p>}
-      {children ?? (pr && <p className="m-0"><WebLink href={`${pr.url}/files`} text="Lire ses fichiers sur GitHub" label={`Lire les fichiers de la PR ${pr.number} sur GitHub`} /></p>)}
+      {children ?? (pr && <ToFiles pull={pr} />)}
     </Part>
   );
 }
@@ -329,7 +370,7 @@ export function Checks({ step, order, caution }: Shown & { caution?: string }) {
 }
 
 /** From the version that a review read to the one now proposed. Two dots compare them as they are, also after a rebase. */
-function Changed({ head, pr }: { head?: string; pr?: OrderRow['pr'] }) {
+export function Changed({ head, pr }: { head?: string; pr?: OrderRow['pr'] }) {
   if (!head || !pr?.head) return null;
   if (head === pr.head) return <p className="m-0">Le code n’a pas changé depuis la version {shortRevision(head, [])}.</p>;
   return (
@@ -343,11 +384,13 @@ function Changed({ head, pr }: { head?: string; pr?: OrderRow['pr'] }) {
 }
 
 /** The words of the agent as it wrote them, read as no page. Any space shows as one, and what would not show is named. */
-function Answer({ text }: { text: string }) {
-  const name = 'Ce que répond son agent, sans vérification';
+export function Answer({ text, by }: { text: string; by?: string }) {
+  const who = by && by !== 'Son agent' ? by : 'son agent';
+  const name = by ? `Réponse de ${who}, non vérifiée` : 'Ce que répond son agent, sans vérification';
+  const Heading = by ? 'h4' : 'h3';
   return (
     <section aria-label={name} className="order-found">
-      <h3>{name}</h3>
+      <Heading>{name}</Heading>
       <p className="border-l-2 border-border pl-4 whitespace-pre-wrap">
         <Exactly text={text.replace(/[\t\p{Zs}]/gu, ' ')} />
       </p>
@@ -359,7 +402,7 @@ function Answer({ text }: { text: string }) {
  * What a review found. With its `pr`, only what its owner has to settle: what it calls grave, or all that it says when
  * it refuses, calls nothing so and came whole. Its `rest` is said after.
  */
-function Found({ axis, round: n, head, findings, questions, notReviewed, omitted, refused, pr, rest }: Review & { refused: boolean; pr?: OrderRow['pr']; rest?: boolean }) {
+export function Found({ axis, round: n, head, findings, questions, notReviewed, omitted, refused, pr, rest, inCard }: Review & { refused: boolean; pr?: OrderRow['pr']; rest?: boolean; inCard?: boolean }) {
   const found = [...(findings ?? []), ...(questions ?? [])];
   const grave = found.filter(({ severity }) => severity === 'high');
   const blocks = grave.length || omitted ? grave : found;
@@ -367,14 +410,18 @@ function Found({ axis, round: n, head, findings, questions, notReviewed, omitted
   const unread = notReviewed ?? [];
   if (!all.length && !unread.length && !pr) return null;
   const more = rest ? ', le reste' : '';
+  const heading = inCard
+    ? `Relecture ${axis === 'threat' ? 'de sécurité' : axis === 'logic' ? 'de la logique' : axes[axis] ?? axis}`
+    : axes[axis] ?? axis;
+  const Heading = inCard ? 'h4' : 'h3';
   return (
     <section aria-label={(axes[axis] ?? axis) + more} className="order-found">
-      <h3>
-        {axes[axis] ?? axis}
+      <Heading>
+        {heading}
         {n ? `, tour ${n}` : ''}
         {pr && head && `, sur la version ${shortRevision(head, [pr.head])}`}
         {more}
-      </h3>
+      </Heading>
       {pr && !grave.length && !omitted && <p>Le relecteur refuse cette version sans dire ce qui est grave.</p>}
       {all.length > 0 && (
         <ul>
@@ -413,7 +460,7 @@ function reviewSays(piece: Piece, round?: number | null) {
 }
 
 /** What another model says of the version. What was reviewed, its version and what its agent answered are of one reading, the `full` one. */
-export function Reviews({ step, order, full }: Shown & { full?: FullOrder }) {
+export function Reviews({ step, order, full, inCard }: Shown & { full?: FullOrder; inCard?: boolean }) {
   const { mark, pieces } = step;
   const reviews = full?.reviews ?? [];
   const contested = reviews.filter(({ axis }) => full?.evidence.some((piece) => piece.name === `review.${axis}` && isContested(piece)));
@@ -447,9 +494,9 @@ export function Reviews({ step, order, full }: Shown & { full?: FullOrder }) {
           Le Chief a levé {lifted > 1 ? `${lifted} objections graves` : 'une objection grave'} à ta place, en répondant à son agent.
         </StatusLabel>
       )}
-      {contested.map((one) => <Found key={one.axis} {...one} notReviewed={null} refused pr={full?.pr} />)}
-      {[...new Set(contested.map(({ head }) => head))].map((head) => <Changed key={head} head={head} pr={full?.pr} />)}
-      {contested.length > 0 && full?.answer && <Answer text={full.answer} />}
+      {!inCard && contested.map((one) => <Found key={one.axis} {...one} notReviewed={null} refused pr={full?.pr} />)}
+      {!inCard && [...new Set(contested.map(({ head }) => head))].map((head) => <Changed key={head} head={head} pr={full?.pr} />)}
+      {!inCard && contested.length > 0 && full?.answer && <Answer text={full.answer} />}
       {rest}
     </Part>
   );

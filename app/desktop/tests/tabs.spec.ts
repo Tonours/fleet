@@ -210,6 +210,81 @@ const faded = (page: Page) =>
     });
   });
 
+test('A launch read in the background leaves the active agent tab alone', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { chat } = await start(page, [], { subjects: [{ ...search }], prepare: ({ factory }) => void (factory.expects = true) });
+  await row(page, 'Filtres de recherche').click();
+  await expect(name(page)).toHaveText('Nora');
+  let read = () => {};
+  const held = new Promise<void>((done) => (read = done));
+  const { handle } = chat.factory;
+  chat.factory.handle = async (q) => {
+    await held;
+    return handle(q);
+  };
+  await page.keyboard.press('n');
+  await page.getByRole('textbox', { name: 'Demande' }).fill('Trier la liste de portail');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.getByText('Lecture de l’ordre…')).toBeVisible();
+  await place(page, 'Filtres de recherche').click();
+  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await field.fill('La suite');
+  await expect(field).toBeFocused();
+  await expect(lit(page)).toContainText('Filtres de recherche');
+  read();
+  await expect(page.locator('[data-part=factory] [data-order]')).toHaveCount(1);
+  await expect(lit(page)).toContainText('Filtres de recherche');
+  await expect(field).toBeFocused();
+});
+
+/** The page that one left is drawn again once the browser has the time: what it reads meanwhile moves nobody. */
+test('A launch read before the page that was left is drawn again leaves the work where one writes', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => {
+    const post = MessagePort.prototype.postMessage;
+    const held: (() => void)[] = [];
+    let holds = false;
+    MessagePort.prototype.postMessage = function (...args: unknown[]) {
+      const goes = () => Reflect.apply(post, this, args);
+      if (holds) held.push(goes);
+      else goes();
+    };
+    addEventListener('test:hold', () => (holds = true));
+    addEventListener('test:free', () => {
+      holds = false;
+      for (const goes of held.splice(0)) goes();
+    });
+  });
+  const { chat } = await start(page, [], { subjects: [{ ...search }], prepare: ({ factory }) => void (factory.expects = true) });
+  await row(page, 'Filtres de recherche').click();
+  await expect(name(page)).toHaveText('Nora');
+  let read = () => {};
+  const held = new Promise<void>((done) => (read = done));
+  let answered = 0;
+  const { handle } = chat.factory;
+  chat.factory.handle = async (q) => {
+    await held;
+    answered += 1;
+    return handle(q);
+  };
+  await page.keyboard.press('n');
+  await page.getByRole('textbox', { name: 'Demande' }).fill('Trier la liste de portail');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.getByText('Lecture de l’ordre…')).toBeVisible();
+  await page.evaluate(() => void dispatchEvent(new Event('test:hold')));
+  await place(page, 'Filtres de recherche').evaluate((tab: HTMLElement) => tab.click());
+  await expect(lit(page)).toContainText('Filtres de recherche');
+  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await field.evaluate((box: HTMLElement) => box.focus());
+  read();
+  await expect.poll(() => answered).toBeGreaterThan(0);
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 200)));
+  await page.evaluate(() => void dispatchEvent(new Event('test:free')));
+  await expect(page.locator('[data-part=factory] [data-order]')).toHaveCount(1);
+  await expect(lit(page)).toContainText('Filtres de recherche');
+  await expect(field).toBeFocused();
+});
+
 test.describe('bar', () => {
   test('A work that one opens stays in hand, where it was opened', { tag: '@flow' }, async ({ page }) => {
     await start(page, several());
@@ -689,13 +764,19 @@ test.describe('bar', () => {
     };
   }
 
-  test('An order that one closed before its launch was confirmed stays closed', { tag: '@flow' }, async ({ page }) => {
-    const confirm = await unconfirmed(page);
-    await cross(page, 'Relire le guide').click();
-    await expect.poll(() => names(page)).toEqual([]);
-    await confirm();
-    expect(await names(page)).toEqual([]);
-  });
+  for (const next of ['the day', 'a new work'] as const)
+    test(`An order that one closed before its launch was confirmed stays closed, over ${next}`, { tag: '@flow' }, async ({ page }) => {
+      const confirm = await unconfirmed(page);
+      await cross(page, 'Relire le guide').click();
+      await expect.poll(() => names(page)).toEqual([]);
+      if (next === 'a new work') {
+        await bar(page).getByRole('button', { name: 'Nouveau travail' }).click();
+        await expect(inUsine(page).getByRole('button', { name: 'Lancement…' })).toBeVisible();
+      }
+      await confirm();
+      expect(await names(page)).toEqual([]);
+      await expect(sheet(page)).toHaveCount(0);
+    });
 
   test('An order that one reads before its launch is confirmed stays on its step', { tag: '@flow' }, async ({ page }) => {
     const confirm = await unconfirmed(page);
@@ -719,6 +800,37 @@ test.describe('bar', () => {
     await page.keyboard.press('Escape');
     await expect(sheet(page)).toBeVisible();
     await expect(lit(page)).toContainText('Thème sombre');
+  });
+
+  test('A link to an order keeps the way back from an agent and from another order, while the bar leads to the day', { tag: '@flow' }, async ({ page }) => {
+    const dark = one('dark', 'building', 'Thème sombre', { threadId: 't-dark' });
+    const exporter = one('export', 'building', 'Exporter', { threadId: 't-export' });
+    await start(page, [dark, exporter], {
+      subjects: [
+        { ...search, said: 'Regarde `dark` avant de fusionner.' },
+        { ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'Dépend de `dark`.' },
+      ],
+    });
+    await row(page, 'Filtres de recherche').click();
+    await expect(name(page)).toHaveText('Nora');
+    await beside(page).getByRole('link', { name: 'Ouvrir l’ordre Thème sombre' }).click();
+    await expect(title(page)).toHaveText('Thème sombre');
+    await page.keyboard.press('Escape');
+    await expect(name(page)).toHaveText('Nora');
+    await page.keyboard.press('Escape');
+    await expect(lit(page)).toContainText('Aujourd’hui');
+
+    await row(page, 'Exporter').click();
+    await expect(title(page)).toHaveText('Exporter');
+    await agent(page).getByRole('button', { name: 'Échange', exact: true }).click();
+    await agent(page).getByRole('link', { name: 'Ouvrir l’ordre Thème sombre' }).click();
+    await expect(title(page)).toHaveText('Thème sombre');
+    await page.keyboard.press('Escape');
+    await expect(title(page)).toHaveText('Exporter');
+    await place(page, 'Thème sombre').click();
+    await expect(title(page)).toHaveText('Thème sombre');
+    await page.keyboard.press('Escape');
+    await expect(lit(page)).toContainText('Aujourd’hui');
   });
 
   test('A name of Fleet, a list and the search take their work in hand, and the keys that go over names do not', { tag: '@flow' }, async ({ page }) => {
@@ -889,7 +1001,7 @@ test.describe('place', () => {
     const old = one('oabcdefgh1', 'abandoned', 'Retirer l’ancien menu', { closedAt: now - 9e6 });
     await kept(page, [{ id: old.id, name: 'Retirer l’ancien menu' }]);
     const recent = Array.from({ length: 8 }, (_, i) => one(`d${i}`, 'delivered', `Livré ${i}`, { closedAt: now - i * 60_000 }));
-    const { chat } = await start(page, [...several(), ...recent, old], { prepare: ({ factory }) => void Object.assign(factory, { size: 5, lost: old.id }) });
+    const { chat, holdRequest } = await start(page, [...several(), ...recent, old], { prepare: ({ factory }) => void Object.assign(factory, { size: 5, lost: old.id }) });
     await place(page, 'Retirer l’ancien menu').click();
     /** What tells it comes under the name of its work with what can be done, and is all that shows of an order. */
     const missing = async () => {
@@ -913,8 +1025,11 @@ test.describe('place', () => {
     await place(page, 'Aujourd’hui').click();
     await expect(pane(page)).toBeVisible();
     await expect(place(page, 'Retirer l’ancien menu')).toHaveText('Retirer l’ancien menuIntrouvable');
+    const again = holdRequest('orders');
     await place(page, 'Retirer l’ancien menu').click();
+    await expect.poll(again.waiting).toBe(true);
     await missing();
+    again.pass();
     chat.factory.lost = undefined;
     await sheet(page).getByRole('button', { name: 'Lire à nouveau' }).click();
     await expect(article(page, 'Retirer l’ancien menu')).toBeVisible();
@@ -1125,12 +1240,17 @@ test.describe('place', () => {
     await start(page, several());
     await row(page, 'Thème sombre').click();
     const button = (name: string) => inUsine(page).getByRole('button', { name, exact: true });
-    for (const [what, press] of [['a view', button('Lignes')], ['a new work', button('Nouveau travail')], ['another order', inUsine(page).locator('[data-order=csv] [data-item]')]] as const) {
+    for (const [what, press] of [['a view', button('Projets')], ['a new work', button('Nouveau travail')], ['another order', inUsine(page).locator('[data-order=csv] [data-item]')]] as const) {
       await expect(title(page), what).toHaveText('Thème sombre');
       await step(page, 'Contrôles').focus();
       await visit(page, 'Usine');
       if (what === 'another order') await button('En cours').click();
       await press.click();
+      if (what === 'a view') {
+        await page.getByRole('menuitem', { name: 'portail' }).click();
+        await expect(lit(page)).toHaveText('portail');
+        await page.locator('[data-part=project]').getByRole('button', { name: 'Usine' }).click();
+      }
       await expect(lit(page), what).not.toContainText('Thème sombre');
       await place(page, 'Thème sombre').click();
       await expect(article(page, 'Thème sombre'), what).toBeVisible();
@@ -1185,7 +1305,7 @@ test.describe('place', () => {
 
   test('A control that has left meanwhile leaves the keyboard to its page, and not to another one', { tag: '@flow' }, async ({ page }) => {
     const { chat } = await start(page, several().map((order) => ({ ...order, ...halted })));
-    const restarts = act(page).getByRole('button', { name: 'Relancer' });
+    const restarts = sheet(page).getByRole('button', { name: 'Relancer' });
     await visit(page, 'Usine');
     await look(page, 'Garder la session');
     await look(page, 'Thème sombre');
@@ -1315,38 +1435,36 @@ test.describe('place', () => {
       if (q.personal) read++;
       return handle(q);
     };
-    const main = page.getByRole('main');
     const detail = page.getByRole('region', { name: 'Détail GitHub' });
     await visit(page, 'Mes PR');
-    await expect(detail).toContainText('PR 239');
-    await reads(main, 300);
+    await expect(page.getByRole('heading', { name: 'Mes PR' })).toBeVisible();
     await place(page, 'Affiner les droits').click();
     await expect(detail).toContainText('PR 239');
-    const line = await reads(main, 640);
+    const line = await reads(detail, 640);
     expect(line).toBe(640);
     await place(page, 'Affiner les droits').click();
-    expect(await main.evaluate((el) => el.scrollTop), 'the lit place moves nothing').toBe(line);
+    expect(await detail.evaluate((el) => el.scrollTop), 'the lit place moves nothing').toBe(line);
     await place(page, 'Partager un lien').click();
     await expect(detail).toContainText('PR 241');
-    expect(await main.evaluate((el) => el.scrollTop), 'the other one starts from its first line').toBeLessThan(200);
-    await detail.getByRole('button', { name: 'Fichiers' }).click();
-    await detail.getByRole('button', { name: 'Lire les fichiers' }).click();
-    await detail.locator('summary').click();
+    expect(await detail.evaluate((el) => el.scrollTop), 'the other one starts from its first line').toBeLessThan(200);
+    const file = detail.locator('[data-row] summary').first();
+    await expect(file).toBeVisible();
+    const wasOpen = await detail.locator('[data-row] details[open]').count();
+    await file.click();
+    const nowOpen = await detail.locator('[data-row] details[open]').count();
+    expect(nowOpen).not.toBe(wasOpen);
     const before = read;
 
     await place(page, 'Affiner les droits').click();
     await expect(detail).toContainText('PR 239');
-    expect(await main.evaluate((el) => el.scrollTop)).toBe(line);
+    expect(await detail.evaluate((el) => el.scrollTop)).toBe(line);
     await place(page, 'Partager un lien').click();
-    await expect(detail.locator('summary')).toBeFocused();
-    await expect(detail.locator('details[open]')).toHaveCount(1);
-    await expect(detail.getByRole('button', { name: 'Fichiers' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(file).toBeFocused();
+    await expect(detail.locator('[data-row] details[open]')).toHaveCount(nowOpen);
     expect(read, 'nothing is read again').toBe(before);
-    await detail.getByRole('button', { name: 'Description' }).click();
-    await expect(detail).toContainText('PR 241');
     await visit(page, 'Mes PR');
-    await expect(detail).toContainText('#241');
-    expect(await main.evaluate((el) => el.scrollTop), 'the line of another work is none of this one').toBe(0);
+    await expect(page.getByRole('heading', { name: 'Mes PR' })).toBeVisible();
+    expect(await page.getByRole('main').evaluate((el) => el.scrollTop), 'the line of another work is none of this one').toBe(0);
   });
 
   test('Two agents of one pull request are two works, and the row of each one leads to its own', { tag: '@flow' }, async ({ page }) => {
@@ -1372,24 +1490,35 @@ test.describe('place', () => {
       pr: { number: 239, state: 'OPEN', url: 'https://github.com/atelier/portail/pull/239' },
     });
     await start(page, [], { ...pulls, subjects: [idle(search), idle(guests)] });
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
     await pane(page).getByRole('button', { name: 'Lire le retour' }).click();
-    await section(page, 'Fichiers').click();
+    await expect(detail).toContainText('PR 239');
+    const demo = detail.getByRole('button', { name: 'Chercher une démo' });
+    await demo.focus();
     await place(page, 'Aujourd’hui').click();
     await row(page, 'Droits des invites').click();
     await expect(lit(page)).toContainText('Droits des invites');
-    await expect(section(page, 'Description')).toHaveAttribute('aria-pressed', 'true');
-    await section(page, 'CI').click();
+    await expect(detail).toContainText('PR 239');
+    await expect(demo).not.toBeFocused();
+    const refresh = detail.getByRole('button', { name: 'Actualiser le détail' });
+    await refresh.focus();
     await place(page, 'Filtres de recherche').click();
-    await expect(section(page, 'Fichiers')).toHaveAttribute('aria-pressed', 'true');
+    await expect(demo).toBeFocused();
     await place(page, 'Droits des invites').click();
-    await expect(section(page, 'CI')).toHaveAttribute('aria-pressed', 'true');
+    await expect(refresh).toBeFocused();
   });
 
   test('The section of a pull request waits while one reads the agent of the same work', { tag: '@flow' }, async ({ page }) => {
     await start(page, [], { ...pulls, subjects: [{ ...search, pr: { ...search.pr!, number: 239, url: pull(239).url } }] });
     const detail = page.getByRole('region', { name: 'Détail GitHub' });
     await find(page, 'Affiner les droits');
-    await section(page, 'Fichiers').click();
+    await expect(detail).toContainText('PR 239');
+    const file = detail.locator('[data-row] summary').first();
+    await expect(file).toBeVisible();
+    const wasOpen = await detail.locator('[data-row] details[open]').count();
+    await file.click();
+    const nowOpen = await detail.locator('[data-row] details[open]').count();
+    expect(nowOpen).not.toBe(wasOpen);
     await find(page, 'Nora');
     await expect(name(page)).toHaveText('Nora');
     await expect(lit(page)).toContainText('Filtres de recherche');
@@ -1399,7 +1528,7 @@ test.describe('place', () => {
     await find(page, 'Affiner les droits');
     await expect(lit(page)).toContainText('Filtres de recherche');
     await expect(detail).toContainText('#239');
-    await expect(section(page, 'Fichiers')).toHaveAttribute('aria-pressed', 'true');
+    await expect(detail.locator('[data-row] details[open]')).toHaveCount(nowOpen);
   });
 
   test('A checkbox leaves the undo shortcut to the window', { tag: '@flow' }, async ({ page }) => {
@@ -1417,25 +1546,27 @@ test.describe('place', () => {
 
   test('A pull request that one closed and opens again starts anew', { tag: '@flow' }, async ({ page }) => {
     await start(page, several(), pulls);
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
     for (const elsewhere of [false, true]) {
       await find(page, 'Affiner les droits');
-      await expect(section(page, 'Description')).toHaveAttribute('aria-pressed', 'true');
-      await section(page, 'Fichiers').click();
+      await expect(detail).toContainText('PR 239');
+      expect(await detail.evaluate((el) => el.scrollTop)).toBe(0);
+      await reads(detail, 500);
       if (elsewhere) await place(page, 'Aujourd’hui').click();
       await cross(page, 'Affiner les droits').click();
       await expect(pane(page)).toBeVisible();
       expect(await names(page)).toEqual([]);
     }
     await find(page, 'Affiner les droits');
-    await expect(section(page, 'Description')).toHaveAttribute('aria-pressed', 'true');
+    await expect(detail).toContainText('PR 239');
+    expect(await detail.evaluate((el) => el.scrollTop)).toBe(0);
 
-    // Its tab goes while « Mes PR » shows it by itself: what one reads there stays.
-    await section(page, 'CI').click();
+    // Its tab goes while « Mes PR » shows the list: closing it stays on the list.
     await visit(page, 'Mes PR');
-    await expect(section(page, 'CI')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('heading', { name: 'Mes PR' })).toBeVisible();
     await cross(page, 'Affiner les droits').click();
     await expect(cross(page, 'Affiner les droits')).toHaveCount(0);
-    await expect(section(page, 'CI')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('heading', { name: 'Mes PR' })).toBeVisible();
   });
 
   test('An agent, a pull request and a review that one takes back are as one left them', { tag: '@flow' }, async ({ page }) => {
@@ -1466,10 +1597,12 @@ test.describe('place', () => {
     await expect.poll(() => field.evaluate((el: HTMLTextAreaElement) => [el.value, el.selectionStart, el.selectionEnd])).toEqual(['Une moitié de phrase', 4, 10]);
 
     await place(page, 'Affiner les droits').click();
-    await section(page, 'Fichiers').click();
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
+    await expect(detail).toContainText('PR 239');
+    const demo = detail.getByRole('button', { name: 'Chercher une démo' });
+    await demo.focus();
     await again('Affiner les droits', 'Affiner les droits\u00a0: onglet ferméAnnuler');
-    await expect(section(page, 'Fichiers')).toHaveAttribute('aria-pressed', 'true');
-    await expect(section(page, 'Fichiers')).toBeFocused();
+    await expect(demo).toBeFocused();
 
     await place(page, 'Corriger les exemples').click();
     const older = page.getByRole('region', { name: 'Détail de la review' }).locator('summary', { hasText: 'Essais précédents' });
@@ -1483,12 +1616,16 @@ test.describe('place', () => {
   test('The row that one presses takes no place in the work that one leaves', { tag: '@flow' }, async ({ page }) => {
     await kept(page, [{ id: 'personal:atelier/portail#239', name: 'Affiner les droits', to: 'pull' }, { id: 'reviews:atelier/docs#17', name: 'Corriger les exemples', to: 'pull' }]);
     await start(page, several(), pulls);
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
     await place(page, 'Affiner les droits').click();
-    await section(page, 'Fichiers').focus();
+    await expect(detail).toContainText('PR 239');
+    const demo = detail.getByRole('button', { name: 'Chercher une démo' });
+    await demo.focus();
+    await visit(page, 'Mes PR');
     await pullRow(page, 'Partager un lien').click();
-    await expect(page.getByRole('region', { name: 'Détail GitHub' })).toContainText('PR 241');
+    await expect(detail).toContainText('PR 241');
     await place(page, 'Affiner les droits').click();
-    await expect(section(page, 'Fichiers')).toBeFocused();
+    await expect(demo).toBeFocused();
 
     await place(page, 'Corriger les exemples').click();
     const older = page.getByRole('region', { name: 'Détail de la review' }).locator('summary', { hasText: 'Essais précédents' });
@@ -1502,13 +1639,16 @@ test.describe('place', () => {
   test('The row of the work itself is a part of it, and has the keyboard again', { tag: '@flow' }, async ({ page }) => {
     await kept(page, [{ id: 'personal:atelier/portail#239', name: 'Affiner les droits', to: 'pull' }]);
     await start(page, several(), pulls);
-    const own = pullRow(page, 'ffiner les droits');
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
     await place(page, 'Affiner les droits').click();
-    await own.focus();
+    await expect(detail).toContainText('PR 239');
+    const refresh = detail.getByRole('button', { name: 'Actualiser le détail' });
+    await refresh.focus();
+    await visit(page, 'Mes PR');
     await pullRow(page, 'artager un lien').click();
     await expect(lit(page)).not.toContainText('Affiner les droits');
     await place(page, 'Affiner les droits').click();
-    await expect(own).toBeFocused();
+    await expect(refresh).toBeFocused();
   });
 
   test('An order that takes the pull request of another tab is one work with it, where one reads it', { tag: '@flow' }, async ({ page }) => {
@@ -1517,13 +1657,15 @@ test.describe('place', () => {
     const detail = page.getByRole('region', { name: 'Détail GitHub' });
     await hold(page, 'Thème sombre', 'Exporter en CSV');
     await find(page, 'Partager un lien');
-    await section(page, 'Fichiers').click();
+    await expect(detail).toContainText('PR 241');
+    const demo = detail.getByRole('button', { name: 'Chercher une démo' });
+    await demo.focus();
     expect(await names(page)).toEqual(['Thème sombre', 'Exporter en CSV', 'Partager un lien']);
     chat.factory.orders = [dark(241), csv];
     await expect.poll(() => names(page)).toEqual(['Exporter en CSV', 'Thème sombre']);
     await expect(lit(page)).toHaveText('Thème sombreÉcrit le code');
     await expect(detail).toContainText('#241');
-    await expect(section(page, 'Fichiers')).toHaveAttribute('aria-pressed', 'true');
+    await expect(demo).toBeFocused();
   });
 
   test('An order that takes another pull request leads to it from its place, and what one reads stays', { tag: '@flow' }, async ({ page }) => {
@@ -1836,14 +1978,17 @@ test.describe('place', () => {
         group.items.push(...Array.from({ length: 5 }, (_, i) => ({ ...group.items[0], number: 250 + i, title: `feat(liens): partager la page ${i}` })));
       },
     });
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
     const field = page.getByRole('searchbox', { name: 'Filtrer mes PR' });
     await place(page, 'Affiner les droits').click();
-    await section(page, 'Fichiers').focus();
+    await expect(detail).toContainText('PR 239');
+    const demo = detail.getByRole('button', { name: 'Chercher une démo' });
+    await demo.focus();
+    await visit(page, 'Mes PR');
     await field.fill('affiner');
-    await expect(lit(page)).toContainText('Affiner les droits');
     await place(page, 'Aujourd’hui').click();
     await place(page, 'Affiner les droits').click();
-    await expect(section(page, 'Fichiers')).toBeFocused();
+    await expect(demo).toBeFocused();
     // The filter is a part of the view, which has it again when it shows for itself.
     await visit(page, 'Mes PR');
     await field.focus();
@@ -1993,7 +2138,7 @@ test.describe('place', () => {
     await before.focus();
     await visit(page, 'Usine');
     await look(page, 'Garder la session');
-    const restarts = act(page).getByRole('button', { name: 'Relancer' });
+    const restarts = sheet(page).getByRole('button', { name: 'Relancer' });
     await restarts.focus();
     await visit(page, 'Mes PR');
     await pullRow(page, 'Partager un lien').click();
@@ -2006,7 +2151,7 @@ test.describe('place', () => {
     state.offline = true;
     await poll(page);
 
-    await visit(page, 'Mes PR');
+    await place(page, 'Partager un lien').click();
     await expect(again).toHaveJSProperty('disabled', true);
     await expect(page.getByRole('main')).toBeFocused();
     await visit(page, 'Fleet');
@@ -2683,3 +2828,304 @@ for (const [held, use, size] of [
       await expect(pane(page)).toBeVisible();
     });
   });
+
+test.describe('move', () => {
+  const running = (page: Page, selector: string) =>
+    page.evaluate((selector) => {
+      const root = document.querySelector(selector);
+      return root
+        ? root
+            .getAnimations({ subtree: true })
+            .filter((a) => !(a instanceof CSSTransition))
+            .map((a) => {
+              const effect = a.effect as KeyframeEffect;
+              const timing = effect.getTiming();
+              return {
+                duration: Number(timing.duration),
+                delay: Number(timing.delay),
+                keys: effect.getKeyframes().map((frame) => Object.keys(frame).filter((k) => !['offset', 'computedOffset', 'easing', 'composite'].includes(k))),
+              };
+            })
+        : [];
+    }, selector);
+
+  test('Closing and taking back a tab animates only while the page stays the same, and nothing moves when the page changes', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await start(page, several());
+    await hold(page, 'Thème sombre', 'Garder la session', 'Importer les contacts');
+    await place(page, 'Thème sombre').click();
+    await expect(title(page)).toHaveText('Thème sombre');
+
+    // Closing another tab while staying on Thème sombre: ghost fades out (120 ms), neighbour glides (180 ms).
+    await place(page, 'Garder la session').hover();
+    const onClose = await cross(page, 'Garder la session').evaluate((button: HTMLElement) => {
+      button.click();
+      return document
+        .querySelector('nav[aria-label="Travaux ouverts"]')!
+        .getAnimations({ subtree: true })
+        .filter((a) => !(a instanceof CSSTransition))
+        .map((a) => {
+          const effect = a.effect as KeyframeEffect;
+          const timing = effect.getTiming();
+          return {
+            duration: Number(timing.duration),
+            delay: Number(timing.delay),
+            keys: effect.getKeyframes().map((frame) => Object.keys(frame).filter((k) => !['offset', 'computedOffset', 'easing', 'composite'].includes(k))),
+          };
+        });
+    });
+    expect(onClose).toContainEqual(expect.objectContaining({ duration: 120, keys: expect.arrayContaining([expect.arrayContaining(['opacity'])]) }));
+    expect(onClose).toContainEqual(expect.objectContaining({ duration: 180, keys: expect.arrayContaining([expect.arrayContaining(['translate'])]) }));
+
+    /** One taken back while its neighbour has not moved yet has nothing to make room for. */
+    await bar(page).evaluate((nav) => Promise.all(nav.getAnimations({ subtree: true }).filter((a) => a.effect?.getTiming().duration === 180).map((a) => a.finished)));
+    // Taking it back while staying on Thème sombre: restored tab fades in (180 ms), neighbour glides (180 ms).
+    const undoBtn = page.getByRole('button', { name: 'Annuler' });
+    await expect(undoBtn).toBeVisible();
+    const onRestore = await undoBtn.evaluate((button: HTMLElement) => {
+      button.click();
+      return document
+        .querySelector('nav[aria-label="Travaux ouverts"]')!
+        .getAnimations({ subtree: true })
+        .filter((a) => !(a instanceof CSSTransition))
+        .map((a) => {
+          const effect = a.effect as KeyframeEffect;
+          const timing = effect.getTiming();
+          return {
+            duration: Number(timing.duration),
+            delay: Number(timing.delay),
+            keys: effect.getKeyframes().map((frame) => Object.keys(frame).filter((k) => !['offset', 'computedOffset', 'easing', 'composite'].includes(k))),
+          };
+        });
+    });
+    expect(onRestore).toContainEqual(expect.objectContaining({ duration: 180, keys: expect.arrayContaining([expect.arrayContaining(['opacity'])]) }));
+    expect(onRestore).toContainEqual(expect.objectContaining({ duration: 180, keys: expect.arrayContaining([expect.arrayContaining(['translate'])]) }));
+
+    // Switching tabs changes the page: the bar is at its new places in the first frame.
+    await place(page, 'Importer les contacts').click();
+    expect(await running(page, 'nav[aria-label="Travaux ouverts"]')).toEqual([]);
+
+    // Closing the open tab changes the page to the day: nothing in the bar moves.
+    await cross(page, 'Importer les contacts').click();
+    expect(await running(page, 'nav[aria-label="Travaux ouverts"]')).toEqual([]);
+  });
+
+  test('The bead walks along its ring when a step passes, then closes on a check at the merge', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const [dark, ...others] = several();
+    const { chat } = await start(page, [one('dark', 'building', 'Thème sombre'), ...others]);
+    await row(page, 'Thème sombre').click();
+    await expect(title(page)).toHaveText('Thème sombre');
+
+    // Step advances from building (1) to checking (2): bead and arcs animate over pass (240 ms).
+    chat.factory.orders = [one('dark', 'checking', 'Thème sombre', { who: 'github', movedAt: now + 1 }), ...others];
+    await expect(place(page, 'Thème sombre')).toContainText('Contrôles');
+    const onStep = await running(page, 'nav [data-lit] svg[data-part=ring]');
+    expect(onStep.length).toBeGreaterThanOrEqual(2);
+    expect(onStep).toContainEqual(expect.objectContaining({ duration: 240, keys: expect.arrayContaining([expect.arrayContaining(['transform'])]) }));
+    expect(onStep).toContainEqual(expect.objectContaining({ duration: 240, keys: expect.arrayContaining([expect.arrayContaining(['strokeDasharray'])]) }));
+
+    // Merge: ring closes (240 ms) and check draws (180 ms, delayed 192 ms).
+    chat.factory.orders = [one('dark', 'delivered', 'Thème sombre', { movedAt: now + 2 }), ...others];
+    await expect(place(page, 'Thème sombre')).toContainText('Fusionné');
+    const onMerge = await running(page, 'nav [data-lit] svg[data-part=ring]');
+    expect(onMerge).toContainEqual(expect.objectContaining({ duration: 240 }));
+    expect(onMerge).toContainEqual(expect.objectContaining({ duration: 180, delay: 192 }));
+  });
+
+  test('With reduced motion neither the tabs nor the ring travel', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const [, ...others] = several();
+    const { chat } = await start(page, [one('dark', 'building', 'Thème sombre'), ...others]);
+    await hold(page, 'Thème sombre', 'Garder la session', 'Importer les contacts');
+    await place(page, 'Thème sombre').click();
+    await place(page, 'Garder la session').hover();
+    await cross(page, 'Garder la session').click();
+    expect(await running(page, 'nav[aria-label="Travaux ouverts"]')).toEqual([]);
+    await page.getByRole('button', { name: 'Annuler' }).click();
+    expect(await running(page, 'nav[aria-label="Travaux ouverts"]')).toEqual([]);
+    chat.factory.orders = [one('dark', 'checking', 'Thème sombre', { who: 'github', movedAt: now + 1 }), ...others];
+    await expect(place(page, 'Thème sombre')).toContainText('Contrôles');
+    expect(await running(page, 'nav [data-lit] svg[data-part=ring]')).toEqual([]);
+  });
+
+  test('A board reading after scrolling the bar does not glide unchanged tabs', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.setViewportSize({ width: 900, height: 800 });
+    const many = Array.from({ length: 12 }, (_, i) => one('w' + i, 'building', 'Travail ' + i));
+    await kept(page, many.map(({ id, title }) => ({ id, name: title! })));
+    const { chat } = await start(page, many);
+    const list = page.locator('nav [data-part=tabs]');
+    await expect(list).toBeVisible();
+    await list.evaluate((el) => {
+      el.scrollLeft = 300;
+    });
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      (window as unknown as { __tabAnims?: string[] }).__tabAnims = seen;
+      const was = Element.prototype.animate;
+      Element.prototype.animate = function (k, o) {
+        if (this.matches('.tab')) seen.push(this.textContent + JSON.stringify(k));
+        return was.call(this, k, o);
+      };
+    });
+    chat.factory.orders = [one('w3', 'checking', 'Travail 3', { who: 'github', movedAt: now + 1 }), ...many.filter(({ id }) => id !== 'w3')];
+    await poll(page);
+    await expect(place(page, 'Travail 3')).toContainText('Contrôles');
+    expect(await page.evaluate(() => (window as unknown as { __tabAnims?: string[] }).__tabAnims)).toEqual([]);
+  });
+
+  test('Ghosts are inert, back-to-back closes keep data-moving, and foreign animations stay running', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await kept(page, several().map(({ id, title }) => ({ id, name: title! })));
+    await start(page, several());
+    await place(page, 'Thème sombre').click();
+    await expect(title(page)).toHaveText('Thème sombre');
+
+    const result = await page.evaluate(async () => {
+      const frame = () => new Promise(requestAnimationFrame);
+      const foreignTarget = [...document.querySelectorAll<HTMLElement>('nav [data-part=tabs] .tab')].find((el) =>
+        el.textContent?.includes('Exporter'),
+      )!;
+      const foreign = foreignTarget.animate([{ opacity: 1 }, { opacity: 0.99 }], { duration: 1500 });
+      const close = (n: string) => document.querySelector<HTMLElement>(`[aria-label*="Fermer l’onglet ${n}"]`)!.click();
+      close('Importer');
+      await frame();
+      const ghostButtons = [...document.querySelectorAll<HTMLElement>('[data-part=tab-ghosts] button')];
+      const ghostFocused = ghostButtons.some((b) => {
+        b.focus();
+        return document.activeElement === b;
+      });
+      const ghostInert = document.querySelector('[data-part=tab-ghosts]')?.hasAttribute('inert') ?? false;
+      close('Garder');
+      await frame();
+      await frame();
+      const glidingHasMoving = [...document.querySelectorAll<HTMLElement>('nav [data-part=tabs] .tab')]
+        .filter((el) => el.getAnimations().some((a) => !(a instanceof CSSTransition) && a !== foreign))
+        .every((el) => 'moving' in el.dataset);
+      const foreignState = foreign.playState;
+      foreign.cancel();
+      return { ghostCount: ghostButtons.length, ghostFocused, ghostInert, glidingHasMoving, foreignState };
+    });
+    expect(result).toEqual({
+      ghostCount: expect.any(Number),
+      ghostFocused: false,
+      ghostInert: true,
+      glidingHasMoving: true,
+      foreignState: 'running',
+    });
+    expect(result.ghostCount).toBeGreaterThan(0);
+  });
+
+  test.describe('wide phone mount', () => {
+    test.use({ viewport: { width: 740, height: 360 }, isMobile: true, hasTouch: true });
+    test('On a wide phone the bar does not animate on initial mount', { tag: '@flow' }, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await pocket(page);
+      await page.addInitScript(() => {
+        const seen: string[] = [];
+        (window as unknown as { __mountAnims?: string[] }).__mountAnims = seen;
+        const was = Element.prototype.animate;
+        Element.prototype.animate = function (k, o) {
+          if (this.matches('.tab')) seen.push((this.textContent ?? '') + JSON.stringify(k));
+          return was.call(this, k, o);
+        };
+      });
+      await kept(page, several().map(({ id, title }) => ({ id, name: title! })), 'atelier/local');
+      await start(page, several());
+      await expect(bar(page).locator('[data-tab]').first()).toBeVisible();
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect(await page.evaluate(() => (window as unknown as { __mountAnims?: string[] }).__mountAnims)).toEqual([]);
+    });
+  });
+
+  test('Closing a tab in a scrolled bar keeps its right neighbour in place and puts the ghost where the tab was', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.setViewportSize({ width: 900, height: 800 });
+    const many = Array.from({ length: 12 }, (_, i) => one('w' + i, 'building', 'Travail n' + i + '.'));
+    await kept(page, many.map(({ id, title }) => ({ id, name: title! })));
+    await start(page, many);
+    const list = page.locator('nav [data-part=tabs]');
+    await expect(list).toBeVisible();
+
+    const measure = (target: string) =>
+      page.evaluate((name) => {
+        const all = [...document.querySelectorAll<HTMLElement>('nav [data-part=tabs] .tab')];
+        const x = (el: Element) => Math.round(el.getBoundingClientRect().left);
+        const gone = all.find((el) => el.textContent!.includes(name))!;
+        const next = gone.nextElementSibling!;
+        const prev = gone.previousElementSibling!;
+        const before = { gone: x(gone), next: x(next), prev: x(prev) };
+        gone.querySelector<HTMLElement>('[data-part=close-tab]')!.click();
+        const ghost = document.querySelector('[data-part=tab-ghosts] > *');
+        const first = { ghost: ghost ? x(ghost) : null, next: x(next), prev: x(prev) };
+        return { before, first };
+      }, target);
+
+    // Scrolled to the end on the day: closing n9 clamps scrollLeft, so n10 stays put and the ghost stands where n9 was.
+    await list.evaluate((el) => (el.scrollLeft = 9999));
+    await expect.poll(() => list.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const atEnd = await measure('n9.');
+    expect(Math.abs(atEnd.first.ghost! - atEnd.before.gone)).toBeLessThanOrEqual(2);
+    expect(Math.abs(atEnd.first.next - atEnd.before.next)).toBeLessThanOrEqual(2);
+    expect(Math.abs(atEnd.first.prev - atEnd.before.prev)).toBeLessThanOrEqual(2);
+
+    // Scrolled to the middle with a work open: closing n3 re-centres n5, yet the ghost and neighbours start from where they stood.
+    await place(page, 'Travail n5.').click();
+    await expect(title(page)).toHaveText('Travail n5.');
+    await list.evaluate((el) => (el.scrollLeft = 200));
+    await expect.poll(() => list.evaluate((el) => Math.round(el.scrollLeft))).toBe(200);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const atMid = await measure('n3.');
+    expect(Math.abs(atMid.first.ghost! - atMid.before.gone)).toBeLessThanOrEqual(2);
+    expect(Math.abs(atMid.first.next - atMid.before.next)).toBeLessThanOrEqual(2);
+    expect(Math.abs(atMid.first.prev - atMid.before.prev)).toBeLessThanOrEqual(2);
+  });
+
+  test('A redraw during a tab glide lets the running glide finish', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await kept(page, several().map(({ id, title }) => ({ id, name: title! })));
+    await start(page, several());
+    await place(page, 'Thème sombre').click();
+    await expect(title(page)).toHaveText('Thème sombre');
+
+    const keptMoving = await page.evaluate(async () => {
+      const frame = () => new Promise(requestAnimationFrame);
+      const active = () =>
+        [...document.querySelectorAll<HTMLElement>('nav [data-part=tabs] .tab')].flatMap((el) =>
+          el.getAnimations().filter((a) => !(a instanceof CSSTransition)),
+        );
+      document.querySelector<HTMLElement>('[aria-label*="Fermer l’onglet Importer"]')!.click();
+      await frame();
+      const before = active().length;
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }));
+      await new Promise((r) => setTimeout(r, 0));
+      const after = active().length;
+      const dialogOpen = !!document.querySelector('[role=dialog], dialog[open]');
+      return { before, after, dialogOpen };
+    });
+    expect(keptMoving.dialogOpen).toBe(true);
+    expect(keptMoving.before).toBeGreaterThan(0);
+    expect(keptMoving.after).toBe(keptMoving.before);
+  });
+});
+
+test('An agent shared by two missions still marks its draft on its tab', { tag: '@flow' }, async ({ page }) => {
+  await start(page, [one('dark', 'building', 'Thème sombre', { threadId: 't-shared' }), ...several().slice(1)], {
+    subjects: [{ ...search, id: 't-shared', agent: 'Nora', slug: 'theme-sombre' }],
+    adjust(board) {
+      const m0 = board.desktop.missions[0];
+      const member = m0.members.find((m) => m.id === 't-shared');
+      if (member) {
+        board.desktop.missions.push({ ...m0, id: 'mission-2', members: [{ ...member }] });
+      }
+    },
+  });
+  await place(page, 'Aujourd’hui').click();
+  await row(page, 'Thème sombre').click();
+  const field = page.getByRole('region', { name: 'Ordre', exact: true }).getByRole('textbox');
+  await field.fill('Pense aux accents.');
+  await place(page, 'Aujourd’hui').click();
+  await expect(place(page, 'Thème sombre')).toContainText('Brouillon');
+});

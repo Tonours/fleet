@@ -10,15 +10,23 @@ import { draftAt, Unkept } from './draft';
 import { expectationNames, titleOf, type OrderRow } from './factory';
 import { Caution, Named, useAct, useLine } from './FactoryLine';
 import { opens, slugOf, type Act } from './line';
+import { assemble, pastedLimit, type Paste } from './pasted';
+import { PastedRow, usePasted } from './PastedText';
 import { actOf, onToField } from './phone';
 import { alikeOf, projectsIn } from './sentence';
 import { WaitingLine } from './waiting-line';
 import { inOne, limited } from './writing';
 
 /** `chosen` is the project that the owner took in the list. The one that the sentence names is read there each time. */
-type Typed = { task: string; expected?: string; mustNotChange?: string; slug?: string; chosen?: string };
+type Typed = { task: string; pastes?: readonly Paste[]; expected?: string; mustNotChange?: string; slug?: string; chosen?: string };
 
 const writtenAt = (scope: Scope) => draftAt<Typed>(`${cachePrefix(scope)}order:draft`);
+/** Starts the form with words that the search did not find, when no request is already written. */
+export function seedNewWork(scope: Scope, task: string) {
+  const draft = writtenAt(scope);
+  if (draft.get()?.task?.trim() || draft.get()?.pastes?.length) return;
+  draft.set({ ...draft.get(), task });
+}
 /** A name that Fleet takes stays as it was written. */
 const nameOf = (text = '') => (/^[a-z0-9][a-z0-9-]{0,29}$/.test(text) ? text : slugOf(text));
 const list = new Intl.ListFormat('fr');
@@ -113,7 +121,8 @@ export function useLaunch(scope: Scope, started: (order: string, name: string) =
   const { send, ...answer } = useAct(scope, (order) => {
     const writtenSince = written.get() !== typed.current;
     if (!writtenSince) written.set(null);
-    started(order, titleOf(typed.current!.task) || nameOf(typed.current!.slug));
+    const full = assemble(typed.current!.task, typed.current!.pastes);
+    started(order, titleOf(full) || nameOf(typed.current!.slug));
   });
   return {
     ...answer,
@@ -145,6 +154,8 @@ interface Props extends Known {
 export function NewWork({ scope, expects, offline, aim, launch, show, ...known }: Props) {
   const draft = writtenAt(scope);
   const form: Typed = { task: '', ...draft.use() };
+  const pastes = form.pastes ?? [];
+  const fullTask = assemble(form.task, pastes);
   const change = (part: Partial<Typed>) => draft.set({ ...form, ...part });
   const { busy, wait, problem, refused, sent, start, forget } = launch;
   /** While it starts, the page stays as it was sent: the list can have the order before its answer comes. */
@@ -166,27 +177,38 @@ export function NewWork({ scope, expects, offline, aim, launch, show, ...known }
     if (lost) onToField(from.current);
   }, [problem]);
 
-  const empty = !form.task.trim();
+  const empty = !fullTask.trim();
   const choice = useRef<HTMLSelectElement>(null);
   const chosen = projects.find((one) => one === form.chosen);
   /** The one that was chosen takes no more: neither the sentence nor the only one left takes its place. */
   const gone = !!form.chosen && !chosen;
   const several = projects.length > 1 || gone;
-  const named = projectsIn(form.task, projects);
+  const named = projectsIn(fullTask, projects);
   const read = several ? (named.length === 1 ? named[0] : undefined) : projects[0];
   const project = gone ? undefined : (chosen ?? read);
   const unsettled = chosen ? !named.includes(chosen) && named.length > 0 : named.length > 1;
-  const slug = nameOf(form.slug) || slugOf(form.task);
+  const slug = nameOf(form.slug) || slugOf(fullTask);
   const said = (text = '') => (expects ? inOne(text) : '');
   const expected = said(form.expected);
   const mustNotChange = said(form.mustNotChange);
+  const fullTaskLimit = limited(fullTask.trim(), { bytes: 64 * 1024 });
+  const leadingBytes = new TextEncoder().encode(form.task.slice(0, form.task.length - form.task.trimStart().length)).length;
+  const { limit: taskLimit, over: overPastes } = pastedLimit(form.task, pastes, fullTaskLimit, 64 * 1024 + leadingBytes);
   const limits = {
-    task: limited(form.task.trim(), { bytes: 64 * 1024 }),
+    task: taskLimit,
     expected: limited(expected, { characters: 300 }),
     mustNotChange: limited(mustNotChange, { characters: 300 }),
   };
+  const pasted = usePasted({
+    field,
+    words: form.task,
+    pastes,
+    readOnly: busy,
+    change: ({ words: nextTask, pastes: nextPastes }) =>
+      change({ task: nextTask, pastes: nextPastes.length ? [...nextPastes] : undefined }),
+  });
   const refusedElsewhere = refused && project !== sent.project;
-  const alike = alikeOf(form.task, { project, slug }, orders);
+  const alike = alikeOf(fullTask, { project, slug }, orders);
   const twin = alike?.same ? alike.order : undefined;
   const off = !twin && (offline || empty || (!!project && !slug) || Object.values(limits).some(({ past }) => past));
 
@@ -194,10 +216,14 @@ export function NewWork({ scope, expects, offline, aim, launch, show, ...known }
     if (off) return;
     if (twin) {
       const onlyWrittenHere = expected || mustNotChange;
-      if (!onlyWrittenHere) draft.set(null);
+      if (!onlyWrittenHere) {
+        pasted.reset();
+        draft.set(null);
+      }
       show(twin.id);
     } else if (project) {
-      start({ act: 'start', project, slug, task: form.task.trim(), expected: expected || undefined, mustNotChange: mustNotChange || undefined }, known);
+      pasted.reset();
+      start({ act: 'start', project, slug, task: fullTask.trim(), expected: expected || undefined, mustNotChange: mustNotChange || undefined }, known);
     } else {
       choice.current?.focus();
       choice.current?.showPicker?.();
@@ -205,6 +231,7 @@ export function NewWork({ scope, expects, offline, aim, launch, show, ...known }
   }
 
   const id = useId();
+  const requestId = useId();
   const there = alike && alike.order.project !== project && ` dans ${alike.order.project}`;
   const link = alike && (
     <Button variant="link" className="inline-block truncate rounded-none border-0 p-0 align-bottom font-normal text-foreground pointer-coarse:-my-3" onClick={() => (twin ? go() : show(alike.order.id))}>
@@ -224,9 +251,19 @@ export function NewWork({ scope, expects, offline, aim, launch, show, ...known }
       }}
     >
       <h2>Nouveau travail</h2>
-      <label className="grid">
-        <span className="sr-only">Demande</span>
+      <div className="grid">
+        <label htmlFor={requestId} className="sr-only">Demande</label>
+        <PastedRow
+          pastes={pastes}
+          over={overPastes}
+          readOnly={busy}
+          onOpen={pasted.open}
+          onRemove={pasted.remove}
+          className="pb-2"
+        />
+        {pasted.ui}
         <Field
+          id={requestId}
           ref={field}
           box="request"
           className="block w-full pr-2 [--over:0px] [--under:0px]"
@@ -237,11 +274,15 @@ export function NewWork({ scope, expects, offline, aim, launch, show, ...known }
           value={form.task}
           placeholder={several ? 'Que faut-il faire, et dans quel projet ?' : 'Que faut-il faire ?'}
           aria-describedby={project && id}
-          onChange={(e) => change({ task: e.currentTarget.value })}
+          onBlur={pasted.onBlur}
+          onPaste={pasted.onPaste}
+          onInput={pasted.onInput}
+          onKeyDown={(e) => void pasted.onKeyDown(e)}
+          onChange={(e) => pasted.onEdit(e.currentTarget.value)}
         />
-      </label>
+      </div>
       {draft.refused() && <Unkept />}
-      {project && <Named scope={scope} offline={offline} project={project} task={form.task} />}
+      {project && <Named scope={scope} offline={offline} project={project} task={fullTask} />}
       {expects && (
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-x-5 gap-y-3">
           {kinds.map(([kind, hint]) => (

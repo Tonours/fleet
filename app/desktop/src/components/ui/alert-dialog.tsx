@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { Back } from '../../back';
 import { fades } from '../../fades';
 import { Keyboard } from '../../modal';
+import { host } from '../../phone';
 import { leave, silent, useStands, WaitingLine } from '../../waiting-line';
 import { Button, firstClick, useLate, type Wait } from './button';
 import { Grip } from './grip';
@@ -31,7 +32,8 @@ function Closes({ hand }: { hand: RefObject<boolean> }) {
 /**
  * Ask before something that cannot be taken back. Focus starts on `Annuler`. When `confirm` gives a promise, the question
  * stays with its act until it is done, and says what it waits for. One can close it before: the act goes on, and its page
- * says so. When it gives `false` it was not done: the question says why, and keeps what was typed.
+ * says so. When it gives `false` it was not done: the question says why, and keeps what was typed. One asked from a menu
+ * opens no keyboard on a phone before its field is touched.
  */
 export function AlertDialog({
   trigger,
@@ -77,6 +79,7 @@ export function AlertDialog({
   const left = useRef<number>(undefined);
   const hand = useRef(false);
   const button = useRef<HTMLButtonElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
   const stands = open ?? asks;
   useStands(stands, button);
   const late = useLate(!!sent);
@@ -127,8 +130,8 @@ export function AlertDialog({
       <Base.Portal>
         {/* Base UI draws no veil above another dialog by default. This one also covers the trigger at once. */}
         <Base.Backdrop ref={fades} forceRender className="veil fixed inset-0 z-50 bg-(--scrim)" />
-        <Base.Popup finalFocus={back} className="layer rises [--ground:var(--surface-subtle)] fixed inset-x-0 top-(--above) bottom-(--below) z-50 m-auto flex h-fit max-h-[calc(85vh-var(--above)-var(--below))] thin:max-h-[calc(100vh-var(--above)-var(--below))] w-[min(90vw,30rem)] [translate:0_var(--held,0)] flex-col rounded-lg border border-transparent text-foreground shadow-overlay upright:[translate:none] upright:border-x-0 upright:border-b-0">
-          <Back close={close} />
+        <Base.Popup ref={popup} initialFocus={!trigger && host ? popup : undefined} finalFocus={back} className="layer rises [--ground:var(--surface-subtle)] fixed inset-x-0 top-(--above) bottom-(--below) z-50 m-auto flex h-fit max-h-[calc(85vh-var(--above)-var(--below))] thin:max-h-[calc(100vh-var(--above)-var(--below))] w-[min(90vw,30rem)] [translate:0_var(--held,0)] flex-col rounded-lg border border-transparent text-foreground shadow-overlay upright:[translate:none] upright:border-x-0 upright:border-b-0">
+          <Back close={close} gesture={{ kind: 'sheet', el: () => popup.current }} />
           <Keyboard />
           <Closes hand={hand} />
           <Grip close={close} />

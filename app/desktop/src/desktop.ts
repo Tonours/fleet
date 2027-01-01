@@ -198,15 +198,23 @@ export const spaces = {
   personal: 'Mes PR',
   reviews: 'Reviews',
   machine: 'Machine',
+  settled: 'Le Chief',
+  back: 'À ton retour',
+  evening: 'Ce soir',
+  finished: 'Travaux finis',
 };
 export type Space = keyof typeof spaces;
-/** The page of a machine opens from its own button: it has no place in the bar, and no key. */
-export type InBar = Exclude<Space, 'machine'>;
+/** Pages drawn in the day sheet beside the Chief, opened from their own entries rather than the views menu. */
+export type SheetSpace = 'day' | 'machine' | 'settled' | 'back' | 'evening' | 'finished';
+const sheetSpaces: ReadonlySet<Space> = new Set<SheetSpace>(['day', 'machine', 'settled', 'back', 'evening', 'finished']);
+/** The page of a machine and the sheet pages open from their own entries: none has a place in the views menu. */
+export type InBar = Exclude<Space, Exclude<SheetSpace, 'day'>>;
 /** The spaces of the bar, in its order. Without a daemon that has orders there is no factory. */
 export const spacesOf = ({ orders }: Pick<Desktop, 'orders'>) =>
-  (Object.keys(spaces) as Space[]).filter((space): space is InBar => space !== 'machine' && (space !== 'factory' || !!orders));
+  (Object.keys(spaces) as Space[]).filter((space): space is InBar => (space === 'day' || !sheetSpaces.has(space)) && (space !== 'factory' || !!orders));
 /** The conversation stands beside its page, or its field alone under it. */
-export const isSheet = (space: Space) => space === 'day' || space === 'machine';
+export const isSheet = (space: Space): space is SheetSpace => sheetSpaces.has(space);
+export const isSheetLabel = (label?: string) => !!label && [...sheetSpaces].some((space) => spaces[space] === label);
 const letters: Record<string, Space> = { a: 'day', f: 'chief', u: 'factory', p: 'personal', r: 'reviews' };
 /** The space that a key opens: its letter, or its place in the bar, from 0. */
 export function spaceAt(key: string, all: Space[]): Space | undefined {
@@ -248,13 +256,16 @@ export interface AgentPull {
 
 const pullUrlPattern = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/i;
 
+/** The pull request that a link names. */
+export function pullAt(url?: string | null): AgentPull | null {
+  const match = url && pullUrlPattern.exec(url);
+  return match ? { repo: match[1], number: Number(match[2]), url } : null;
+}
+
 /** The pull request that a thread holds, when its link names the same one. */
-export function memberPull(member: Member): AgentPull | null {
-  const pr = member.pr;
-  if (!pr?.url) return null;
-  const match = pullUrlPattern.exec(pr.url);
-  if (!match || Number(match[2]) !== pr.number) return null;
-  return { repo: match[1], number: pr.number, url: pr.url };
+export function memberPull({ pr }: Member): AgentPull | null {
+  const pull = pullAt(pr?.url);
+  return pull?.number === pr?.number ? pull : null;
 }
 
 /** The row of « Mes PR » that shows a pull request, and the key of its group. */

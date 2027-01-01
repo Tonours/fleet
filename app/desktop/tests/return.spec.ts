@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { beside, day, list, morning, name, now, search } from './beside';
+import { beside, day, list, morning, name, night, now, search } from './beside';
 import { afterWorkspaceResize, faint, filled, headline, open, poll, request, seedMessages, shapes, tinted, unmarked } from './rig';
 
 const block = (page: Page) => page.locator('[data-part=return]');
@@ -710,3 +710,20 @@ for (const [name, list] of [
     await lu(page).click();
     await expect(read(page)).toHaveCSS('visibility', 'visible');
   });
+
+test('On a phone held sideways the column of the Chief opens on the first line of its summary', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await day(page, {
+    ...night(),
+    today: true,
+    prepare(chat) {
+      seedMessages(chat, 4);
+    },
+  });
+  const summary = page.getByRole('main').locator('[data-part=return]').last();
+  await expect(summary).toBeVisible();
+  await expect.poll(async () => {
+    const [box, main] = await Promise.all([summary.boundingBox(), page.getByRole('main').boundingBox()]);
+    return !!box && !!main && box.y >= main.y - 1;
+  }).toBe(true);
+});

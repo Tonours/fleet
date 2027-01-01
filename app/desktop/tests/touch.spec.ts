@@ -3,9 +3,10 @@ import type { FullOrder } from '../src/factory';
 import { afternoon, beside, day, every, night, search } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { awake, call, clear, confirm, deaf, draftChoices, filled, find, here, ink, invitation, journal, lines, machine, menu, open, poll, seedMessages, today, tool, tour, unmarked, visit } from './rig';
+import { awake, call, clear, confirm, deaf, draftChoices, filled, find, here, ink, invitation, journal, lines, machine, menu, open, poll, projectPage, seedMessages, today, tool, toProject, tour, unmarked, visit } from './rig';
 import { bars, enlarge, finger, goBack, large, pocket, small, unfit } from './phone';
-import { act, agent, checking, contested, lineOf, other, read, ready, sheet, worker } from './sheet';
+import { act, agent, checking, contested, lineOf, other, read, ready, sheet, worker, works } from './sheet';
+import { changed, codeIn, lineIn, pulls, table } from './pull';
 import { syntheticProfileOption } from './scenario';
 
 test.use({ ...small, timezoneId: 'Europe/Paris' });
@@ -86,6 +87,39 @@ async function requests(page: Page) {
   return { ...rig, list };
 }
 
+/** The pages where a change is read: the one of its agent, and the sheet of its order. */
+const pages = ['agent', 'order'] as const;
+/** So many corrections that wait, on the lines of a change, with what is around them. */
+async function corrected(page: Page, where: (typeof pages)[number] = 'agent', count = 2) {
+  const files = [table(), changed('ci.yml')];
+  if (where === 'agent') {
+    const pull = pulls();
+    pull.first.files = files;
+    await day(page, pull);
+    await every(page);
+    await page.getByRole('complementary').getByRole('listitem').getByRole('button').first().tap();
+  } else {
+    const { pull } = await works(page, [ready()]);
+    pull.files = files;
+    await visit(page, 'Usine');
+    await lineOf(page, ready().id).tap();
+  }
+  const on = where === 'agent' ? beside(page) : sheet(page);
+  const file = on.locator('[data-row="src/rates.ts"] > details');
+  await expect(file).toBeAttached();
+  if (!(await file.evaluate((el: HTMLDetailsElement) => el.open))) await file.locator('> summary').tap();
+  const line = (number: number) => lineIn(codeIn(on), number);
+  const card = (n: number) => on.locator('[data-part=remark]').filter({ has: page.getByRole('textbox', { name: new RegExp(`^Correction ${n},`) }) });
+  const foot = (where === 'agent' ? on : agent(page)).locator('.foot');
+  for (let n = 1; n <= count; n++) {
+    await line(8 + n).tap();
+    await expect(card(n).getByRole('textbox')).toBeFocused();
+    await page.keyboard.insertText(n > 1 ? 'Rends zéro.' : 'Garde le tri.');
+    await page.keyboard.press('Escape');
+  }
+  return { on, line, card, foot };
+}
+
 /** As wide as the small phone, and high enough for three answers to show whole: one press sends them, as `tour` does. */
 const tall = { ...small.viewport, height: 1200 };
 
@@ -140,10 +174,12 @@ for (const [held, viewport] of [
       await visit(page, 'Usine');
       await expect(page.getByRole('list', { name: 'Ordres' })).toBeVisible();
       await fits(page, 'orders');
-      for (const name of ['Terminés', /^Lignes/]) {
+      for (const name of ['Terminés', /^Projets/]) {
         await page.getByRole('navigation', { name: 'Vues de l’usine' }).getByRole('button', { name }).tap();
+        if (typeof name !== 'string') await page.getByRole('menuitem', { name: 'web' }).tap();
         await fits(page, String(name));
       }
+      await projectPage(page).getByRole('button', { name: 'Usine' }).tap();
       await writes(page).tap();
       await expect(page.getByRole('form', { name: 'Nouveau travail' })).toBeVisible();
       await fits(page, 'new order');
@@ -167,8 +203,20 @@ for (const [held, viewport] of [
         await fits(page, 'its time');
         await page.getByRole('dialog').getByRole('button', { name: 'Fermer' }).tap();
         chat.factory.orders = [contested({ movedAt: Date.now() })];
-        await expect(act(page).getByRole('button', { name: 'Faire vérifier' })).toBeInViewport({ ratio: 1 });
+        await expect(act(page).getByRole('button', { name: 'Aller à l’objection' })).toBeInViewport({ ratio: 1 });
         await fits(page, 'an objection');
+      });
+
+    for (const where of pages)
+      test(`fits its pages and a finger: corrections on the page of ${where === 'agent' ? 'their agent' : 'their order'}`, { tag: '@flow' }, async ({ page }) => {
+        const { foot } = await corrected(page, where);
+        const back = foot.getByRole('button', { name: 'Renvoyer 2 corrections' });
+        await expect(back).toBeInViewport({ ratio: 1 });
+        await fits(page, 'the corrections that wait');
+        await foot.getByRole('button', { name: 'Ajouter un mot à tes corrections' }).tap();
+        await expect(foot.getByRole('textbox')).toBeInViewport({ ratio: 1 });
+        await expect(back).toBeInViewport({ ratio: 1 });
+        await fits(page, 'their word');
       });
 
     test('fits its pages and a finger: an image that waits to be sent', { tag: '@flow' }, async ({ page }) => {
@@ -266,7 +314,7 @@ async function result(page: Page, text = 1) {
   await open(page, undefined, true, true);
   if (text > 1) await enlarge(page, text);
   await visit(page, 'Mes PR');
-  await page.getByText('Affiner les droits').tap();
+  await page.locator('main').getByText('Affiner les droits').tap();
   await page.getByRole('button', { name: 'Voir le résultat' }).tap();
   return page.getByRole('dialog', { name: 'Résultat de la PR' });
 }
@@ -286,8 +334,9 @@ async function line(page: Page, text = 1, adjust?: Adjust) {
   await factory(page, adjust);
   if (text > 1) await enlarge(page, text);
   await visit(page, 'Usine');
-  await page.getByRole('navigation', { name: 'Vues de l’usine' }).getByRole('button', { name: /^Lignes/ }).tap();
-  return page.getByRole('article', { name: 'Ligne de web' });
+  const project = await toProject(page);
+  await project.getByRole('button', { name: 'Changer · Code' }).tap();
+  return project;
 }
 
 /** Where the owner writes, and what sends it. */
@@ -312,6 +361,12 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
     await read(page, ready());
     await act(page).getByRole('button', { name: /^Écrire à son agent/ }).tap();
     return [agent(page).getByRole('textbox'), agent(page).getByRole('button', { name: 'Envoyer' })];
+  },
+  /** The corrections leave it the foot once it is asked for. */
+  async 'a word with corrections'(page) {
+    const { foot } = await corrected(page);
+    await foot.getByRole('button', { name: 'Ajouter un mot à tes corrections' }).tap();
+    return [foot.getByRole('textbox'), foot.getByRole('button', { name: /^Renvoyer 2 corrections/ })];
   },
   /** What it is about stands over its words. */
   async 'a message about a decision'(page) {
@@ -567,6 +622,86 @@ for (const [held, phone] of Object.entries({ 'upright, a larger one,': larger, s
 for (const [held, phone] of Object.entries({ upright, 'upright, a lower one,': lower, 'upright, a larger one,': larger, sideways }))
   for (const what of Object.keys(fields))
     test(`the keyboard of a phone held ${held} covers neither ${what} nor its button`, { tag: '@flow' }, shows(what, phone));
+
+/** It has no button of its own: what sends it leaves with the keyboard there, and leaves its room to the line. */
+for (const [held, phone] of Object.entries({ upright, 'upright, a lower one,': lower, 'upright, a larger one,': larger, sideways }))
+  for (const where of pages)
+    test(`the keyboard of a phone held ${held} covers neither a correction nor its line, on the page of its ${where}`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize(phone[0]);
+      await pocket(page);
+      await bars(page);
+      const { line, card, foot } = await corrected(page, where, 1);
+      const back = foot.getByRole('button', { name: /^Renvoyer/ });
+      await expect(back).toBeInViewport({ ratio: 1 });
+      await line(10).tap();
+      await type(page, phone);
+      await expect(foot).toBeHidden();
+      const both = async () => {
+        await expect(card(2)).toBeInViewport({ ratio: 1 });
+        /** All lines stretch to the longest one. Their number spans their height and stays in the column. */
+        await expect(line(10).locator('[data-part=number]')).toBeInViewport({ ratio: 1 });
+        await expect.poll(() => clear(line(10).locator('[data-part=number]'))).toBe(true);
+        await expect.poll(() => clear(card(2))).toBe(true);
+      };
+      await both();
+      const before = await restOf(card(2));
+      await page.keyboard.insertText('Un mot');
+      await expect(card(2).getByRole('textbox')).toHaveValue('Un mot');
+      expect(await restOf(card(2)), 'a letter moves nothing').toBe(before);
+      await page.keyboard.insertText('. Une phrase assez longue pour prendre plusieurs lignes.'.repeat(12));
+      await both();
+      await bars(page);
+      await page.setViewportSize(phone[0]);
+      await expect(back).toHaveText('Renvoyer 2 corrections');
+      await expect(back).toBeInViewport({ ratio: 1 });
+    });
+
+test('A phone held sideways has room for the line and its correction after Escape', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await pocket(page);
+  await bars(page);
+  const { line, card } = await corrected(page);
+  await expect(line(10)).toBeFocused();
+  await expect.poll(() => clear(line(10).locator('[data-part=number]'))).toBe(true);
+  await expect.poll(() => clear(card(2))).toBe(true);
+});
+
+for (const where of pages)
+  test(`under a finger one row leads to each correction of the ${where}, and their word comes once it is asked for`, { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await bars(page);
+    const { line, card, foot } = await corrected(page, where);
+    const back = foot.getByRole('button', { name: 'Renvoyer 2 corrections' });
+    const add = foot.getByRole('button', { name: 'Ajouter un mot à tes corrections' });
+    const word = foot.getByRole('textbox');
+    const figures = foot.getByRole('group', { name: 'Corrections à renvoyer' });
+    await expect(figures).toContainText('Touche-les pour les relire');
+    await expect(word).toBeHidden();
+    /** One reads it again: no keyboard opens. */
+    await figures.getByRole('button', { name: /^Voir la correction 1 :/ }).tap();
+    await expect(line(9)).toBeFocused();
+    /** All lines stretch to the longest one. Their number spans their height and stays in the column. */
+    await expect(line(9).locator('[data-part=number]')).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => clear(line(9).locator('[data-part=number]'))).toBe(true);
+    await expect(card(1)).toBeInViewport({ ratio: 1 });
+    const high = await topOf(back);
+    await add.tap();
+    await expect(word).toBeFocused();
+    await expect(add).toHaveCount(0);
+    expect(await topOf(back), 'the act stays where it was').toBe(high);
+    await type(page, upright);
+    await expect(figures).toBeHidden();
+    await expect(back).toBeInViewport({ ratio: 1 });
+    await bars(page);
+    await page.setViewportSize(upright[0]);
+    await expect(figures).toBeVisible();
+    await card(1).getByRole('textbox').tap();
+    await expect(word, 'it stays until they have left').toBeVisible();
+    await back.tap();
+    await expect(figures).toHaveCount(0);
+    if (where === 'order') await expect(foot.getByRole('link', { name: 'Fusionner #241' })).toBeVisible();
+    else await expect(word).toBeVisible();
+  });
 
 /** A larger text takes more lines above and under what scrolls in a dialog, and makes a higher button. */
 for (const [what, phone, text] of [
@@ -957,6 +1092,8 @@ async function called(page: Page, goes?: (page: Page) => Promise<unknown>, other
     prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders }),
   });
   await goes?.(page);
+  /** What the first reading finds calls for nothing: the window has it once it asks for what comes after. */
+  await expect.poll(() => rig.chat.factory.calls.some((q) => 'after' in q)).toBe(true);
   rig.chat.factory.orders = orders.map((one) => (one.id === 'csv' ? { ...one, phase: 'ready', who: 'owner', action: 'merge https://github.com/atelier/portail/pull/97 on GitHub' } : one));
   await poll(page);
   await expect(call(page)).toHaveCount(1);

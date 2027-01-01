@@ -51,7 +51,9 @@ export const choose = async (page: Page, name: string) =>
 /** The page of a machine, from the menu. */
 export async function machine(page: Page, name = 'Ce poste') {
   await choose(page, name);
-  return page.getByRole('region', { name, exact: true });
+  const region = page.getByRole('region', { name, exact: true });
+  await region.waitFor();
+  return region;
 }
 
 /** The « + » of the field, open: a file, and the ways to start again. */
@@ -62,6 +64,7 @@ export async function plus(page: Page) {
 
 /** How many times each page read the board. */
 const readings = new WeakMap<Page, number>();
+export const readingsOf = (page: Page) => readings.get(page) ?? 0;
 
 /**
  * A reading that nobody asked for, as when the window comes back. The focus stays where it is.
@@ -159,8 +162,21 @@ export async function visit(page: Page, view: View | 'Aujourd’hui') {
     await otherViews(page).click();
     await viewOf(page, view).click();
   }
+  if (view === 'Usine' && await projectPage(page).isVisible()) {
+    await expect(here(page)).toHaveText(await projectPage(page).getByRole('heading', { level: 1 }).innerText());
+    return;
+  }
   await expect(here(page)).toHaveText(new RegExp(view === 'Usine' ? '^(Usine|Nouveau travail)' : `^${view}`));
 }
+export const projectPage = (page: Page) => page.locator('[data-part=project]:visible');
+
+export async function toProject(page: Page, name = 'web') {
+  await page.getByRole('button', { name: /^Projets/ }).click();
+  await page.getByRole('menuitem').filter({ hasText: name }).click();
+  await expect(projectPage(page).getByRole('heading', { level: 1 })).toHaveText(name);
+  return projectPage(page);
+}
+
 /** Reads the menu of the other views, then shuts it. */
 async function inViews(page: Page, read: () => Promise<void>) {
   await toTools(page);
@@ -511,7 +527,7 @@ export async function open(
       }).observe(document, { childList: true, subtree: true }),
     );
   await page.goto('https://fleet.test');
-  if (drawn) await expect(page.getByRole('navigation')).toBeVisible();
+  if (drawn) await expect(page.getByRole('navigation').first()).toBeVisible();
   /** What a test adds from here on is news: the conversation was read once. */
   if (drawn && read) await expect(page.getByText(/^(Lecture de la conversation…|Dialogue indisponible pour le moment\.)$/)).toHaveCount(0);
   /** Over once the menu has gone too: as it leaves, the focus goes back to its button. */
@@ -571,7 +587,7 @@ export async function reviewChoices(page: Page) {
 export async function result(page: Page) {
   const rig = await open(page, undefined, true, true);
   await page.keyboard.press('p');
-  await page.getByText('Affiner les droits').click();
+  await page.locator('main').getByText('Affiner les droits').click();
   const entry = page.getByRole('button', { name: 'Voir le résultat' });
   await entry.focus();
   await page.keyboard.press('Enter');
@@ -1123,7 +1139,7 @@ export function shapes(page: Page) {
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
     const small = '[data-part=tab-word], [data-part=call] *' + (matchMedia('(height < 35rem)').matches ? ', [data-part=thumb] [data-part=tab-name]' : '');
     const sizes = (el: Element) =>
-      [14, 16, 24, ...(el.closest('#day-pane') ? [12.5, 18, 22] : el.closest('[data-part=priority]') ? [12.5, 22] : el.matches(small) ? [12.5] : [])].map((size) => size * root + 'px');
+      [14, 16, 24, ...(el.closest('#day-pane, [data-part=project]') ? [12.5, 18, 22] : el.closest('[data-part=priority]') ? [12.5, 22] : el.matches(small) ? [12.5] : [])].map((size) => size * root + 'px');
     /** Words of its own, or the ones typed in it. The sign of Fleet is a drawing made of two letters. */
     const writes = (el: Element) =>
       el.matches('input, textarea, select') ||
@@ -1156,8 +1172,8 @@ export function shapes(page: Page) {
           .filter((shadow) => shadow !== 'none' && !shadow.includes('inset'))
           .some((shadow) => {
             const [x, y, blur, spread] = shadow.replace(/^\s*\w+\([^)]*\)/, '').trim().split(/\s+/).map(parseFloat);
-            // The ground of a line goes on past its two sides, by 12 px at most.
-            return Math.abs(x) > (el.matches('.bleed') ? 12 * root : 1) || Math.abs(y) > 1 || blur > 2 || spread > 1;
+            // The ground of a line goes on past its two sides, by min(0.75rem, 3.5vw) at most.
+            return Math.abs(x) > (el.matches('.bleed') ? Math.min(12 * root, 0.035 * innerWidth) + 0.05 : 1) || Math.abs(y) > 1 || blur > 2 || spread > 1;
           });
         return [
           ...(writes(el) && !sizes(el).includes(style.fontSize) ? [name + ' · texte ' + style.fontSize] : []),

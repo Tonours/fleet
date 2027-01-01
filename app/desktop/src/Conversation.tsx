@@ -7,7 +7,7 @@ import { usePoll } from './pollClock';
 import { References } from './WebLink';
 import { Reply, ThreadLinks } from './Markdown';
 import { TurnSteps } from './TurnSteps';
-import { distinctNames, knows, shortName, wholeName } from './names';
+import { distinctNames, shortName, wholeName } from './names';
 import {
   ArrowDown,
   ArrowUp,
@@ -15,6 +15,7 @@ import {
   ChevronDown,
   FileText,
   ListPlus,
+  MessageSquare,
   Plus,
   Square,
   Upload,
@@ -49,7 +50,6 @@ import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button, useFollowed, useLate, type Wait } from '#components/ui/button';
 import { Grip } from '#components/ui/grip';
 import { MessageKeys, underThumb } from '#components/ui/kbd';
-import { Input } from '#components/ui/input';
 import { Field } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
 import { among, moment, weave, type Cleared, type Said } from './answers';
@@ -63,7 +63,6 @@ import { presses } from './presses';
 import {
   answersOf,
   cachePrefix,
-  clearDrafts,
   composing,
   exchange,
   mostAnswers,
@@ -79,12 +78,13 @@ import {
   type SavedAttachment,
   type Subject,
   type Turn,
-  type Watch,
 } from './dialogue';
+import { assemble, joinPastes, pastedLimit, readAhead, splitAhead, type Paste, type RichDraft } from './pasted';
+import { PastedRow, usePasted } from './PastedText';
 import type { Given } from './useAnswers';
 import {
-  answers, attachmentOnly, goingOn, housed, inField, joins, keepWriting, letter, over, propose, putAway, received, remaining, restored, sending,
-  surplus, toSend, typed, type ChatReference, type Writing,
+  answers, attachmentOnly, budgetOf, fullField, housed, inField, joins, keepWriting, letter, over, pastesOf, propose, putAway, received,
+  remaining, restored, sending, surplus, toSend, typed, type ChatReference, type Writing,
 } from './writing';
 import {
   INLINE_DEFAULT_PROFILE_ID,
@@ -105,14 +105,14 @@ import {
   verifyTurnReceipt,
 } from './dialogueState';
 import { useBack } from './back';
-import { dateLabel, momentLabel, unsent } from './board';
+import { dateLabel, unsent } from './board';
 import { away, host, onReturn, onToField } from './phone';
 import { linearTicket } from './planning';
 import type { Cursor, Reading, Scope } from './desktop';
 import { fades, Lines } from './fades';
-import { doubtful, Followup } from './Followup';
 import { Leaving, until, useBehind } from './waiting-line';
 import { QueuedMessages, type ChiefQueue } from './ChiefQueue';
+import { Tracking, watchError, type ChiefAttentionState, type ChiefOps, type WatchNotice } from './Tracking';
 
 export type DiscussionAction = { label: string; open: (ref: ChatReference) => void };
 
@@ -120,7 +120,6 @@ type Props = {
   outbox?: ChiefQueue;
   inspect?: import('./proofs').ReviewResult;
   consult?: import('./proofs').ReviewResult;
-  clearDecisions: () => void;
   scope: Scope;
   subject?: Subject;
   /** Behind another space it keeps its place and its drafts, and reads nothing. */
@@ -172,6 +171,16 @@ type Props = {
   onMessageAvailabilityChange?: (available: boolean) => void;
   /** Report whether a local conversation draft (text, attachment or reference) is currently held. */
   onDraftChange?: (hasDraft: boolean) => void;
+  /** Opens the full conversation over a narrow page (phone « Échange »). */
+  openExchange?: () => void;
+  /** Opens « Ce qu’il fait pour toi » from the Chief's menu. */
+  openChiefPage?: () => void;
+  /** « Ce qu’il fait pour toi » is showing now. */
+  onChiefPage?: boolean;
+  /** Shares the loaded watches, review follow-ups and silence policy with « Ce qu’il fait pour toi ». */
+  onAttention?: (state: ChiefAttentionState) => void;
+  /** Lets « Ce qu’il fait pour toi » reload or change watches through the same conversation state. */
+  chiefOps?: RefObject<ChiefOps | null>;
   /** What stops every message from here, said above the field. */
   stopped?: ReactNode;
   /** The agents at work, when nothing waits. */
@@ -551,321 +560,6 @@ const Exchange = memo(function Exchange({ turn, at, leaves }: {
   );
 });
 
-/** Fleet books an alert before sending it, so only `sent` is a delivery. */
-const unconfirmed = (w: Watch) => !!w.alert && w.alert !== 'sent';
-
-function deadlineState(watch: Watch, at: string, quiet: boolean) {
-  if (watch.deadline == null || watch.state !== 'active' || watch.alert === 'sent') return;
-  if (watch.checked > watch.deadline || Date.parse(at) > watch.deadline) return 'passed';
-  if (!quiet && !watch.alert) return 'inactive';
-}
-
-function WatchLine({
-  name,
-  whole,
-  item,
-  at,
-  stop,
-  problem,
-  busy,
-  quiet,
-  setting,
-  offline,
-}: {
-  name: string;
-  whole: string;
-  item: Watch;
-  at: string;
-  quiet: boolean;
-  /** Where the coordinated silence is switched, read from here. */
-  setting: string;
-  /** The line is the last one received, not a check in progress. */
-  offline: boolean;
-  stop: () => unknown;
-  /** Why the last change of the follow-ups was refused. */
-  problem: string;
-  busy: boolean;
-}) {
-  const trouble =
-    item.state === 'missing'
-      ? 'Suivi à vérifier · Mission introuvable dans Fleet'
-      : item.state === 'failed'
-        ? 'Suivi à vérifier · Mission en échec'
-        : undefined;
-  const deadline = deadlineState(item, at, quiet);
-  return (
-    <article className="mb-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
-        <h3 title={whole}>{name}</h3>
-        <AlertDialog
-          trigger={
-            <Button variant="outline" disabled={busy}>
-              Arrêter le suivi
-            </Button>
-          }
-          title={`Arrêter le suivi de « ${name} » ?`}
-          action="Arrêter le suivi"
-          disabled={busy}
-          during="Arrêt…"
-          problem={problem}
-          confirm={stop}
-        >
-          <p>
-            Fleet ne vérifiera plus la fin de cette mission et ne te la signalera plus.
-            {item.deadline != null && ' Son échéance et son alerte sont aussi abandonnées.'}
-          </p>
-          <p className="mt-2">La mission continue. Aucun suivi ne reprend tout seul.</p>
-        </AlertDialog>
-      </div>
-      <StatusLabel as="p" tone={trouble || (offline && item.state === 'active') ? 'warning' : undefined}>
-        {trouble ??
-          (item.state === 'complete'
-            ? 'Mission terminée'
-            : offline
-              ? 'Suivi actif au dernier état reçu.'
-              : 'Je vérifie la fin de la mission et je la signale ici.')}
-      </StatusLabel>
-      <p>
-        Dernière vérification <time>{dateLabel(item.checked, at)}</time>
-        {trouble && (
-          <>
-            {' '}
-            · Dernier succès <time>{dateLabel(item.success, at)}</time>
-          </>
-        )}
-      </p>
-      {item.deadline != null && (
-        <p>
-          Échéance <time>{dateLabel(item.deadline, at)}</time> · {item.source}
-          {item.action && <> · Action prévue · {item.action}</>}
-        </p>
-      )}
-      {deadline === 'passed' && <p className="text-sm/5 text-foreground">Échéance dépassée</p>}
-      {deadline === 'inactive' && (
-        <p className="text-sm/5 text-foreground">
-          Aucune alerte avant l’échéance. Pour activer cette alerte, règle le silence coordonné dans {setting}.
-        </p>
-      )}
-      {unconfirmed(item) && (
-        <StatusLabel as="p" tone="warning" className="text-sm/5">
-          Fleet ignore si l’alerte est partie. Vérifie l’échéance ici. Aucun renvoi automatique.
-        </StatusLabel>
-      )}
-      {item.alert === 'sent' && <p>Alerte transmise</p>}
-    </article>
-  );
-}
-
-function Tracking({
-  board,
-  inspect,
-  consult,
-  page,
-  at,
-  disabled,
-  offline,
-  alertsVisit,
-  problem,
-  change,
-}: {
-  board: Reading;
-  inspect?: Props['inspect'];
-  consult?: Props['consult'];
-  page: Page;
-  at: string;
-  disabled: boolean;
-  offline: boolean;
-  alertsVisit?: number;
-  problem: string;
-  change: (c: Change) => unknown;
-}) {
-  const [dated, setDated] = useState(false);
-  const [due, setDue] = useState('');
-  const alerts = useRef<HTMLElement>(null);
-  function focusAlerts() {
-    const section = alerts.current;
-    const panel = section?.closest('details');
-    if (!section || !panel) return;
-    panel.open = true;
-    section.scrollIntoView({ block: 'center' });
-    // Repeating Enter must not toggle the setting.
-    section.focus({ preventScroll: true });
-  }
-  useLayoutEffect(() => {
-    if (!alertsVisit) return;
-    // Wait for the palette to release focus before navigating.
-    const frame = requestAnimationFrame(focusAlerts);
-    return () => cancelAnimationFrame(frame);
-  }, [alertsVisit]);
-  const global = page.id === 'global';
-  const watches = page.watches.filter((w) => global || w.conversation === page.id);
-  // Two projects can use one slug, so the thread names what a line stops. One that has left the reading has only the
-  // words of its label: the slug itself could designate its namesake.
-  const known = (w: Watch) => knows(w.thread, board);
-  const threadOf = (w: Watch) => (known(w) ? w.thread : shortName(w.label, board));
-  const nameOf = distinctNames(watches.map(threadOf), board);
-  function start(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const data = new FormData(e.currentTarget);
-    if (!page.root) return;
-    change({
-      kind: 'start',
-      conversation: page.id,
-      thread: page.root,
-      deadline: dated ? Date.parse(String(data.get('deadline'))) : null,
-      source: dated ? String(data.get('source')).trim() : null,
-      action: dated ? String(data.get('action')).trim() : null,
-    });
-  }
-  if (!global && !page.root && !watches.length) return null;
-  const reviews = (global && page.reviews) || [];
-  const setting = global
-    ? '« Alertes », en bas de ce volet'
-    : '« Alertes », au bas de « Ce que je suis pour toi » dans la conversation générale';
-  const deadlines = new Set(watches.map(w => deadlineState(w, at, page.quiet)));
-  const doubts = [
-    (watches.some((w) => w.state === 'missing' || w.state === 'failed') || reviews.some(doubtful)) &&
-      'Suivi à vérifier',
-    watches.some(unconfirmed) && 'Envoi d’alerte à vérifier',
-    deadlines.has('passed') && 'Échéance dépassée',
-  ].filter((doubt) => doubt !== false);
-  return (
-    <Disclosure
-      data-part="tracking"
-      className="mb-1 border-0"
-      summary={
-        <>
-          {global
-            ? 'Ce que je suis pour toi'
-            : watches.length
-              ? 'Suivi de la mission'
-              : 'Suivre cette mission'}
-          {doubts.map((doubt) => (
-            <Fragment key={doubt}>
-              {' '}
-              · <StatusLabel tone="warning">{doubt}</StatusLabel>
-            </Fragment>
-          ))}
-          {deadlines.has('inactive') && <span className="text-muted-foreground"> · Échéance sans alerte</span>}
-        </>
-      }
-    >
-      {global && watches.length + reviews.length > 0 && (
-        <Button
-          variant="link"
-          className="px-0"
-          onClick={focusAlerts}
-        >
-          Aller au réglage des alertes
-        </Button>
-      )}
-      {watches.map((item) => (
-        <WatchLine
-          key={item.conversation}
-          name={nameOf(threadOf(item))}
-          whole={wholeName(known(item) ? item.thread : item.label, board)}
-          item={item}
-          at={at}
-          quiet={page.quiet}
-          setting={setting}
-          stop={() => change({ kind: 'stop', conversation: item.conversation })}
-          problem={problem}
-          busy={disabled}
-          offline={offline}
-        />
-      ))}
-      {global && (
-        <>
-          {reviews.map((w) => (
-            <Followup key={w.request} watch={w} at={at} inspect={inspect} consult={consult} />
-          ))}
-          {!watches.length && !reviews.length && <p>Aucun suivi en cours.</p>}
-          {/* A setting for every watch: a rule keeps it apart from the last one listed. */}
-          <section
-            ref={alerts}
-            tabIndex={-1}
-            data-part="silence"
-            aria-label="Alertes"
-            className="border-t border-border pt-3.5"
-          >
-            <h3 className="mb-2 text-sm/5 font-semibold">Alertes</h3>
-            <label className="block text-sm/5">
-              <input
-                type="checkbox"
-                className="mr-1 accent-foreground"
-                checked={page.quiet}
-                disabled={disabled}
-                onChange={() => change({ kind: 'policy', quiet: !page.quiet })}
-              />{' '}
-              Silence coordonné avec Herdr et Slack
-            </label>
-            <p>
-              Active-le après mise à jour du mod Herdr. Les alertes d’exploitation restent actives. En le
-              désactivant, tu peux recevoir les demandes encore ouvertes.
-            </p>
-          </section>
-        </>
-      )}
-      {!global && !watches.length && (
-        <form onSubmit={start} className="[&_label]:my-3 [&_label]:block">
-          <p>
-            Je vérifie la fin de cette mission. Tu retrouveras le résultat dans « Ce que je suis pour toi ».
-          </p>
-          <label>
-            <input
-              type="checkbox"
-              className="mr-1 accent-foreground"
-              checked={dated}
-              onChange={(e) => setDated(e.target.checked)}
-            />{' '}
-            Ajouter une échéance
-          </label>
-          {dated && (
-            <>
-              <label>
-                Échéance locale
-                <Input
-                  className="mt-1"
-                  name="deadline"
-                  type="datetime-local"
-                  required
-                  aria-describedby="deadline-echo"
-                  onChange={(e) => setDue(e.target.value)}
-                />
-              </label>
-              <p id="deadline-echo" data-part="deadline" aria-live="polite">
-                {momentLabel(due)}
-              </p>
-              <label>
-                Source de l’échéance
-                <Input
-                  className="mt-1"
-                  name="source"
-                  placeholder="Ticket ou décision produit"
-                  required
-                  maxLength={100}
-                />
-              </label>
-              <label>
-                Action utile en cas de blocage
-                <Input className="mt-1" name="action" required maxLength={100} />
-              </label>
-              <p>
-                {page.quiet
-                  ? 'Une seule alerte si cette mission est bloquée dans la dernière heure.'
-                  : `Pour recevoir l’alerte de risque, active ensuite le silence coordonné dans ${setting}.`}
-              </p>
-            </>
-          )}
-          <Button type="submit" variant="outline" disabled={disabled}>
-            Activer le suivi
-          </Button>
-        </form>
-      )}
-    </Disclosure>
-  );
-}
-
 /** What came of the last act of the page. */
 function Feedback({ children }: { children: string }) {
   const told = useBehind(children);
@@ -897,7 +591,6 @@ export function Conversation({
   subject,
   active,
   open,
-  clearDecisions,
   deferred,
   settle,
   place,
@@ -920,6 +613,11 @@ export function Conversation({
   alertsVisit,
   onMessageAvailabilityChange,
   onDraftChange,
+  openExchange,
+  openChiefPage,
+  onChiefPage,
+  onAttention,
+  chiefOps,
   stopped,
   atWork,
   wake,
@@ -933,6 +631,8 @@ export function Conversation({
   /** The first turn of each page that the owner left behind on the way to older ones. */
   const [before, setBefore] = useState<Turn[]>([]);
   const [revision, reload] = useState(0);
+  const [booted, setBooted] = useState(active);
+  if (active && !booted) setBooted(true);
   const [asked] = useState(presses);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -970,7 +670,7 @@ export function Conversation({
     setDraftDefaultAnchor(undefined);
   }, [profileStorageKey, epoch]);
   const profiles = page?.profiles ?? [];
-  const hasDraft = !!writing.own || writing.proposals.length > 0 || attachments.length > 0 || !!reference;
+  const hasDraft = !!writing.own || !!writing.pastes?.length || writing.proposals.length > 0 || attachments.length > 0 || !!reference;
   const resolvedCapability = page
     ? resolveConversationCapability({
         desktop: scope.board.desktop,
@@ -996,6 +696,34 @@ export function Conversation({
   useEffect(() => {
     if (page) onDraftChange?.(hasDraft);
   }, [page, hasDraft, onDraftChange]);
+  const [watchBusy, setWatchBusy] = useState(false);
+  const [watchNotice, setWatchNotice] = useState<WatchNotice>();
+  const watchNoticeRef = useRef<WatchNotice>(undefined);
+  const pageWatches = page?.watches;
+  const pageReviews = page?.reviews;
+  const pageQuiet = page?.quiet;
+  const hasError = !!error;
+  useEffect(() => {
+    if (!onAttention) return;
+    onAttention({
+      data: pageWatches ? { watches: pageWatches, reviews: pageReviews ?? [], quiet: !!pageQuiet } : undefined,
+      error: hasError,
+      busy: watchBusy,
+      sending: busy && !watchBusy,
+      notice: watchNotice,
+    });
+  }, [pageWatches, pageReviews, pageQuiet, hasError, busy, watchBusy, watchNotice, onAttention]);
+  const changeRef = useRef<(input: Change, onWait?: (wait: Wait | undefined) => void) => Promise<boolean>>(async () => false);
+  useLayoutEffect(() => {
+    if (!chiefOps) return;
+    chiefOps.current = {
+      reload: () => reload((n) => n + 1),
+      change: (input, onWait) => changeRef.current(input, onWait),
+    };
+    return () => {
+      chiefOps.current = null;
+    };
+  }, [chiefOps]);
 
   function writeDraftAnchor(anchor: DraftDefaultAnchor | undefined, persist: boolean) {
     setDraftDefaultAnchor(anchor);
@@ -1063,8 +791,8 @@ export function Conversation({
   const [uncertain, setUncertain] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [halting, setHalting] = useState(false);
-  /** The text of each message this window sent without a subject or a file. */
-  const wordsSent = useRef(new Map<string, string>());
+  /** The draft of each message this window sent without a subject or a file. */
+  const wordsSent = useRef(new Map<string, { words: string; pastes: readonly Paste[] }>());
   const [missingPending, setMissingPending] = useState<string>();
   const [conflictingPending, setConflictingPending] = useState<string>();
   const confirmingPending = useRef<string | undefined>(undefined);
@@ -1083,13 +811,24 @@ export function Conversation({
   /** What the owner has just sent. It shows at once, and its words stay in the draft until its receipt. */
   const [leaving, leave] = useState<StoredPendingMessage & { files: string[]; sent: number }>();
   const [wait, tell] = useState<Wait>();
-  /** What the owner writes while a message leaves. It joins the field once the receipt says what stays there. */
+  /** What the owner writes while a message leaves. Plain strings stay in `:next:draft`; drafts with chips go whole in `:next:rich:draft`. */
   const next = draftAt<string>(prefix + (subject?.id ?? 'global') + ':next:draft');
-  const ahead = next.use() ?? '';
+  const nextRich = draftAt<RichDraft>(prefix + (subject?.id ?? 'global') + ':next:rich:draft');
+  const { words: ahead, pastes: aheadPastes } = readAhead(next.use(), nextRich.use());
+  const hasAhead = !!ahead || aheadPastes.length > 0;
+  const draftPastes = pastesOf(writing);
   const leaves = !!leaving && (busy || uncertain);
   /** What comes after it is kept apart. A subject brought since has its own text. */
   const apart = leaves && (!about || !!about.sent);
-  const written = apart ? ahead : busy || uncertain ? draft : goingOn(draft, ahead);
+  const { words: written, pastes: activePastes } = apart
+    ? { words: ahead, pastes: aheadPastes }
+    : busy || uncertain
+      ? { words: draft, pastes: draftPastes }
+      : joinPastes(draft, draftPastes, ahead, aheadPastes);
+  /** Collapses an expanded field once another window sends what was in it. */
+  const collapseLarger = useRef<() => void>(undefined);
+  /** Clears transient paste undo state once a message leaves or is cleared. */
+  const resetPasted = useRef<() => void>(undefined);
   /** The files of the field. Those of a message that leaves went with it. */
   const files = attachments.filter((item) => item.about === about?.canonical && !(leaves && leaving.files.includes(item.id)));
   /** What is typed ahead is no longer about what leaves. */
@@ -1101,6 +840,7 @@ export function Conversation({
   const alive = useRef(true);
   const sequence = useRef(0);
   const loading = useRef(false);
+  const loadingSeq = useRef(0);
   /** The `sequence` that the turn being written is read in. A page and this turn are never read together. */
   const following = useRef<number>(undefined);
   /** The page was to be read during that time. */
@@ -1119,13 +859,15 @@ export function Conversation({
     if (!busy && !uncertain && page?.turns.some(({ operation }) => operation === leaving?.operation)) leave(undefined);
   }, [page, busy, uncertain, leaving]);
   useLayoutEffect(() => {
-    if (!page || !ahead || busy || uncertain) return;
+    if (!page || !hasAhead || busy || uncertain) return;
     const { writing: kept } = newest();
     wrote.current.add(kept.proposals.at(-1)?.canonical);
     /** Gone first: a device that is full has the room for them once. */
     next.set(null);
-    write(typed(kept, goingOn(inField(kept), ahead)));
-  }, [!page, ahead, busy, uncertain]);
+    nextRich.set(null);
+    const combined = joinPastes(inField(kept), pastesOf(kept), ahead, aheadPastes);
+    write(typed(kept, combined.words, combined.pastes));
+  }, [!page, ahead, aheadPastes.length, busy, uncertain]);
   useLayoutEffect(() => {
     const shown = page?.turns.filter((turn) => sent.current.delete(turn.operation));
     if (shown?.length) place.follow(true);
@@ -1150,7 +892,7 @@ export function Conversation({
   function write(next: Writing) {
     latest.current = next;
     setWriting(next);
-    const kept = !!next.own || next.proposals.length > 0;
+    const kept = !!next.own || !!next.pastes?.length || next.proposals.length > 0;
     if (kept && profileSelection.kind === 'default' && page) {
       writeDraftAnchor(draftDefaultAnchor === undefined ? currentDefaultAnchor() : draftDefaultAnchor, true);
     }
@@ -1171,10 +913,16 @@ export function Conversation({
     }
   }
   /** The owner changes what the field shows. */
-  function type(text: string) {
-    if (apart) return next.set(text);
+  function type(text: string, pastes?: readonly Paste[]) {
+    if (apart) {
+      const cur = readAhead(next.get(), nextRich.get());
+      const { plain, rich } = splitAhead(text, pastes ?? cur.pastes);
+      nextRich.set(rich);
+      next.set(plain);
+      return;
+    }
     wrote.current.add(about?.canonical);
-    write(typed(latest.current, text));
+    write(typed(latest.current, text, pastes));
   }
   /** From a button that leaves once it is pressed: the next letter is for the message. */
   const toMessage = () => (wake ? wake() : onToField(composerInput.current));
@@ -1187,6 +935,7 @@ export function Conversation({
   /** What is in the field leaves with its files, even with those that are still being read. */
   function leaveField() {
     const { canonical } = latest.current.proposals.at(-1) ?? {};
+    resetPasted.current?.();
     write(putAway(latest.current));
     setAttachments((all) => all.filter((item) => item.about !== canonical));
     for (const read of reads.current) if (read.about === canonical) reads.current.delete(read);
@@ -1195,8 +944,13 @@ export function Conversation({
   /** Another window may have written since: what the device keeps goes before what this one shows, if it could keep it. */
   function newest(message?: StoredPendingMessage) {
     try {
-      const [own, about] = [':draft', ':about:draft'].map((name) => localStorage.getItem(prefix + id.current + name));
-      const writing = refused.current || (own === null && about === null) ? latest.current : restored(own, about, message);
+      const [own, about, pasted] = [':draft', ':about:draft', ':pasted:draft'].map((name) =>
+        localStorage.getItem(prefix + id.current + name),
+      );
+      const writing =
+        refused.current || (own === null && about === null && pasted === null)
+          ? latest.current
+          : restored(own, about, message, pasted);
       return { writing, apart: about !== null };
     } catch {
       return { writing: latest.current, apart: false };
@@ -1214,11 +968,16 @@ export function Conversation({
     const answered = answers(now, message);
     /** The text of the owner leaves with a send of this window, or with one that was cut before it opened. */
     const theirs = !mine && answered === undefined && cut.current !== message.operation;
+    const was = fullField(latest.current);
     const next = received(now, message, left, apart, theirs || (!mine && wrote.current.has(answered)));
     write(next);
+    if (was && !fullField(next)) {
+      collapseLarger.current?.();
+      if (!mine) resetPasted.current?.();
+    }
     setAttachments((all) => housed(all.filter((item) => !gone.has(item.id)), next));
     for (const about of wrote.current)
-      if (about === undefined ? !next.own : !next.proposals.some(({ canonical }) => canonical === about))
+      if (about === undefined ? !next.own && !next.pastes?.length : !next.proposals.some(({ canonical }) => canonical === about))
         wrote.current.delete(about);
     if (mine) pendingAttachmentIds.current = undefined;
   }
@@ -1226,20 +985,30 @@ export function Conversation({
     if (!reference || !page) return;
     const base = over(newest().writing, latest.current, wrote.current);
     /** What is typed ahead goes to the field it was typed in: the reference waits until it is there. */
-    if ((busy || uncertain) && (ahead || joins(base, reference))) return;
+    if ((busy || uncertain) && (hasAhead || joins(base, reference))) return;
     const next = propose(base, reference, [...attachments, ...reads.current]);
     const top = next.proposals.at(-1)?.canonical;
     const prior = base.proposals.find((one) => !next.proposals.some((kept) => kept.canonical === one.canonical));
     if (write(next)) reference.taken?.();
-    if (top && (reference.wrote || (prior && wrote.current.has(prior.canonical)))) {
+    if (top && (reference.wrote || reference.pastes?.length || (prior && wrote.current.has(prior.canonical)))) {
       if (prior && prior.canonical !== top) wrote.current.delete(prior.canonical);
       wrote.current.add(top);
     }
     onReferenced?.();
-  }, [reference, page, busy, uncertain, ahead]);
+  }, [reference, page, busy, uncertain, hasAhead]);
 
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const deferredRef = useRef(deferred);
+  deferredRef.current = deferred;
+  const uncertainRef = useRef(uncertain);
+  uncertainRef.current = uncertain;
+  const missed = useRef(false);
   useEffect(() => {
-    if (!active || scope.disabled || busy || (!id.current && paused)) return asked.end();
+    if (!booted || !activeRef.current || scope.disabled || busy || (!id.current && paused)) {
+      if (booted && !activeRef.current) missed.current = true;
+      return asked.end();
+    }
     const n = ++sequence.current;
     const current = () => alive.current && sequence.current === n;
     async function load() {
@@ -1259,18 +1028,38 @@ export function Conversation({
       const key = prefix + data.id;
       const answers = answersOf(data.answers);
       setPage({ ...data, answers, loadedBefore: before.at(-1) });
+      const uncertainWatch = watchNoticeRef.current;
+      if (uncertainWatch && !uncertainWatch.refused) {
+        const settled =
+          (uncertainWatch.kind === 'stop' &&
+            !!uncertainWatch.conversation &&
+            !data.watches.some((w) => w.conversation === uncertainWatch.conversation)) ||
+          (uncertainWatch.kind === 'policy' &&
+            uncertainWatch.quiet !== undefined &&
+            data.quiet === uncertainWatch.quiet);
+        if (settled) {
+          watchNoticeRef.current = undefined;
+          setWatchNotice(undefined);
+          setFeedback((f) => (f === uncertainWatch.message ? '' : f));
+        }
+      }
       if (!before.length) onRead(answers);
       let pending: string | null;
       try {
         if (!page) {
-          latest.current = restored(localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft'));
+          latest.current = restored(
+            localStorage.getItem(key + ':draft'),
+            localStorage.getItem(key + ':about:draft'),
+            undefined,
+            localStorage.getItem(key + ':pasted:draft'),
+          );
           wrote.current.clear();
           cut.current = parsePendingMessage(localStorage.getItem(key + ':pending') ?? '')?.operation;
           setWriting(latest.current);
           const storedAnchor = parseDraftDefaultAnchor(localStorage.getItem(key + ':draft-profile'));
           if (storedAnchor !== undefined) {
             setDraftDefaultAnchor(storedAnchor);
-          } else if (latest.current.own || latest.current.proposals.length) {
+          } else if (latest.current.own || latest.current.pastes?.length || latest.current.proposals.length) {
             const loadedDefault = resolveConversationCapability({
               desktop: scope.board.desktop,
               page: data,
@@ -1291,11 +1080,24 @@ export function Conversation({
         if (uncertain && leaving && data.turns.some(({ operation }) => operation === leaving.operation)) arrived(leaving);
         /** Another window sent the text that both had, and its receipt is gone: this one would send it again. */
         else if (page && !storageIssue) {
-          const kept = restored(localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft'));
+          const kept = restored(
+            localStorage.getItem(key + ':draft'),
+            localStorage.getItem(key + ':about:draft'),
+            undefined,
+            localStorage.getItem(key + ':pasted:draft'),
+          );
           const files = [...held.current, ...reads.current];
+          const was = fullField(latest.current);
           const next = remaining(latest.current, kept, data.turns.map(({ message }) => message), (about) =>
             wrote.current.has(about) || (!!about && files.some((file) => file.about === about)));
-          if (next.own !== latest.current.own || next.proposals.length < latest.current.proposals.length) write(next);
+          if (
+            next.own !== latest.current.own ||
+            (next.pastes?.length ?? 0) !== (latest.current.pastes?.length ?? 0) ||
+            next.proposals.length < latest.current.proposals.length
+          ) {
+            write(next);
+            if (was && !fullField(next)) collapseLarger.current?.();
+          }
         }
         leave(undefined);
         setUncertain(false);
@@ -1306,7 +1108,7 @@ export function Conversation({
       setUncertain(true);
       setMissingPending(undefined);
       setConflictingPending((old) => old === pending ? old : undefined);
-      if (deferred || holdRecovery) return;
+      if (deferredRef.current || holdRecovery) return;
       const request = parsePendingMessage(pending);
       if (!request || request.epoch !== epoch || request.conversation !== data.id) {
         setConflictingPending(pending);
@@ -1333,6 +1135,7 @@ export function Conversation({
       }
     }
     loading.current = true;
+    loadingSeq.current = n;
     load()
       .then(() => {
         if (current()) setError('');
@@ -1343,24 +1146,49 @@ export function Conversation({
         if (!before.length) onRead(undefined);
       })
       .finally(() => {
+        if (loadingSeq.current === n) loading.current = false;
         if (!current()) return;
-        loading.current = false;
         asked.end();
       });
     return () => {
-      loading.current = false;
+      if (loadingSeq.current === n) loading.current = false;
       sequence.current++;
     };
-  }, [active, revision, offset, before, scope.disabled, busy, paused, deferred, outbox?.latest?.operation]);
+  }, [booted, revision, offset, before, scope.disabled, busy, paused, outbox?.latest?.operation]);
+
+  const wasDeferred = useRef(deferred);
+  useEffect(() => {
+    const resumed = wasDeferred.current && !deferred;
+    wasDeferred.current = deferred;
+    if (!resumed || !uncertainRef.current) return;
+    if (!activeRef.current) missed.current = true;
+    else if (!loading.current) reload((n) => n + 1);
+  }, [deferred]);
 
   // A slow operation lookup must finish even when snapshots arrive faster.
   const poll = usePoll(active);
+  const lastPoll = useRef(poll);
+  const wasActive = useRef(active);
   useEffect(() => {
-    if (loading.current || scope.disabled || busy) return;
+    const ticked = poll !== lastPoll.current;
+    const returning = !wasActive.current && active;
+    lastPoll.current = poll;
+    wasActive.current = active;
+    if (!active) {
+      if (booted && ticked) missed.current = true;
+      return;
+    }
+    const stale = missed.current || (returning && ticked);
+    if (!ticked && !stale) return;
+    missed.current = false;
+    if ((!stale && loading.current) || scope.disabled || busy) return;
     if (following.current === sequence.current) overdue.current = true;
     else reload((n) => n + 1);
-  }, [poll]);
-  useEffect(() => onReturn(() => reload((n) => n + 1)), []);
+  }, [active, poll]);
+  useEffect(() => onReturn(() => {
+    if (!activeRef.current) missed.current = true;
+    else reload((n) => n + 1);
+  }), []);
 
   function forgetTracking() {
     const key = prefix + page?.id + ':pending';
@@ -1521,23 +1349,27 @@ export function Conversation({
     try {
       const { turn } = await exchange(scope, 'stop', { epoch, operation });
       if (!alive.current) return;
-      const text = wordsSent.current.get(operation);
+      const sentDraft = wordsSent.current.get(operation);
       const draft = over(newest().writing, latest.current, wrote.current);
-      const next = !!draft.own || draft.proposals.length > 0 || held.current.length > 0 || reads.current.size > 0;
-      if (text && turn && stoppedByOwner(turn) && !turn.reply && !turn.steps?.length && !next) write(typed(draft, text));
+      const next = !!draft.own || !!draft.pastes?.length || draft.proposals.length > 0 || held.current.length > 0 || reads.current.size > 0;
+      if (sentDraft && turn && stoppedByOwner(turn) && !turn.reply && !turn.steps?.length && !next) {
+        write(typed(draft, sentDraft.words, sentDraft.pastes));
+      }
       reload((n) => n + 1);
     } catch (reason) {
       if (alive.current) setFeedback(unsent(reason) ?? 'Arrêt non confirmé. Réessaie.');
     } finally {
       if (alive.current) {
         setHalting(false);
-        onToField(composerInput.current);
+        if (!composerInput.current?.closest('[inert]')) onToField(composerInput.current);
       }
     }
   }
   const haltKey = useEffectEvent((e: KeyboardEvent) => {
     if (e.key !== '.' || !(e.metaKey || e.ctrlKey) || e.altKey || composing(e) || behindModal(e)) return;
-    if (!stoppable || !composerInput.current?.checkVisibility()) return;
+    if (!active || !stoppable) return;
+    const input = composerInput.current;
+    if (!input || input.closest('[inert]') || !input.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return;
     e.preventDefault();
     if (!e.repeat) void halt();
   });
@@ -1659,7 +1491,7 @@ export function Conversation({
     if (reads.current.delete(read) && accepted.length && alive.current) {
       const now = latest.current;
       setAttachments((prev) => housed([...prev, ...accepted], now));
-      composerInput.current?.focus({ preventScroll: true });
+      if (!composerInput.current?.closest('[inert]')) composerInput.current?.focus({ preventScroll: true });
     }
   }
 
@@ -1717,19 +1549,36 @@ export function Conversation({
     };
   }, []);
 
-  function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
-    const pasted = Array.from(e.clipboardData?.files ?? []);
-    if (pasted.length > 0) {
-      e.preventDefault();
-      if (!canStageFiles) return;
-      void addFiles(pasted);
-    }
-  }
+  // Another window updated this draft: read what is stored now rather than the stale event value.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (busy || uncertain || refused.current || !id.current) return;
+      const base = prefix + id.current;
+      if (e.key !== null && !e.key.startsWith(base + ':')) return;
+      try {
+        const device = restored(
+          localStorage.getItem(base + ':draft'),
+          localStorage.getItem(base + ':about:draft'),
+          undefined,
+          localStorage.getItem(base + ':pasted:draft'),
+        );
+        if (JSON.stringify(device) === JSON.stringify(latest.current)) return;
+        const was = fullField(latest.current);
+        latest.current = device;
+        setWriting(device);
+        if (was && !fullField(device)) collapseLarger.current?.();
+      } catch {
+        // Ignore storage read errors.
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [prefix, busy, uncertain]);
 
   async function send() {
     /** What is typed ahead waits, a command too. */
     if (busy || uncertain) return;
-    if (clearKey && !about && draft.trim() === '/clear' && files.length === 0) {
+    if (clearKey && !about && draft.trim() === '/clear' && !draftPastes.length && files.length === 0) {
       larger.sent();
       clearView();
       leaveField();
@@ -1798,11 +1647,12 @@ export function Conversation({
       profile: identity.id,
       fingerprint: identity.fingerprint,
     };
-    if (!about && !pendingFiles.length) wordsSent.current.set(op, draft);
+    const fullDraft = assemble(draft, draftPastes);
+    if (!about && !pendingFiles.length) wordsSent.current.set(op, { words: draft, pastes: draftPastes });
     const pendingRecord: StoredPendingMessage = {
       ...message,
       profileIdentity: identity,
-      draft,
+      draft: fullDraft,
       ...(about ? { reference: about.canonical } : {}),
     };
     if (queueing && outbox) {
@@ -1816,6 +1666,7 @@ export function Conversation({
       sent.current.add(op);
       place.leaves();
       larger.sent();
+      resetPasted.current?.();
       arrived(pendingRecord);
       onSent?.();
       composerInput.current?.focus({ preventScroll: true });
@@ -1836,6 +1687,7 @@ export function Conversation({
     sent.current.add(op);
     place.leaves();
     larger.sent();
+    resetPasted.current?.();
     leave({ ...pendingRecord, files: ids, sent: Date.now() });
     sequence.current++;
     setBusy(true);
@@ -1874,26 +1726,43 @@ export function Conversation({
       if (alive.current) setBusy(false);
     }
   }
-  async function change(input: Change) {
-    if (disabled) return;
+  async function change(input: Change, onWait?: (wait: Wait | undefined) => void): Promise<boolean> {
+    if (disabled) return false;
     setFeedback('');
+    watchNoticeRef.current = undefined;
+    setWatchNotice(undefined);
     sequence.current++;
     setBusy(true);
+    setWatchBusy(true);
     try {
-      const data = await exchange(scope, 'watch', { epoch, change: input });
+      const call = exchange(scope, 'watch', { epoch, change: input });
+      const data = onWait ? await until(call, { says: 'Fleet enregistre le réglage.', told: onWait }) : await call;
       if (alive.current) setPage((p) => p && { ...p, ...data });
+      return true;
     } catch (reason) {
-      if (!alive.current || reason === 'refused') return;
-      const rejection = input.kind === 'stop'
-        ? 'Arrêt du suivi refusé. Relis le suivi avant de réessayer.'
-        : 'Suivi refusé. Vérifie la mission et l’échéance.';
-      const refused = unsent(reason) ?? (reason === 'rejected' ? rejection : undefined);
-      setFeedback(refused ?? 'Modification à vérifier. Relis le suivi avant de réessayer.');
-      return !refused;
+      if (!alive.current || reason === 'refused') return false;
+      const problem = watchError(input, reason);
+      if (!problem) return false;
+      const notice: WatchNotice = {
+        kind: input.kind,
+        message: problem.message,
+        refused: problem.refused,
+        conversation: input.kind === 'stop' ? input.conversation : undefined,
+        quiet: input.kind === 'policy' ? input.quiet : undefined,
+      };
+      watchNoticeRef.current = notice;
+      setWatchNotice(notice);
+      setFeedback(problem.message);
+      return !problem.refused;
     } finally {
-      if (alive.current) setBusy(false);
+      if (alive.current) {
+        setBusy(false);
+        setWatchBusy(false);
+      }
+      onWait?.(undefined);
     }
   }
+  changeRef.current = change;
   function history(id: string, label: string) {
     open({ id, label, saved: id });
   }
@@ -1927,7 +1796,7 @@ export function Conversation({
       </Button>
     </StatusLabel>
   );
-  const unkept = (storageIssue || next.refused()) && (
+  const unkept = (storageIssue || next.refused() || nextRich.refused()) && (
     <StatusLabel key="storage" as="p" tone="warning" role="alert" className="m-0">
       Stockage local indisponible. Le brouillon ne sera pas conservé.
     </StatusLabel>
@@ -2025,7 +1894,7 @@ export function Conversation({
     input.setSelectionRange(input.value.length, input.value.length);
     onRevealed?.();
   }, [revealComposer, active, before, paging, page, onRevealed]);
-  const ticket = take && !uncertain && !busy ? linearTicket(draft) : undefined;
+  const ticket = take && !uncertain && !busy ? linearTicket(fullField(writing)) : undefined;
   const [asking, ask] = useState(false);
   const [starting, start] = useFollowed();
   const startsLate = useLate(starting);
@@ -2041,21 +1910,39 @@ export function Conversation({
       type(text);
     },
     harness: activeProfile?.provider,
-    commands: about || files.length ? [] : [
+    commands: about || files.length || activePastes.length ? [] : [
       ...(clearKey ? [{ name: 'clear', says: 'Effacer l’affichage', run: clearView }] : []),
       ...(refresh && !locked ? [{ name: 'new', says: 'Nouvelle conversation, sans le contexte des messages précédents', run: () => ask(true) }] : []),
       ...(stoppable ? [{ name: 'stop', says: 'Arrêter la réponse', run: () => void halt() }] : []),
     ],
     disabled: busy || uncertain,
+    active,
   });
   const larger = useLarger(composerInput, wake ? '' : written, () => {
     const last = about ? undefined : told.flatMap((item) => ('turn' in item && item.turn.reply ? item.turn : [])).at(-1);
     return last && { who: 'Le Chief', when: dateLabel(last.finished ?? last.sent, poll.at), body: last.reply! };
   }, !!wake);
+  collapseLarger.current = larger.sent;
   const words = toSend(writing);
   /** A file gets its path once it is saved. Until then it counts for its name and 200 characters. */
   const room = files.map((file) => attachmentLine({ ...file, path: 'x'.repeat(200) + file.name })).join('\n');
-  const limit = surplus(topics.at(-1), written, room);
+  const fullWritten = assemble(written, activePastes);
+  const fullLimit = surplus(topics.at(-1), fullWritten, room);
+  const { limit, over: overPastes } = pastedLimit(written, activePastes, fullLimit, budgetOf(topics.at(-1), room));
+  const pasted = usePasted({
+    field: composerInput,
+    words: written,
+    pastes: activePastes,
+    change: ({ words: nextWords, pastes: nextPastes }) => type(nextWords, nextPastes),
+    readOnly: (busy || uncertain) && !leaves,
+    filesFirst: true,
+    scope: `${id.current ?? subject?.id ?? 'global'}:${topics.at(-1)?.canonical ?? ''}`,
+    onFiles: (dropped) => {
+      if (!canStageFiles) return;
+      void addFiles(dropped);
+    },
+  });
+  resetPasted.current = pasted.reset;
   const sendable = (!!words.trim() || files.length > 0) && !limit.past;
   const off = disabled || uncertain || (isPending && !queueing) || !messageAvailable || !sendable;
   const halted =
@@ -2127,38 +2014,6 @@ export function Conversation({
                       Suivantes
                     </Button>
                   )}
-                  <AlertDialog
-                    trigger={
-                      <Button variant="outline" className="mt-2" disabled={busy}>
-                        Effacer les brouillons de ce poste pour cette instance
-                      </Button>
-                    }
-                    title="Effacer les brouillons ?"
-                    action="Effacer les brouillons"
-                    confirm={() => {
-                      clearDecisions();
-                      clearDrafts(scope);
-                      write({ own: '', proposals: [] });
-                      next.set(null);
-                    }}
-                  >
-                    <p>
-                      Pour la source « {scope.target === 'local' ? 'Ce poste' : scope.target} » et son instance
-                      actuelle, tu perds définitivement :
-                    </p>
-                    <ul className="my-2 list-disc pl-5">
-                      <li>messages à Fleet</li>
-                      {scope.board.desktop.agentDialogue && <li>messages privés aux agents</li>}
-                      <li>réponses aux décisions</li>
-                      <li>idée de mission Linear</li>
-                      <li>vérifications et corrections de PR</li>
-                      <li>messages de demande de review</li>
-                    </ul>
-                    <p>
-                      Les saisies en cours du panneau Missions seront aussi perdues. Les envois à vérifier restent
-                      consultables.
-                    </p>
-                  </AlertDialog>
                 </Disclosure>
               )}
             </div>
@@ -2304,6 +2159,7 @@ export function Conversation({
             </Button>
           </p>
         )}
+        {pasted.ui}
         {page && !before.length && !paging && (
           <form
             data-dragging={dragging ? 'true' : undefined}
@@ -2332,7 +2188,7 @@ export function Conversation({
               <button
                 ref={atRest}
                 type="button"
-                aria-label={'Message à Fleet' + (written && ' : ' + written)}
+                aria-label={'Message à Fleet' + (fullWritten && ' : ' + fullWritten)}
                 className="absolute inset-0 -z-1 cursor-text rounded-md"
                 onClick={wake}
               />
@@ -2347,9 +2203,16 @@ export function Conversation({
                 composerInput.current?.focus({ preventScroll: true });
               }}
             />
-            {files.length > 0 && (
-              <div inert={!!wake} className="flex flex-wrap items-center gap-2 px-2.75 pt-2.75">
-                {files.map((item) =>
+            {(files.length > 0 || activePastes.length > 0) && (
+              <PastedRow
+                inert={!!wake}
+                pastes={activePastes}
+                over={overPastes}
+                readOnly={(busy || uncertain) && !leaves}
+                onOpen={pasted.open}
+                onRemove={pasted.remove}
+                className="gap-2 px-2.75 pt-2.75 phone:px-3.5"
+                before={files.map((item) =>
                   item.previewUrl ? (
                     <div
                       key={item.id}
@@ -2378,7 +2241,7 @@ export function Conversation({
                     <div
                       key={item.id}
                       data-part="attachment-chip"
-                      className="inline-flex max-w-60 items-center gap-1.5 rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 text-xs text-foreground"
+                      className="inline-flex max-w-60 shrink-0 items-center gap-1.5 rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 text-xs text-foreground"
                     >
                       <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                       <span className="truncate font-medium">{item.name}</span>
@@ -2396,7 +2259,7 @@ export function Conversation({
                     </div>
                   ),
                 )}
-              </div>
+              />
             )}
             {completion.list}
             <Field
@@ -2420,10 +2283,19 @@ export function Conversation({
               rows={1}
               readOnly={(busy || uncertain) && !leaves}
               value={written}
-              onChange={(e) => type(e.target.value)}
-              onPaste={onPaste}
+              onChange={(e) => pasted.onEdit(e.target.value)}
+              onPaste={pasted.onPaste}
               {...completion.field}
+              onBlur={() => {
+                pasted.onBlur();
+                completion.field.onBlur();
+              }}
+              onInput={(e) => {
+                pasted.onInput(e);
+                completion.field.onInput(e);
+              }}
               onKeyDown={(e) => {
+                if (pasted.onKeyDown(e)) return;
                 if (completion.key(e)) return;
                 if (submitsMessage(e.nativeEvent)) {
                   e.preventDefault();
@@ -2468,6 +2340,9 @@ export function Conversation({
                     now: true,
                   }}
                 />
+                {openChiefPage && !subject && (
+                  <ToolLine tool={{ label: 'Ce qu’il fait pour toi', open: openChiefPage, current: onChiefPage }} />
+                )}
                 {clearKey && (
                   <>
                     <MenuRule />
@@ -2503,8 +2378,19 @@ export function Conversation({
                   {subject ? shortName(subject.label, scope.board) : 'Conversation générale'}
                 </small>
               )}
+              {alone && openExchange && (
+                <Button
+                  variant="ghost"
+                  data-part="open-exchange"
+                  className="shrink-0 gap-1.5 px-2 text-xs font-normal phone:min-h-11"
+                  onClick={openExchange}
+                >
+                  <MessageSquare aria-hidden className="size-4 shrink-0" />
+                  <span>Échange</span>
+                </Button>
+              )}
               {larger.act}
-              <MessageKeys text={written} stays={completion.takes || (off && (!!written.trim() || files.length > 0))}>
+              <MessageKeys text={written} stays={completion.takes || (off && (!!fullWritten.trim() || files.length > 0))}>
                 {stoppable && (
                   <Button
                     variant="ghost"

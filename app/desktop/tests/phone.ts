@@ -4,14 +4,22 @@ import type { JSHandle, Page } from '@playwright/test';
 export const small = { viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true };
 export const large = { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true };
 
-type Commands = Record<string, (query: { code?: string }) => unknown>;
+type Commands = Record<string, (query: { code?: string; kind?: string }) => unknown>;
 type Reply = { value: unknown } | { failure: string };
 
 /** The commands of a phone, in front of the fake daemon. One that throws a string fails with it. Before `open`. */
 export async function pocket(page: Page, commands: Commands = {}) {
-  const answers: Commands = { phone_status: () => ({ paired: true, name: 'atelier' }), ...commands };
+  const vibrations: string[] = [];
+  const answers: Commands = {
+    phone_status: () => ({ paired: true, name: 'atelier' }),
+    phone_vibrate: ({ kind }) => {
+      if (kind) vibrations.push(kind);
+      return null;
+    },
+    ...commands,
+  };
   const calls: string[] = [];
-  await page.exposeFunction('pocket', async (name: string, query: { code?: string }): Promise<Reply> => {
+  await page.exposeFunction('pocket', async (name: string, query: { code?: string; kind?: string }): Promise<Reply> => {
     calls.push(name);
     try {
       return { value: (await answers[name](query)) ?? null };
@@ -21,7 +29,7 @@ export async function pocket(page: Page, commands: Commands = {}) {
     }
   });
   await page.addInitScript(() => {
-    type Invoke = (name: string, query: { code?: string }) => Promise<unknown>;
+    type Invoke = (name: string, query: { code?: string; kind?: string }) => Promise<unknown>;
     const native = window as unknown as { pocket: (...call: Parameters<Invoke>) => Promise<Reply> };
     let internals: { invoke: Invoke };
     Object.defineProperty(window, '__TAURI_INTERNALS__', {
@@ -39,7 +47,7 @@ export async function pocket(page: Page, commands: Commands = {}) {
       },
     });
   });
-  return { calls, answers };
+  return { calls, answers, vibrations };
 }
 
 /** Until the page has had `times` answers to this command, and has drawn what comes of the last one. */

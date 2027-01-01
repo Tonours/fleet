@@ -8,7 +8,7 @@ import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Absent, type Gone } from './Absent';
 import { exactAgent, exactSubjectKey, type AgentExactRef, type ObservedRoster } from './agents';
-import { agentDraft, targetOf } from './AgentDialogue';
+import { targetOf, waitsFor } from './AgentDialogue';
 import { follow, turn, type Asking, type AtRest, type Known } from './beside';
 import { DecidedPage } from './Decided';
 import type { AnswerKeys } from './Decision';
@@ -447,8 +447,14 @@ export function usePages(
     count: [open.subject, open.list].filter(Boolean).length,
     /** Closing one of them leads back to where it was opened. */
     leads: !!(open.subject?.from ?? open.list?.from),
-    /** The owner left words for the agent that shows. Its field can be at rest. */
-    drafted: () => !!to && !!agentDraft(scope, to),
+    /** Where the top open page came from, for the back gesture. */
+    from: top ? open[top]?.from : undefined,
+    /** Key of the open subject, when one is open. */
+    subjectKey: subject?.key,
+    /** An open page was opened from phone « Échange ». */
+    fromExchange: !!(open.subject?.from?.exchange || open.list?.from?.exchange),
+    /** The owner left words for the agent that shows, or corrections. Its field can be at rest. */
+    drafted: () => !!to && waitsFor(scope, to),
     writes,
     clear,
     bring,
@@ -512,14 +518,18 @@ export function usePages(
     /** The second column comes back, on the subject that the app chooses. */
     show: () => second.set(true),
     /** Closes this one, or what was opened last, and gives the focus back. Returns where it was opened from. */
-    close(kind = top) {
+    close(kind = top, then?: (from?: Stand) => void) {
       const leaves = kind && open[kind];
       if (!leaves) return;
       const back = kind === 'subject' && subject?.back ? subject.back : leaves.arrival?.back;
       back?.();
-      flushSync(() => leave(kind));
+      flushSync(() => {
+        leave(kind);
+        if (leaves.from?.exchange) then?.(leaves.from);
+      });
       const { activeElement: active } = document;
       if (active instanceof HTMLElement && active !== document.body && !active.getClientRects().length) active.blur();
+      if (!leaves.from?.exchange) then?.(leaves.from);
       return leaves.from;
     },
   };
@@ -589,6 +599,7 @@ export function Pages({
         <Subject
           key={key}
           {...page}
+          pageKey={key}
           scope={scope}
           roster={all}
           agent={ref}
@@ -652,6 +663,7 @@ export function Pages({
           one={!columns}
           shown={shown}
           hidden={list.hidden}
+          pageKey={list.key}
           arrival={list.arrival}
           close={list.closes ? () => close('list') : undefined}
         >
@@ -713,7 +725,7 @@ function Listed({
   list,
   children,
   ...place
-}: { list: List; children: (list: List) => ReactNode } & Pick<Parameters<typeof Page>[0], 'one' | 'shown' | 'hidden' | 'arrival' | 'close'>) {
+}: { list: List; children: (list: List) => ReactNode } & Pick<Parameters<typeof Page>[0], 'one' | 'shown' | 'hidden' | 'pageKey' | 'arrival' | 'close'>) {
   const heading = useRef<HTMLHeadingElement>(null);
   const name = list.kind === 'counted' ? list.title : names[list.kind];
   const state = list.kind === 'waits' ? 'wait' : list.kind === 'counted' ? (named(name) ?? 'rest') : undefined;

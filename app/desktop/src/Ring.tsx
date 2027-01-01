@@ -31,14 +31,74 @@ const beads: Record<Tone, string> = {
 const Arc = ({ from, to, className }: { from: number; to: number; className: string }) =>
   to - from > 0.01 && <circle cx="9" cy="9" r="7" strokeDasharray={`${(to - from) * round} ${round}`} strokeDashoffset={-from * round} className={className} />;
 
+/** Where the bead stands right now, in turns, when a previous move is still under way. */
+function angleOf(el: Element) {
+  const { a, b } = new DOMMatrixReadOnly(getComputedStyle(el).transform);
+  const turns = Math.atan2(b, a) / (2 * Math.PI);
+  return turns < 0 ? turns + 1 : turns;
+}
+
+/** The bead walks along its ring from the old step to the new one, and the arcs behind and ahead follow it. */
+function walk(ring: SVGSVGElement, from: number, to: number) {
+  const timed = moving();
+  if (!timed) return;
+  const pass = timed('pass', 'out');
+  const bead = ring.querySelector<SVGCircleElement>(':scope > circle');
+  const past = ring.querySelector<SVGCircleElement>('.stroke-past');
+  const rest = ring.querySelector<SVGCircleElement>('.stroke-rest');
+  const current = bead?.getAnimations().length ? angleOf(bead) : spot(from);
+  const target = spot(to);
+  bead?.getAnimations().forEach((anim) => anim.cancel());
+  bead?.animate([{ transform: `rotate(${current}turn)` }, { transform: `rotate(${target}turn)` }], pass);
+  if (past) {
+    past.getAnimations().forEach((anim) => anim.cancel());
+    past.animate(
+      [
+        { strokeDasharray: `${Math.max(0, current - gap) * round} ${round}` },
+        { strokeDasharray: `${Math.max(0, target - gap) * round} ${round}` },
+      ],
+      pass,
+    );
+  }
+  const restFrom = Math.min(1, current + gap);
+  const restTo = Math.min(1, target + gap);
+  if (rest) {
+    rest.getAnimations().forEach((anim) => anim.cancel());
+    rest.animate(
+      [
+        { strokeDasharray: `${(1 - restFrom) * round} ${round}`, strokeDashoffset: `${-restFrom * round}` },
+        { strokeDasharray: `${(1 - restTo) * round} ${round}`, strokeDashoffset: `${-restTo * round}` },
+      ],
+      pass,
+    );
+  } else if (restFrom < 0.99) {
+    const tail = ring.querySelector('g')?.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'circle'));
+    if (tail) {
+      tail.setAttribute('cx', '9');
+      tail.setAttribute('cy', '9');
+      tail.setAttribute('r', '7');
+      tail.setAttribute('class', 'stroke-rest');
+      const fade = tail.animate(
+        [
+          { strokeDasharray: `${(1 - restFrom) * round} ${round}`, strokeDashoffset: `${-restFrom * round}` },
+          { strokeDasharray: `0 ${round}`, strokeDashoffset: `${-round}` },
+        ],
+        pass,
+      );
+      fade.onfinish = fade.oncancel = () => tail.remove();
+    }
+  }
+}
+
 /** The bead walks to the top, the ring closes behind it, then the check is drawn. The ring is closed all the same: this is laid over it. */
-function close(ring: SVGSVGElement) {
+function close(ring: SVGSVGElement, from: number) {
   const timed = moving();
   if (!timed) return;
   const [arc, bead, check] = ring.querySelectorAll('circle, path');
   const pass = timed('pass', 'out');
-  arc.animate([{ strokeDasharray: `${(spot(4) - gap) * round} ${round}` }, { strokeDasharray: `${round} ${round}` }], pass);
-  bead.animate([{ opacity: 1, transform: `rotate(${spot(4)}turn)` }, { opacity: 1, offset: 0.7 }, { opacity: 0, transform: 'rotate(1turn)' }], pass);
+  const start = spot(Math.min(from, line.length - 1));
+  arc.animate([{ strokeDasharray: `${Math.max(0, start - gap) * round} ${round}` }, { strokeDasharray: `${round} ${round}` }], pass);
+  bead.animate([{ opacity: 1, transform: `rotate(${start}turn)` }, { opacity: 1, offset: 0.7 }, { opacity: 0, transform: 'rotate(1turn)' }], pass);
   check.animate([{ strokeDasharray: 12, strokeDashoffset: -12 }, { strokeDasharray: 12, strokeDashoffset: 0 }], { ...timed('settle', 'out'), delay: pass.duration * 0.8, fill: 'backwards' });
 }
 
@@ -53,8 +113,12 @@ export function Ring({ at, tone, says, seen, className }: { at: number; tone: To
   /** What closed while its owner was elsewhere is found closed. */
   useLayoutEffect(() => () => void (was.current = line.length), []);
   useLayoutEffect(() => {
-    if (seen && was.current < line.length && at === line.length && own.current!.getClientRects().length) close(own.current!);
+    const from = was.current;
     was.current = at;
+    if (from === at || from >= line.length || !own.current!.getClientRects().length) return;
+    if (at === line.length) {
+      if (seen) close(own.current!, from);
+    } else walk(own.current!, from, at);
   }, [at]);
   return (
     <svg

@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { failureOf, failures } from './board';
 import type { Scope } from './desktop';
-import { exchange } from './dialogue';
+import { cachePrefix, exchange } from './dialogue';
 import type { FullOrder, OrderPage, OrderRow } from './factory';
 import { away, onReturn } from './phone';
 
@@ -14,6 +14,10 @@ export const why = (error: unknown) => failures[failureOf(error)] ?? 'Lecture im
 
 /** Two lists of closed orders, the newer reading of each one kept. */
 const joined = (first: readonly OrderRow[], then: readonly OrderRow[]) => [...first, ...then.filter(({ id }) => !first.some((row) => row.id === id))];
+
+const pages = new Map<string, OrderPage>();
+/** What was read last of the orders, whatever shows them: another object at each reading. */
+export const lastRead = (scope: Scope) => pages.get(cachePrefix(scope));
 
 /**
  * The orders, read all the time that the daemon has some: the bar counts them from any space. The daemon alone moves
@@ -28,9 +32,13 @@ export function useOrders(scope: Scope, connection: string | null) {
   /** Every closed order that is known by now. */
   const closed = useMemo(() => joined(past.rows, apart), [past.rows, apart]);
   const [failure, setFailure] = useState<string>();
+  const [moreFailure, setMoreFailure] = useState<string>();
   /** Counts what the owner did here, which is read at once. */
   const [acted, setActed] = useState(0);
   const [busy, setBusy] = useState(false);
+  /** Guards `more()` synchronously against double-clicks and stale replies after a daemon restart or unmount. */
+  const loadingMore = useRef(false);
+  const connEpoch = useRef(0);
   /** The hour of the daemon, against the one of this window. Without orders, the last reading tells it. */
   const [skew, setSkew] = useState(0);
   const { at } = scope.board;
@@ -39,6 +47,16 @@ export function useOrders(scope: Scope, connection: string | null) {
   }, [at]);
 
   useEffect(() => onReturn(() => setActed((n) => n + 1)), []);
+  useEffect(() => {
+    connEpoch.current += 1;
+    loadingMore.current = false;
+    setBusy(false);
+    setMoreFailure(undefined);
+    return () => {
+      connEpoch.current += 1;
+      loadingMore.current = false;
+    };
+  }, [connection]);
   // One reading at a time: a late answer never covers a newer one.
   useEffect(() => {
     if (!connection) return;
@@ -53,11 +71,14 @@ export function useOrders(scope: Scope, connection: string | null) {
         if (!live) return;
         after = reply.mark;
         if (after) wait = breath;
+        pages.set(cachePrefix(scope), reply);
         setPage(reply);
         setSkew(Date.parse(reply.at) - Date.now());
         setPast(({ rows, next }) => {
+          // Without a next cursor, this page holds every closed order: never keep a stale cursor or removed tail.
+          if (!reply.next) return { rows: reply.closed, next: null };
           // A page that meets none of the known ones left some out: start again from it.
-          const meets = !reply.next || reply.closed.some(({ id }) => rows.some((row) => row.id === id));
+          const meets = reply.closed.some(({ id }) => rows.some((row) => row.id === id));
           return meets && rows.length ? { rows: joined(reply.closed, rows), next } : { rows: reply.closed, next: reply.next };
         });
         setFailure(undefined);
@@ -76,17 +97,26 @@ export function useOrders(scope: Scope, connection: string | null) {
 
   async function more() {
     const before = past.next;
-    if (busy || !before || !connection) return;
+    if (loadingMore.current || !before || !connection) return;
+    const run = connEpoch.current;
+    loadingMore.current = true;
     setBusy(true);
+    setMoreFailure(undefined);
     try {
       const reply = (await exchange(scope, 'orders', { before })) as OrderPage;
+      if (connEpoch.current !== run) return;
       setPast((known) => (known.next === before ? { rows: joined(known.rows, reply.closed), next: reply.next } : known));
     } catch (error) {
-      setFailure(why(error));
+      if (connEpoch.current !== run) return;
+      setMoreFailure(why(error));
+    } finally {
+      if (connEpoch.current === run) {
+        loadingMore.current = false;
+        setBusy(false);
+      }
     }
-    setBusy(false);
   }
-  return { page, past, closed, meet: (order: OrderRow) => setApart((all) => joined([order], all)), more, busy, skew, acted, act: () => setActed((n) => n + 1), failure: scope.lost ?? failure };
+  return { page, past, closed, meet: (order: OrderRow) => setApart((all) => joined([order], all)), more, busy, moreFailure, skew, acted, act: () => setActed((n) => n + 1), failure: scope.lost ?? failure };
 }
 export type Orders = ReturnType<typeof useOrders>;
 

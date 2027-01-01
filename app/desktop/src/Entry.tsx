@@ -4,6 +4,7 @@ import { Button } from '#components/ui/button';
 import App from './App';
 import { listenToBack } from './back';
 import { forgetInHand } from './kept';
+import { listenToLeaving } from './leaving';
 import { Pairing, PhonePage } from './Pairing';
 import { keepFieldInView, pairWith, statusOf, type Status } from './phone';
 import { listenToKeyboard } from './softKeyboard';
@@ -19,6 +20,7 @@ export function Entry() {
   function enter(next: Status) {
     if (next) {
       listenToBack();
+      listenToLeaving();
       listenToKeyboard();
       window.addEventListener('input', keepFieldInView);
     }

@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useId,
   useLayoutEffect,
@@ -20,6 +21,7 @@ import { Button } from '#components/ui/button';
 import { dayAndHour } from './board';
 import type { AnswerKeys } from './Decision';
 import { heed, useHold } from './drag';
+import { Asked, Sending, Steady, useOrderMenu, type WorkActs } from './FactoryLine';
 import { clearing, inView, leads } from './inView';
 import { moving } from './motion';
 import { Since } from './OrderFlow';
@@ -44,6 +46,7 @@ export interface Request {
 
 interface Props {
   day: Day;
+  acts: WorkActs;
   /** The hour of the daemon, against the one of this window. */
   skew: number;
   offline: boolean;
@@ -55,7 +58,7 @@ interface Props {
   visit: number;
   /** The groups that the owner unfolded, kept while another page shows. */
   unfolded: RefObject<readonly string[]>;
-  heading: Ref<HTMLHeadingElement>;
+  heading?: Ref<HTMLHeadingElement>;
   /** Under a finger: the search, the other views and the source, that the bar has no room for. */
   tools?: ReactNode;
   keys: AnswerKeys;
@@ -68,10 +71,16 @@ interface Props {
   open: (work: Work) => void;
   /** Leads to what puts Fleet's own command back. */
   repair: () => void;
+  /** Quiet links at the foot of the day (« À ton retour », « Ce soir », « Travaux finis »). */
+  links?: readonly { label: string; open: () => void }[];
   /** Writes a new work. */
   create?: () => void;
   /** Goes to the field for the Chief. */
   write?: () => void;
+  /** False while hidden or peeking behind a back gesture. */
+  shown?: boolean;
+  /** Hidden while kept mounted in `<Activity mode="hidden">`. */
+  hidden?: boolean;
 }
 
 /** How many rows show under a gesture, and in what goes on alone, before the others are asked for. */
@@ -82,8 +91,8 @@ export const many = 8;
 type Hand = 'mouse' | 'keys' | 'menu' | number;
 
 /**
- * Whether a hand is on the list: the pointer over it, a finger, the keyboard in it, or the menu of one of its rows. It is
- * still there a moment after it left, so that who comes back finds the rows where they were.
+ * Whether a hand is on the list: the pointer over it, a finger, the keyboard in it, or the menu of one of its rows, with
+ * what that menu asks. It is still there a moment after it left, so that who comes back finds the rows where they were.
  */
 export function useHand(anew: unknown) {
   const [on, hold] = useState(false);
@@ -107,7 +116,12 @@ export function useHand(anew: unknown) {
     clearTimeout(later.current);
     later.current = setTimeout(hold, after, false);
   };
-  useLayoutEffect(release, [anew]);
+  /** What a menu opened can still stand: the list goes on being the one that it was opened on. */
+  useLayoutEffect(() => {
+    const menu = hands.current.has('menu');
+    release();
+    if (menu) comes('menu');
+  }, [anew]);
   useEffect(() => () => clearTimeout(later.current), []);
   return {
     on,
@@ -147,7 +161,9 @@ export function useStill(held: unknown, page: RefObject<HTMLElement | null>, ove
     if (!held || !page.current || !over.current || !list.current || !part.current) return;
     const [scroller, top, rows, still] = [page.current, over.current, list.current, part.current];
     /** The rows that the hand unfolds are there later. */
-    const texts = () => [...scroller.querySelectorAll<HTMLElement>('[data-work], .work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)')];
+    const texts = () => [...scroller.querySelectorAll<HTMLElement>('.work, .work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)')];
+    /** A row never shrinks under a hand, and still grows for what is said under it. */
+    const items = () => [...scroller.querySelectorAll<HTMLElement>('[data-work]')];
     const place = () => Math.round(still.getBoundingClientRect().top + scroller.scrollTop);
     /** What is written over them holds the page instead (`steady.ts`). */
     const writes = () => {
@@ -159,10 +175,19 @@ export function useStill(held: unknown, page: RefObject<HTMLElement | null>, ove
     keep.current = () => {
       if (!still.isConnected) return;
       const turned = wide !== rows.clientWidth;
-      if (turned) for (const { style } of texts()) style.height = '';
+      if (turned) {
+        for (const { style } of texts()) style.height = '';
+        for (const { style } of items()) style.minHeight = '';
+      }
       const free = texts().filter(({ style }) => !style.height);
       const tall = free.map((text) => text.getBoundingClientRect().height);
       free.forEach(({ style }, i) => void (style.height = `${tall[i]}px`));
+      const rowsNow = items();
+      const rowsTall = rowsNow.map((row) => row.getBoundingClientRect().height);
+      rowsNow.forEach(({ style }, i) => {
+        const had = parseFloat(style.minHeight) || 0;
+        if (rowsTall[i] > had) style.minHeight = `${rowsTall[i]}px`;
+      });
       if (turned) [at, wide] = [place(), rows.clientWidth];
       const moved = place() - at;
       if (moved < 0) {
@@ -192,6 +217,7 @@ export function useStill(held: unknown, page: RefObject<HTMLElement | null>, ove
       keep.current = undefined;
       top.style.minHeight = rows.style.minHeight = '';
       for (const { style } of texts()) style.height = '';
+      for (const { style } of items()) style.minHeight = '';
     };
   }, [held]);
 }
@@ -200,10 +226,12 @@ export function useStill(held: unknown, page: RefObject<HTMLElement | null>, ove
  * What stays glides to its new place, what leaves fades where it stood, and what comes rises. The list is in its new
  * state at once, and a second change starts from where the rows are.
  */
-export function useMoves(list: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLElement | null>, known: ReadonlySet<string>) {
+export function useMoves(list: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLElement | null>, known: ReadonlySet<string>, active = true) {
   const before = useRef<{ width: number; known: ReadonlySet<string>; rows: Map<string, { el: HTMLElement; left: number; top: number }> }>(undefined);
+  /** Returning from a hidden sheet starts fresh instead of sliding rows from before the page was left. */
+  useLayoutEffect(() => () => void (before.current = undefined), []);
   useLayoutEffect(() => {
-    if (!list.current) return void (before.current = undefined);
+    if (!active || !list.current) return void (before.current = undefined);
     const was = before.current;
     const drawn = [...list.current.querySelectorAll<HTMLElement>('[data-work]')];
     const rows = new Map(drawn.map((el) => [el.dataset.work!, { el, left: el.offsetLeft, top: el.offsetTop }]));
@@ -242,6 +270,34 @@ export function Stage({ card, shows }: { card: HTMLElement; shows: (on: boolean)
     shows(true);
     return () => shows(false);
   }, []);
+  return <div ref={here} className="contents" />;
+}
+
+/** Passive copy of `Stage`'s live card while `Today` peeks behind a gesture, so the real node never leaves its page. */
+export function Snapshot({ of }: { of: HTMLElement }) {
+  const here = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = here.current;
+    if (!box) return;
+    const copy = of.cloneNode(true) as HTMLElement;
+    copy.inert = true;
+    // Strip `name` before inserting so cloned radio buttons never untick the live ones in the document.
+    for (const one of [copy, ...copy.querySelectorAll('[id], [name]')]) {
+      one.removeAttribute('id');
+      one.removeAttribute('name');
+    }
+    const src = [...of.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('textarea, input, select')];
+    const dst = [...copy.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('textarea, input, select')];
+    src.forEach((field, i) => {
+      const target = dst[i];
+      if (!target) return;
+      if (field instanceof HTMLInputElement && target instanceof HTMLInputElement && (field.type === 'checkbox' || field.type === 'radio'))
+        target.checked = field.checked;
+      else target.value = field.value;
+    });
+    box.replaceChildren(copy);
+    return () => box.replaceChildren();
+  }, [of]);
   return <div ref={here} className="contents" />;
 }
 
@@ -302,8 +358,8 @@ function pullOf({ pr = '' }: Work) {
   return repo && pullUrl(repo, Number(number));
 }
 
-/** The menu of the row that a finger stays on. `works` are all that show. */
-export function useRowMenu(works: readonly Kept<Work | Mine>[], hand: ReturnType<typeof useHand>, press: (work: Work) => void) {
+/** The menu of the row that a finger stays on, and what it asks once it is gone. `works` are all that show. */
+export function useRowMenu(works: readonly Kept<Work | Mine>[], hand: ReturnType<typeof useHand>, press: (work: Work) => void, acts: WorkActs, shown = true) {
   /** The work that a finger stayed on, and the one before it while its menu leaves. */
   const [menu, hang] = useState<Omit<Hung, 'name'> & { work: Kept<Work | Mine> }>();
   const hold = useHold<Kept<Work | Mine>>((work, on) => {
@@ -313,30 +369,66 @@ export function useRowMenu(works: readonly Kept<Work | Mine>[], hand: ReturnType
   /** As its row tells it now. */
   const kept = menu && (works.find(({ key }) => key === menu.work.key) ?? menu.work);
   const pull = useWebLink(kept && pullOf(kept));
+  const first = kept && 'act' in kept && !kept.left ? kept.act : 'Ouvrir';
+  const order = useOrderMenu({
+    ...acts, work: kept, asking: hand.menu,
+    leads(id) {
+      hand.release();
+      acts.leads(id);
+    },
+  });
+  /** Its order, as what it was asked is read. */
+  const of = (work: Work) => {
+    const its = acts.orders?.find(({ id }) => id === work.order);
+    return its && { scope: acts.scope, order: its, quiet: order.asked === its.id, shows: shown };
+  };
   return {
     hold,
     opened: ({ key }: Work) => (menu?.open && menu.work.key === key) || undefined,
-    unopened: ({ key }: Work) => menu?.work.key === key && pull.failure,
-    menu: menu && kept && (
-      <ToolMenu
-        hung={{ ...menu, name: kept.name }}
-        side="bottom"
-        align="start"
-        toggled={(open) => {
-          hand.menu(open);
-          hang({ ...menu, open });
-        }}
-      >
-        <ToolLine tool={{ label: 'act' in kept && !kept.left ? kept.act : 'Ouvrir', open: () => press(kept) }} />
-        {pull.item && <ToolLine tool={{ label: 'Ouvrir la PR', detail: pull.item.label.replace(/.*#/, '#'), open: pull.activate }} />}
-      </ToolMenu>
+    /** What it says, unless something was just asked of it. */
+    says(work: Work, says = work.says) {
+      const its = of(work);
+      return its ? <Sending key={work.order} {...its}>{says}</Sending> : says;
+    },
+    /** What became of what was asked of it. */
+    became(work: Work) {
+      const its = of(work);
+      return (
+        <>
+          {menu?.work.key === work.key && pull.failure}
+          {its && <Asked key={work.order} {...its} />}
+        </>
+      );
+    },
+    menu: (
+      <>
+        {menu && kept && (
+          <ToolMenu
+            hung={{ ...menu, name: kept.name }}
+            side="bottom"
+            align="start"
+            toggled={(open) => {
+              hand.menu(open);
+              hang({ ...menu, open });
+            }}
+          >
+            <Steady acts={`${first} ${pull.item?.label} ${order.offers}`}>
+              <ToolLine tool={{ label: first, open: () => press(kept) }} />
+              {pull.item && <ToolLine tool={{ label: 'Ouvrir la PR', detail: pull.item.label.replace(/.*#/, '#'), open: pull.activate }} />}
+              {order.lines}
+            </Steady>
+          </ToolMenu>
+        )}
+        {order.question}
+      </>
     ),
   };
 }
 
 /** Some works, a row each. After the first ones the others are asked for. */
 export function Rows({ works, most, all, unfold, skew, offline, row, press }: {
-  works: readonly (Kept<Work> & { since?: number })[];
+  /** `end` is said at the end of a line, in place of since when. */
+  works: readonly (Kept<Work> & { since?: number; end?: string })[];
   most: number;
   /** The others were asked for. */
   all: boolean;
@@ -365,15 +457,15 @@ export function Rows({ works, most, all, unfold, skew, offline, row, press }: {
               }}
             >
               <Line {...work} offline={offline}>
-                {!work.left && !offline && <Waits since={work.since} skew={skew} />}
+                {work.end === undefined ? !work.left && !offline && <Waits since={work.since} skew={skew} /> : <span className="fact empty:hidden">{row.says(work, work.end)}</span>}
               </Line>
               {work.says && (
                 <span data-part="says" className="fact">
-                  {work.says}
+                  {row.says(work)}
                 </span>
               )}
             </button>
-            {row.unopened(work)}
+            {row.became(work)}
           </li>
         ))}
       </ul>
@@ -408,13 +500,16 @@ const Then = ({ works }: { works: readonly Work[] }) =>
  * What waits for the owner, by what they do of it, and what goes on without them. The first one stands open at the top.
  * Nothing changes place under a hand, so that a press never lands on another work.
  */
-export function Today({ day, skew, offline, reading, whole, visit, unfolded, heading, tools, keys, request, strip, notes, open, repair, create, write }: Props) {
+export const Today = memo(function Today({ day, acts, skew, offline, reading, whole, visit, unfolded, heading, tools, keys, request, strip, notes, open, repair, links, create, write, shown: isShown = true, hidden }: Props) {
   const page = useRef<HTMLElement>(null);
   const over = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const ghosts = useRef<HTMLDivElement>(null);
   const names = useId();
   const hand = useHand(visit);
+  useLayoutEffect(() => {
+    if (!isShown) hand.release();
+  }, [isShown]);
   /** What was drawn when the hand came, with the request and the work that stood at the top. Only a request that the owner opens changes them. */
   const [drawn, draw] = useState({ day, request: request?.key, top: topOf(day, request) });
   if (hand.on ? request?.chosen && request.key !== drawn.request : drawn.day !== day || drawn.request !== request?.key)
@@ -431,6 +526,10 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
     works: seen.waits.filter((work) => work !== first && work.gesture === gesture),
   }));
   const next = rows.flatMap(({ works }) => works).filter(({ left }) => !left);
+  /** One that is over, or put aside by its owner, has not started again. */
+  const ended = (id?: string) => seen.aside.some(({ order }) => order === id);
+  /** One reason is said for all of them: what became of one stands at the end of its line. */
+  const halted = seen.halted.map((work) => ({ ...work, says: '', end: ended(work.order) ? work.word : '' }));
   const alone = aloneOf(day);
   /** What came since the hand did, and has no place yet. While a request stands open, the line under the bar tells the outage. */
   const came = [
@@ -439,13 +538,13 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
   ].filter(Boolean).join(' et ');
   useStill(hand.on, page, over, list);
   const shown: Kept<Work | Mine>[] = [...seen.waits, ...seen.going, ...seen.halted];
-  useMoves(list, ghosts, new Set(shown.map(({ key }) => key)));
+  useMoves(list, ghosts, new Set(shown.map(({ key }) => key)), isShown);
 
   const press = (work: Work) => {
     hand.release();
     open(work);
   };
-  const row = useRowMenu(shown, hand, press);
+  const row = useRowMenu(shown, hand, press, acts, isShown);
   /** What Enter does from the title. An answer has its own keys: from there it goes to the field, as in Fleet. */
   const act = reading || asked || outage?.left ? undefined : outage ? repair : first ? () => press(first) : seen.waits.length ? undefined : (create ?? write);
   const walk = useRows(page);
@@ -477,6 +576,8 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
       aria-label="Aujourd’hui"
       data-part="day"
       data-hand={hand.on || undefined}
+      data-kept-hidden={hidden || undefined}
+      inert={!isShown || undefined}
       className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none]"
       {...walk}
     >
@@ -530,7 +631,10 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
             {...(asked ? {} : hand.list)}
           >
             {asked ? (
-              asked.card
+              <>
+                {asked.card}
+                {first && row.became(first)}
+              </>
             ) : (
               <>
                 <h2 {...(first && { tabIndex: -1, ...row.hold(first) })}>
@@ -545,13 +649,13 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
                 <p>
                   {outage
                     ? outage.left
-                      ? 'Elle se lance de nouveau.'
+                      ? outage.held.every(({ id }) => ended(id)) ? 'Plus aucun travail ne l’attend.' : 'Elle se lance de nouveau.'
                       : `Elle ne se lance plus\u00a0: ${worksOf(outage.held.length)} ${outage.held.length > 1 ? 'l’attendent' : 'l’attend'}.`
                     : first
-                      ? first.says
+                      ? row.says(first)
                       : 'Écris-la, un agent peut commencer tout de suite.'}
                 </p>
-                {first && row.unopened(first)}
+                {first && row.became(first)}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
                   <Go able={!!act} onClick={act} className="aria-disabled:opacity-100">
                     {outage ? 'Voir ce qui bloque' : first ? first.act : 'Nouveau travail'}
@@ -572,12 +676,21 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
           <div>{rows.map(({ gesture, works }) => group(gesture, gestures[gesture], works, few))}</div>
           <div>
             {group('going', 'Sans toi', seen.going, many)}
-            {group('halted', 'À l’arrêt', seen.halted.map((work) => ({ ...work, says: '' })), many, <p data-left={seen.halted.every(({ left }) => left) || undefined}>{haltOf(seen.halted)}</p>)}
+            {group('halted', 'À l’arrêt', halted, many, <p data-left={halted.every(({ left }) => left) || undefined}>{haltOf(halted.filter(({ end }) => !end))}</p>)}
           </div>
           <div ref={ghosts} aria-hidden inert className="pointer-events-none absolute inset-0" />
+        </div>
+      )}
+      {!reading && links && links.length > 0 && (
+        <div role="group" aria-label="Autres repères" data-part="day-links" className="mt-4 flex flex-wrap gap-x-5 gap-y-1 border-t border-border pt-3">
+          {links.map(({ label, open }) => (
+            <Button key={label} variant="link" className="border-0 px-0 py-1 font-normal no-underline phone:min-h-11" onClick={open}>
+              {label}
+            </Button>
+          ))}
         </div>
       )}
       {row.menu}
     </section>
   );
-}
+});

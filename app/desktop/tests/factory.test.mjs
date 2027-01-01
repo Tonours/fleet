@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { changes, mistakes, receiptOf, refusal, slugOf, troubleOf, written } from '../src/line.ts';
+import { changes, compared, mistakes, receiptOf, refusal, rows, ruled, sameLine, slugOf, troubleOf, written } from '../src/line.ts';
 import { age, costIn, costOf, draftOf, factText, factTone, fails, isContested, outageOf, ranked, readBy, restsOn, sameAs, say, span, studyState, waitingIn } from '../src/factory.ts';
 import { briefly, cautionOf, detailed, flowOf, heardOf, leftOf, optionalOf, owedOf, provedOf, rereads, stateOf } from '../src/flow.ts';
+import { causeOf } from '../src/holds.ts';
 import { cases, evidence, halts, order as whole, row } from './factory.ts';
 
 const daemon = (file) => readFileSync(new URL('../../../crates/fleet/src/daemon/' + file, import.meta.url), 'utf8');
@@ -15,6 +16,11 @@ const part = (file, from, to) => {
   const end = to ? source.indexOf(to, start) : source.length;
   assert.ok(end > start, `« ${to} » has left ${file}`);
   return source.slice(start, end);
+};
+/** It has a cause that this window knows. */
+const holds = (text) => {
+  const cause = causeOf({ hold: text, action: text, evidence: [], pr: null });
+  return !!cause && cause.kind !== 'unknown';
 };
 /** The sentences of a Rust source: its texts with a space. A line that ends with a backslash goes on. */
 const sentences = (source) =>
@@ -50,7 +56,7 @@ test('every sentence of the daemon about an order has its French words', () => {
   assert.ok(seen.length > 35, String(seen.length));
   const left = seen
     .map((text) => (/^(?:failed|was skipped|is among|has not run|runs)/.test(text) ? `build ${text}` : filled(text)))
-    .filter((text) => say(text) === text);
+    .filter((text) => say(text) === text && ![text, `${text}. Mend it, then \`fleet order retry <id>\``].some(holds));
   assert.deepEqual(left, []);
 });
 
@@ -70,7 +76,7 @@ test('a refusal of what the window asks has its French words', () => {
   assert.equal(refusal('thread start refused: web/export is already a live thread (web-1)'), 'Un agent porte déjà ce nom. Choisis-en un autre');
   assert.match(refusal('thread start refused: web/export is held by resolved thread web-1 (merged): start it under another slug'), /^Un agent porte déjà ce nom/);
   assert.match(refusal('order web-1 is recorded, but its thread did not start: no worktree; see `fleet order show web-1`'), /^L’ordre est enregistré.* : no worktree\./);
-  assert.equal(refusal('order workflow refused: the line of web changed since it was read: read it again'), 'Cette ligne a changé entre-temps');
+  assert.equal(refusal('order workflow refused: the line of web changed since it was read: read it again'), 'Ces étapes ont changé entre-temps');
   assert.equal(refusal('mustNotChange takes one line of up to 300 characters'), '« À ne pas changer » tient en une ligne de 300 caractères au plus, sans tabulation');
   assert.match(refusal('order start refused: order web-1 carries this request without these expectations'), /^Un ordre porte déjà cette demande, sans ces attentes/);
 });
@@ -79,15 +85,29 @@ const plain = { threatAlways: false, keep: [], reviewers: [], wakes: null, steps
 
 test('a line is compared part by part, and its mistakes are said before it is sent', () => {
   assert.deepEqual(changes(plain, plain, 3), []);
-  assert.deepEqual(changes(plain, { ...plain, wakes: 1, keep: ['db'] }, 3), [
-    { what: 'Noms réservés', before: '(rien)', after: 'db' },
-    { what: 'Fleet t’appelle', before: 'après 3 réveils sans résultat', after: 'après 1 réveil sans résultat' },
+  assert.deepEqual(changes(plain, { ...plain, wakes: 1, keep: ['db'] }, 3), ['keep', 'wakes']);
+  assert.ok(sameLine({ ...plain, steps: [{ ask: 'Run lint', name: 'lint' }] }, { ...plain, steps: [{ name: 'lint', ask: 'Run lint' }] }, 3));
+  assert.ok(sameLine(plain, { ...plain, wakes: 3 }, 3));
+  assert.ok(!sameLine(plain, { ...plain, dismissed: ['lint'] }, 3));
+  assert.deepEqual(rows.keep({ ...plain, keep: ['db'] }, { keep: ['scripts'] }), ['scripts, db']);
+  assert.match(rows.stop(plain, { wakes: 3 })[0], /trois essais/);
+  assert.deepEqual(compared(['a', 'b', 'c'], ['a', 'd', 'c']), [
+    { text: 'a', is: 'kept' }, { text: 'b', is: 'gone' }, { text: 'd', is: 'new' }, { text: 'c', is: 'kept' },
   ]);
   assert.equal(changes(plain, { ...plain, keep: ['(rien)'] }, 3).length, 1);
   assert.deepEqual(mistakes(plain), []);
   assert.equal(mistakes({ ...plain, keep: ['a/b', 'Db', 'db'], steps: [{ name: 'x', ask: '' }], guidance: ['y'.repeat(301)] }).length, 4);
   assert.equal(mistakes({ ...plain, guidance: ['npm\tci'] }).length, 1);
   assert.deepEqual(written({ ...plain, keep: ' db \n\n', guidance: '', steps: [{ name: ' ', ask: '' }] }, []), { ...plain, keep: ['db'] });
+});
+
+test('each rule counts characters, its mark counts positions in the field', () => {
+  const full = 'é'.repeat(299) + '🍏';
+  const start = 'un\n  \n  ' + full;
+  assert.equal(ruled(start).past, '');
+  assert.deepEqual(ruled(start + '🍎  \ntrois'), { from: start.length, past: '🍎', says: 'Consigne 2 : 1 caractère de trop, 300 au plus' });
+  assert.equal(ruled('a\n'.repeat(10) + '  plus').past, 'plus');
+  assert.match(ruled('a\n'.repeat(5000)).says, /^4990 consignes de trop/);
 });
 
 test('a log pasted in a line is read once', (t) => {
@@ -119,14 +139,9 @@ test('a sentence inside another one is said in French too', () => {
     'En veille. Fleet le réveillera pour ceci : contrôles de GitHub : build, test en échec',
   );
   assert.equal(
-    say('the threat review failed 2 times: no space left. Mend it, then `fleet order retry web-1`'),
-    'La relecture de sécurité a échoué 2 fois : no space left. Corrige la cause, puis relance les relectures',
-  );
-  assert.equal(
     say('its agent writes the plan; its PR was not read: gh: HTTP 502'),
     'Écrit le plan. Sa PR n’a pas pu être lue : gh: HTTP 502',
   );
-  assert.match(say('its agent was woken once and brought nothing new: look at its thread, then `fleet order retry x`'), /réveillé une fois/);
   const english = (why) => halts(why).hold;
   const refused = (why) => say(english(why));
   assert.match(refused('/a.b/app/fleet is gone'), /^La commande de Fleet ne se lance plus\. .+ Remets ce fichier en place, l’ordre repartira seul : \/a\.b\/app\/fleet$/);
@@ -175,14 +190,6 @@ test('an order that waits for Fleet’s own command is stopped where its agent i
   );
 });
 
-test('the open PRs that hold an order are named, with the one that carries it', () => {
-  assert.equal(
-    say('2 open PRs come from its folder: #12 (fleet/a), #15 (fleet/b). Only #12 carries the order. Close any other on GitHub without merging it, since its merge would end the order. Its work can open again from a branch that this folder was never on'),
-    '2 PR ouvertes viennent de son dossier. Les voici : #12 (fleet/a), #15 (fleet/b). L’ordre ne porte que la #12. Ferme toute autre PR sur GitHub sans la fusionner, car sa fusion terminerait l’ordre. Son travail peut repartir d’une branche que ce dossier n’a jamais eue',
-  );
-  assert.equal(say('its branch has 2 open PRs: keep one'), 'Sa branche a 2 PR ouvertes. Gardes-en une seule');
-});
-
 test('a piece that failed is told from one that is only to come', () => {
   const piece = (why, state = 'missing') => ({ name: 'checks.required', state, why });
   assert.ok(fails(piece('build failed')));
@@ -224,14 +231,15 @@ test('each thing that the daemon says of an order has one word, one mark, one ac
       const one = whole('web-1', phase, 0, own);
       const name = `${phase}: ${one.action}`;
       const { now: said, then, ...state } = stateOf(one, 'Claude');
-      assert.deepEqual({ act: undefined, ...state, now: said }, { act: undefined, ...says, now }, name);
+      const { cause, ...told } = state;
+      assert.deepEqual({ act: undefined, ...told, now: said }, { act: undefined, ...says, now }, name);
       assert.doesNotMatch(state.word, /\d{3}/, name);
       if (next) assert.equal(then, next, name);
       assert.deepEqual(stateOf(row(one), 'Claude'), { ...state, now, then: listed ?? then }, `${name}, in a list, which gives no why`);
       if (one.who === 'nobody') continue;
       const mine = one.who === 'owner';
       assert.equal(/Tu n’as rien à faire\.$/.test(then), !mine, `${name}: ${then}`);
-      if (mine) assert.deepEqual(stateOf({ ...one, evidence: failed }, 'Claude'), { ...state, now, then }, `${name}, after a failure`);
+      if (mine && !['stalled', 'reserved'].includes(cause?.kind)) assert.deepEqual(stateOf({ ...one, evidence: failed }, 'Claude'), { ...state, now, then }, `${name}, after a failure`);
     }
 });
 
@@ -374,9 +382,7 @@ test('a change that is refused is back at the code, and the step that refused it
   assert.equal(marks(order('reviewing', { evidence: [{ name: 'checks.required', state: 'given' }, { name: 'plan.archived', state: 'missing', why: 'the plan is not archived with `x`' }] })), 'done now done next next');
 });
 
-test('what waits for the owner is one sentence, then what to do', () => {
-  const stuck = order('reviewing', { who: 'owner', action: 'the logic review failed 2 times: no login. Mend it, then `fleet order retry x`' });
-  assert.deepEqual(told(stuck), ['La relecture de la logique a échoué 2 fois : no login.', 'Corrige la cause, puis relance les relectures.']);
+test('what goes on is one sentence, then what comes next and that its owner has nothing to do', () => {
   assert.match(told(order('building'), 'Codex').join(' '), /^Codex écrit le code\. Ensuite : .* Tu n’as rien à faire\.$/);
 });
 
@@ -550,8 +556,6 @@ test('an order whose base requires no check says that its proof is weaker', () =
     { phase: 'reviewing', who: 'fleet', action: 'reads the PR again after its start', hold },
   ])
     assert.match(cautionOf(order('ready', { ...other, caution, pr })), /change sa CI\u00a0: \.github\/workflows\/ci\.yml\.$/);
-  // An older daemon holds every order of such a branch.
-  assert.match(say('main requires no status check, so nothing proves the change: add a rule on GitHub'), /^main n’exige aucun contrôle/);
 });
 
 test('of what waits for the owner the oldest comes first, and the others stay in their order', () => {
@@ -670,7 +674,7 @@ test('what a review left is one of four things, the same in the list, the senten
     ],
     [
       'no reviewer', order('reviewing', { who: 'owner', action: `${failed}. Mend it, then \`fleet order retry web-1\``, evidence: review('missing', failed) }),
-      'Relecture en panne', 'La relecture de la logique a échoué 2 fois : no login.', /^Corrige la cause/, 'La relecture de la logique a échoué 2 fois : no login',
+      'Relecture en panne', 'La relecture n’a pas pu se faire, deux fois.', /^$/, 'La relecture de la logique a échoué 2 fois : no login',
       { ...ended(2), status: 'void' }, 'Relecture de la logique sans résultat, tour 2',
     ],
     [

@@ -1,22 +1,27 @@
 import { ArrowUpRight } from 'lucide-react';
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { Dot } from '#components/dot';
 import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import { dated, lateHour } from './board';
+import { isPoint, placed, type LineCorrection, type PointCorrection } from './correction';
+import { correctionsOf, type Desk } from './corrections';
 import { label, memberPull, type AgentPull, type Member, type Reading, type Scope } from './desktop';
 import { statusText } from './facts';
 import { filesRead } from './filesRead';
+import { Handled } from './Handled';
+import { lineOf } from './inView';
 import { capital, pullHeading } from './names';
 import { usePoll } from './pollClock';
 import { presses } from './presses';
 import { checksLine, madeByTool, rowsOf, versionOf } from './pull';
-import { FileChanges, NextFiles, type Came, type Holder } from './PullFiles';
+import { Adrift, AdriftPoints, FileChanges, NextFiles, type Came, type Holder } from './PullFiles';
 import { identity } from './requests';
 import { usePull } from './usePull';
 import { useWebLink, WebLink } from './WebLink';
 
-type SeenPull = AgentPull & {
+export type SeenPull = AgentPull & {
   state: string;
   tone?: 'success' | 'destructive';
   /** Only for an open PR of the owner: `mark` changes with its state, without its age, and with what GitHub dates: another base has the same commit. */
@@ -48,6 +53,7 @@ export function seenPull(member: Member, board: Reading): SeenPull | null {
 
 /** What the owner folded and unfolded, by PR, until the app closes. */
 const folds = new Map<string, ReadonlyMap<string, boolean>>();
+const noFiles: ReturnType<typeof usePull>['files'] = [];
 /** A reading older than this says when it was made. */
 const fresh = 5 * 60_000;
 
@@ -62,6 +68,29 @@ function Quoted({ children }: { children: ReactNode }) {
   );
 }
 
+/** The correction that the owner has just left, and where it stood, while the commit that waited for that is read. */
+interface Back {
+  id: string;
+  top: number;
+  /** Whether they have done nothing since. */
+  still: () => boolean;
+}
+
+/** Tells whether the owner has pressed, typed or scrolled since this call. */
+function untouched() {
+  const acts = new AbortController();
+  for (const act of ['pointerdown', 'touchmove', 'wheel', 'keydown'])
+    addEventListener(act, () => acts.abort(), { capture: true, passive: true, signal: acts.signal });
+  return () => !acts.signal.aborted;
+}
+
+/** The way to its files where Fleet does not read them. */
+export const ToFiles = ({ pull: { number, url } }: { pull: { number: number; url: string } }) => (
+  <p className="m-0">
+    <WebLink href={`${url}/files`} text="Lire ses fichiers sur GitHub" label={`Lire les fichiers de la PR ${number} sur GitHub`} />
+  </p>
+);
+
 /** Its key holds the commit, so another PR or another commit starts from nothing. */
 function KnownPull({
   scope,
@@ -70,8 +99,15 @@ function KnownPull({
   opens,
   active,
   holder,
+  desk,
+  writes,
+  behind,
+  corrects,
   held,
   came,
+  back,
+  title,
+  source,
 }: {
   scope: Scope;
   pull: SeenPull;
@@ -79,10 +115,26 @@ function KnownPull({
   opens: number;
   active: boolean;
   holder?: Holder;
+  desk: Desk;
+  /** The correction whose box the owner is in. */
+  writes?: string;
+  /** Another commit waits for them to leave it: this one is read no more. */
+  behind: boolean;
+  corrects: boolean;
   held: RefObject<HTMLElement | null>;
   came: RefObject<Came>;
+  back: RefObject<Back | undefined>;
+  title: RefObject<HTMLElement | null>;
+  /** Shared `usePull` state when the host already reads the PR detail. */
+  source?: ReturnType<typeof usePull>;
 }) {
-  const { page, files, busy, stale, problem, valid, unread, load } = usePull(scope, { ...pull, head: known.head });
+  const ownPull = usePull(scope, { ...pull, head: known.head }, behind || !!source);
+  const raw = source ?? ownPull;
+  /** Never inherit a page or files read for a different commit than `known.head`. */
+  const sameHead = raw.page?.head === known.head;
+  const page = sameHead ? raw.page : undefined;
+  const files = sameHead ? raw.files : noFiles;
+  const { busy, stale, problem, valid, unread, load } = raw;
 
   const asked = useRef<string>(undefined);
   const askedAt = useRef(0);
@@ -95,7 +147,10 @@ function KnownPull({
   const { at: now } = usePoll(reads);
   const due = reads && !!page?.detail && short && !problem && (files.length > 0 || tries < 2);
   useEffect(() => {
-    if (!active) asked.current = undefined;
+    if (!active) {
+      if (!source) asked.current = undefined;
+      return;
+    }
     if (!reads || busy) return;
     /** One check that ends among others, or commits on its base, change neither the state of the PR nor its date. */
     const old = !problem && Date.parse(now) - askedAt.current > fresh;
@@ -110,15 +165,19 @@ function KnownPull({
     }
   });
 
-  /** What was read stays in its place until all that replaces it has come. Another commit takes it away at once. */
+  /**
+   * What was read stays in its place until all that replaces it has come, and as long as the owner writes there. Another
+   * commit takes it away at once.
+   */
   const [{ page: before, files: shown }, show] = useState({ page, files });
-  const told = page ?? before;
+  const stays = writes && !!before;
+  const told = stays ? before : (page ?? before);
   const detail = told?.detail;
   /** The files that show go with the reading that counted them. */
   const counted = shown.length ? before?.detail : detail;
   /** The base moved twice while they were read: the ones of before would hide the way to the new ones. */
   const lost = !!page?.detail && !busy && !files.length && tries > 1 && !!counted && shown.length >= counted.changed;
-  if ((!short || problem === 'changed' || lost) && (page !== before || files !== shown)) {
+  if (!writes && (!short || problem === 'changed' || lost) && (page !== before || files !== shown)) {
     show({ page, files });
     if (!lost) setTries(0);
   }
@@ -140,6 +199,48 @@ function KnownPull({
 
   const change = useRef<HTMLElement>(null);
   const next = useRef<HTMLButtonElement>(null);
+  /** The commit that waited shows with the page at the correction that they have just left, unless they went elsewhere. */
+  const left = useRef<string>(undefined);
+  const went = useRef(false);
+  const card = (id: string) => change.current?.closest('[data-part=agent-pull]')!.querySelector<HTMLElement>(`[data-target="remark:${id}"]`);
+  useLayoutEffect(() => {
+    if (!behind) return;
+    left.current = writes;
+    went.current = false;
+  });
+  useEffect(() => {
+    if (!behind || !writes) return;
+    const selector = `[data-remark="${CSS.escape(writes)}"]`;
+    const onDown = ({ target }: Event) => {
+      if (target instanceof Element && !target.closest(selector)) went.current = true;
+    };
+    const onKey = () => {
+      if (document.activeElement?.closest(selector)) went.current = false;
+    };
+    addEventListener('pointerdown', onDown, { capture: true, passive: true });
+    addEventListener('keydown', onKey, { capture: true, passive: true });
+    return () => {
+      removeEventListener('pointerdown', onDown, { capture: true });
+      removeEventListener('keydown', onKey, { capture: true });
+    };
+  }, [behind, writes]);
+  useLayoutEffect(
+    () => () => {
+      const id = left.current;
+      const last = id && !went.current && card(id);
+      if (last) back.current = { id, top: last.getBoundingClientRect().top, still: untouched() };
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    const was = back.current;
+    if (!was || !shown.length) return;
+    back.current = undefined;
+    const now = card(was.id);
+    if (!now || !was.still()) return;
+    now.closest('.scroller')!.scrollTop += now.getBoundingClientRect().top - was.top;
+    if (document.activeElement === title.current) (now.matches('[data-line]') ? now : lineOf(now))?.focus({ preventScroll: true });
+  }, [shown]);
   const pressed = useRef<HTMLElement>(null);
   /** The keyboard goes on from the first file that came, one still to read if there is one, unless the owner went elsewhere meanwhile. */
   useLayoutEffect(() => {
@@ -164,6 +265,17 @@ function KnownPull({
   useLayoutEffect(() => {
     if (!short || !reading) more.end();
   });
+  /** Each correction goes where its line is now. The ones whose line does not show are over the files. */
+  const own = desk.useAll(known.head);
+  const found = useMemo(() => placed(own, shown), [own, shown]);
+  useLayoutEffect(() => {
+    if (active) desk.follow(found, known.head);
+  }, [active, desk, found, known.head]);
+  const total = Math.max(shown.length, counted?.changed ?? 0);
+  const all = !!counted && shown.length === total;
+  const past = desk.useHandled(known.head);
+  const handled = shown.length > 0 && past.length > 0 && <Handled items={past} desk={desk} pull={pull} head={known.head} files={shown} all={all} />;
+  const adriftPoints = !holder ? own.filter(isPoint) : [];
   const when = told?.at && Date.parse(now) - Date.parse(told.at) > fresh ? dated('à', told.at, now) : '';
   return (
     <>
@@ -173,31 +285,34 @@ function KnownPull({
             {pullHeading(known.title).subject}
           </p>
         )}
-        {problem ? (
-          <p role="status" className="m-0 text-base">
-            {problem === 'changed' ? (
-              'Un nouveau commit vient d’arriver. Il sera lu au prochain relevé.'
-            ) : (
-              <>
-                La lecture de cette PR a échoué.{' '}
-                <Button
-                  variant="link"
-                  className="border-0 p-0 text-base text-foreground"
-                  aria-disabled={busy || stale}
-                  during="Lecture…"
-                  onClick={() => {
-                    if (busy || stale) return;
-                    setTries(0);
-                    return load('detail', true);
-                  }}
-                >
-                  Réessayer
-                </Button>
-              </>
-            )}
-          </p>
+        {problem && !stays ? (
+          <>
+            <p role="status" className="m-0 text-base">
+              {problem === 'changed' ? (
+                'Un nouveau commit vient d’arriver. Il sera lu au prochain relevé.'
+              ) : (
+                <>
+                  La lecture de cette PR a échoué.{' '}
+                  <Button
+                    variant="link"
+                    className="border-0 p-0 text-base text-foreground"
+                    aria-disabled={busy || stale}
+                    during="Lecture…"
+                    onClick={() => {
+                      if (busy || stale) return;
+                      setTries(0);
+                      return load('detail', true);
+                    }}
+                  >
+                    Réessayer
+                  </Button>
+                </>
+              )}
+            </p>
+            {holder && stale && <ToFiles pull={pull} />}
+          </>
         ) : detail ? (
-          !holder && (
+          !holder ? (
             <p className="appear m-0 text-base">
               {checksLine(detail.checks, when).map((part, i) =>
                 typeof part === 'string' ? (
@@ -213,15 +328,28 @@ function KnownPull({
                 ),
               )}
             </p>
+          ) : (
+            !shown.length && !reading && stale && <ToFiles pull={pull} />
           )
+        ) : reading ? (
+          <p role="status" className="m-0 text-base">
+            Lecture en cours…
+          </p>
         ) : (
-          reading && (
-            <p role="status" className="m-0 text-base">
-              Lecture en cours…
-            </p>
-          )
+          holder && <ToFiles pull={pull} />
         )}
       </div>
+      {handled && (holder ? holder.handled && createPortal(handled, holder.handled) : <div className="px-(--inset) pb-6">{handled}</div>)}
+      {adriftPoints.length > 0 && (
+        <AdriftPoints
+          items={adriftPoints}
+          desk={desk}
+          className="px-(--inset) pb-6"
+          reason={(one) => (one.head !== known.head ? `posée sur ${one.head.slice(0, 7)}, image non affichée ici` : 'image non affichée ici')}
+          moved={(one) => (one.head !== known.head ? `Posée sur ${one.head.slice(0, 7)}, l’image a changé` : undefined)}
+        />
+      )}
+      {(shown.length > 0 || !reading) && <Adrift items={own.filter((one): one is LineCorrection => !isPoint(one) && !found.has(one.id))} files={shown} all={all} desk={desk} />}
       {shown.length > 0 && (
         <FileChanges
           ref={change}
@@ -229,7 +357,7 @@ function KnownPull({
           compared={compared}
           url={pull.url}
           files={shown}
-          total={Math.max(shown.length, counted?.changed ?? 0)}
+          total={total}
           first={first}
           chosen={folds.get(id)}
           fold={fold}
@@ -237,9 +365,13 @@ function KnownPull({
           came={came}
           next={next}
           holder={holder}
+          head={known.head}
+          desk={desk}
+          corrects={corrects}
+          margin={holder?.margin}
         />
       )}
-      {counted && shown.length < counted.changed && (
+      {counted && shown.length < counted.changed && !(holder && !shown.length && !reading && stale) && (
         <div className={cn('flex items-center gap-3 px-(--inset)', (shown.length > 0 || !holder) && 'pt-4', !shown.length && !holder && 'border-t')}>
           {!shown.length && reading && !more.some ? (
             <p role="status" className="m-0">
@@ -278,29 +410,59 @@ function KnownPull({
  * The PR of an agent, under its words: its state, its checks in one sentence, its files with their
  * changes. `opens` is how many files are unfolded at first, `title` is the one of the page. One line
  * and its link remain when the snapshot does not give the last commit, or when the daemon does not read a PR.
- * In a `holder` only its files show, or what keeps them from being read.
+ * In a `holder` only its files show, or what keeps them from being read. Of a commit that is `past` nothing more is read.
  */
 export function PullSection({
   scope,
   pull,
   opens,
   active,
+  corrects,
+  past,
   title,
   holder,
+  source,
 }: {
   scope: Scope;
   pull: SeenPull;
   opens: number;
   active: boolean;
+  /** What the owner writes on its lines can leave for its agent. */
+  corrects: boolean;
+  past?: boolean;
   title: RefObject<HTMLElement | null>;
   holder?: Holder;
+  source?: ReturnType<typeof usePull>;
 }) {
   const heading = useId();
   const { item, activate, failure } = useWebLink(pull.url);
-  const { known } = pull;
+  const desk = correctionsOf(scope, pull);
+  const closed = desk.closed.use();
+  /** While the owner writes on a line, the version that they read stays. The one that came shows once they leave the box. */
+  const open = desk.open.useOf((one) => one?.id);
+  const writes = active ? open : undefined;
+  const [read, turn] = useState(pull.known);
+  const behind = !!writes && !!read && read.head !== pull.known?.head;
+  const known = behind ? read : pull.known;
+  if (known !== read) turn(known);
+  useEffect(() => {
+    if (!behind) return;
+    desk.behind.set(true);
+    return () => desk.behind.set(false);
+  }, [desk, behind]);
+  /** The page leaves with the box in it: React tells no blur of that. */
+  useEffect(() => {
+    if (!active) return;
+    return () => {
+      const one = desk.open.get();
+      if (one) desk.leave(one);
+    };
+  }, [desk, active]);
+  const waits = desk.useWaiting();
   /** What has the focus in here. React tells no blur of what it takes off the page: it is still named then. */
   const held = useRef<HTMLElement>(null);
   const came = useRef<Came>({});
+  const back = useRef<Back>(undefined);
   /** What leaves with the focus gives it to the title of the page, where the digits still answer. */
   const watch = useCallback(
     (section: HTMLElement) => {
@@ -322,6 +484,7 @@ export function PullSection({
     <section
       ref={watch}
       data-part="agent-pull"
+      data-pull={identity(pull)}
       aria-labelledby={holder ? undefined : heading}
       onFocus={({ target }) => {
         held.current = target;
@@ -358,7 +521,7 @@ export function PullSection({
         </div>
       )}
       {failure && <div className="px-(--inset) pt-1">{failure}</div>}
-      {known && scope.board.desktop.personalDetail && (
+      {known && scope.board.desktop.personalDetail ? (
         <KnownPull
           key={identity(pull) + '@' + known.head}
           scope={scope}
@@ -367,9 +530,32 @@ export function PullSection({
           opens={opens}
           active={active}
           holder={holder}
+          desk={desk}
+          writes={writes}
+          behind={behind || !!past}
+          corrects={corrects && !closed}
           held={held}
           came={came}
+          back={back}
+          title={title}
+          source={source}
         />
+      ) : (
+        <>
+          {!holder && waits.some(isPoint) && (
+            <AdriftPoints
+              items={waits.filter((one): one is PointCorrection => isPoint(one))}
+              desk={desk}
+              className="px-(--inset) pt-4"
+              reason={(one) => `posée sur ${one.head.slice(0, 7)}, image non affichée ici`}
+            />
+          )}
+          {waits.some((one) => !isPoint(one)) && (
+            <div className="pt-4">
+              <Adrift items={waits.filter((one): one is LineCorrection => !isPoint(one))} files={[]} all={false} desk={desk} />
+            </div>
+          )}
+        </>
       )}
     </section>
   );

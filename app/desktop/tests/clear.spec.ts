@@ -31,7 +31,7 @@ test('clearing hides the chief chat on this device and the history comes back', 
   await expect(turns(page)).toHaveCount(3);
   // This daemon cannot start a new conversation: the menu does not promise one.
   const tools = await plus(page);
-  await expect(tools.getByRole('menuitem')).toHaveText(['Joindre un fichier', 'Effacer l’affichage']);
+  await expect(tools.getByRole('menuitem')).toHaveText(['Joindre un fichier', 'Ce qu’il fait pour toi', 'Effacer l’affichage']);
   await tools.getByRole('menuitem', { name: 'Effacer l’affichage' }).click();
   await expect(turns(page)).toHaveCount(0);
   await expect(page.getByText('Historique masqué sur ce poste.')).toBeVisible();

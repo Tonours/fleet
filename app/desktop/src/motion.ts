@@ -21,6 +21,55 @@ export function rise(page: Element | null | undefined) {
   if (timed) page?.animate([{ opacity: 0.3, translate: '0 1.5rem' }, {}], timed('pass', 'out'));
 }
 
+/** What stands after something, up to the end of its page. */
+export function after(thing: Element, page: Element) {
+  const all: HTMLElement[] = [];
+  for (let one: Element | null = thing; one && one !== page; one = one.parentElement)
+    for (let next = one.nextElementSibling; next; next = next.nextElementSibling) if (next instanceof HTMLElement) all.push(next);
+  return all;
+}
+
+const closes = 'closes';
+/**
+ * Takes something away by this act. The page is at once as it stays: a picture of what leaves fades where it stood, in
+ * `over`, then the `others` come from where they were to close the space. What scrolls around them, `cuts`, would cut the
+ * ones that start under its edge: it holds the room for them meanwhile.
+ */
+export function takeAway(thing: HTMLElement, over: HTMLElement, others: readonly HTMLElement[], act: () => void, cuts?: HTMLElement) {
+  const timed = moving();
+  if (!timed) return act();
+  for (const move of document.getAnimations()) if (move.id === closes) move.finish();
+  const place = thing.getBoundingClientRect();
+  const was = others.map((one) => one.getBoundingClientRect());
+  const picture = thing.cloneNode(true) as HTMLElement;
+  act();
+  picture.inert = true;
+  for (const name of ['data-target', 'data-level', 'data-remark', 'id'])
+    for (const part of [picture, ...picture.querySelectorAll(`[${name}]`)]) part.removeAttribute(name);
+  picture.style.position = 'absolute';
+  over.append(picture);
+  const base = picture.offsetParent!;
+  const { left, top } = base.getBoundingClientRect();
+  Object.assign(picture.style, {
+    ...{ inset: 'auto', margin: 0, maxWidth: 'none', width: `${place.width}px`, height: `${place.height}px` },
+    ...{ left: `${place.left - left - base.clientLeft + base.scrollLeft}px`, top: `${place.top - top - base.clientTop + base.scrollTop}px` },
+  });
+  const leave = timed('leave', 'in');
+  picture.animate([{}, { opacity: 0 }], { ...leave, fill: 'forwards' }).onfinish = () => picture.remove();
+  const shows = ({ top, bottom }: DOMRect) => bottom > 0 && top < innerHeight;
+  const moved = others.flatMap((one, i) => {
+    const now = one.getBoundingClientRect();
+    const by = was[i].top - now.top;
+    return Math.abs(by) >= 1 && (shows(was[i]) || shows(now)) ? [{ one, by }] : [];
+  });
+  const room = Math.max(0, ...moved.filter(({ one }) => cuts?.contains(one)).map(({ by }) => by));
+  if (cuts && room) Object.assign(cuts.style, { paddingBottom: `${room}px`, marginBottom: `${-room}px` });
+  const [first] = moved.map(({ one, by }) =>
+    one.animate([{ translate: `0 ${by}px` }, {}], { ...timed('settle', 'out'), id: closes, delay: leave.duration, fill: 'backwards' }),
+  );
+  if (first && cuts) first.onfinish = () => Object.assign(cuts.style, { paddingBottom: '', marginBottom: '' });
+}
+
 /**
  * What a finger let go of, at each frame of 16 ms: it leaves at the speed of the finger, in pixels for a millisecond,
  * and slows down to its place. The spring never bounces: thrown against its way, it only goes there faster.

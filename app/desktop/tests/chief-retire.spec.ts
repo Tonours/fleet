@@ -361,6 +361,21 @@ test('A digit from an agent page is forgotten once the owner does something else
   expect(rig.calls.filter((one) => one.answer)).toHaveLength(0);
 });
 
+test('Two digits pressed in a row from an agent page leave the last one picked', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const rig = await day(page, { ...afternoon(), today: true });
+  await openAgent(page, 'Nora');
+  const late = rig.holdRequest('decision');
+  await page.keyboard.press('1');
+  await expect.poll(late.waiting).toBe(true);
+  await page.keyboard.press('2');
+  late.pass();
+  const options = page.locator('[data-part=day] [data-part=ask-decision] input[data-option-input]');
+  await expect(options.nth(1)).toBeChecked();
+  await expect(options.first()).not.toBeChecked();
+  expect(rig.calls.filter((one) => one.answer)).toHaveLength(0);
+});
+
 test('A digit that finds no open choice never changes an answer later', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await day(page, { ...morning(), asks: [{ ...cause, linked: [place] }], today: true });

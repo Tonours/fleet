@@ -2008,7 +2008,10 @@ export const Workspace = memo(function Workspace(props: Props) {
     if (at.closest('textarea')) return;
     if (!at.closest(named)) {
       if (answers && !at.matches('h2, h3')) return;
-      if (/^[1-9]$/.test(key) && day && deciding && staged && (answers || at === title.current)) return;
+      if (/^[1-9]$/.test(key) && day && deciding && staged && (answers || at === title.current)) {
+        if (deciding.id && !keys.current) pendingDigit.current = { id: deciding.id, key };
+        return;
+      }
       if (/^[1-9]$/.test(key) && agentAsking) {
         e.preventDefault();
         const q = agentAsking.question!;

@@ -102,6 +102,10 @@ export interface Member {
   fact: string;
   /** The fact without its signals or the agent's note. An older daemon does not send it. */
   base?: string | null;
+  /** Branch checked out in this thread's worktree. Null or absent on discussion threads and older daemons. */
+  branch?: string | null;
+  /** Whether a resolved thread still holds its worktree. Absent on older daemons. */
+  kept?: boolean;
   note: string | null;
   session: string | null;
   wake: string | null;
@@ -137,6 +141,8 @@ export interface Desktop {
   dialogue?: boolean;
   agentDialogue?: boolean;
   agentStream?: boolean;
+  /** Reading an agent worktree's draft change before push (`desktop-agent-change`). */
+  agentChange?: boolean;
   agentSend?: boolean;
   advice?: boolean;
   approveAdvice?: boolean;

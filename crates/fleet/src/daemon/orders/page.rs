@@ -1,7 +1,7 @@
 //! What a window shows of the orders: the ones that go on, the last ones that
 //! closed, and one of them in full with what its steps cost.
 
-use super::judge::{Judgement, judge};
+use super::judge::{HoldReason, Judgement, judge};
 use super::look::Pull;
 use super::{Asked, Orders, asked, last, review};
 use crate::daemon::asks::{optional_text, record, text};
@@ -229,7 +229,9 @@ impl Orders {
         let held = if closed {
             None
         } else {
-            hold_reason.map(|reason| reason.into_held(self.machine.clone(), self.install))
+            hold_reason
+                .filter(HoldReason::is_whole)
+                .map(|reason| reason.into_held(self.machine.clone(), self.install))
         };
         let state =
             |piece: &super::judge::Piece| json!({ "name": piece.name, "state": piece.state });

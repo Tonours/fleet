@@ -156,6 +156,11 @@ pub enum HoldReason {
 }
 
 impl HoldReason {
+    /// An earlier Fleet named the open PRs in the sentence alone: a window reads them there.
+    pub fn is_whole(&self) -> bool {
+        !matches!(self, Self::Several { pulls, .. } if pulls.is_empty())
+    }
+
     pub fn kind(&self) -> HoldKind {
         match self {
             Self::Closed => HoldKind::Closed,
@@ -759,6 +764,11 @@ mod tests {
                 pulls: several.open_pulls.clone(),
             }
         );
+        assert!(reason.is_whole());
+        several.open_pulls.clear();
+        let (older, said) = hold(&several).expect("several hold of an earlier Fleet");
+        assert!(!older.is_whole());
+        assert!(said.contains("#7 (fleet/a), #9 (fleet/b)"));
 
         let mut unchecked = sample_pull();
         unchecked.checks = vec![Check {

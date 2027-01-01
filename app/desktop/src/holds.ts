@@ -513,7 +513,7 @@ export function holdOf(cause: Cause, order: OrderRow, full: FullOrder | undefine
           acts
             ? {
                 name,
-                says: unsafeThread ? `${freed} ${cantPaste}` : frees ? `${freed} Clos d’abord son fil, dans un terminal sur ${host} :` : freed,
+                says: unsafeThread ? cantPaste : frees ? `${freed} Clos d’abord son fil, dans un terminal sur ${host} :` : freed,
                 ...(frees && { command: frees }),
                 does: { act: 'abandon', label: 'Abandonner…', reason: `${cause.title}.` },
               }

@@ -438,10 +438,12 @@ test('unsafe control or bidi characters suppress every command and make the name
   const badThreadHeld = page(mine('reworded', 'building', { threadId: 't1\u001b[2J', held: { kind: 'threadFailed' } }));
   assert.equal(badThreadHeld.ways[0].command, undefined);
   assert.match(badThreadHeld.ways[0].says, /ne peut pas être donnée/);
+  assert.doesNotMatch(badThreadHeld.ways[0].says, /redevient libre/);
 
   const badThreadLegacy = page(mine('its thread failed: `fleet thread resolve t1\u202ebad`, `fleet order abandon a --reason <text>`, then start it again', 'building'), bare);
   assert.equal(badThreadLegacy.ways[0].command, undefined);
   assert.match(badThreadLegacy.ways[0].says, /ne peut pas être donnée/);
+  assert.doesNotMatch(badThreadLegacy.ways[0].says, /redevient libre/);
 
   const badId = page(mine('a future daemon sentence', 'checking', { id: 'a\necho PWNED' }), bare);
   assert.equal(badId.ways[0].command, undefined, 'fleet order show suppressed');

@@ -330,15 +330,22 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 }
 
 /// Detects how this Fleet was installed from the CLI path and data folder,
-/// without exposing filesystem paths to clients.
+/// without exposing filesystem paths to clients. The managed clone comes before
+/// the plugin's environment, as in `fleet-service update`.
 pub fn detect_install(
     cli: &Path,
     data_dir: &Path,
     herdr_plugin_root: Option<&str>,
 ) -> Option<Install> {
-    if herdr_plugin_root.is_some_and(|root| root.contains(crate::service::INSTALLED)) {
+    let found = installed_at(cli, data_dir);
+    let plugin = herdr_plugin_root.is_some_and(|root| root.contains(crate::service::INSTALLED));
+    if plugin && found != Some(Install::Clone) {
         return Some(Install::Plugin);
     }
+    found
+}
+
+fn installed_at(cli: &Path, data_dir: &Path) -> Option<Install> {
     let bin = cli.parent()?;
     if bin.file_name().and_then(|name| name.to_str()) != Some("bin") {
         return None;
@@ -1898,6 +1905,15 @@ mod tests {
                 &data,
                 Some("/home/u/.local/share/herdr/plugins/github-installations/fleet")
             ),
+            Some(Install::Plugin)
+        );
+        let root = Some("/home/u/.local/share/herdr/plugins/github-installations/fleet");
+        assert_eq!(
+            detect_install(&source.join("bin/fleet"), &data, root),
+            Some(Install::Clone)
+        );
+        assert_eq!(
+            detect_install(&linked.join("bin/fleet"), &data, root),
             Some(Install::Plugin)
         );
     }

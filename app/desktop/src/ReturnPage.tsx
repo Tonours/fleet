@@ -6,6 +6,7 @@ import { Button, useFalls } from '#components/ui/button';
 import { dated, dateLabel, dayAndHour } from './board';
 import { many, Rows, useHand, useMoves, useRowMenu, useRows, useStill } from './Day';
 import type { Decided } from './dialogue';
+import type { OrderRow } from './factory';
 import type { WorkActs } from './FactoryLine';
 import { byProject, returnTitle, settledLine } from './leave';
 import type { Reach } from './Moved';
@@ -24,6 +25,7 @@ const movedTone: Record<NonNullable<Line['kind']>, Tone> = {
 
 interface Props {
   day: Day;
+  orders?: readonly OrderRow[];
   acts: WorkActs;
   skew: number;
   offline: boolean;
@@ -56,6 +58,7 @@ interface Props {
  */
 export function Back({
   day,
+  orders,
   acts,
   skew,
   offline,
@@ -94,7 +97,7 @@ export function Back({
   const shownMoved = hand.on && heldMoved && moved ? hold(heldMoved, moved) : moved;
   if (shownMoved === moved && heldMoved !== moved) keepMoved(moved);
 
-  const projects = useMemo(() => byProject(seen.waits), [seen.waits]);
+  const projects = useMemo(() => byProject(seen.waits, orders), [seen.waits, orders]);
   const originals = useMemo(() => new Map(seen.waits.map((w) => [w.key, w])), [seen.waits]);
   const press = (work: Work) => {
     hand.release();
@@ -160,12 +163,12 @@ export function Back({
             tabIndex={-1}
             className="outline-none"
             onKeyDown={(e) => {
-              if (e.key !== 'Enter' || !write) return;
+              if (e.key !== 'Enter' || e.repeat || !write) return;
               e.preventDefault();
               write();
             }}
           >
-            {reading ? 'Lecture de la reprise…' : returnTitle(seen, whole)}
+            {reading ? 'Lecture de la reprise…' : returnTitle(seen, whole, orders)}
           </h1>
         </header>
         {notes}
@@ -339,7 +342,7 @@ export function Back({
                 <div className="min-w-0">
                   <p>
                     {settled}
-                    {openChiefPage && (
+                    {openChiefPage && (decided?.items.length ?? 0) > 0 && (
                       <>
                         {' '}
                         <Button

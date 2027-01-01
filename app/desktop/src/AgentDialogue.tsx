@@ -358,7 +358,7 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
       setStreamFailed(true);
     } else if (work.value) {
       const page = work.value;
-      setStreamFailed(false);
+      if (old || !missed) setStreamFailed(false);
       setMatched(page.matched);
       setPartial(page.partial);
       const restart = !old && !page.lines.some(line => stream.some(prev => prev.id === line.id));

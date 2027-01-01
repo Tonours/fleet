@@ -189,7 +189,7 @@ export function createPlace() {
   /** The Chief's summary when nothing came after it: on a low screen its first line stays in view. */
   function summary() {
     const last = list.lastElementChild;
-    return last?.matches('[data-part=return]') ? last : null;
+    return last?.matches('[data-part=return]') ? last : last?.querySelector('[data-part=return]') ?? null;
   }
 
   function reach() {

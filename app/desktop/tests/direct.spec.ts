@@ -337,7 +337,8 @@ for (const did of ['wrote', 'sent'])
     await page.evaluate((changes) => {
       for (const [key, value] of Object.entries(localStorage)) if (changes[value]) localStorage.setItem(key, changes[value]);
     }, changes);
-    for (const space of ['Mes PR', 'Fleet'] as const) await visit(page, space);
+    for (const space of ['Mes PR', 'Aujourd’hui'] as const) await visit(page, space);
+    await page.locator('[data-tab="thread:t2"]').click();
     await expect(states(page)).toHaveText(['À vérifier']);
     await way(page, 'Vérifier le reçu');
     await way(page, 'Réessayer le même envoi');
@@ -372,7 +373,7 @@ test('A message whose text is lost can be given up, and is never sent again', { 
     for (const key of Object.keys(localStorage)) if (key.endsWith(':draft')) localStorage.removeItem(key);
   });
   for (const _ of 'xx') await page.keyboard.press('Escape');
-  await expect(name(page)).not.toHaveText('Nora');
+  await expect(beside(page)).toHaveCount(0);
   await opens(page);
   await page.keyboard.press('Enter');
   await says(page, 'Envoi à vérifier. Vérifier le reçu');
@@ -388,33 +389,6 @@ test('A message whose text is lost can be given up, and is never sent again', { 
   await expect(field(page)).toHaveValue('Montre-moi les filtres.');
   expect(asked(rig).filter((one) => one.message)).toEqual([]);
   expect(rig.chat.direct).toEqual([]);
-});
-
-test('At rest the field says that a message is not confirmed, and forgets the one that is', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1512, height: 944 });
-  const rig = await day(page, morning());
-  await writes(page);
-  await field(page).fill(text);
-  const held = rig.holdRequest('agent-message');
-  await page.keyboard.press('Enter');
-  await expect.poll(held.waiting).toBe(true);
-  await chief(page).click();
-  await expect(states(page)).toHaveText(['Envoi…']);
-  await says(page, '');
-  held.release('timeout');
-  await says(page, 'Envoi à vérifier.');
-  await expect(states(page)).toHaveText(['À vérifier']);
-  await expect(atRest(page)).toHaveText('Écrire à l’agent…');
-
-  await atRest(page).click();
-  const checked = rig.holdRequest('agent-message');
-  await way(page, 'Vérifier le reçu');
-  await expect.poll(checked.waiting).toBe(true);
-  await chief(page).click();
-  await says(page, '');
-  checked.release({ version: 1, message: kept(rig, { operation: await pending(page) }) });
-  await expect(atRest(page)).toHaveText('Écrire à l’agent…');
-  await says(page, '');
 });
 
 test('A private message and its answer are on the page of their agent only', { tag: '@flow' }, async ({ page }) => {
@@ -444,7 +418,6 @@ test('A private message and its answer are on the page of their agent only', { t
   await page.keyboard.press('Enter');
   await expect(field(page)).toBeFocused();
   await both(1);
-  await chief(page).click();
   await page.clock.runFor(4000);
   await both(1);
 
@@ -553,11 +526,11 @@ test('A private thread that cannot be read shows nothing of another one, keeps t
   const message = kept(rig, { received: now, answered: now + 1000, reply: 'La sienne.' });
   await writes(page);
   await expect(talk(page)).toContainText('La sienne.');
-  await chief(page).click();
+  await visit(page, 'Aujourd’hui');
   const found = { version: 1, live: true, more: false, messages: [message] };
   const foreign = { ...message, thread: 't1', reply: 'Celle d’un autre.' };
   const next = await reads(rig, { ...found, messages: [foreign] }, async () => {
-    await atRest(page).click();
+    await page.locator('[data-tab="thread:t2"]').click();
     await field(page).fill('Et le tri ?');
   });
   await says(page, 'Lecture du fil privé impossible. Ton brouillon est gardé. Actualiser le fil');

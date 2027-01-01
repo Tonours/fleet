@@ -135,7 +135,8 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
             bestCount = count;
           }
         }
-        if (el.scrollTop !== from + best) el.scrollTop = from + best;
+        const base = reorder && height.current !== el.clientHeight ? top : from;
+        if (el.scrollTop !== base + best) el.scrollTop = base + best;
       }
     }
     if (comes.current !== undefined) asked.current = undefined;

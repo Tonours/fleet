@@ -193,26 +193,28 @@ export type Discuss = (id: string, label: string, thread?: string, root?: string
 
 export const spaces = {
   day: 'Aujourd’hui',
-  chief: 'Fleet',
   factory: 'Usine',
   personal: 'Mes PR',
   reviews: 'Reviews',
   machine: 'Machine',
   settled: 'Le Chief',
+  agent: 'Agent',
 };
 export type Space = keyof typeof spaces;
-/** The page of a machine and what the Chief does open from their own entries: neither has a place in the bar or a key. */
-export type InBar = Exclude<Space, 'machine' | 'settled'>;
+/** Machine, what the Chief does, and an open agent page open from their own entries: none has a place in the bar. */
+export type InBar = Exclude<Space, 'machine' | 'settled' | 'agent'>;
 /** The spaces of the bar, in its order. Without a daemon that has orders there is no factory. */
 export const spacesOf = ({ orders }: Pick<Desktop, 'orders'>) =>
-  (Object.keys(spaces) as Space[]).filter((space): space is InBar => space !== 'machine' && space !== 'settled' && (space !== 'factory' || !!orders));
+  (Object.keys(spaces) as Space[]).filter(
+    (space): space is InBar => space !== 'machine' && space !== 'settled' && space !== 'agent' && (space !== 'factory' || !!orders),
+  );
 /** The conversation stands beside its page, or its field alone under it. */
 export const isSheet = (space: Space) => space === 'day' || space === 'machine' || space === 'settled';
-const letters: Record<string, Space> = { a: 'day', f: 'chief', u: 'factory', p: 'personal', r: 'reviews' };
+const letters: Record<string, Space> = { a: 'day', f: 'settled', u: 'factory', p: 'personal', r: 'reviews' };
 /** The space that a key opens: its letter, or its place in the bar, from 0. */
-export function spaceAt(key: string, all: Space[]): Space | undefined {
+export function spaceAt(key: string, all: Space[], dialogue = false): Space | undefined {
   const space = Object.hasOwn(letters, key) ? letters[key] : /^\d$/.test(key) ? all[Number(key)] : undefined;
-  return space && all.includes(space) ? space : undefined;
+  return space && (all.includes(space) || (space === 'settled' && dialogue)) ? space : undefined;
 }
 /** The key that opens a space, as printed on the keyboard. */
 export const keyOf = (space: Space, all: Space[]) => String(all.indexOf(space));

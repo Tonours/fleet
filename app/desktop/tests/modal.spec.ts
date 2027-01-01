@@ -81,8 +81,8 @@ test(
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Voir le résultat' })).toHaveCount(0);
     await expect(row).toBeFocused();
-    await page.keyboard.press('1');
-    await expect(page.locator('nav [aria-current]')).toHaveAccessibleName('Fleet');
+    await page.keyboard.press('0');
+    await expect(page.locator('nav [aria-current]')).toContainText('Aujourd’hui');
   },
 );
 

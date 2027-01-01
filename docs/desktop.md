@@ -4,17 +4,16 @@ Fleet Desktop is an optional window on a running Fleet daemon. It shows what wai
 
 ![Animated tour of Fleet Desktop: the Fleet space lists what needs you first, and you answer a question there; Mes PR shows each of your pull requests with its checks and reviews; from there you ask for a review, reread the message and send it to Slack.](../assets/docs/desktop-tour.gif)
 
-The window opens on **Aujourd’hui**, which sorts what waits for you by what you do of it ([ADR 0069](adr/0069-fleet-desktop-shows-one-sheet-for-each-work.md)). A work that you open keeps [its place along the top](#the-works-in-hand). Three other spaces ([ADR 0047](adr/0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md)), and a fourth one when the daemon has [orders](factory.md) ([ADR 0059](adr/0059-the-factory-is-a-space-of-the-desktop.md)), are under **Autres vues**:
+The window opens on **Aujourd’hui**, which sorts what waits for you by what you do of it ([ADR 0069](adr/0069-fleet-desktop-shows-one-sheet-for-each-work.md)), with your conversation with [the Chief](#le-chief) beside it (or at its foot on a phone). A work that you open keeps [its place along the top](#the-works-in-hand). The other spaces — **Usine** when the daemon has [orders](factory.md) ([ADR 0059](adr/0059-the-factory-is-a-space-of-the-desktop.md)), **Mes PR** and **Reviews** — are under **Autres vues**:
 
 | Space | Key | What it answers |
 | --- | --- | --- |
 | **Aujourd’hui** | `0` | What waits for me, what do I do of it, and what goes on without me? |
-| **Fleet** | `1` | What needs a decision from me, what changed since I left, and what does the Chief say? |
-| **Usine** | `2` | Where is each order, which ones wait for me, and what do they need? |
-| **Mes PR** | `3` | Which of my pull requests can move, and what blocks the others? |
-| **Reviews** | `4` | Which pull requests of colleagues wait for me, and what did Fleet do about them? |
+| **Usine** | `1` | Where is each order, which ones wait for me, and what do they need? |
+| **Mes PR** | `2` | Which of my pull requests can move, and what blocks the others? |
+| **Reviews** | `3` | Which pull requests of colleagues wait for me, and what did Fleet do about them? |
 
-On this page: [run it](#run), [the window](#the-window), [the works in hand](#the-works-in-hand), [the page of a machine](#the-page-of-a-machine), [keyboard](#keyboard-shortcuts), [on a phone](#on-a-phone), [Aujourd’hui](#aujourdhui), [Fleet](#fleet), [decisions](#decisions), [Usine](#usine), [agents](#observed-agents), [Mes PR](#mes-pr), [Reviews](#reviews), [PR results](#pr-results), [review requests](#first-review-request), [security](#security-and-privacy), [recovery](#recovery), [internals](#internals), [checks for contributors](#verify-r01-through-r16).
+On this page: [run it](#run), [the window](#the-window), [the works in hand](#the-works-in-hand), [the page of a machine](#the-page-of-a-machine), [keyboard](#keyboard-shortcuts), [on a phone](#on-a-phone), [Aujourd’hui](#aujourdhui), [Le Chief](#le-chief), [decisions](#decisions), [Usine](#usine), [agents](#observed-agents), [Mes PR](#mes-pr), [Reviews](#reviews), [PR results](#pr-results), [review requests](#first-review-request), [security](#security-and-privacy), [recovery](#recovery), [internals](#internals), [checks for contributors](#verify-r01-through-r16).
 
 ## Run
 
@@ -35,8 +34,8 @@ npm ci
 npm run demo
 ```
 
-1. Leave **Ce poste** selected. Answer the question that stands open on **Aujourd’hui**, press a row, then open **Fleet**, **Mes PR** and **Reviews** under **Autres vues**.
-2. Press Enter in the terminal that launched it. A line over the page, or above the message field in **Fleet**, says **Hors connexion** and since when. The window keeps its last reading.
+1. Leave **Ce poste** selected. Answer the question that stands open on **Aujourd’hui**, press a row, then open **Mes PR** and **Reviews** under **Autres vues**.
+2. Press Enter in the terminal that launched it. A line over the page, or above the message field of the Chief, says **Hors connexion** and since when. The window keeps its last reading.
 3. Press Enter again. The daemon comes back and the next refresh replaces the reading.
 4. Close the window to end the demo.
 
@@ -157,7 +156,7 @@ A place has the mark of its work, its name and two or three words, such as **Un 
 - **Closing.** **×** or Delete closes a place. Its agent goes on, and what you wrote to it stays. For six seconds, **Annuler** puts the last place you closed back where it was. If you were reading it, its page opens again. Point at the notice or focus its button to pause the countdown.
 - **Brouillon** means you left a message unsent. You see it while you are elsewhere, unless the work needs you, has ended or the reading is stale.
 - **Once it is over**, a work keeps its place and says **Fusionné**, or **Relue** for a review that came to its end and that nobody asks for any more. **Suivie** says that this review still runs, or that it failed. One that the last reading does not have says **Introuvable**, and no other one opens in its place.
-- **A view is no work.** **Fleet**, **Usine**, **Mes PR**, **Reviews**, the page of a machine and the form of a new work have a place after the others while they show. Its cross leads back to the day.
+- **A view is no work.** **Usine**, **Mes PR**, **Reviews**, the page of a machine, **Ce qu’il fait pour toi** and the form of a new work have a place after the others while they show. Its cross leads back to the day.
 - **When room is short**, the words of **Autres vues** leave as soon as a place has less than 224 px, and those of **Nouveau travail** under 176 px. Names are cut to fit, but a place never has less than 136 px, nor the open one less than 184 px. Beyond that the places scroll, and fade on the side where there are more. Under 1,240 px, **Autres vues**, **Chercher** and the machine keep their signs alone, but a machine whose reading is late, or another one than **Ce poste**, keeps its name.
 
 ### The page of a machine
@@ -176,23 +175,21 @@ Escape returns to the day.
 | Keys | Where | Action |
 | --- | --- | --- |
 | `0` or `A` | Anywhere | Go to **Aujourd’hui**, where you left it. On **Aujourd’hui**, go to its first line |
-| `1` or `F` | Anywhere | Go to **Fleet**, where you left it. On **Fleet**, go to the request that waits |
-| `2` or `U` | Anywhere | Go to **Usine**. Without orders this space is not there, and the two next ones answer to `2` and `3` |
-| `3` or `P` | Anywhere | Go to **Mes PR** |
-| `4` or `R` | Anywhere | Go to **Reviews** |
+| `F` | Anywhere | Go to **Ce qu’il fait pour toi** |
+| `1` or `U` | Anywhere | Go to **Usine**. Without orders this space is not there, and **Mes PR** and **Reviews** answer to `1` and `2` |
+| `2` or `P` | Anywhere | Go to **Mes PR** |
+| `3` or `R` | Anywhere | Go to **Reviews** |
 | Alt `1` to `9`, Alt `0` | Anywhere, a field too | Go to the first to the ninth work in hand, to **Aujourd’hui**. While its card [calls](#the-works-in-hand), the key of a work opens what it asks. The place of the key counts, not its sign, with or without Shift. On a Mac, Option, from anywhere but a field, which keeps the signs that Option writes |
-| Left, Right | Every space but **Fleet** | Previous, next place along the top. After the last one comes the first |
+| Left, Right | Anywhere (outside horizontal scrollers) | Previous, next place along the top. After the last one comes the first |
 | Delete | A work in hand, along the top | Close it |
 | Ctrl or ⌘ `Z` | While **Annuler** shows, outside a text field | Reopen the last place you closed |
 | `N` | Anywhere | Open **Nouveau travail**. Without a project that takes orders, write to the Chief |
-| `J`, `K` | **Aujourd’hui**, the page of a machine | Next, previous work |
+| `J`, `K` | **Aujourd’hui**, **Machine**, **Ce qu’il fait pour toi** | Next, previous work or item |
 | Up, Down, `J`, `K` | **Usine** | Next, previous order |
 | Right | An order of **Usine** | Open its sheet |
 | Escape | The sheet of an order | Leave the message, then the full exchange (both together in one column). Leave the sheet for its line in **Usine** or for **Aujourd’hui** |
-| `J`, `K` | **Fleet** | Next, previous name, then the rows of the third column. The agent of that name shows beside, unless the second column is hidden. The conversation and the field where you write do not move |
+| `J`, `K` | Conversation of the Chief | Next, previous name or link in view |
 | `J`, `K` | **Mes PR**, **Reviews** | Next, previous item |
-| Left, Right | **Fleet** | Previous, next column. From a name, Right goes in its agent |
-| Left, Right, Enter | The line between two columns | Move the line, give it its usual place back |
 | Up, Down | The page of an agent, or its empty field | Previous, next agent, in the order of **Tous les sujets** |
 | Up, Down | A row of a list | Previous, next row |
 | `/` | Anywhere | Write to the Chief |
@@ -200,17 +197,17 @@ Escape returns to the day.
 | `L` | The page of an agent that has a pull request, the sheet of its order | Mark the file being read, go to the next one |
 | `?` | Anywhere | Open help |
 | Ctrl or Command K | Anywhere | Search |
-| Escape | Anywhere | Leave one thing at a time: what floats, the text being written, the page opened last, then the answers. What you picked and wrote stays. Then return to **Aujourd’hui**, and from a row of it to its first line |
+| Escape | Anywhere | Leave one thing at a time: what floats, the text being written, **Échange**, the page opened last, then the answers. What you picked and wrote stays. Then return to **Aujourd’hui**, and from a row of it to its first line |
 | Enter | The title of the day | Press the button of the first work. While a request stands open, or until the day is read, write to the Chief |
 | Enter | The title of a machine | Write to the Chief, or read it again while it gives no sign |
-| Enter | The title of a column | Write in the field of that column. On an agent that waits for you, go to its question |
-| `1` to `9` | The title of the day while a request stands open, the headline, the question, an answer, or the page that shows its text beside the answers | Pick or toggle an answer, or open **Autre réponse** |
+| Enter | The title of the Chief or of an agent | Write in its field. On an agent that waits for you, go to its question |
+| `1` to `9` | The title of the day while a request stands open, the question, or an answer | Pick or toggle an answer, or open **Autre réponse** |
 | Up, Down | An answer | Move between answers |
 | Enter | A picked answer | Continue, or send a single question. The button shows **↵** while Enter presses it. A question that has just taken the place of another hears it after 400 ms |
 | Enter | Chief or agent message | Send. During a Chief reply, queue the message |
 | Enter | Any other text | Start a line. In a form, Enter launches nothing, whichever field you are in |
 | Ctrl or Command Enter | A field | Press its button: send, answer, launch, confirm. The button of a question shows these keys while you write in it |
-| Ctrl or Command `.` | **Fleet**, during a Chief reply | Stop the reply |
+| Ctrl or Command `.` | During a Chief reply | Stop the reply |
 | Shift Enter | Chief or agent message | Insert a line break |
 | `/` | A Chief or agent message, at its start or after a space | Offer the commands and the skills |
 | Up, Down, then Enter or Tab | The list of commands and skills | Choose, then write the skill or run the command. Escape closes the list |
@@ -271,24 +268,22 @@ The first work stands open. A question shows with its answers, as in [Fleet](#de
 | **Sans toi** | What goes on alone, with its state in two or three words. A question that the Chief looks at first is there too, as **Attend une décision** |
 | **À l’arrêt** | The orders that wait for Fleet, paused or without its command. Each one starts again by itself |
 
-- **A row opens the page of its work**: its order in **Usine**, its agent in **Fleet**, its pull request in **Mes PR** or **Reviews**. That work is then [in hand](#the-works-in-hand). A request opens at the top of the day. Escape and the back button return to the day, on the row that you pressed, or on its title once that row has left.
+- **A row opens the page of its work**: its order in **Usine**, its agent full-window, its pull request in **Mes PR** or **Reviews**. That work is then [in hand](#the-works-in-hand). A request opens at the top of the day. Escape and the back button return to the day, on the row that you pressed, or on its title once that row has left.
 - **Nothing moves under your hand.** While the pointer, a finger or the focus is on the list, each row keeps its place and only its words follow. One that no longer waits turns pale and says so. **1 travail de plus**, or **1 panne de plus**, over the title, counts what came meanwhile: press it, or leave the list, to have the new order.
 - **An outage goes first.** When Fleet's own command no longer runs, it stands open in the place of the first work and counts for one, however many orders it holds. A request that already stands open keeps its place, and a line under the bar tells the outage, until you come back to the day.
 - **What the reading leaves out** is said under the title, with what leads to it. The title then speaks of this reading only: **Rien ne t’attend dans ce relevé**.
 - **From seven rows** in a group, or ten that go on alone, five or eight of them show and the others are behind their number.
-- **In one column**, the field for the Chief stays at the foot of the day, and writes after the last messages. When the conversation could not be read, it says so over the field, with **Recharger**, and so does a device that can no longer keep your draft. A message that you send from there opens **Fleet**, where its reply comes, unless you turn to something else before it arrives.
+- **In one column**, the field for the Chief stays at the foot of the day, and writes after the last messages. When the conversation could not be read, it says so over the field, with **Recharger**, and so does a device that can no longer keep your draft. A message that you send from there opens **Échange**, where its reply comes, unless you turn to something else before it arrives.
 - **Without Fleet**, the day keeps its last reading with its hour. It no longer says since when a work waits, nor that others go on.
 - **An order that you suspended** is not there, unless something of it still waits for you. **Usine** keeps it.
 
-## Fleet
+## Le Chief
 
-**Fleet** is the conversation with the Chief of Staff. What waits for you comes first: a headline that counts it, then one decision at a time. Checks stay on the line of the headline. The conversation goes on under them, and tells [what moved](#what-moved). See [Decisions](#decisions) for what a request holds.
+One conversation with the Chief of Staff stands beside **Aujourd’hui**, the page of a machine, **Ce qu’il fait pour toi** (from 900 px wide, or 640 px sideways at 560 px tall or less) and the list of **Usine** (from 1,200 px wide), with its draft, queue, attachments and reading place intact across views. In a narrower window or on a phone, its field stands at the foot of the page and **Échange** opens the whole conversation over it. A work (an order sheet, an agent page or a pull request detail) takes the whole window. When a daemon has no `dialogue` capability, no empty pane is shown beside the day.
 
-- **Checks**, such as an access or a blocked agent, never take the place by themselves. While nothing else waits, **Voir lesquelles** beside the headline lists them, and **Voir laquelle** opens the only one. The one that you choose shows as a request, until **Fermer**.
-- **With columns**, the headline and the request stay at the top of the first one, and the conversation scrolls under them. A request longer than its room scrolls in its own.
-- **On one page**, they come after the older exchanges, and before what moved. What is said from then on comes under them, your answers too. The page starts on them when the window opens, when you come back after 30 minutes without a draft, and when you open the [card that calls](#the-works-in-hand) for them. They never move by themselves.
-- **Ensuite** names who waits next. Choose a name to put its request first. The rest opens **Ce qui t’attend**, one row per request. A row puts its request first. What comes while you are there waits there too, even a decision behind a check. When you come back after 30 minutes without a draft, what comes first has the place. Requests left out of the reading are counted in a sentence that leads to them.
-- **Above the field**, one line at most, the first that applies: what stops you from sending and the messages it holds back, the messages in the queue, or the agents at work when no request shows. It moves the field you write in only to keep it in sight. With three columns it leaves these agents out: the third one tells [what moved](#what-moved), and **Tous les sujets** lists them. A request that begins to wait while its question is out of view has its [card](#the-works-in-hand) there too.
+- **Checks**, such as an access or a blocked agent, show directly on **Aujourd’hui**, and open at its top until **Fermer**.
+- **Ensuite**, under a question on **Aujourd’hui**, names who waits next. Choose a name to put its request first. The rest opens **Ce qui t’attend**, one row per request.
+- **Above the field**, one line at most, the first that applies: what stops you from sending and the messages it holds back, the messages in the queue, or the agents at work beside **Usine** when no request shows. A request that begins to wait while its question is out of view has its [card](#the-works-in-hand) there too.
 
 ### Talk to the Chief
 
@@ -332,25 +327,25 @@ If [`github.orgs`](configuration.md) is set on the selected daemon, it limits au
 
 When the window opens, the Chief tells what moved since your last reading: who failed, who went silent, who finished, how many go on and how many did not move, the pull requests that no agent holds, then what was decided for you. The sentences come from recorded facts. No model runs to write them.
 
-- **On one page and two columns**, it is a message at the end of the conversation. **With three columns**, the third one says it instead, one line each. Above ten subjects, more than three of a kind share a line, like **Douze ont fini**.
+- It arrives as a message at the end of the conversation with the Chief.
 - **A name opens its agent**, as long as there is one. **A number opens what it counts**, with **Tous les sujets** under them. The pull requests open **Mes PR** when they are still open there, or a list of those PRs when one has ended. The agents that Fleet has deleted are only counted.
-- **Tranché pour toi** opens from the number of questions settled for you, and keeps what it was opened with: each one with its answer, the reason when one was given, the agent that asked, and who answered when it was not the Chief. When the Chief only sorted proposals, it gives their number, which opens nothing: **J’ai trié quatre propositions pour toi.** The checks that Fleet opens itself are not counted.
-- **Revenir dessus** takes back an answer given to an agent, on that page, and in the third column when it shows them all. It opens the agent with a message already started, under the question it is about. Nothing leaves before you go on with it and send it. The agent then gets the question and the answer as that page shows them, and your words. Above 8 KiB their end is cut, never your words. When it has finished or cannot be written to from here, the message goes to the Chief, and the line above it says why. While an earlier message to that agent is still to check, the new one waits. A question that no agent asked has no such button.
+- **Tranché pour toi** opens from the number of questions settled for you in a message, and keeps what that message held: each one with its answer, the reason when one was given, the agent that asked, and who answered when it was not the Chief. When the Chief only sorted proposals, it gives their number, which opens nothing: **J’ai trié quatre propositions pour toi.** The checks that Fleet opens itself are not counted.
+- **Revenir dessus** takes back an answer given to an agent, on that page or in **Ce qu’il fait pour toi**. It opens the agent with a message already started, under the question it is about. Nothing leaves before you go on with it and send it. The agent then gets the question and the answer as that page shows them, and your words. Above 8 KiB their end is cut, never your words. When it has finished or cannot be written to from here, the message goes to the Chief, and the line above it says why. While an earlier message to that agent is still to check, the new one waits. A question that no agent asked has no such button.
 - **A subject is told once, by its present fact.** **Son agent s’en occupe** needs a live agent at work on it. **S’arrête là** is for a pull request closed without a merge, or a subject that was stopped: Fleet does not call it finished. A subject that waits for you is told by its request only. Once you have answered it joins the others, with what ended or failed meanwhile.
-- **What you read keeps its words.** What ends or fails while the window is open comes as a new message, at its time. The third column is the present: its words follow the facts, and nothing in it moves under the pointer until the next opening.
+- **What you read keeps its words.** What ends or fails while the window is open comes as a new message, at its time.
 - **What ended is told even when the board no longer has it.** The board keeps what ended for a day, and a hundred agents at most.
 
-**Your first answer, your first message to the Chief or to an agent, or the first agent you open** marks what this opening told as read. Nothing else does: not scrolling, typing or refreshing, nor the thread that shows beside by itself. A check that you settle marks nothing, nor does an answer whose receipt comes back after a lost connection. What moves after that stays to tell. In the third column it joins what this opening told: a number that both can count is then the least there is, like **Au moins trois PR ont bougé**. While Fleet is paused nothing is marked, and if the mark fails the next opening tells the same again.
+**Your first answer, your first message to the Chief or to an agent, or the first agent you open** marks what this opening told as read. Nothing else does: not scrolling, typing or refreshing. A check that you settle marks nothing, nor does an answer whose receipt comes back after a lost connection. What moves after that stays to tell. While Fleet is paused nothing is marked, and if the mark fails the next opening tells the same again.
 
 When you come back after 30 minutes, the Chief tells what moved since that mark. This takes the place of the news you did not act on, except for those of a subject that it does not tell. When nothing ended, failed or was decided since the mark, what waits for you comes back alone. After a long absence it says **Il y a d’autres nouvelles, je te les donne ensuite**: they come with the next opening, once this one is marked.
 
-When a later reading fails, what was told stays. The third column then says beside its title where it ends, like **jusqu’à 08:45**. A narrower window says **Reprise à vérifier** in the place of the opening that it could not read. The app asks again at each reading of the board.
+When a later reading fails, what was told stays, and **Reprise à vérifier** shows in the place of the opening that it could not read. The app asks again at each reading of the board.
 
-An older daemon does not tell what moved, and the window refuses a malformed list. Then the card **Depuis ton retour** follows the request, or has the third column, which **Tous les sujets** takes when there is no card. The card sums up the changes by subject, up to 20 facts at a time, and only its **Lu** marks them as read. When more remain, open the detail before **Lu**, which marks that page and loads the next one. A relaunch counts as an attempt, not as a success. Older summaries stay under **Reprises précédentes**.
+An older daemon does not tell what moved, and the window refuses a malformed list. Then the card **Depuis ton retour** appears in the conversation with the Chief. The card sums up the changes by subject, up to 20 facts at a time, and only its **Lu** marks them as read. When more remain, open the detail before **Lu**, which marks that page and loads the next one. A relaunch counts as an attempt, not as a success. Older summaries stay under **Reprises précédentes**.
 
 ### Watches and silence
 
-**Ce qu’il fait pour toi** gathers what the Chief settled for you (**Tranché**), the threads and outgoing reviews it watches (**Surveillé**) and how it alerts you (**Te prévient**). Open it from the header of the Chief beside **Aujourd’hui** or a machine, from the **+** menu beside the message field, or from search. Your conversation with the Chief stays beside it (or at its foot in one column) with its draft, queue and scroll position intact.
+**Ce qu’il fait pour toi** gathers what the Chief settled for you (**Tranché**), the threads and outgoing reviews it watches (**Surveillé**) and how it alerts you (**Te prévient**). Open it with `F`, from the header of the Chief beside **Aujourd’hui** or a machine, from the **+** menu beside the message field, or from search (**Ce qu’il fait pour toi** or **Réglage des alertes**). Your conversation with the Chief stays beside it (or at its foot in one column) with its draft, queue and scroll position intact.
 
 **Ce que je suis pour toi** lists the threads and outgoing reviews that Fleet follows. Two threads that read the same have their project before their name. It appears when there is something to follow, when silence is on, or when you open it from search. You can stop a watch after a confirmation, and the mission keeps running. This window has no form to start one. Fleet keeps at most 100 watches.
 
@@ -378,8 +373,8 @@ Update the Herdr mod before turning silence on, since an older mod still sends i
 
 The question is the title of its request. A small line over it says who asks, for which project and since when. Its reasons are under it, then its answers, then one button.
 
-- The question shows alone when one sentence of the text is clearly it. When no sentence is, or when the text holds two questions, the title says who waits and the text is under it: its first lines with columns in **Fleet**, the whole of it elsewhere.
-- What waiting costs is beside the reasons, or under them in a narrow page. With columns in **Fleet**, the reasons are in the second one, beside the answers. When you read something else there, **Lire pourquoi** brings them back.
+- The question shows alone when one sentence of the text is clearly it. When no sentence is, or when the text holds two questions, the title says who waits and the full text is under it.
+- What waiting costs is beside the reasons, or under them in a narrow page.
 - Picking an answer never sends it. The button says what it sends, like **Envoyer « Griser le bouton »**, or what is missing. It stays at the foot of the page, on a phone once there is something to send. There it comes over the answers, and a finger that was on its way to one of them sends nothing. What keeps your answer here is said beside it, like how many characters are too many, and so is the question once its title is out of view.
 - No answer leaves while its question is out of view: the button brings both back first. In a window too low for the two together, the question comes back once and the next press sends. The review of linked answers follows the same rule for each of its questions: where they cannot all show, they come back one after the other.
 - The recommended option comes first, marked **Conseillé** with its reason. It is never selected for you.

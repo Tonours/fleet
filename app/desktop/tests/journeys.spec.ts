@@ -17,7 +17,7 @@ test('2.1.4 · single-key shortcuts turn off, and stay off', { tag: '@flow' }, a
     await page.getByRole('main').focus();
     for (const key of ['p', '2', '3', 'j', 'k', '/', 'h', '?']) {
       await page.keyboard.press(key);
-      await expect(here(page)).toContainText('Fleet');
+      await expect(here(page)).toContainText('Aujourd’hui');
       await expect(page.getByRole('main')).toBeFocused();
       await expect(help(page)).toHaveCount(0);
     }
@@ -48,7 +48,7 @@ test('2.1.4 · single-key shortcuts turn off, and stay off', { tag: '@flow' }, a
   await expect(card(page).getByRole('radio').nth(1)).toBeChecked();
 
   await page.reload();
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await expect(card(page)).toBeVisible();
   await silent();
 
@@ -82,7 +82,7 @@ test('2.1.4 · without storage the shortcuts and the read-only view still work',
   await page.keyboard.press('Escape');
   await expect(help(page)).toHaveCount(0);
   await page.getByRole('main').focus();
-  await page.keyboard.press('3');
+  await page.keyboard.press('2');
   await expect(here(page)).toContainText('Mes PR');
 });
 
@@ -265,7 +265,7 @@ test('4.1.3 · what starts to wait on the owner is said without a focus move', {
 test('2.4.7 · the ring of a review row is not cut', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   await page.getByRole('main').focus();
-  await page.keyboard.press('3');
+  await page.keyboard.press('2');
   await page.keyboard.press('j');
   const row = page.locator('.desk-row:focus-visible');
   await expect(row).toBeVisible();

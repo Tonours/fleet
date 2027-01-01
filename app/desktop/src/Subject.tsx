@@ -25,13 +25,12 @@ import { inFull, standing, toldApart, type AgentExactRef, type ObservedAgent, ty
 import { movement, type Asking } from './beside';
 import { dated, dateLabel } from './board';
 import { useCall } from './Call';
-import type { AnswerKeys } from './Decision';
 import type { Scope } from './desktop';
 import { composing, directOnly, exchange, type AgentTarget } from './dialogue';
 import { extractOriginalDraftFromBody } from './dialogueState';
 import { Silent } from './Holding';
 import { Markdown } from './Markdown';
-import { columns, phone, useMedia } from './media';
+import { phone, useMedia } from './media';
 import { shortName, wholeName } from './names';
 import { OptionImages } from './OptionPreview';
 import { assemble } from './pasted';
@@ -39,11 +38,9 @@ import { PullSection, seenPull } from './PullSection';
 import { watchdog } from './question';
 import { lastSaid, parted, worked, type Entry } from './session';
 import { SendBack } from './SendBack';
-import { useSingleKeys } from './singleKeys';
 import { useStill } from './still';
 import { tones } from './SubjectList';
 import { kindOf } from './subjects';
-import { named } from './useWalk';
 import type { Waiting } from './waiting';
 import { Leaving } from './waiting-line';
 import { Withdrawn } from './Withdrawn';
@@ -55,35 +52,23 @@ interface Props extends Place {
   scope: Scope;
   /** Every agent of the reading, the ones that sleep and the ones that have finished too. */
   roster: ObservedRoster;
-  /** None while the decision that names it is being read, or when this reading has no such thread. */
+  /** None when this reading has no such thread. */
   agent?: AgentExactRef;
   /** Null once this exact agent is no longer in the reading. */
   item: ObservedAgent | null;
-  /** The first column asks for it. */
-  asks: boolean;
-  /** What it asks there, whose words this page took. Null for a report about it, which the first column tells whole. */
-  request: Asking | null;
-  /** The first thing it waits for, when that is not what the first column asks. */
+  /** The first thing it waits for. */
   waits?: Waiting;
-  /** Puts its question first. */
+  /** Puts its question first on Aujourd’hui. */
   respond?: () => void;
   /** Writes to the Chief about it, or goes on there with what the owner wrote here. */
   talk?: (words?: Partial<ChatReference>) => void;
   /** What the app proposes to tell it, until its field has it. */
   reference?: ChatReference;
   onReferenced: () => void;
-  keys: AnswerKeys;
-  /** The owner opened it: it is read every 2 s. */
-  opened: boolean;
   /** A key passes over it: it is read once the owner stays on it. */
   walked: boolean;
-  /** Its field is the live one. */
-  writing: boolean;
   /** A message left for it. */
   onSent: () => void;
-  /** The window has three columns. */
-  three: boolean;
-  write: () => void;
 }
 
 /** What it asks, in its own words, and since when. */
@@ -565,8 +550,7 @@ export function AtRest({ words, label, act, off, hinted, sends = true }: {
 }
 
 /**
- * One agent beside the conversation: the subject at rest, or the one that the owner opened. On one page it covers
- * the conversation. A hidden one is drawn again when it shows.
+ * One agent on its own full-window page. A hidden one is drawn again when it shows.
  */
 export const Subject = memo(
   function Subject({
@@ -574,35 +558,24 @@ export const Subject = memo(
     roster,
     agent,
     item,
-    asks,
-    request,
     waits,
     respond,
     talk,
     reference,
     onReferenced,
-    keys,
-    opened,
     walked,
-    writing,
-    three,
-    write,
     onSent,
     ...place
   }: Props) {
-    const { one, shown, hidden } = place;
+    const { shown, hidden } = place;
     const { board } = scope;
     const shows = shown && !hidden;
-    const digits = useSingleKeys();
-    /** The answers show beside it: their digits act from here as from the headline. */
-    const answers = useMedia(columns) && digits && asks;
+    const wide = useMedia('(min-width: 75rem)');
+    const ultra = useMedia('(min-width: 137.5rem)');
     const small = useMedia(phone);
 
-    /** The name that the first column gives it stays for as long as this page. */
-    const [asker, keep] = useState(request);
-    if (request?.name && (request.name !== asker?.name || request.whole !== asker.whole)) keep(request);
-    const about = item ? inFull(item) : agent ? wholeName(agent.agentName, board) : (asker?.whole ?? asker?.name ?? 'Un agent');
-    const name = asker?.name ?? (item ? toldApart(item, roster.items) : agent && shortName(agent.agentName, board)) ?? about;
+    const about = item ? inFull(item) : agent ? wholeName(agent.agentName, board) : 'Un agent';
+    const name = (item ? toldApart(item, roster.items) : agent && shortName(agent.agentName, board)) ?? about;
     const member = board.desktop.missions
       .find(({ id }) => id === agent?.missionId)
       ?.members.find(({ id, generation }) => id === agent?.memberId && generation === agent.generation);
@@ -618,7 +591,7 @@ export const Subject = memo(
             : 'Discussion indisponible pour ce fil sur cet hôte.';
     /** Through an outage or a pause one goes on writing: only the sending waits. */
     const writable = !!target && stopped !== gone && !finished;
-    const live = shows && (one || writing) && writable;
+    const live = writable;
 
     const box = useRef<HTMLDivElement>(null);
     const title = useRef<HTMLHeadingElement>(null);
@@ -644,21 +617,10 @@ export const Subject = memo(
           lost.current = true;
         });
     }, [live]);
-    const begin = () => {
-      flushSync(write);
-      enter();
-    };
 
     const own = waits?.question && !watchdog(waits.question.text) ? waits.question : null;
-    const asked = request
-      ? request.text === undefined
-        ? null
-        : { id: request.decision ?? request.id, text: request.text, at: request.asked, question: one ? null : request.question }
-      : own
-        ? { id: own.id ?? waits!.key, text: own.text, at: own.createdAt }
-        : null;
+    const asked = own ? { id: own.id ?? waits!.key, text: own.text, at: own.createdAt } : null;
     const pull = member && seenPull(member, board);
-    const unfolds = three && !!item && !pull;
 
     /** What became of the last « Ouvrir son terminal ». */
     const [told, tell] = useState('');
@@ -673,7 +635,7 @@ export const Subject = memo(
         tell(reason === 'rejected' ? 'Cet agent n’a pas de terminal ouvert.' : 'Son terminal n’a pas pu être affiché.');
       }
     };
-    const act = respond ?? (finished ? talk : writable ? begin : undefined);
+    const act = respond ?? (finished ? talk : writable ? enter : undefined);
 
     return (
       <Page
@@ -681,9 +643,8 @@ export const Subject = memo(
         label={`Discussion · ${name}`}
         title={name}
         whole={about}
-        dot={<Dot tone={request ? 'attention' : item && member ? tones[kindOf(member, board)] : undefined} />}
-        state={(!request || one) && item ? standing(item) : undefined}
-        asks={answers}
+        dot={<Dot tone={item && member ? tones[kindOf(member, board)] : undefined} />}
+        state={item ? standing(item) : undefined}
         heading={title}
         enter={enter}
         onEnter={act}
@@ -692,7 +653,7 @@ export const Subject = memo(
             if (e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent)) return;
             e.preventDefault();
             title.current?.focus({ preventScroll: true });
-          } else if (answers && /^[1-9]$/.test(e.key) && !(e.target as Element).closest(named)) keys.current?.(e);
+          }
         }}
         tools={
           item && (
@@ -712,8 +673,6 @@ export const Subject = memo(
           aria-label="Conversation de l’agent"
           tabIndex={0}
           data-part="subject"
-          /** To correct its lines is to write to it: this page stays, and its field is the live one. */
-          onFocus={({ target }) => writable && !live && target.closest('[data-part=remark]') && write()}
           className="column scroller min-h-0 flex-1 overscroll-contain [overflow-anchor:none]"
         >
           <div className="flex min-h-full flex-col">
@@ -729,9 +688,9 @@ export const Subject = memo(
               moved={member ? movement(member) : ''}
               shown={shows}
               reads={reads}
-              often={(opened || writing) && !finished}
+              often={!finished}
               asked={asked}
-              brought={!!request}
+              brought={false}
               respond={respond}
               talk={talk}
               reference={reference}
@@ -739,7 +698,9 @@ export const Subject = memo(
               stopped={stopped}
               finished={finished}
               live={live}
-              write={live ? write : begin}
+              write={() => {
+                enter();
+              }}
               onSent={onSent}
               field={field}
               heading={title}
@@ -747,14 +708,14 @@ export const Subject = memo(
               toTop={still.toTop}
               toEnd={still.toEnd}
               atTop={still.atTop}
-              unfolds={unfolds}
+              unfolds={false}
               line={told && <p role="status" className="m-0">{told}</p>}
             >
               {pull && (
                 <PullSection
                   scope={scope}
                   pull={pull}
-                  opens={one ? 0 : three ? Infinity : 1}
+                  opens={ultra ? Infinity : wide ? 1 : 0}
                   active={shows && (!walked || stayed)}
                   corrects={writable && !!board.desktop.agentSend && !!item?.hears}
                   title={title}

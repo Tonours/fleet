@@ -132,7 +132,7 @@ test('messages at rest are not measured again', { tag: '@flow' }, async ({ page 
   const times = await measured(page);
   await page.keyboard.press('p');
   await expect(messages(page).last()).toBeHidden();
-  await page.keyboard.press('f');
+  await page.keyboard.press('0');
   await expect(messages(page).last()).toBeVisible();
   await page.getByRole('main').hover();
   for (let i = 0; i < 10; i++) {
@@ -285,7 +285,8 @@ for (const [width, height] of [[1280, 800], [900, 720], [412, 915]] as const)
       await start(one, () => {}, true);
       await expect(today(one)).toHaveAttribute('aria-current', 'page');
       const seen = await blanks(one);
-      await one.keyboard.press('f');
+      if (width < 900) await one.locator('[data-part=open-exchange]').click();
+      else await one.keyboard.press('f');
       await expect(messages(one).last()).toBeVisible();
       await drawn(one);
       expect(await seen()).toEqual([]);
@@ -625,6 +626,8 @@ test('the tint of a control goes past the edge of its message', { tag: '@flow' }
   const page = await browser.newPage(large);
   await start(page, (turns) =>
     turns.forEach((one) => Object.assign(one, { reply: 'Fait.', steps: [{ id: 's', kind: 'tool', status: 'complete', title: 'ls', detail: 'un' }] })));
+  const exchange = page.locator('[data-part=open-exchange]');
+  if (await exchange.isVisible()) await exchange.click();
   const fold = messages(page).nth(19).locator('summary').first();
   await fold.focus();
   await page.keyboard.press('Shift+Tab');

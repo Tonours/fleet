@@ -503,7 +503,9 @@ export function ChiefPage({
         </section>
 
         <section data-section="alerts" aria-labelledby={names + 'alerts'} onClickCapture={dropIfShifted}>
-          <h2 id={names + 'alerts'}>Te prévient</h2>
+          <h2 id={names + 'alerts'} tabIndex={-1} className="outline-none">
+            Te prévient
+          </h2>
           <div className="min-w-0">
             {attention === undefined ? (
               attentionError ? (

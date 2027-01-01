@@ -16,7 +16,7 @@ import {
   type Ref,
 } from 'react';
 import { Disclosure } from '#components/disclosure';
-import { Acts, Asked, Beside, Go, Lead, News, onward } from '#components/request';
+import { Acts, Asked, Go, Lead, News, onward } from '#components/request';
 import { StatusLabel } from '#components/status-label';
 import { Button, firstClick, useLate, type Wait } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
@@ -27,7 +27,7 @@ import { composing, exchange, operationId } from './dialogue';
 import { asks, bringBack, broughtBack, holds, isRead, questionsOf, revealPick } from './inView';
 import { ThreadLinks } from './Markdown';
 import { phone, useMedia } from './media';
-import { host, showField } from './phone';
+import { host, keepFieldInView, showField } from './phone';
 import { presses } from './presses';
 import { changed, inOneLine } from './question';
 import { takeFirstDecision } from './firstDecision';
@@ -147,7 +147,7 @@ function Question({
   keyHandlerRef?: AnswerKeys;
 }) {
   const choice = useId();
-  const images = useOptionImages(useContext(Beside) ? null : q);
+  const images = useOptionImages(q);
   const ordered = orderedOptions(q, images);
   const multiple = q.mode === 'multiple';
   const advice = recommendation(q);
@@ -654,19 +654,27 @@ function Hint({
     const scrolled = ({ target }: Event) => {
       if (target instanceof Node && target.contains(request)) look();
     };
+    const resized = () => {
+      look();
+      const field = document.activeElement;
+      if (field instanceof HTMLTextAreaElement && request.contains(field)) field.scrollIntoView({ block: 'nearest' });
+    };
     look();
     const sizes = new ResizeObserver(look);
     sizes.observe(request);
-    addEventListener('resize', look);
+    addEventListener('resize', resized);
     addEventListener('scroll', scrolled, { capture: true, passive: true });
     return () => {
       sizes.disconnect();
-      removeEventListener('resize', look);
+      removeEventListener('resize', resized);
       removeEventListener('scroll', scrolled, true);
     };
   }, [card]);
   useLayoutEffect(() => {
-    if (writes.current) showField();
+    if (writes.current) {
+      showField();
+      keepFieldInView();
+    }
   }, [away, stops.length]);
   const again = away && (
     <Button

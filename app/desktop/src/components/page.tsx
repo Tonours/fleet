@@ -1,7 +1,6 @@
-import { ChevronLeft, X } from 'lucide-react';
+import { ChevronLeft } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Button } from '#components/ui/button';
-import { cn } from '#lib/utils';
 import { behindModal, holdFocus } from '../modal';
 
 /** The owner has just opened a page. */
@@ -18,18 +17,14 @@ export interface Arrival {
 
 /** What a page gets from its place in the window. */
 export interface Place {
-  /** The window has one page: this one covers the conversation. */
-  one: boolean;
-  /** Fleet shows. The other spaces hide the page, with its place and its draft. */
+  /** The agent/list space shows. Other spaces hide the page, keeping its place and draft. */
   shown: boolean;
   /** Another page is over it. */
   hidden: boolean;
   /** Changes each time that the owner opens it. */
   arrival?: Arrival;
-  /** Only for what the owner opened. */
+  /** Closes this page and returns to where it was opened from. */
   close?: () => void;
-  /** Hides the second column. Only for what the app put there by itself. */
-  hide?: () => void;
 }
 
 /** From a title, the keys that read on move the page under it. */
@@ -54,12 +49,10 @@ function scrolls({ key, shiftKey, currentTarget }: KeyboardEvent<HTMLElement>) {
  * the bar.
  */
 export function Page({
-  one,
   shown,
   hidden,
   arrival,
   close,
-  hide,
   label,
   title,
   whole,
@@ -67,7 +60,6 @@ export function Page({
   state,
   tools,
   list,
-  asks,
   heading,
   enter,
   onEnter,
@@ -82,10 +74,7 @@ export function Page({
   dot?: ReactNode;
   state?: string;
   tools?: ReactNode;
-  /** A list: with three columns it has the third one. */
   list?: boolean;
-  /** The digits answer from it. */
-  asks?: boolean;
   heading: RefObject<HTMLHeadingElement | null>;
   /** Puts the focus in its field. False when it has none that is alive. */
   enter?: () => boolean;
@@ -114,38 +103,33 @@ export function Page({
       current = false;
     };
   }, [arrival, heading]);
-  /** It hides what had the focus: when the owner comes back to Fleet, or makes the window narrower. */
-  const covers = one && shown && !hidden;
+  const covers = shown && !hidden;
   useLayoutEffect(() => {
     if (!covers) return;
     let left: Element | null = null;
-    /** The column shows once the bar knows the space. */
     queueMicrotask(() => {
       if (pane.current?.contains(document.activeElement)) return;
       left = document.activeElement;
       heading.current?.focus({ preventScroll: true });
     });
-    /** After the commit, during which React keeps the focus where it was. */
     return () =>
       queueMicrotask(() => {
         if (left instanceof HTMLElement && document.activeElement === heading.current) left.focus({ preventScroll: true });
       });
   }, [covers, heading]);
 
-  const crosses = !!(close ?? hide) && !one;
   return (
     <aside
       ref={pane}
       hidden={hidden}
       data-list={list || undefined}
       data-settled={(covers && (!arrival || arrival.met || met === arrival)) || undefined}
-      data-asks={asks || undefined}
       aria-label={label}
       onKeyDown={(e) => !behindModal(e.nativeEvent) && onKeyDown?.(e)}
-      className="appear group/page absolute inset-0 z-30 flex min-h-0 min-w-0 flex-col bg-background wrap-anywhere text-foreground min-[75rem]:static min-[75rem]:z-auto min-[75rem]:[container-type:size]"
+      className="appear group/page flex min-h-0 min-w-0 flex-col bg-background wrap-anywhere text-foreground [container-type:size]"
     >
       <div data-part="head" className="gutter">
-        {one && (
+        {close && (
           <Button
             variant="ghost"
             size="icon"
@@ -157,7 +141,7 @@ export function Page({
             <ChevronLeft aria-hidden className="size-4" />
           </Button>
         )}
-        {!one && dot}
+        {dot}
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 phone:flex-col phone:items-start">
           <h2
             ref={heading}
@@ -178,22 +162,7 @@ export function Page({
             </p>
           )}
         </div>
-        {(tools || crosses) && (
-          <div className={cn('flex shrink-0 items-center', crosses ? '-mr-2' : '-mr-3')}>
-            {tools}
-            {crosses && (
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={close ? 'Fermer ' + title : 'Masquer la colonne'}
-                title={close ? 'Fermer (Échap)' : 'Masquer la colonne'}
-                onClick={close ?? hide}
-              >
-                <X aria-hidden className="size-4" />
-              </Button>
-            )}
-          </div>
-        )}
+        {tools && <div className="-mr-3 flex shrink-0 items-center">{tools}</div>}
       </div>
       {children}
     </aside>

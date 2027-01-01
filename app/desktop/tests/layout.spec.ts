@@ -5,9 +5,9 @@ import { personal, personalPage } from './personal';
 test('Wide windows keep a readable column after switching desks', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1382 });
   await open(page, personal, true, true);
-  for (const view of ['Fleet', 'Mes PR', 'Fleet', 'Reviews'] as const) {
+  for (const view of ['Aujourd’hui', 'Mes PR', 'Aujourd’hui', 'Reviews'] as const) {
     await visit(page, view);
-    const section = page.locator('[data-part=workspace] > section:not([hidden])');
+    const section = view === 'Aujourd’hui' ? page.locator('[data-part=day]') : page.locator('[data-part=workspace] > section:not([hidden])');
     expect(await section.evaluate((e) => e.clientWidth)).toBeGreaterThan(650);
     expect(await page.locator('main').evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
   }
@@ -38,14 +38,10 @@ for (const actionable of [false, true])
       const body = request(page).locator('[data-part=request-text]');
       const whole = () => body.evaluate((e) => e.scrollHeight <= e.clientHeight + 1);
       await expect(body).toHaveText(text);
-      expect(await whole()).toBe(false);
-      // With columns its first lines stand over the answers, and the whole of it is beside.
-      const beside = page.locator('#side-pane').getByText(text, { exact: true });
-      await expect(beside).toBeInViewport({ ratio: 1 });
+      expect(await whole()).toBe(true);
       // One rem at most: a large screen makes everything one eighth larger.
       const size = (e: Element) => parseFloat(getComputedStyle(e).fontSize);
-      for (const words of [body, beside])
-        expect(await words.evaluate(size)).toBeLessThanOrEqual(await page.locator('html').evaluate(size));
+      expect(await body.evaluate(size)).toBeLessThanOrEqual(await page.locator('html').evaluate(size));
       expect(await title.evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
       await page.setViewportSize({ width: 900, height: 1382 });
       await expect.poll(whole, 'on one page').toBe(true);
@@ -119,7 +115,7 @@ test('PR headings distinguish the change from its scope', { tag: '@flow' }, asyn
   await page.keyboard.press('p');
   await expect(page.getByRole('heading', { name: 'Refresh expired sessions', exact: true })).toBeVisible();
   await expect(page.getByText('Correction · auth').first()).toBeVisible();
-  await page.keyboard.press('3');
+  await page.keyboard.press('r');
   await expect(page.getByText('Add filters').first()).toBeVisible();
   await page.keyboard.press('Control+k');
   await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill('fix(auth):');
@@ -140,9 +136,10 @@ test('An ordinary question keeps the agent’s wording and context', { tag: '@fl
     true,
   );
   await expect(request(page).getByRole('heading', { name: question, exact: true })).toBeVisible();
-  await expect(page.locator('#side-pane').getByText('Fini.')).toHaveText(`${context}\nFini. ${question}`);
-  await page.setViewportSize({ width: 900, height: 720 });
   const why = request(page).locator('[data-part=request-why]');
+  await expect(why).toBeVisible();
+  expect(await why.textContent()).toBe(`${context}\nFini.`);
+  await page.setViewportSize({ width: 900, height: 720 });
   await expect(why).toBeVisible();
   expect(await why.textContent()).toBe(`${context}\nFini.`);
   await expect(page.getByText('Rapport technique')).toHaveCount(0);
@@ -281,7 +278,7 @@ test(
   async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, personal, true, true);
-    for (const view of ['Fleet', 'Mes PR', 'Reviews'] as const) {
+    for (const view of ['Aujourd’hui', 'Mes PR', 'Reviews'] as const) {
       await visit(page, view);
       const state = await page.evaluate(() => {
         const bar = document.querySelector('header')!.getBoundingClientRect();
@@ -475,41 +472,7 @@ test(
   },
 );
 
-const waits = (page: Page) => page.getByRole('complementary', { name: 'Ce qui t’attend' });
-/** Opens all that waits, and goes to its last line. */
-async function lastToCome(page: Page) {
-  await request(page).getByRole('button', { name: 'cinq autres' }).press('Enter');
-  await expect(waits(page).getByRole('heading', { level: 2 })).toBeFocused();
-  const lines = waits(page).getByRole('listitem').getByRole('button');
-  await expect(lines).toHaveCount(8);
-  for (let i = 0; i < 8; i++) await page.keyboard.press('j');
-  await expect(lines.last()).toBeFocused();
-  return lines;
-}
-
-test('Fleet keeps a long queue one key away from the request', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 720 });
-  const rig = await open(page, personal, true, true);
-  const card = page.locator('[data-part=ask-decision]');
-  await expect(card).toBeVisible();
-  await expect(request(page).locator('[data-part=request-next]')).toHaveText('Ensuite : Navigation, Zendesk et cinq autres.');
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
-  await input.fill('Mon brouillon');
-  const choice = card.getByRole('radio').first();
-  await choice.check();
-  const lines = await lastToCome(page);
-  await expect(lines.last()).toBeInViewport({ ratio: 0.99 });
-  await page.keyboard.press('Enter');
-  await expect(page.locator('[data-part=readonly-decision]')).toContainText('Autoriser une synchronisation manuelle');
-  await expect(headline(page)).toBeFocused();
-  await request(page).getByRole('button', { name: 'MCP', exact: true }).click();
-  await expect(choice).toBeChecked();
-  await expect(input).toHaveValue('Mon brouillon');
-  expect(rig.chat.decisions.calls).toHaveLength(0);
-  expect(rig.chat.state.dispatches).toBe(0);
-});
-
-/** What waits next is said after the button: a low window has it under the fold. */
+/** Decision and empty composer sit side by side cleanly at 900 and 1280 px. */
 for (const [width, height, compare, ends] of [[900, 720, false, [0]], [1280, 820, false, [0, 1]], [1280, 820, true, [0, 1]]] as const) {
   test(`Decision${compare ? ' with two images' : ''} and empty composer fit together at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height });
@@ -517,7 +480,7 @@ for (const [width, height, compare, ends] of [[900, 720, false, [0]], [1280, 820
     const card = page.locator('[data-part=ask-decision]');
     const composer = page.locator('[data-part=composer]');
     await expect(page.getByRole('radio').first()).toBeVisible();
-    const images = page.locator('main img, #side-pane img');
+    const images = page.locator('[data-part=day] img, main img');
     await expect(images).toHaveCount(compare ? 2 : 0);
     await expect(page.locator('[data-part=return]')).toBeAttached();
     // With a wide font, as in CI, the sentence of the return takes two lines.
@@ -529,10 +492,9 @@ for (const [width, height, compare, ends] of [[900, 720, false, [0]], [1280, 820
       await expect(composer).toBeInViewport({ ratio: 1 });
       await expect(stopped(page)).toBeInViewport({ ratio: 1 });
       for (const image of await images.all()) await expect(image).toBeInViewport({ ratio: 1 });
-      // The composer is pinned over the page: in the window is not enough.
       const [last, button, field] = await Promise.all([answers.last(), act, composer].map(async (el) => (await el.boundingBox())!));
       expect(last.y + last.height).toBeLessThanOrEqual(button.y);
-      expect(button.y + button.height).toBeLessThanOrEqual(field.y);
+      expect(button.x + button.width).toBeLessThanOrEqual(field.x);
     }
   });
 }
@@ -553,7 +515,7 @@ for (const way of ['a click', 'a digit'])
     const height = 780;
     await page.setViewportSize({ width: 390, height });
     await open(page, undefined, true, true);
-    const main = page.getByRole('main');
+    const main = page.locator('[data-part=day]');
     const card = page.locator('[data-part=ask-decision]');
     const answers = card.getByRole('radio');
     const foot = page.locator('[data-part=composer]');
@@ -567,7 +529,7 @@ for (const way of ['a click', 'a digit'])
     await expect(foot.getByRole('textbox')).toBeVisible();
     // The question fits, and its button is under the fade at first.
     await page.setViewportSize({ width: 390, height: height - Math.round(await gap()) + 8 });
-    for (const [at, answer] of [[0, 0], [140, 1]]) {
+    for (const [at, answer] of [[0, 0], [260, 1]]) {
       await main.evaluate((el, at) => { el.scrollTop = at; }, at);
       if (at) await expect(card.getByRole('heading', { level: 2 })).not.toBeInViewport({ ratio: 1 });
       else expect(await gap()).toBeLessThan(24);
@@ -587,9 +549,9 @@ for (const way of ['a click', 'a digit'])
 for (const [entry, width, height] of [['/', 1280, 420], ['a click', 900, 420]] as const) {
   test(`A draft that grows after ${entry} keeps its button and why nothing can be sent in view`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await open(page, personal, true, true, { eligible: false });
+    await open(page, personal, true, true, { eligible: false, prepare: (chat) => seedMessages(chat, 10) });
     await expect(page.getByRole('radio').first()).toBeVisible();
-    await expect(page.locator('[data-part=return]')).toBeVisible();
+    await expect(page.locator('[data-part=return]')).toBeAttached();
     const input = page.getByRole('textbox', { name: 'Message à Fleet' });
     const button = page.getByRole('button', { name: 'Envoyer', exact: true });
     if (entry === '/') {
@@ -617,7 +579,7 @@ for (const [entry, width, height] of [['/', 1280, 420], ['a click', 900, 420]] a
 
 test('Typing within a line leaves the reader where they scrolled, a new line brings the button back', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 420 });
-  await open(page, personal, true, true, { eligible: false });
+  await open(page, personal, true, true, { eligible: false, prepare: (chat) => seedMessages(chat, 10) });
   await expect(page.getByRole('radio').first()).toBeVisible();
   await expect(page.locator('[data-part=return]')).toBeAttached();
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });
@@ -688,9 +650,9 @@ for (const height of [420, 900])
 // As when a lost message is found: a notice above the messages leaves, and the field under them gets shorter.
 async function noticeLeaves(page: Page, gap: number, early = false) {
   await page.setViewportSize({ width: 1280, height: 420 });
-  await open(page, personal, true, true, { prepare: (chat) => seedMessages(chat, 1) });
-  const message = page.locator('[data-part=message]');
-  await expect(message).toContainText('Tour 0');
+  await open(page, personal, true, true, { prepare: (chat) => seedMessages(chat, 10) });
+  const message = page.locator('[data-part=message]').last();
+  await expect(message).toContainText('Tour 9');
   await expect(page.getByRole('radio').first()).toBeAttached();
   await expect(page.locator('[data-part=return]')).toBeAttached();
   await page.addStyleTag({
@@ -744,7 +706,7 @@ for (const [way, height] of [
   test(`A lost message found again does not move a reader who left the field ${way}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height });
     await page.clock.install();
-    const rig = await open(page, personal, true, true);
+    const rig = await open(page, personal, true, true, { prepare: (chat) => seedMessages(chat, 10) });
     await expect(page.getByRole('radio').first()).toBeVisible();
     await expect(page.locator('[data-part=return]')).toBeAttached();
     const input = page.getByRole('textbox', { name: 'Message à Fleet' });
@@ -753,7 +715,7 @@ for (const [way, height] of [
     const held = rig.holdRequest('operation');
     await input.press('Enter');
     await expect(page.getByText('Envoi à vérifier')).toBeAttached();
-    await expect(page.locator('[data-part=message]')).toContainText('Classe le dossier.');
+    await expect(page.locator('[data-part=message]').last()).toContainText('Classe le dossier.');
     const main = page.getByRole('main');
     await main.evaluate((el) => { el.scrollTop = 0; });
     if (way === 'for the decision') {
@@ -774,7 +736,7 @@ for (const [way, height] of [
       await expect(input).not.toBeInViewport({ ratio: 0.5 });
     }
     /** The field and its line are smaller once the message is found: what is read keeps its place in the window. */
-    const read = height < 480 ? headline(page) : page.locator('[data-part=return]');
+    const read = height < 480 ? page.locator('#main-pane [data-part=opening] h1') : page.locator('[data-part=return]');
     const place = (await read.boundingBox())!.y;
     held.release('timeout');
     await page.clock.fastForward(5100);
@@ -787,7 +749,7 @@ const kept = ['Classe le dossier.', 'Préviens-moi', 'quand c’est fait,', 'pui
 
 test('A kept draft of several lines does not move the page when Fleet opens', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 420 });
-  await open(page, personal, true, true);
+  await open(page, personal, true, true, { prepare: (chat) => seedMessages(chat, 10) });
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });
   await input.fill(kept);
   await page.reload();
@@ -853,19 +815,17 @@ test('Search keeps one scroll area and one search row at large text sizes', { ta
   await expect(dialog).toHaveCount(0);
 });
 
-test('A decision put first from the list leaves navigation shortcuts to Fleet', { tag: '@flow' }, async ({ page }) => {
+test('A decision put first from the day leaves navigation shortcuts to Aujourd’hui', { tag: '@flow' }, async ({ page }) => {
   await open(page, personal, true, true);
-  await lastToCome(page);
-  await page.keyboard.press('Enter');
-  await expect(waits(page)).toHaveCount(0);
+  await page.locator('[data-part=works]').getByRole('button', { name: /Navigation/ }).first().click();
   await expect(headline(page)).toBeFocused();
-  const question = page.locator('[data-part=readonly-decision]');
-  await expect(question).toContainText('Autoriser une synchronisation manuelle');
+  const question = page.locator('[data-part=ask-decision]');
+  await expect(question).toContainText('On garde les raccourcis du menu précédent ?');
   await page.keyboard.press('p');
   await expect(page.locator('nav [aria-current]')).toHaveAccessibleName('Mes PR');
   await page.getByRole('main').focus();
-  await page.keyboard.press('1');
-  await expect(question).toContainText('Autoriser une synchronisation manuelle');
+  await page.keyboard.press('0');
+  await expect(question).toContainText('On garde les raccourcis du menu précédent ?');
 });
 
 test('Keyboard focus draws one ring, around the whole message', { tag: '@flow' }, async ({ page }) => {

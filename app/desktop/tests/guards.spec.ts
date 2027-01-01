@@ -213,7 +213,11 @@ test('T2 · the read button keeps its word on one line', { tag: '@flow' }, async
   for (const [width, height, root] of [[360, 640, 16], ...enlarged]) {
     await page.setViewportSize({ width, height });
     await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
+    const exchange = page.locator('[data-part=open-exchange]');
+    if (await exchange.isVisible()) await exchange.click();
     expect.soft(await lines(button), `${width} px · ${root} px`).toBe(1);
+    const close = page.locator('[data-part=close-exchange]');
+    if (await close.isVisible()) await close.click();
   }
 });
 
@@ -281,9 +285,10 @@ for (const colorScheme of ['light', 'dark'] as const)
           .getByRole('group', { name: 'À toi' })
           .getByRole('option')
           .allTextContents();
+        const works = await page.locator('[data-part=works] .work').allTextContents();
         expect
           .soft(
-            orange.filter((text) => !text.startsWith('À décider') && text !== 'pastille' && !calls.includes(text) && !waiting.includes(text)),
+            orange.filter((text) => !text.startsWith('À décider') && text !== 'pastille' && !calls.includes(text) && !waiting.includes(text) && !works.includes(text)),
             name,
           )
           .toEqual([]);
@@ -300,7 +305,7 @@ for (const colorScheme of ['light', 'dark'] as const)
       test.setTimeout(60000);
       await page.emulateMedia({ colorScheme });
       await tour(page, async (name) => {
-        const cards = await page.locator('[data-part=priority]:visible').count();
+        const cards = await page.locator('[data-part=ask-decision]:visible').count();
         expect.soft(await tinted(page), name).toEqual([]);
         if (name === 'Fleet · décision') expect(cards).toBe(1);
       });
@@ -350,7 +355,7 @@ test('T7 · drafts keep their storage keys', { tag: '@flow' }, async ({ page }) 
   await dialog.getByText('Demander une review').click();
   await dialog.getByLabel('Message de review').fill('Merci de relire.');
   await page.keyboard.press('Escape');
-  await page.keyboard.press('1');
+  await page.keyboard.press('0');
   await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('À finir');
   await page.locator('[data-part=ask-decision]').getByRole('radio').first().check();
   const prefix = 'fleet:dialogue:local:demo:';

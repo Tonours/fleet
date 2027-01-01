@@ -16,7 +16,6 @@ import {
   openCheck,
   request,
   scrolls,
-  seeChecks,
   seedMessages,
   sends,
   stopped,
@@ -68,7 +67,7 @@ for (const [dialogue, decisions, messageAvailable] of [
         { eligible: messageAvailable },
       );
       await expect(today(page)).toBeVisible();
-      await offered(page, ['Fleet', 'Mes PR', 'Reviews']);
+      await offered(page, ['Mes PR', 'Reviews']);
       if (dialogue) {
         await expect(composer(page)).toBeVisible();
         // Only what is wrong is said. A field with nothing above it sends.
@@ -97,7 +96,7 @@ for (const [dialogue, decisions, messageAvailable] of [
   );
 }
 
-for (const [width, where] of [[1280, '#side-pane'], [900, '[data-part=ask-decision]']] as const)
+for (const width of [1280, 900] as const)
 test(`AC-2 · key-paired images keep the right PNG when recommended moves from index 1 to 0, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width, height: 820 });
   const rig = await open(page, undefined, true, true, { compare: true });
@@ -110,8 +109,8 @@ test(`AC-2 · key-paired images keep the right PNG when recommended moves from i
   await expect(options.nth(0)).toContainText('Conseillé');
   await expect(options.nth(1)).toContainText('Griser le bouton Exporter');
 
-  // With columns they are beside the answers, on one page each one is over its answer.
-  await expect(page.locator('main img, #side-pane img')).toHaveCount(2);
+  const where = '[data-part=ask-decision]';
+  await expect(page.locator(`${where} img`)).toHaveCount(2);
   const zoomButtons = page.locator(where).getByRole('button', { name: /^Agrandir ·/ });
   await expect(zoomButtons).toHaveCount(2);
   await expect(zoomButtons.nth(0)).toHaveAccessibleName('Agrandir · Masquer le bouton');
@@ -162,13 +161,13 @@ test('AC-2 · scoped keyboard shortcuts (1-9, Arrow, Enter) stay inside AskDecis
   // Typing digits `1`, `2`, `p` inside Chief composer MUST NOT trigger option hotkeys or tab navigation.
   await composer(page).fill('12p');
   await expect(composer(page)).toHaveValue('12p');
-  await expect(here(page)).toHaveAccessibleName('Fleet');
+  await expect(here(page)).toHaveAccessibleName(/^Aujourd’hui/);
   await expect(askCard(page).getByRole('radio', { checked: true })).toHaveCount(0);
   expect(await filled(page)).toEqual(['Envoyer']);
 
   await askCard(page).getByRole('radio').first().focus();
   await page.keyboard.press('2');
-  await expect(here(page)).toHaveAccessibleName('Fleet');
+  await expect(here(page)).toHaveAccessibleName(/^Aujourd’hui/);
   await expect(askCard(page).getByRole('radio').nth(1)).toBeChecked();
   expect(await filled(page)).toEqual(['Envoyer «\u00a0Masquer le bouton\u00a0»']);
 
@@ -177,7 +176,7 @@ test('AC-2 · scoped keyboard shortcuts (1-9, Arrow, Enter) stay inside AskDecis
   await expect(detail).toBeFocused();
   await detail.pressSequentially('12p custom');
   await expect(detail).toHaveValue('12p custom');
-  await expect(here(page)).toHaveAccessibleName('Fleet');
+  await expect(here(page)).toHaveAccessibleName(/^Aujourd’hui/);
 
   await askCard(page).getByRole('radio').first().focus();
   await page.keyboard.press('ArrowDown');
@@ -225,7 +224,7 @@ test('AC-4 · Mes PR and Reviews say what the message is about, in a line that l
   // From Mes PR → En parler à Fleet.
   await page.keyboard.press('p');
   await page.getByRole('button', { name: 'En parler à Fleet' }).click();
-  await expect(here(page)).toHaveAccessibleName('Fleet');
+  await expect(here(page)).toHaveAccessibleName(/^Aujourd’hui/);
   await expect(about(page)).toHaveText('À propos de la PR #42 · atelier/portail');
 
   await about(page).getByRole('button', { name: 'Retirer, et reprendre ton brouillon' }).click();
@@ -233,7 +232,7 @@ test('AC-4 · Mes PR and Reviews say what the message is about, in a line that l
 
   // From Reviews → En parler à Fleet → send with canonical header.
   await page.getByRole('main').focus();
-  await page.keyboard.press('3');
+  await page.keyboard.press('r');
   await page.getByRole('button', { name: 'En parler à Fleet' }).first().click();
   await expect(about(page)).toContainText(/À propos de la PR \S+ #\d+/);
 
@@ -930,7 +929,7 @@ test(
     rig.chat.state.messageCapability = secondDefault.messageCapability!;
     rig.chat.state.profiles = [secondDefault];
     await rig.refresh();
-    await visit(page, 'Fleet');
+    await visit(page, 'Aujourd’hui');
 
     await expect(stopped(page)).toContainText(/profil par défaut a changé/i);
     await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
@@ -1463,11 +1462,8 @@ test(
     const waiting = () => expect(today(page)).toHaveAccessibleName('Aujourd’hui 9 pour toi');
 
     await waiting();
-    await expect(headline(page)).toHaveText(/Quatre vérifications t’attendent\.$/);
-    await expect(request(page)).toHaveCount(0);
-    await expect(seeChecks(page)).toHaveText('Voir lesquelles');
+    await expect(headline(page)).toHaveText(/Neuf travaux t’attendent/);
     await openCheck(page, 'api');
-    expect(await attention(page)).toEqual(['pastille']);
     expect(await tinted(page)).toEqual([]);
 
     const check = request(page);
@@ -1479,14 +1475,13 @@ test(
     );
     // Summary-only: no invented link, approval button, or interpolated command.
     await expect(check.locator('a')).toHaveCount(0);
-    await expect(check.getByRole('button')).toHaveText(['Fermer', 'M’en parler', 'web', 'billing', 'docs']);
+    await expect(check.getByRole('button')).toHaveText(['Fermer', 'M’en parler']);
     await expect(check).not.toContainText('fleet control api');
     await expect(check).not.toContainText('fleet topo api');
 
-    await check.getByRole('button', { name: 'docs' }).click();
+    await openCheck(page, 'docs');
     await expect(from).toHaveText('docs, à vérifier :');
     await expect(headline(page)).toBeFocused();
-    await expect(check.getByRole('button')).toHaveText(['Fermer', 'M’en parler', 'api', 'web', 'billing']);
 
     // From Mes PR and Reviews, the day still counts them, in ink.
     for (const key of ['p', '3'] as const) {
@@ -1496,10 +1491,10 @@ test(
       expect(await attention(page)).toEqual([]);
     }
 
-    // Returning to Fleet dispatches zero model turns.
+    // Returning to Aujourd’hui dispatches zero model turns.
     await page.getByRole('main').focus();
-    await page.keyboard.press('1');
-    await expect(here(page)).toHaveText(/^Fleet/);
+    await page.keyboard.press('0');
+    await expect(here(page)).toHaveAccessibleName(/^Aujourd’hui/);
     expect(rig.chat.state.dispatches).toBe(0);
   },
 );
@@ -1558,16 +1553,15 @@ for (const [name, setup, heading, words, waiting] of [
       false,
     );
 
-    const opening = page.locator('[data-part=opening]');
-    await expect(headline(page)).toHaveText(heading ? /Une vérification t’attend\.$/ : /Rien ne t’attend dans ce relevé\.$/);
-    if (heading) await openCheck(page);
-    await expect(opening).toContainText(words);
+    const dayPane = page.locator('[data-part=day]');
+    await expect(headline(page)).toHaveText(heading ? /Six travaux t’attendent/ : /Cinq travaux t’attendent/);
+    if (heading) await openCheck(page, words.split(',')[0]);
+    await expect(dayPane).toContainText(words);
     if (heading) await expect(request(page).getByRole('heading')).toHaveText(heading);
-    else await expect(request(page)).toHaveCount(0);
-    await expect(opening).toContainText(heading ? 'Le détail est dans fleet control, sur ce poste.' : /fleet control ou fleet topo/);
-    expect(await filled(page)).toEqual([]);
+    if (heading) await expect(dayPane).toContainText('Le détail est dans fleet control, sur ce poste.');
+    if (heading) expect(await filled(page)).toEqual([]);
 
-    await page.getByRole('main').focus();
+    await headline(page).focus();
     await page.keyboard.press('p');
     await expect(today(page)).toHaveAccessibleName(`Aujourd’hui ${waiting} pour toi`);
     await expect(today(page)).toHaveAccessibleDescription(heading ? 'Touche 0' : `Touche 0 ${words}`);
@@ -1582,8 +1576,12 @@ test(
     const { refresh } = await open(
       page,
       (b) => {
-        personal(b);
         b.needsYou.questions = { items: [], more: 0 };
+        b.desktop.agents = [];
+        b.desktop.missions = [];
+        b.threads.items = [];
+        b.prs!.groups = [];
+        b.prs!.requests = [];
         b.desktop.hidden = 25;
         b.desktop.watch = [
           { repo: 'atelier/portail', number: 42, sha: null, seenSha: null, seenAt: null, updatedAt: null, state: 'active' },
@@ -1599,12 +1597,11 @@ test(
       false,
     );
 
-    await expect(request(page)).toHaveCount(0);
-    await expect(headline(page)).toHaveText(/Rien ne t’attend\.$/);
-    await page.getByRole('main').focus();
+    await expect(page.locator('[data-part=ask-decision]')).toHaveCount(0);
+    await expect(headline(page)).toHaveText('Rien ne t’attend');
+    await headline(page).focus();
     await page.keyboard.press('p');
-    /** An agent and four pull requests. */
-    const waiting = () => expect(today(page)).toHaveAccessibleName('Aujourd’hui 5 pour toi');
+    const waiting = () => expect(today(page)).toHaveAccessibleName('Aujourd’hui rien pour toi');
     await waiting();
 
     for (const doubt of ['stale', 'partial-pr', 'watches'] as const) {
@@ -1612,13 +1609,13 @@ test(
       await refresh();
       await waiting();
       await page.getByRole('main').focus();
-      await page.keyboard.press('1');
-      await expect(headline(page), doubt).toHaveText(/Rien ne t’attend dans ce relevé\.$/);
-      await expect(request(page)).toHaveCount(0);
+      await page.keyboard.press('0');
+      await expect(headline(page), doubt).toHaveText('Rien ne t’attend dans ce relevé');
+      await expect(page.locator('[data-part=ask-decision]')).toHaveCount(0);
       mode = 'clean';
       await refresh();
-      await expect(headline(page)).toHaveText(/Rien ne t’attend\.$/);
-      await page.getByRole('main').focus();
+      await expect(headline(page)).toHaveText('Rien ne t’attend');
+      await headline(page).focus();
       await page.keyboard.press('p');
     }
   },
@@ -1645,19 +1642,16 @@ test(
     );
 
     await expect(askCard(page)).toBeVisible();
-    await expect(headline(page)).toHaveText(/Deux décisions et cinq vérifications t’attendent\.$/);
-    await expect(page.locator('[data-part=opening]')).toContainText('Trois demandes ne sont pas dans ce relevé.');
+    await expect(headline(page)).toHaveText(/Douze travaux t’attendent, dont trois questions$/);
+    await expect(page.locator('[data-part=day]')).toContainText('Trois demandes ne sont pas dans ce relevé.');
     expect(await filled(page)).toEqual([]);
     expect(await tinted(page)).toEqual([]);
 
-    await expect(request(page)).toContainText('Ensuite : Navigation, Slack et quatre autres.');
-    await request(page).getByRole('button', { name: 'quatre autres' }).click();
-    const rest = page.getByRole('complementary', { name: 'Ce qui t’attend' }).getByRole('listitem');
-    await expect(rest).toHaveCount(7);
-    await expect(rest.nth(1)).toContainText('Navigation');
-    await expect(rest.nth(2)).toHaveText('Slack envoi incertain');
-    await expect(rest.filter({ hasText: 'worker' })).toHaveCount(2);
-    await expect(rest.filter({ hasText: 'api' })).toHaveCount(2);
+    const works = page.locator('[data-part=works]');
+    await expect(works).toContainText('Navigation');
+    await expect(works).toContainText('Slack');
+    await expect(works.getByRole('button', { name: /worker/i })).toHaveCount(2);
+    await expect(works.getByRole('button', { name: /\bapi\b/ })).toHaveCount(2);
 
     // The day counts both decisions and verifications.
     await page.getByRole('main').focus();
@@ -1720,8 +1714,9 @@ test(
 
     await expect(card.getByRole('radio', { name: /Griser/ })).toBeChecked();
     await expect(card.getByRole('textbox')).toHaveValue('Brouillon décision en cours');
-    await expect(headline(page)).toHaveText(/Trois décisions et quatre vérifications t’attendent\.$/);
-    await expect(card).toContainText('Ensuite : API, Navigation et quatre autres.');
+    await expect(headline(page)).toHaveText(/Douze travaux t’attendent, dont quatre questions$/);
+    await expect(page.locator('[data-part=works]')).toContainText('API');
+    await expect(page.locator('[data-part=works]')).toContainText('Navigation');
     await expect(composer(page)).toHaveValue('Brouillon message Chief');
     expect(rig.chat.state.dispatches).toBe(0);
     expect(rig.chat.decisions.calls).toEqual([]);
@@ -1750,38 +1745,31 @@ for (const colorScheme of ['light', 'dark'] as const) {
       );
 
       const check = request(page);
-      await expect(seeChecks(page)).toBeVisible();
       expect(await faint(page, 'texts')).toEqual([]);
       await openCheck(page);
       expect(await faint(page, 'texts')).toEqual([]);
       expect(await faint(page, 'outlines')).toEqual([]);
 
-      const others = check.getByRole('button', { name: 'onze autres' });
+      const rows = page.locator('[data-part=day]');
+      const firstCheck = rows.getByRole('region', { name: 'Débloquer' }).getByRole('button').first();
       await page.keyboard.press('Shift');
-      await others.focus();
-      expect(await focusMark(page, others)).toMatchObject({ ring: { width: 2 }, asked: { width: 2, ink: true } });
+      await firstCheck.focus();
+      expect(await focusMark(page, firstCheck)).toMatchObject({ ring: { width: 2 }, asked: { width: 2, ink: true } });
 
-      await others.press('Enter');
-      const rest = page.getByRole('complementary', { name: 'Ce qui t’attend' });
-      await expect(rest.getByRole('listitem')).toHaveCount(14);
-      expect(await faint(page, 'texts')).toEqual([]);
-      const rows = rest.locator('.scroller');
       await scrolls(rows, 90);
       const beforeScroll = await rows.evaluate((el) => el.scrollTop);
       expect(beforeScroll).toBeGreaterThan(50);
 
       await page.keyboard.press('p');
       await expect(today(page)).toHaveAccessibleName('Aujourd’hui 19 pour toi');
-      await page.keyboard.press('1');
-      await expect(rest).toBeVisible();
+      await page.keyboard.press('0');
+      await expect(rows).toBeVisible();
       const afterScroll = await rows.evaluate((el) => el.scrollTop);
       expect(Math.abs(afterScroll - beforeScroll)).toBeLessThanOrEqual(2);
-      await page.keyboard.press('Escape');
-      await expect(others).toBeFocused();
 
       // Switching source to macbook-work names the remote host in the verified CLI recourse.
       await choose(page, 'macbook-work');
-      await visit(page, 'Fleet');
+      await visit(page, 'Aujourd’hui');
       await openCheck(page);
       await expect(check).toContainText('Le détail est dans fleet control, sur macbook-work.');
     },
@@ -1818,8 +1806,8 @@ for (const removed of [false, true]) {
     } else {
       await expect(option).toBeVisible();
       await expect(option).not.toBeChecked();
-      await expect(headline(page)).toHaveText(/Deux décisions t’attendent\.$/);
-      await expect(card).toContainText('Ensuite : Navigation.');
+      await expect(headline(page)).toHaveText(/Sept travaux t’attendent, dont trois questions$/);
+      await expect(page.locator('[data-part=works]')).toContainText('Navigation');
     }
     expect(rig.chat.decisions.calls).toEqual([]);
   });
@@ -1929,7 +1917,6 @@ test('A wheel gesture cancels pending slash navigation while the conversation lo
 
 for (const [width, height] of [[900, 650], [1280, 800], [1440, 900], [1680, 910]]) {
   test(`A decision that leaves with the focus preserves the discussion at ${width}px @flow`, async ({ page }) => {
-    const wide = width >= 1200;
     await page.setViewportSize({ width, height });
     await page.clock.install();
     let gone = false;
@@ -1941,11 +1928,10 @@ for (const [width, height] of [[900, 650], [1280, 800], [1440, 900], [1680, 910]
     await card.getByRole('button', { name: 'Ajouter une précision' }).click();
     await card.getByRole('textbox').fill('Préserver les raccourcis');
     await afterWorkspaceResize(page);
-    const read = page.locator('[data-part=message]').nth(wide ? 6 : 2);
+    const read = page.locator('[data-part=message]').nth(6);
     await read.evaluate(el => el.scrollIntoView({ block: 'start' }));
     await page.clock.runFor(200);
-    if (wide) await expect(card).toBeInViewport({ ratio: 1 });
-    else await expect(card).not.toBeInViewport();
+    await expect(card).toBeInViewport({ ratio: 1 });
     await expect(card.getByRole('textbox')).toBeFocused();
     await expect(read).toBeInViewport();
     const top = () => read.evaluate(el => el.getBoundingClientRect().top);
@@ -2086,7 +2072,7 @@ for (const [gap, shrink] of [[155, false], [155, true], [0, true]] as const) {
     await expect(askCard(page).getByRole('radio').first()).toBeVisible();
     const message = page.locator('[data-part=message]').nth(7);
     await expect(message).toBeAttached();
-    const priority = page.locator('[data-part=priority]');
+    const priority = page.locator('[data-part=lead]');
     if (shrink) {
       // The mock clock advances timers, but not the browser's ResizeObserver.
       // Establish the expanded layout before measuring the subsequent shrink.
@@ -2112,7 +2098,7 @@ for (const [gap, shrink] of [[155, false], [155, true], [0, true]] as const) {
       const invoke = bridge.invoke;
       bridge.invoke = async (name, args) => {
         const response = await invoke(name, args);
-        if (name === 'snapshot') document.querySelector<HTMLElement>('[data-part=priority]')!.style.paddingBottom = padding;
+        if (name === 'snapshot') document.querySelector<HTMLElement>('[data-part=lead]')!.style.paddingBottom = padding;
         return response;
       };
     }, padding);
@@ -2144,7 +2130,7 @@ for (const gap of [0, 155]) {
       bridge.invoke = async (name, args) => {
         const response = await invoke(name, args);
         if (name === 'exchange' && args.request?.conversation) {
-          document.querySelector<HTMLElement>('[data-part=priority]')!.style.paddingBottom = '335px';
+          document.querySelector<HTMLElement>('[data-part=lead]')!.style.paddingBottom = '335px';
         }
         return response;
       };
@@ -2152,7 +2138,7 @@ for (const gap of [0, 155]) {
     seedMessages(rig.chat, 10);
     await page.clock.fastForward(5100);
     await expect(messages).toHaveCount(10);
-    await expect(page.locator('[data-part=priority]')).toHaveCSS('padding-bottom', '335px');
+    await expect(page.locator('[data-part=lead]')).toHaveCSS('padding-bottom', '335px');
     await page.clock.runFor(200);
     const drift = gap
       ? await messages.nth(7).evaluate(el => el.getBoundingClientRect().top) - position

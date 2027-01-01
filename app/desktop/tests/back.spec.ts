@@ -171,7 +171,7 @@ test('the back button closes the lists of the field, and keeps its text', { tag:
   await goBack(page);
   await expect(page.getByRole('option')).toHaveCount(0);
   await expect(field).toHaveValue('/');
-  await leaves(page);
+  await leaves(page, 'Aujourd’hui');
 });
 
 test('what closes by its own button leaves nothing to go back to', { tag: '@flow' }, async ({ page }) => {

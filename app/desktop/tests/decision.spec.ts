@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Detail, Prompt } from '../src/decisions';
-import { appWindow, awake, draftChoices, journal, open, precision, reviewChoices, secondClick, sends, visit } from './rig';
+import { appWindow, awake, draftChoices, headline, journal, open, precision, reviewChoices, secondClick, sends, visit } from './rig';
 
 const card = (page: Page) => page.locator('[data-part=ask-decision]');
 /** The questions answered since the app opened. They stay in the conversation. */
@@ -372,7 +372,7 @@ test('AC-2 · switching spaces during an active inline send never cancels the se
 
   // Switch away to Mes PR and immediately back to Fleet while `answer` is still in flight.
   await visit(page, 'Mes PR');
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await page.waitForTimeout(150);
   // No concurrent `decision` operation lookup may run while `send()` owns the lock.
   expect(calls.filter((c) => c.decision && 'operation' in c.decision)).toEqual([]);
@@ -404,7 +404,7 @@ test('A decision that is left and read again keeps no button waiting for the fir
   await expect(card(page).locator('button[data-waiting]')).toHaveAccessibleName('Lecture…');
   await visit(page, 'Mes PR');
   const next = rig.holdRequest('decision');
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await expect.poll(next.waiting).toBe(true);
   next.release('timeout');
   await expect(again).toBeEnabled();
@@ -487,7 +487,7 @@ test(
     expect(facts).toEqual({
       repeatedLabel: 1,
       repeatedBadge: 1,
-      headingSize: 24,
+      headingSize: 18,
       reasonInsideFirst: true,
       reasonSize: 14,
       choiceKeys: ['1', '2', '3'],
@@ -495,7 +495,7 @@ test(
     await expect(c.locator('[data-part=recommendation-note]')).toHaveCount(0);
 
     // Option previews stay paired by stable option key after moving recommended first.
-    const imgs = page.locator('#side-pane img');
+    const imgs = card(page).locator('img');
     await expect(imgs).toHaveCount(2);
     const hideRender = rig.chat.decisions.item.renders!.find((r) => r.key === 'hide')!.png!;
     const greyRender = rig.chat.decisions.item.renders!.find((r) => r.key === 'grey')!.png!;
@@ -601,8 +601,8 @@ test('a digit shows the option it chooses below the window, and Enter sends that
   const c = card(page);
   const last = c.locator('[data-part=option]').nth(8);
   await page.getByRole('main').focus();
-  await page.keyboard.press('1');
-  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  await page.keyboard.press('0');
+  await expect(headline(page)).toBeFocused();
   await expect(c.locator('input:checked')).toHaveCount(0);
   await page.keyboard.press('1');
   await expect(c.locator('[data-part=option]').first().locator('input')).toBeChecked();
@@ -800,11 +800,11 @@ test(
     expect(await sent.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
     expect(rig.chat.decisions.calls).toHaveLength(2);
     expect(rig.chat.decisions.calls[1].revision).not.toBe('rev-group-g7');
-    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+    await expect(headline(page)).toBeFocused();
     await expect(c.getByText('Question 1 sur 3')).toHaveCount(0);
     await expect(c.locator('h2')).toHaveText('On garde les raccourcis du menu précédent ?');
     await page.keyboard.press('1');
-    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+    await expect(headline(page)).toBeFocused();
     await expect(c.getByRole('textbox')).toHaveValue('');
     expect(rig.chat.decisions.calls).toHaveLength(2);
 

@@ -227,7 +227,7 @@ test('A launch read in the background leaves the active agent tab alone', { tag:
   await page.keyboard.press('Control+Enter');
   await expect(page.getByText('Lecture de l’ordre…')).toBeVisible();
   await place(page, 'Filtres de recherche').click();
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = beside(page).getByRole('textbox');
   await field.fill('La suite');
   await expect(field).toBeFocused();
   await expect(lit(page)).toContainText('Filtres de recherche');
@@ -274,7 +274,7 @@ test('A launch read before the page that was left is drawn again leaves the work
   await page.evaluate(() => void dispatchEvent(new Event('test:hold')));
   await place(page, 'Filtres de recherche').evaluate((tab: HTMLElement) => tab.click());
   await expect(lit(page)).toContainText('Filtres de recherche');
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = beside(page).getByRole('textbox');
   await field.evaluate((box: HTMLElement) => box.focus());
   read();
   await expect.poll(() => answered).toBeGreaterThan(0);
@@ -469,7 +469,6 @@ test.describe('bar', () => {
     const own = place(page, 'Filtres de recherche').locator('[data-part=tab-word]');
     const usual = await own.textContent();
     const field = beside(page).getByRole('textbox');
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
     await field.fill('Une moitié de phrase');
     await expect(own).toHaveText(usual!);
     await place(page, 'Aujourd’hui').click();
@@ -479,36 +478,17 @@ test.describe('bar', () => {
     await expect(own).toHaveText('Brouillon');
     await place(page, 'Filtres de recherche').click();
     await expect(own).toHaveText(usual!);
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent : Une moitié de phrase' }).click();
     await expect(field).toHaveValue('Une moitié de phrase');
     await field.fill('');
     await place(page, 'Aujourd’hui').click();
     await expect(own).toHaveText(usual!);
   });
 
-  test('When Fleet shows the same agent the field speaks for its own draft', { tag: '@flow' }, async ({ page }) => {
-    await kept(page, [{ id: search.id, name: 'Filtres de recherche', to: 'agent' }]);
-    await start(page, several(), { subjects: [{ ...search }] });
-    await visit(page, 'Fleet');
-    await expect(name(page)).toHaveText('Nora');
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
-    await beside(page).getByRole('textbox').fill('Pense aussi au tri.');
-    await poll(page);
-    const tab = place(page, 'Filtres de recherche');
-    await expect(tab).toContainText('Attend une relecture');
-    await place(page, 'Aujourd’hui').click();
-    await expect(tab).toContainText('Brouillon');
-    await visit(page, 'Fleet');
-    await expect(name(page)).toHaveText('Nora');
-    await expect(tab).toContainText('Attend une relecture');
-  });
-
   test('Only what follows a message on its way is a draft', { tag: '@flow' }, async ({ page }) => {
     const rig = await start(page, several(), { subjects: [{ ...search }] });
     const tab = place(page, 'Filtres de recherche');
     await row(page, 'Filtres de recherche').click();
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
-    const field = beside(page).getByRole('textbox');
+    const field = beside(page).getByRole('textbox', { name: 'Message direct à Nora' });
     await field.fill('Vérifie les filtres');
     const pending = rig.holdRequest('agent-message');
     await field.press('Enter');
@@ -833,10 +813,9 @@ test.describe('bar', () => {
     await expect(lit(page)).toContainText('Aujourd’hui');
   });
 
-  test('A name of Fleet, a list and the search take their work in hand, and the keys that go over names do not', { tag: '@flow' }, async ({ page }) => {
+  test('A list and the search take their work in hand, and the keys that go over names do not', { tag: '@flow' }, async ({ page }) => {
     await start(page, several(), { subjects: [{ ...search }, { ...portal, state: 'working' }] });
-    await visit(page, 'Fleet');
-    await expect(lit(page)).toHaveText('Fleet');
+    await expect(lit(page)).toContainText('Aujourd’hui');
     await every(page);
     await subjects(page).getByRole('button', { name: /^Nora/ }).focus();
     await page.keyboard.press('j');
@@ -850,7 +829,7 @@ test.describe('bar', () => {
     await expect(lit(page)).toContainText('Reparer la ci');
     expect(await names(page)).toEqual(['Filtres de recherche', 'Reparer la ci']);
     await page.keyboard.press('Escape');
-    await expect(lit(page)).toHaveText('Fleet');
+    await expect(lit(page)).toContainText('Aujourd’hui');
   });
 
   test('Closing the work that shows leads to the day, closing another one moves nothing', { tag: '@flow' }, async ({ page }) => {
@@ -859,7 +838,7 @@ test.describe('bar', () => {
     await row(page, 'Filtres de recherche').click();
     await expect(name(page)).toHaveText('Nora');
     const field = beside(page).getByRole('textbox');
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
+    await field.click();
     await field.fill('Une moitié de phrase');
     await place(page, 'Garder la session').hover();
     await cross(page, 'Garder la session').click();
@@ -869,10 +848,9 @@ test.describe('bar', () => {
     await expect(pane(page)).toBeVisible();
     await expect(lit(page)).toContainText('Aujourd’hui');
     expect(await names(page)).toEqual(['Thème sombre', 'Importer les contacts']);
-    // In a window of one page its agent would still cover the conversation.
+    // Narrowing the window does not bring back the closed agent.
     await page.setViewportSize({ width: 1000, height: 800 });
-    await visit(page, 'Fleet');
-    await expect(lit(page)).toHaveText('Fleet');
+    await expect(lit(page)).toContainText('Aujourd’hui');
     await expect(beside(page)).toHaveCount(0);
   });
 });
@@ -907,8 +885,7 @@ test.describe('place', () => {
     await start(page, several(), { subjects: [{ ...search }, { ...portal, state: 'working' }] });
     await hold(page, 'Thème sombre', 'Reparer la ci');
     await row(page, 'Filtres de recherche').click();
-    const field = beside(page).getByRole('textbox');
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
+    const field = beside(page).getByRole('textbox', { name: 'Message direct à Nora' });
     await field.fill('Une moitié de phrase');
     await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(4, 10));
     for (const elsewhere of ['Thème sombre', 'Reparer la ci', 'Aujourd’hui', 'Usine'] as const) {
@@ -945,8 +922,8 @@ test.describe('place', () => {
       await expect(past, elsewhere).toHaveAttribute('aria-expanded', 'true');
       expect(await box.evaluate((el) => el.scrollTop), elsewhere).toBe(at);
     }
-    // The cross went with the page: its lines come back, and the keyboard is on its name.
-    await beside(page).getByRole('button', { name: 'Fermer Nora' }).click();
+    // Retour leaves the page: its lines come back, and the keyboard is on its name.
+    await beside(page).getByRole('button', { name: 'Retour' }).click();
     await expect(pane(page)).toBeVisible();
     await place(page, 'Filtres de recherche').click();
     await expect(name(page)).toBeFocused();
@@ -1578,7 +1555,6 @@ test.describe('place', () => {
     }
     await place(page, 'Filtres de recherche').click();
     const field = beside(page).getByRole('textbox');
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
     await field.fill('Une moitié de phrase');
     await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(4, 10));
     await again('Filtres de recherche', 'Filtres de recherche\u00a0: onglet fermé, son agent continue');
@@ -1976,7 +1952,6 @@ test.describe('place', () => {
     const { subjects } = await start(page, several(), { subjects: [{ ...search }, { ...portal, state: 'working' }] });
     await hold(page, 'Reparer la ci');
     await row(page, 'Filtres de recherche').click();
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
     await beside(page).getByRole('textbox').fill('Pense aussi au tri par date.');
     await place(page, 'Aujourd’hui').click();
     const [nora] = subjects.splice(0, 1);
@@ -2001,7 +1976,7 @@ test.describe('place', () => {
     await expect(name(page)).toHaveText('Nora');
     await expect(name(page)).toBeFocused();
     await expect(lit(page)).toHaveText(/^Filtres de recherche(?!Introuvable)/);
-    await expect(beside(page).getByRole('button', { name: 'Écrire à l’agent : Pense aussi au tri par date.' })).toBeVisible();
+    await expect(beside(page).getByRole('textbox')).toHaveValue('Pense aussi au tri par date.');
 
     subjects.splice(subjects.indexOf(nora), 1);
     await place(page, 'Aujourd’hui').click();
@@ -2022,7 +1997,6 @@ test.describe('place', () => {
     });
     const { subjects } = await start(page, several(), { subjects: [{ ...search }] });
     await row(page, 'Filtres de recherche').click();
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
     await beside(page).getByRole('textbox').fill('Pense aussi au tri par date.');
     await place(page, 'Aujourd’hui').click();
     subjects.pop();
@@ -2035,7 +2009,6 @@ test.describe('place', () => {
   test('What one wrote to an agent while a message left is told in words once that agent has left', { tag: '@flow' }, async ({ page }) => {
     const { subjects } = await start(page, several(), { subjects: [{ ...search }] });
     await row(page, 'Filtres de recherche').click();
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
     await beside(page).getByRole('textbox').fill('Pense aussi au tri par date.');
     await place(page, 'Aujourd’hui').click();
     await page.evaluate(() => {
@@ -2048,21 +2021,20 @@ test.describe('place', () => {
     await expect(beside(page).locator('section', { hasText: 'Pas encore envoyé :' }).locator('p')).toHaveText(['Pense aussi au tri par date.', 'Et par auteur.']);
   });
 
-  for (const [where, listed] of [['the list of every subject', every], ['what moved since', third]] as const)
-    test(`An agent keeps the keyboard where one left it, whatever one presses in ${where}`, { tag: '@flow' }, async ({ page }) => {
-      await page.setViewportSize({ width: 2560, height: 1200 });
-      await day(page, night());
-      await find(page, 'Nora');
-      await expect(name(page)).toHaveText('Nora');
-      const write = beside(page).getByRole('button', { name: 'Écrire à l’agent…' });
-      const names = await listed(page);
-      await write.focus();
-      await names.getByRole('button', { name: /Maud|Factures en double/ }).first().click();
-      await expect(name(page)).toHaveText('Maud');
-      await place(page, 'Filtres de recherche').click();
-      await expect(name(page)).toHaveText('Nora');
-      await expect(write).toBeFocused();
-    });
+  test('An agent keeps the keyboard where one left it, whatever one presses in the list of every subject', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await day(page, night());
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+    const write = beside(page).getByRole('textbox');
+    await write.focus();
+    const names = await every(page);
+    await names.getByRole('button', { name: /Maud|Factures en double/ }).first().click();
+    await expect(name(page)).toHaveText('Maud');
+    await place(page, 'Filtres de recherche').click();
+    await expect(name(page)).toHaveText('Nora');
+    await expect(write).toBeFocused();
+  });
 
   test('An agent that is back does not cover the list that one reads meanwhile', { tag: '@flow' }, async ({ page }) => {
     await kept(page, [{ id: search.id, name: 'Filtres de recherche', to: 'agent' }]);
@@ -2076,7 +2048,7 @@ test.describe('place', () => {
     await expect(place(page, 'Filtres de recherche')).not.toContainText('Introuvable');
     await expect(list.getByRole('heading', { level: 2 })).toBeFocused();
     await expect(beside(page)).toHaveCount(0);
-    await list.getByRole('button', { name: /^Fermer/ }).click();
+    await list.getByRole('button', { name: 'Retour' }).click();
     await expect(name(page)).toHaveText('Nora');
     await expect(lit(page)).toContainText('Filtres de recherche');
   });
@@ -2090,9 +2062,9 @@ test.describe('place', () => {
     await place(page, 'Filtres de recherche').hover();
     await cross(page, 'Filtres de recherche').click();
     await expect.poll(() => names(page)).toEqual([]);
-    await visit(page, 'Fleet');
-    await expect(name(page)).toHaveText('Iris');
-    await expect(beside(page)).not.toContainText('Introuvable');
+    await visit(page, 'Aujourd’hui');
+    await expect(beside(page)).toHaveCount(0);
+    await expect(page.getByText('Introuvable à la dernière lecture')).toHaveCount(0);
   });
 
   test('A button that can no longer be pressed leaves the keyboard to its page', { tag: '@flow' }, async ({ page }) => {
@@ -2118,7 +2090,7 @@ test.describe('place', () => {
     await visit(page, 'Mes PR');
     await pullRow(page, 'Partager un lien').click();
     await again.focus();
-    await visit(page, 'Fleet');
+    await visit(page, 'Aujourd’hui');
     const send = page.getByRole('main').getByRole('button', { name: 'Envoyer' });
     await page.getByRole('main').locator('[data-part=composer] textarea').fill('Bonjour.');
     await send.focus();
@@ -2129,9 +2101,9 @@ test.describe('place', () => {
     await visit(page, 'Mes PR');
     await expect(again).toHaveJSProperty('disabled', true);
     await expect(page.getByRole('main')).toBeFocused();
-    await visit(page, 'Fleet');
+    await visit(page, 'Aujourd’hui');
     await expect(send).toHaveJSProperty('disabled', true);
-    await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeFocused();
+    await expect(pane(page).getByRole('heading', { level: 1 })).toBeFocused();
     await place(page, 'Affiner les droits').click();
     await expect(again).toHaveJSProperty('disabled', true);
     await expect(page.getByRole('main')).toBeFocused();
@@ -2164,8 +2136,8 @@ test.describe('undo', () => {
     await start(page, several(), { subjects: [{ ...search }] });
     await hold(page, 'Thème sombre', 'Garder la session');
     await row(page, 'Filtres de recherche').click();
-    const field = beside(page).getByRole('textbox');
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
+    const field = beside(page).getByRole('textbox', { name: 'Message direct à Nora' });
+    await field.click();
     await field.pressSequentially('Une moitié');
     await place(page, 'Garder la session').hover();
     await cross(page, 'Garder la session').click();
@@ -2279,7 +2251,6 @@ test.describe('undo', () => {
         await expect.poll(() => hides(page), where).toEqual([]);
       }
       await place(page, 'Filtres de recherche').click();
-      if (width >= 1200) await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
       await place(page, 'Garder la session').focus();
       await page.keyboard.press('Delete');
       await page.getByRole('textbox', { name: 'Message direct à Nora' }).fill('Une ligne\n'.repeat(6));
@@ -2575,7 +2546,7 @@ test.describe('thumb', () => {
 
   test('The way back from a work that starts is the one that led to its page last', { tag: '@flow' }, async ({ page }) => {
     const { holdRequest } = await phone(page, undefined, [one('guide', 'building', 'Guide')]);
-    await visit(page, 'Fleet');
+    await visit(page, 'Aujourd’hui');
     await bar(page).getByRole('button', { name: 'Nouveau travail' }).tap();
     const form = inUsine(page).getByRole('form', { name: 'Nouveau travail' });
     await form.getByLabel('Demande').fill('Garder la session');

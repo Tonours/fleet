@@ -1,0 +1,196 @@
+import { expect, test, type Page } from '@playwright/test';
+import { beside, day, morning, name } from './beside.ts';
+import { here, offered, open } from './rig.ts';
+
+const chiefComposer = (page: Page) => page.locator('#main-pane [data-part=composer] textarea');
+const agentField = (page: Page) => beside(page).getByRole('textbox');
+const openExchange = (page: Page) => page.locator('[data-part=open-exchange]');
+const closeExchange = (page: Page) => page.locator('[data-part=close-exchange]');
+
+test('Fleet leaves Autres vues and Palette, F opens Ce qu’il fait pour toi, 1-3 shift, and Help matches', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 2400, height: 1000 });
+  await open(page, (b) => {
+    b.desktop.orders = true;
+    b.desktop.dialogue = true;
+  }, true, true, { today: true });
+
+  await offered(page, ['Usine', 'Mes PR', 'Reviews']);
+  await expect(page.locator('#list-pane')).toHaveCount(0);
+  await expect(page.locator('[data-part=edge]')).toHaveCount(0);
+
+  // `1` opens Usine, `2` Mes PR, `3` Reviews; `F` opens Ce qu’il fait pour toi.
+  await page.keyboard.press('1');
+  await expect(here(page)).toHaveText(/^(Usine|Nouveau travail)/);
+  await page.keyboard.press('2');
+  await expect(here(page)).toHaveText(/^Mes PR/);
+  await page.keyboard.press('3');
+  await expect(here(page)).toHaveText(/^Reviews/);
+  await page.keyboard.press('f');
+  await expect(page.locator('[data-part=chief-page]')).toBeVisible();
+  await expect(page.locator('[data-part=chief-page] h1')).toHaveText('Ce qu’il fait pour toi');
+
+  // Help reflects retired Fleet, shifted keys, F, and removed column arrows.
+  await page.keyboard.press('?');
+  const help = page.getByRole('dialog', { name: 'Raccourcis' });
+  await expect(help).toBeVisible();
+  await expect(help).not.toContainText('Fleet, puis ce qui t’attend');
+  await expect(help).not.toContainText('Colonne précédente, suivante');
+  await expect(help).toContainText('Ce qu’il fait pour toi');
+  await expect(help).toContainText('Le Chief');
+  await page.keyboard.press('Escape');
+
+  // Palette Vues omits Fleet.
+  await page.keyboard.press('ControlOrMeta+k');
+  const dialog = page.getByRole('dialog', { name: 'Rechercher' });
+  await expect(dialog.getByRole('option', { name: /^Fleet/ })).toHaveCount(0);
+  await expect(dialog.getByRole('option', { name: /^Usine/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+});
+
+test('Without orders, numeric keys shift to 1 Mes PR and 2 Reviews', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, (b) => {
+    b.desktop.orders = false;
+  }, true, true, { today: true });
+
+  await offered(page, ['Mes PR', 'Reviews']);
+  await page.keyboard.press('1');
+  await expect(here(page)).toHaveText(/^Mes PR/);
+  await page.keyboard.press('2');
+  await expect(here(page)).toHaveText(/^Reviews/);
+});
+
+test('Agent page takes the full window on desk with live field, Escape returns to Aujourd’hui, and no hide-column exists', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await day(page, { ...morning(), today: true });
+
+  await page.locator('[data-part=day]').getByRole('button', { name: /Filtres de recherche/ }).click();
+  const pane = beside(page);
+  await expect(pane).toBeVisible();
+  await expect(name(page)).toHaveText('Nora');
+  await expect(pane.getByRole('button', { name: 'Masquer la colonne' })).toHaveCount(0);
+  await expect(page.locator('#main-pane')).toBeHidden();
+
+  // Full window width (Option A).
+  const box = await pane.boundingBox();
+  expect(box?.width ?? 0).toBeGreaterThanOrEqual(1400);
+
+  // Field is live right away (no AtRest toggle needed).
+  await expect(agentField(page)).toBeVisible();
+
+  // ArrowUp / ArrowDown still switch subjects when focus is on the title.
+  await page.keyboard.press('ArrowUp');
+  await expect(name(page)).not.toHaveText('Nora');
+  await page.keyboard.press('ArrowDown');
+  await expect(name(page)).toHaveText('Nora');
+
+  // Escape returns to Aujourd’hui with the Chief beside it.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-part=day]')).toBeVisible();
+  await expect(chiefComposer(page)).toBeVisible();
+});
+
+test('Stored legacy tabs and layout keys never open an empty window, and alert-settings routes to Ce qu’il fait pour toi', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => {
+    localStorage.setItem('fleet:second-column', 'off');
+    localStorage.setItem('fleet:columns-2', '0.4500');
+    localStorage.setItem('fleet:columns-3', '0.3300 0.7300');
+    localStorage.setItem(
+      'fleet:in-hand:local',
+      JSON.stringify([
+        { id: 'thread:t2', thread: 't2', name: 'Filtres de recherche', page: { to: 'agent' } },
+        { id: 'legacy:chief', name: 'Fleet', page: { to: 'chief' } },
+        { id: 'legacy:pull', pr: 'chief:atelier/portail#1', name: 'Old', page: { to: 'pull', space: 'chief' } },
+      ]),
+    );
+  });
+  await day(page, { ...morning(), today: true });
+
+  // Only the valid agent tab is kept; clicking it opens the full-window agent page (never empty).
+  await expect(page.locator('[data-tab="legacy:chief"]')).toHaveCount(0);
+  await expect(page.locator('[data-tab="legacy:pull"]')).toHaveCount(0);
+  await page.locator('[data-tab="thread:t2"]').click();
+  await expect(name(page)).toHaveText('Nora');
+  await expect(agentField(page)).toBeVisible();
+
+  // Palette « Réglage des alertes » opens Ce qu’il fait pour toi and focuses Te prévient.
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('searchbox').fill('Réglage des alertes');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-part=chief-page]')).toBeVisible();
+  await expect(page.locator('[data-part=chief-page] [data-section=alerts]')).toBeVisible();
+  await expect(page.locator('[data-part=chief-page] [data-section=alerts] h2')).toBeFocused();
+
+  // Phone alert event `fleet:day` routes back to Aujourd’hui.
+  await page.evaluate(() => window.dispatchEvent(new Event('fleet:day')));
+  await expect(page.locator('[data-part=day]')).toBeVisible();
+});
+
+test('Daemon without dialogue shows no empty right pane on Aujourd’hui', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, (b) => {
+    b.desktop.dialogue = false;
+  }, true, false, { today: true });
+
+  await expect(page.locator('[data-part=day]')).toBeVisible();
+  await expect(page.locator('#main-pane')).toBeHidden();
+  const dayBox = await page.locator('#day-pane').boundingBox();
+  expect(dayBox?.width ?? 0).toBeGreaterThanOrEqual(1400);
+});
+
+test('Phone foot send opens Échange instead of retired Fleet, and Depuis ton retour stays reachable on Aujourd’hui', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const rig = await open(page, undefined, true, false, { today: true });
+
+  // Send from the phone foot under Aujourd’hui -> opens Échange and shows the sent message.
+  await chiefComposer(page).fill('Point de situation');
+  await chiefComposer(page).press('Enter');
+  await expect(closeExchange(page)).toBeVisible();
+  await expect(page.locator('[data-part=workspace]')).toHaveAttribute('data-exchange', 'true');
+  await expect(page.locator('[data-part=return]')).toContainText('Depuis ton retour');
+  await page.locator('[data-part=return] [data-action=read]').click();
+  await expect(page.locator('[data-part=return]')).toContainText('Marqué comme lu');
+
+  await closeExchange(page).click();
+  await expect(page.locator('[data-part=day]')).toBeVisible();
+  await expect(openExchange(page)).toBeVisible();
+  expect(rig.chat.turns.some((t) => t.message === 'Point de situation')).toBe(true);
+});
+
+test('Drafts and attached files for Chief and an agent survive layout change and reload from older storage keys', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const rig = await day(page, { ...morning(), today: true });
+
+  // Draft + file for Chief.
+  await chiefComposer(page).fill('Brouillon pour le Chief');
+  await page.locator('#main-pane [data-part=composer] input[type=file]').setInputFiles({
+    name: 'chief-note.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('note chief'),
+  });
+  await expect(page.locator('#main-pane [data-part=composer]')).toContainText('chief-note.txt');
+
+  // Open agent, write draft (agent field has no file uploader, only text/pastes).
+  await page.locator('[data-part=day]').getByRole('button', { name: /Filtres de recherche/ }).click();
+  await expect(agentField(page)).toBeVisible();
+  await agentField(page).fill('Brouillon pour Nora');
+
+  // Resize from desk to phone and back: draft and attached file survive layout change.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(agentField(page)).toHaveValue('Brouillon pour Nora');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(agentField(page)).toHaveValue('Brouillon pour Nora');
+  await page.keyboard.press('Escape');
+  await expect(chiefComposer(page)).toHaveValue('Brouillon pour le Chief');
+  await expect(page.locator('#main-pane [data-part=composer]')).toContainText('chief-note.txt');
+
+  // Reload the window: Chief draft and agent tab draft both survive from persisted storage keys.
+  await page.reload();
+  await expect(page.locator('[data-part=day]')).toBeVisible();
+  await expect(chiefComposer(page)).toHaveValue('Brouillon pour le Chief');
+
+  await page.locator('[data-tab="thread:t2"]').click();
+  await expect(agentField(page)).toHaveValue('Brouillon pour Nora');
+  expect(rig.calls.filter((c) => c.message || c['agent-message'])).toHaveLength(0);
+});

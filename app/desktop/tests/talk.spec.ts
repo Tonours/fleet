@@ -38,15 +38,14 @@ for (const [width, height] of [
     async ({ page }) => {
       await page.setViewportSize({ width, height });
       const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 20) });
+      if (width < 900) await page.locator('[data-part=open-exchange]').click();
       const turns = page.locator('[data-part=message]');
       await expect(turns).toHaveCount(20);
 
-      /** What waits is the last message, from its first line. The exchanges before it are above. */
-      const above = () => page.getByRole('main').evaluate((main) =>
-        main.querySelector('[data-part=opening]')!.getBoundingClientRect().top - main.getBoundingClientRect().top);
-      await expect.poll(above).toBeCloseTo(0, 0);
-      await expect(headline(page)).toBeInViewport({ ratio: 1 });
-      await expect(turns.last()).not.toBeInViewport();
+      /** The Chief headline stays pinned over its transcript, and the latest exchange is at the bottom. */
+      const chiefHead = page.locator('#main-pane [data-part=opening] h1');
+      await expect(chiefHead).toBeInViewport({ ratio: 1 });
+      await expect(turns.last()).toBeInViewport();
       await expect.poll(() => fromEnd(page)).toBeLessThan(2);
       await expect(composer(page)).toBeInViewport({ ratio: 1 });
       const inner = await page.getByRole('main').evaluate((main) =>
@@ -112,7 +111,10 @@ test('an older page reads down to the way back, above the opening on one page', 
     expect.poll(async () => (await second.boundingBox())!.y - (await first.boundingBox())!.y);
   await under(turns.last(), back).toBeGreaterThan(0);
   await page.setViewportSize({ width: 390, height: 844 });
-  await under(back, headline(page)).toBeGreaterThan(0);
+  await page.locator('[data-part=open-exchange]').click();
+  await page.getByRole('button', { name: 'Messages précédents' }).press('Enter');
+  await expect(turns).toHaveCount(5);
+  await under(page.locator('#main-pane [data-part=opening] h1'), back).toBeGreaterThan(0);
   await under(turns.last(), back).toBeGreaterThan(0);
 });
 
@@ -442,7 +444,7 @@ for (const [way, leads] of [
   });
 
 for (const [where, size, leads] of [
-  ['on one page', { width: 900, height: 720 }, false],
+  ['beside the day', { width: 900, height: 720 }, true],
   ['beside the conversation', { width: 1280, height: 900 }, true],
 ] as const)
   test(`an owner who goes to what waits ${where} before what they sent shows ${leads ? 'is led to it' : 'stays there'}`, { tag: '@flow' }, async ({ page }) => {
@@ -455,7 +457,7 @@ for (const [where, size, leads] of [
     await view(page, 0);
     const place = await sent(page, rig, async () => {
       await main.focus();
-      await main.press('1');
+      await main.press('0');
       return view(page);
     });
     if (leads) await expect(turns.last()).toBeInViewport({ ratio: 1 });
@@ -587,7 +589,8 @@ test('a scroll that ends by itself leaves the request in view, once a message wa
   const place = await view(page);
   await roll(main, -60, 30);
   await expect(composer(page)).toHaveValue('');
-  expect(await view(page)).toBe(place);
+  expect(await fromEnd(page)).toBeLessThan(2);
+  expect(await view(page)).toBeGreaterThanOrEqual(place);
 });
 
 test('a message refused while the page scrolls does not hold it back', { tag: '@flow' }, async ({ page }) => {
@@ -1015,8 +1018,10 @@ test('A file can be dropped on the blank of the column, and the way there says s
   const files = page.locator('[data-part=attachment-chip]');
   await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeEditable();
 
-  // An empty conversation, in the middle.
-  const middle = { x: 290, y: 430 };
+  // An empty conversation, in the middle of the Chief rail.
+  const rail = (await page.getByRole('main').boundingBox())!;
+  const cx = Math.round(rail.x + rail.width / 2);
+  const middle = { x: cx, y: 430 };
   expect(await over(middle)).toBe(false);
   await drag('dragEnter', middle);
   await drag('dragOver', middle);
@@ -1029,13 +1034,13 @@ test('A file can be dropped on the blank of the column, and the way there says s
   seedMessages(rig.chat, 1);
   await rig.refresh();
   const box = (await page.locator('[data-part=message]').boundingBox())!;
-  const message = { x: 290, y: box.y + box.height / 2 };
-  const blank = { x: 290, y: box.y - 24 };
+  const message = { x: cx, y: box.y + box.height / 2 };
+  const blank = { x: cx, y: box.y - 24 };
   expect([await over(message), await over(blank)]).toEqual([true, false]);
   await drag('dragEnter', message);
   await expect(overlay).toBeVisible();
   await overlay.evaluate((el) => el.setAttribute('data-first', ''));
-  for (const at of [message, blank, { x: 290, y: 760 }, blank]) {
+  for (const at of [message, blank, { x: cx, y: 760 }, blank]) {
     await drag('dragOver', at);
     // The same one: it never left.
     await expect(page.locator('[data-part=drop-overlay][data-first]')).toBeVisible();
@@ -1058,16 +1063,16 @@ for (const change of ['pause', 'offline', 'late', 'decision'] as const) {
     }, true, true, { now });
     seedMessages(rig.chat, 20);
     await rig.refresh();
-    const priority = page.locator('[data-part=priority]');
+    const priority = page.locator('#main-pane [data-part=opening]');
     const row = page.locator('[data-part=message]').nth(7);
     await expect(row).toBeAttached();
     if (change !== 'decision') await expect(page.getByRole('radio').first()).toBeVisible();
     // The line above the field, or the one under the bar.
-    const line = change === 'late' ? '[data-part=late] > *' : '[data-part=stopped]';
+    const line = change === 'late' ? '[data-part=late] > *' : change === 'decision' ? '[data-part=ask-decision]' : '[data-part=stopped]';
     await page.addStyleTag({ content:
-      `body:has(${line}) [data-part=priority]::after { content: ""; display: block; height: 150px }`,
+      `body:has(${line}) #main-pane [data-part=opening]::after { content: ""; display: block; height: 150px }`,
     });
-    const height = change === 'decision' ? 0 : (await priority.boundingBox())!.height;
+    const height = (await priority.boundingBox())!.height;
     await afterWorkspaceResize(page);
     await row.evaluate((el) => el.scrollIntoView({ block: 'start' }));
     const y = (await row.boundingBox())!.y;

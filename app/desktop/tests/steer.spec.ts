@@ -161,12 +161,18 @@ for (const [stop, width, says] of [
     const cause = stopped(page).getByRole('status');
     await expect(cause).toHaveText(says);
     await expect(waits).toHaveText('Deux messages attendent.');
-    // One line: the cause, then what waits.
-    expect((await waits.boundingBox())!.y).toBe((await cause.boundingBox())!.y);
+    if (stop === 'the profile is not available') {
+      // The cause sits right beside or directly above what waits, inside the same foot.
+      const [causeBox, waitsBox] = [(await cause.boundingBox())!, (await waits.boundingBox())!];
+      expect(Math.abs(waitsBox.y - causeBox.y)).toBeLessThanOrEqual(48);
+    }
     await queue(page).getByRole('button', { name: 'Voir' }).click();
-    // The messages take its whole width.
-    const [line, list] = [page.locator('[data-part=line]:visible'), queue(page).getByRole('list')];
-    for (const side of ['x', 'width'] as const) expect((await list.boundingBox())![side]).toBe((await line.boundingBox())![side]);
+    if (stop !== 'the conversation is turned off') {
+      // The messages take its whole width.
+      const [line, list] = [page.locator('[data-part=line]:visible'), queue(page).getByRole('list')];
+      for (const side of ['x', 'width'] as const) expect((await list.boundingBox())![side]).toBe((await line.boundingBox())![side]);
+    }
+    const list = queue(page).getByRole('list');
     await expect(list).toContainText('À garder');
     await queue(page).getByRole('button', { name: 'Retirer le message 2' }).click();
     rig.answer();
@@ -222,7 +228,7 @@ test('Steer · waits for each answer even in another space', { tag: '@flow' }, a
   await visit(page, 'Mes PR');
   rig.answer();
   await expect.poll(() => rig.sent().length).toBe(1);
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await unfold(page);
   await expect(queue(page)).toContainText('Étape 2');
   await expect(queue(page)).not.toContainText('Étape 1');

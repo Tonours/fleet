@@ -92,9 +92,10 @@ test('while the orders are not read, the agent of one does not give it its name'
 test('a work has a page in every view that tells it, the one that was left there first', () => {
   const one = tab({ id: 'x', order: 'o', thread: 't', pr: 'personal:a/b#1', page: { to: 'order' } });
   assert.equal(spaceOf(one.page), 'factory');
+  assert.equal(spaceOf({ to: 'agent' }), 'agent');
   assert.equal(pageIn(one, 'factory'), one.page);
   assert.deepEqual(pageIn({ ...one, page: { to: 'agent' } }, 'factory'), { to: 'order' });
-  assert.deepEqual(pageIn(one, 'chief'), { to: 'agent' });
+  assert.deepEqual(pageIn(one, 'agent'), { to: 'agent' });
   assert.deepEqual(pageIn(one, 'reviews'), { to: 'pull', space: 'reviews' });
   assert.deepEqual(pageIn(one, 'personal'), { to: 'pull', space: 'personal' });
   assert.deepEqual(pageIn(tab({ thread: 't' }), 'personal'), { to: 'agent' });

@@ -32,7 +32,7 @@ const secret = '/Users/owner/clients/secret-path';
 const name = 'Agents bloqués';
 const main = (page: Page) => page.getByRole('main');
 /** What waits, and what the reading leaves out. */
-const opening = (page: Page) => page.locator('[data-part=opening]');
+const opening = (page: Page) => page.locator('[data-part=top]');
 /** Each list is a part of the page of its machine. */
 const view = (page: Page) => page.getByRole('region', { name: 'Terminaux', exact: true });
 const access = (page: Page) => page.getByRole('region', { name: 'Accès', exact: true });
@@ -54,6 +54,11 @@ function empty(b: Reading) {
   for (const list of Object.values(b.needsYou)) {
     list.items = [];
     list.more = 0;
+  }
+  b.desktop.missions = [];
+  if (b.prs) {
+    b.prs.groups = [];
+    b.prs.requests = [];
   }
 }
 
@@ -295,8 +300,8 @@ test('G5c · alone, it is reached with an empty board and reads nothing else', {
   const { chat } = await start(page, { adjust: empty });
   await expect(page.getByRole('button', { name: 'Toutes les demandes' })).toHaveCount(0);
   expect(await offers(page)).toEqual([name]);
-  await expect(request(page)).toHaveCount(0);
-  await expect(headline(page)).toContainText('Rien ne t’attend.');
+  await expect(page.locator('[data-part=ask-decision], [data-part=request-from]')).toHaveCount(0);
+  await expect(headline(page)).toContainText('Rien ne t’attend');
   await consult(page, 3);
   await expect(view(page).getByRole('button', { name: 'Retour aux demandes' })).toHaveCount(0);
   expect(chat.queue.calls).toEqual([]);
@@ -313,7 +318,7 @@ test('G5c · a blocked-only summary leads straight to the agents', { tag: '@flow
     },
   });
   await expect(opening(page)).not.toContainText(/attend ton aide|attend ta réponse/i);
-  await expect(headline(page)).toContainText('Deux vérifications t’attendent.');
+  await expect(headline(page)).toContainText('Deux travaux t’attendent');
   await openCheck(page);
   await expect(request(page).locator('h2')).toHaveText('Cet agent est bloqué.');
   await expect(opening(page)).not.toContainText('fleet control');
@@ -329,7 +334,7 @@ test('G5c · a blocked-only summary leads straight to the agents', { tag: '@flow
   expect([blockages.calls.length, chat.access.calls.length]).toEqual([1, 1]);
   await page.keyboard.press('Escape');
   await expect(today(page)).toHaveAttribute('aria-current', 'page');
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await expect(link).toBeVisible();
   expect([blockages.calls.length, chat.access.calls.length]).toEqual([1, 1]);
 });
@@ -347,7 +352,7 @@ test('G5c · the summary offers each route its needs call for', { tag: '@flow' }
       b.needsYou.unknown.more = 1;
     },
   });
-  const routes = opening(page).getByRole('button');
+  const routes = opening(page).locator('> p').getByRole('button');
   await expect(opening(page)).toContainText('Quatre demandes ne sont pas dans ce relevé.');
   await expect(routes).toHaveText(['Toutes les demandes', 'Voir les agents bloqués', 'Voir les accès']);
   await expect(opening(page)).not.toContainText('fleet control');
@@ -726,7 +731,7 @@ test('G5c · the view leaves drafts alone, stores nothing and shows no path', { 
   const top = await main(page).evaluate((el) => el.scrollTop);
   await consult(page, 3);
   expect(await view(page).innerHTML()).not.toMatch(/\/(Users|home|tmp)\//);
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await expect.poll(() => main(page).evaluate((el) => el.scrollTop)).toBe(top);
   await expect(editor(page).getByRole('textbox')).toHaveValue('Même présentation');
   expect(await stored()).toBe(before);
@@ -745,7 +750,7 @@ for (const eligible of [false, true])
     const rig = await start(page, { attention: true, checks: true, eligible, adjust: eight });
     const top = async () => Math.round((await editor(page).boundingBox())!.y);
     await expect(source(page)).toBeInViewport();
-    await expect(headline(page)).toHaveText(/Huit décisions t’attendent\./);
+    await expect(headline(page)).toHaveText(/neuf questions/);
     const both = await top();
     rig.blockages.enabled = false;
     await rig.refresh();
@@ -810,7 +815,7 @@ test('I2 review · empty roster reaches a dated check only by gesture, returning
   await expect(rows(page)).toHaveCount(3);
   await page.keyboard.press('Escape');
   await expect(today(page)).toHaveAttribute('aria-current', 'page');
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await expect(check).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(input).toBeFocused();

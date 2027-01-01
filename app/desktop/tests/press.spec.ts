@@ -351,7 +351,7 @@ test('What comes under a pointer that stays still takes no shade until it moves'
   const row = view(page).locator('[data-order=menu]');
   await expect(row).toBeVisible();
   const at = await middle(row);
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await page.mouse.move(at.x, at.y);
   await expect(headline(page)).toBeVisible();
   await page.keyboard.press('u');
@@ -417,6 +417,7 @@ test.describe('under a finger', () => {
       },
     });
     const touch = await finger(page);
+    await page.locator('[data-part=open-exchange]').tap();
     const fold = page.locator('[data-part=turn-steps] summary');
     await fold.scrollIntoViewIfNeeded();
     await expect(fold).toBeInViewport({ ratio: 1 });

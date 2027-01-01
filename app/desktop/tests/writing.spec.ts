@@ -101,7 +101,6 @@ const places: Record<string, Place> = {
     },
     act: 'Continuer',
     texts: { 'Autre réponse': 4096 },
-    rows: [12],
   },
   'a detail beside a choice': {
     async reach(page) {
@@ -112,7 +111,6 @@ const places: Record<string, Place> = {
     },
     act: 'Continuer',
     texts: { [precision]: 4096 - '[grey] Griser le bouton Exporter\n'.length },
-    rows: [12],
   },
   'an answer from the day': {
     async reach(page) {
@@ -166,7 +164,7 @@ const places: Record<string, Place> = {
         },
       }),
     async reach(page) {
-      await visit(page, 'Fleet');
+      await visit(page, 'Aujourd’hui');
       await find(page, 'Toutes les demandes');
       await page.locator('[data-reference]').first().click();
       const question = page.getByRole('region', { name: 'Proposition' });
@@ -377,6 +375,7 @@ test('What is too long is red on its own words in a narrower box, once it scroll
 });
 
 test('What is too long takes its red when the hand rests, and loses it with the letters that a held key takes away', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 900 });
   await deaf(page);
   await page.clock.install();
   await open(page, undefined, true, true);
@@ -607,7 +606,7 @@ for (const [name, one] of Object.entries(places))
       if (await over.count()) await page.keyboard.press('Escape');
       await expect(over).toHaveCount(0, { timeout: 500 });
     }).toPass();
-    for (const name of ['Reviews', 'Fleet'] as const) await visit(page, name);
+    for (const name of ['Reviews', 'Aujourd’hui'] as const) await visit(page, name);
     await is(4);
     await page.reload();
     await is();
@@ -833,7 +832,7 @@ test('A strip pushes no answer under the top of its conversation', { tag: '@flow
   seedMessages(rig.chat, 6);
   await poll(page);
   await expect(page.getByRole('article').filter({ hasText: 'Tour 5' })).toBeAttached();
-  const main = page.getByRole('main');
+  const main = page.locator('[data-part=day]');
   const under = async () => (await topOf(field)) - (await topOf(main));
   await main.evaluate((el, by) => (el.scrollTop += by), (await under()) - 10);
   await expect.poll(under).toBe(10);
@@ -1334,7 +1333,7 @@ test('a large message covers the pinned question, keeps the reply and gives Esca
   });
   const box = await found['a message to Fleet'](page);
   const field = box.getByRole('textbox');
-  const question = page.locator('[data-part=opening] [data-part=ask-decision]').first();
+  const question = page.locator('[data-part=opening]').first();
   await expect(question).toBeVisible();
   await field.fill('La ligne\n'.repeat(40));
   await expect.poll(async () => (await writing(field)).talk).toBeGreaterThan(0);
@@ -1446,7 +1445,6 @@ test('a large message rises from the foot and gets out of the way of a control b
     for (const move of document.getAnimations()) if (!(move instanceof CSSAnimation)) move.pause();
   });
   const foot = page.locator('[data-part=composer]');
-  await expect(page.locator('[data-part=opening] [data-part=ask-decision]').first()).toBeVisible();
   await expect(box.locator('[data-part=rising-edge]')).toBeVisible();
   await expect.poll(() => foot.evaluate((el) =>
     el.getAnimations().some(({ effect }) => {
@@ -1464,14 +1462,14 @@ test('a large message rises from the foot and gets out of the way of a control b
 for (const [name, find] of Object.entries(found)) {
   test(`the box of ${name} has one shape, empty, opened and written in, and grows upwards by whole lines`, { tag: '@flow' }, async ({ page }) => {
     await start(page, places[name]);
+    const fleet = name === 'a message to an agent' ? await shape(await found['a message to Fleet'](page)) : undefined;
     const box = await find(page);
     await expect(box).toBeVisible();
     const rest = await shape(box);
     const [left, top, right, bottom] = rest.box;
     expect(rest, 'its words, one line and its act').toMatchObject({ words: [12, 12], text: '16px/24px', act: [8, 8, 32, 32], key: [46, 17, 14, 14] });
     expect(bottom - top).toBe(80);
-    if (name === 'a message to an agent') {
-      const fleet = await shape(await found['a message to Fleet'](page));
+    if (fleet) {
       expect({ ...fleet, box: fleet.box.map((edge, i) => (i % 2 ? edge : rest.box[i])) }, 'one for all').toEqual(rest);
     }
     await box.click({ position: { x: 40, y: 20 } });
@@ -1592,12 +1590,9 @@ test('In a narrower column a message to Fleet gives up how to start a line, then
     return all;
   });
   expect(states.filter((state, i) => state !== states[i - 1])).toEqual(['whole whole whole', 'none whole whole', 'none none whole', 'none none part']);
-  await page.getByRole('separator', { name: 'Largeur de la première colonne' }).hover();
-  await page.mouse.down();
-  await page.mouse.move(0, 450);
-  await page.mouse.up();
+  await page.setViewportSize({ width: 1280, height: 900 });
   const { width } = (await box.boundingBox())!;
-  expect(states[480 - Math.floor(width)], `the narrowest that the owner makes it, ${width} px`).toBe('none whole whole');
+  expect(states[480 - Math.floor(width)], `the Chief rail beside the day, ${width} px`).toBe('none whole whole');
 });
 
 for (const [name, mimeType] of [['notes.txt', 'text/plain'], ['plan.png', 'image/png']])
@@ -1691,7 +1686,7 @@ test('A letter typed as its field gets wider leaves it as high as its text', { t
   const height = () => field.evaluate((el) => el.clientHeight);
   const line = await height();
   await field.evaluate((el) => void (el.style.width = '10rem'));
-  await field.fill('Un message qui tient sur une seule ligne');
+  await field.fill('Un message sur une ligne');
   await expect.poll(height).toBeGreaterThan(line);
   /** Both within one frame: the size of the field is told to nobody in between. */
   await field.evaluate((el) => {
@@ -1726,7 +1721,7 @@ test('A field is as high as its text once the font of its letters is there', { t
     await font;
     await route.fallback();
   });
-  await field.fill('ł'.repeat(100));
+  await field.fill('ł'.repeat(42));
   await expect.poll(height).toBeGreaterThan(line);
   come();
   await expect.poll(height).toBe(line);

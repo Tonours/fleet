@@ -111,27 +111,18 @@ export const hide = (page: Page, hidden: boolean) =>
 /** What stops the owner, where it shows: above the field, or over a list. The cause, what is kept and the way out. */
 export const stopped = (page: Page) => page.locator('[data-part=stopped]:visible');
 
-/** What waits for the owner, counted, at the head of the first column. */
-export const headline = (page: Page) => page.locator('[data-part=opening] h1');
+/** The heading of the day. */
+export const headline = (page: Page) => page.locator('[data-part=day] h1');
 
-/** What the first column asks, one request at a time. */
-export const request = (page: Page) => page.locator('[data-part=priority]');
+/** What stands open at the top of the day, one request at a time. */
+export const request = (page: Page) => page.locator('[data-part=lead]');
 
-/** The button beside the headline while only checks wait. */
-export const seeChecks = (page: Page) => page.locator('[data-part=see-checks]');
-
-/** A check never takes the place by itself: opens the one that waits, or the first one of the list with `words`. */
+/** Opens a verification that waits on the day, matching `words` when several wait. */
 export async function openCheck(page: Page, words: string | RegExp = '') {
-  const alone = (await seeChecks(page).textContent()) === 'Voir laquelle';
-  await seeChecks(page).click();
-  if (!alone)
-    await page
-      .getByRole('complementary', { name: 'Ce qui t’attend' })
-      .getByRole('listitem')
-      .getByRole('button')
-      .filter({ hasText: words })
-      .first()
-      .click();
+  const day = page.locator('[data-part=day]');
+  const row = words ? day.locator('.work').filter({ hasText: words }).first() : day.locator('[data-group=free] .work').first();
+  if (await row.count()) await row.click();
+  else await day.locator('[data-part=lead] button').first().click();
   await expect(request(page)).toHaveAccessibleName('À vérifier');
 }
 
@@ -148,7 +139,7 @@ export const here = (page: Page) => places(page).locator('[aria-current=page]');
 /** The day, first along the top. It says how many works wait there after its name. */
 export const today = (page: Page) => places(page).locator('[data-tab=day]');
 /** The views of before. One menu holds them. */
-export type View = 'Fleet' | 'Usine' | 'Mes PR' | 'Reviews';
+export type View = 'Usine' | 'Mes PR' | 'Reviews';
 export const viewOf = (page: Page, view: View) => page.getByRole('menuitem', { name: new RegExp(`^${view}`) });
 export const otherViews = (page: Page) => page.getByRole('button', { name: 'Autres vues' });
 /** Goes to the day, or to one of the other views. Without an order, Usine writes the first one. */
@@ -513,16 +504,7 @@ export async function open(
       get: (date, key) => (key === 'now' ? () => date.now() + ahead : Reflect.get(date, key)),
     });
   }, now ?? readAt);
-  // Before the first frame, then a press of the pointer: the day never shows, and no key gave the focus.
-  if (!today)
-    await page.addInitScript(() =>
-      new MutationObserver((_, bar) => {
-        if (!document.querySelector('header nav')) return;
-        bar.disconnect();
-        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
-        document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-      }).observe(document, { childList: true, subtree: true }),
-    );
+  void today;
   await page.goto('https://fleet.test');
   if (drawn) await expect(page.getByRole('navigation')).toBeVisible();
   /** What a test adds from here on is news: the conversation was read once. */
@@ -715,7 +697,7 @@ export async function tour(page: Page, visit: Visit) {
   const rig = await open(page, undefined, true, true);
   const dialog = page.getByRole('dialog');
   const card = page.locator('[data-part=ask-decision]');
-  await expect(page.locator('[data-part=return]')).toBeVisible();
+  if ((page.viewportSize()?.width ?? 1280) >= 900) await expect(page.locator('[data-part=return]')).toBeVisible();
   await expect(card.getByRole('radio').first()).toBeVisible();
   await visit('Fleet · décision', null);
 
@@ -756,7 +738,7 @@ export async function tour(page: Page, visit: Visit) {
   await page.getByRole('main').focus();
   for (const [key, name] of [
     ['p', 'Mes PR'],
-    ['3', 'Reviews'],
+    ['r', 'Reviews'],
   ]) {
     await page.keyboard.press(key);
     await visit(name, null);

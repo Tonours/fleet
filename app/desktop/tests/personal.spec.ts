@@ -722,7 +722,7 @@ test('G4 · a removed origin never silently opens its neighbour', { tag: '@flow'
   await expect(page.getByRole('region', { name: 'Détail GitHub' })).toHaveCount(0);
   await page.getByRole('button', { name: /Navigation mobile/ }).click();
   await expect(page.getByRole('heading', { name: 'Navigation mobile' })).toBeVisible();
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await expect(input).toHaveValue('Conserver cette note');
   await expect(about(page)).toContainText('PR #42');
 });
@@ -800,7 +800,7 @@ for (const changed of [false, true]) {
       await expect(paragraph).toBeFocused();
       expect(Math.abs(await offset() - original)).toBeLessThanOrEqual(1);
     }
-    await visit(page, 'Fleet');
+    await visit(page, 'Aujourd’hui');
     await expect(input).toHaveValue('Revoir la remarque 16.');
     expect(rig.chat.state.dispatches).toBe(0);
   });

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { entries, type QueueItem } from './queue';
-import { appWindow, awake, choose, faint, filled, find, headline, journal, open, places, reviewChoices, visit } from './rig';
+import { appWindow, awake, choose, faint, filled, find, headline, journal, open, places, request, reviewChoices, visit } from './rig';
 import type { Reading } from '../src/desktop';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -8,7 +8,7 @@ test.use({ timezoneId: 'Europe/Paris' });
 const now = Date.parse('2026-12-15T10:00:00Z');
 const secret = '/Users/owner/clients/secret-path';
 const opener = (page: Page) => page.getByRole('button', { name: 'Toutes les demandes' }).first();
-const others = (page: Page) => page.getByRole('button', { name: /autres$/ });
+const others = (page: Page) => request(page).getByRole('button', { name: /autres$/ });
 const view = (page: Page) => page.getByRole('dialog', { name: 'Toutes les demandes' });
 const rows = (page: Page) => view(page).locator('[data-reference]');
 const more = (page: Page) => view(page).getByRole('button', { name: 'Afficher la suite' });
@@ -37,12 +37,11 @@ async function start(
   return { ...rig, queue: rig.chat.queue };
 }
 
-/** What waits next unfolds down to the whole list. A reading that leaves requests out leads to it at once. */
+/** Opens the full queue from the partial summary or from the search palette. */
 async function openList(page: Page) {
-  await expect(opener(page).or(others(page)).first()).toBeVisible();
   await awake(page);
-  if (!(await opener(page).isVisible())) await others(page).click();
-  await opener(page).click();
+  if (await opener(page).isVisible()) await opener(page).click();
+  else await find(page, 'Toutes les demandes');
 }
 
 async function consult(page: Page, count = 100) {
@@ -239,10 +238,11 @@ test('G5a · without the capability nothing is offered or asked', { tag: '@flow'
   const rig = await open(page, (b) => void (b.needsYou.proposals.more = 4), true, true, { now, eligible: false });
   await expect(editor(page)).toBeVisible();
   await expect(opener(page)).toHaveCount(0);
-  await expect(page.locator('[data-part=opening]')).toContainText('Quatre demandes ne sont pas dans ce relevé.');
-  await others(page).click();
-  await expect(page.getByRole('complementary', { name: 'Ce qui t’attend' })).toBeVisible();
-  await expect(opener(page)).toHaveCount(0);
+  await expect(page.locator('[data-part=day]')).toContainText('Quatre demandes ne sont pas dans ce relevé.');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox').fill('Toutes les demandes');
+  await expect(page.getByRole('option', { name: 'Toutes les demandes' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
   expect(rig.chat.queue.calls).toEqual([]);
 });
 
@@ -405,7 +405,7 @@ test('G5a · a failed read shows its category, not its text', { tag: '@flow' }, 
 });
 
 test('G5a · a late page is ignored after closing and reopening', { tag: '@flow' }, async ({ page }) => {
-  const rig = await start(page);
+  const rig = await start(page, { adjust: (b) => void (b.needsYou.questions.more = 1) });
   const old = rig.queue.handle({ epoch: 'demo' });
   rig.queue.calls.length = 0;
   const held = rig.holdRequest('attention');
@@ -458,6 +458,10 @@ test('G5a · a refusal removes the list and its entry', { tag: '@flow' }, async 
   await more(page).click();
   await expect(view(page)).toHaveCount(0);
   await expect(opener(page)).toHaveCount(0);
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox').fill('Toutes les demandes');
+  await expect(page.getByRole('option', { name: 'Toutes les demandes' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(places(page)).toBeVisible();
 });
 
@@ -469,8 +473,8 @@ test('G5a · another source starts without the previous list', { tag: '@flow' },
   await expect.poll(held.waiting).toBe(true);
   await page.keyboard.press('Escape');
   await choose(page, 'macbook-work');
-  await visit(page, 'Fleet');
-  await expect(others(page)).toBeVisible();
+  await visit(page, 'Aujourd’hui');
+  await expect(editor(page)).toBeVisible();
   held.release(old);
   await page.waitForTimeout(150);
   await expect(view(page)).toHaveCount(0);
@@ -596,7 +600,7 @@ test('G5a · an omitted decision can be reached directly from the partial summar
     }
     b.needsYou.questions.more = 31;
   } });
-  const opening = page.locator('[data-part=opening]');
+  const opening = page.locator('[data-part=top]');
   await expect(opening).toContainText('31 demandes ne sont pas dans ce relevé.');
   expect(queue.calls).toHaveLength(0);
   await expect(opening).not.toContainText('fleet control', { timeout: 1000 });

@@ -330,6 +330,8 @@ const lasting: Record<string, (page: Page) => Promise<Lasting>> = {
         });
       },
     });
+    const exchange = page.locator('[data-part=open-exchange]');
+    if (await exchange.isVisible()) await exchange.tap();
     const row = page.getByRole('region', { name: 'Ordre écrit par le Chief : menu-clavier' });
     return { rig, asks: 'order', row, act: row.getByRole('button') };
   },
@@ -700,7 +702,7 @@ test.describe('a computer', () => {
     await page.keyboard.press('Control+k');
     await expect(page.getByRole('dialog').getByText('Entrée')).toBeVisible();
     await page.keyboard.press('Escape');
-    await visit(page, 'Fleet');
+    await visit(page, 'Aujourd’hui');
     expect(await past()).toEqual(before);
 
     await field(page).fill('Relance la CI');

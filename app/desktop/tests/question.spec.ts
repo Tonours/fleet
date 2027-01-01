@@ -63,27 +63,26 @@ const moves = (page: Page) =>
     }),
   );
 
-for (const today of [true, false])
-  test(`Once a question of ${today ? 'the day' : 'Fleet'} has its answer, the next one rises to its place, and at once for who asked for stillness`, { tag: '@flow' }, async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await still(page);
-    const rig = await day(page, { ...asks(cause, place, rule), today });
-    await expect(asked(page)).toHaveText(first);
-    expect(await moves(page), 'the one that the window opens on is there').toEqual([]);
-    await answers(page).first().check();
-    await act(page).click();
-    await expect(asked(page)).toHaveText(last);
-    expect(await moves(page)).toEqual(['from 0px 140px and 0.6 in 240 ms']);
-    await page.locator('[data-part=asking]').evaluate((el) => el.getAnimations().forEach((move) => move.finish()));
+test('Once a question of the day has its answer, the next one rises to its place, and at once for who asked for stillness', { tag: '@flow' }, async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await still(page);
+  const rig = await day(page, { ...asks(cause, place, rule), today: true });
+  await expect(asked(page)).toHaveText(first);
+  expect(await moves(page), 'the one that the window opens on is there').toEqual([]);
+  await answers(page).first().check();
+  await act(page).click();
+  await expect(asked(page)).toHaveText(last);
+  expect(await moves(page)).toEqual(['from 0px 140px and 0.6 in 240 ms']);
+  await page.locator('[data-part=asking]').evaluate((el) => el.getAnimations().forEach((move) => move.finish()));
 
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await awake(page);
-    await answers(page).last().check();
-    await act(page).click();
-    await expect(asked(page)).toHaveText('Droits des invites attend ta décision.');
-    expect(await moves(page)).toEqual([]);
-    expect(sent(rig)).toEqual([{ id: 'cause', keys: ['k0'] }, { id: 'place', keys: ['k1'] }]);
-  });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await awake(page);
+  await answers(page).last().check();
+  await act(page).click();
+  await expect(asked(page)).toHaveText('Droits des invites attend ta décision.');
+  expect(await moves(page)).toEqual([]);
+  expect(sent(rig)).toEqual([{ id: 'cause', keys: ['k0'] }, { id: 'place', keys: ['k1'] }]);
+});
 
 test('The next question has its act under the pointer that has just pressed one, and takes its own height once this one goes', { tag: '@flow' }, async ({ page }) => {
   await day(page, { ...asks(cause, place), today: true });
@@ -181,10 +180,10 @@ for (const [where, viewport] of Object.entries({ 'beside its agent': appWindow, 
     await expect(page.getByText('C’est transmis à Reparer la ci.'), 'it is told once').toHaveCount(0);
   });
 
-for (const [where, viewport, today] of [['in Fleet', single], ['on a phone', narrow], ['on the day', single, true]] as const)
+for (const [where, viewport] of [['on one page', single], ['on a phone', narrow]] as const)
   test(`An answer that waits for its agent is told in a sentence, which keeps its place once it is handed over, ${where}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize(viewport);
-    const rig = await day(page, { ...asks(cause, place), today });
+    const rig = await day(page, { ...asks(cause, place), today: true });
     const { decisions } = rig.chat;
     const { handle } = decisions;
     decisions.handle = (q) => {
@@ -208,22 +207,6 @@ for (const [where, viewport, today] of [['in Fleet', single], ['on a phone', nar
     await expect(card(page)).not.toContainText('Réponse remise');
     expect(await places()).toEqual(before);
   });
-
-test('« Lire pourquoi » comes and goes in the head of the question, and moves nothing', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize(appWindow);
-  await day(page, asks(cause));
-  const why = card(page).getByRole('button', { name: 'Lire pourquoi' });
-  await expect(asked(page)).toHaveText(first);
-  await expect(why).toHaveCount(0);
-  const places = async () => [await top(asked(page)), await top(answers(page).first())];
-  const before = await places();
-  await (await every(page)).getByRole('listitem').getByRole('button').filter({ hasText: 'Nora' }).click();
-  await expect(why).toBeInViewport({ ratio: 1 });
-  expect(await places()).toEqual(before);
-  await why.click();
-  await expect(why).toHaveCount(0);
-  expect(await places()).toEqual(before);
-});
 
 test('What is written is one text: it goes with an answer that is picked, or is the answer', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, asks(cause));
@@ -646,7 +629,7 @@ test('A question that is gone still leads to its work, with what was prepared fo
   await expect(card(page).getByText('Corriger la cause', { exact: true })).toBeVisible();
   await awake(page);
   await card(page).getByRole('button', { name: 'Reparer la ci' }).click();
-  await expect(name(page)).toHaveText('Reparer la ci');
+  await expect(name(page)).toHaveText('Iris');
 });
 
 test('A question that the list leaves out is not said to be over, and leads to the whole list', { tag: '@flow' }, async ({ page }) => {
@@ -703,10 +686,10 @@ test('While a text has the keyboard the act shows the keys that send it, and is 
 /** Enough lines to send the question out of a low window. */
 const lines = Array.from({ length: 9 }, (_, i) => `Ligne ${i + 1}`).join('\n');
 
-for (const [where, width, height, today] of [['in Fleet', 1280, 560], ['on the day', 900, 560, true]] as const)
+for (const [where, width, height] of [['at 1280 × 560', 1280, 560], ['at 900 × 560', 900, 560]] as const)
   test(`The act stays where it is at the foot of a low window, however long the answer that it names, ${where}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await day(page, { ...asks({ ...cause, options: [long, 'Retirer le test'] }, place), today });
+    await day(page, { ...asks({ ...cause, options: [long, 'Retirer le test'] }, place), today: true });
     const before = await top(act(page));
     for (const [i, name] of [long, 'Retirer le test'].entries()) {
       await answers(page).nth(i).check();
@@ -728,22 +711,6 @@ test('An act that names a long answer has its words whole in it once it checks w
   expect(words.x).toBeGreaterThan(button.x);
   expect(words.x + words.width).toBeLessThan(button.x + button.width);
 });
-
-for (const [width, height] of [[1440, 900], [1280, 640], [1024, 768]])
-  test(`What waits next shows whole under the act of a text as long as its field: ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    await day(page, asks(cause, place));
-    await other(page).click();
-    await page.keyboard.insertText(lines.repeat(4));
-    await expect(asked(page)).not.toBeInViewport({ ratio: 1 });
-    /** What scrolls fades over the message to Fleet, in 24 px. */
-    const over = () =>
-      card(page).locator('[data-part=request-next]').evaluate((el) => {
-        const foot = document.querySelector('[data-part=composer]')!.getBoundingClientRect().top;
-        return Math.round(foot - el.getBoundingClientRect().bottom);
-      });
-    await expect.poll(over).toBeGreaterThanOrEqual(24);
-  });
 
 test('The sticky send button fits a short day window', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 400 });
@@ -769,15 +736,14 @@ const written = (page: Page) =>
     const { left, bottom } = el.getBoundingClientRect();
     return document.elementFromPoint(left + 8, bottom - parseFloat(getComputedStyle(el).paddingBottom) - 12) === el;
   });
-for (const [where, today, width, height] of [
-  ['the day', true, 1280, 640],
-  ['Fleet', false, 1280, 640],
-  ['Fleet on one page', false, 1024, 600],
-  ['Fleet on one page, over the end of its answers', false, 1199, 700],
+for (const [where, width, height] of [
+  ['the day', 1280, 640],
+  ['the day on one column', 1024, 600],
+  ['the day over the end of its answers', 1199, 700],
 ] as const)
   test(`In a low window the line that one writes never goes under its act: ${where}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await day(page, { ...asks(cause, place), today });
+    await day(page, { ...asks(cause, place), today: true });
     await answers(page).first().check();
     await card(page).getByRole('button', { name: 'Ajouter une précision' }).click();
     await expect(box(page)).toBeFocused();
@@ -832,7 +798,7 @@ test('What was written for one question is never offered for another that came w
   await other(page).click();
   await box(page).fill('Sans toucher aux tarifs.');
   becomes(rig, 'place', (_, detail) => void (detail.ancestors = ['cause']));
-  await card(page).getByRole('button', { name: 'Filtres de recherche' }).click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Filtres de recherche/ }).click();
   await expect(card(page)).toContainText('Ancienne saisie · Sans toucher aux tarifs.');
   await expect(told(page)).toHaveCount(0);
   await awake(page);
@@ -846,7 +812,7 @@ test('The first question of the window comes back as deaf to what was for anothe
   await page.clock.install({ time: now });
   const rig = await day(page, asks(cause, place));
   await answers(page).first().check();
-  await card(page).getByRole('button', { name: 'Filtres de recherche' }).click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Filtres de recherche/ }).click();
   await expect(asked(page)).toHaveText(last);
   await page.clock.runFor(400);
   await awake(page);
@@ -927,10 +893,10 @@ test('An answer refused while its owner is elsewhere leaves them there, and its 
   await expect(asked(page)).toHaveText(last);
 });
 
-for (const [where, viewport, today] of [['on one page of Fleet', { width: 800, height: 560 }, false], ['on the day', { width: 1280, height: 560 }, true]] as const)
+for (const [where, viewport] of [['narrow', { width: 800, height: 420 }], ['wide', { width: 1280, height: 560 }]] as const)
   test(`A question out of sight is told with what stops its answer, ${where}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize(viewport);
-    const rig = await day(page, { ...asks(cause, place), today });
+    const rig = await day(page, { ...asks(cause, place), today: true });
     await answers(page).first().check();
     await asked(page).evaluate((el) => {
       let page = el.parentElement!;
@@ -996,13 +962,13 @@ test.describe('on a phone', () => {
       return button.y - row.y - row.height;
     };
     expect(await under()).toBeGreaterThan(0);
-    await page.getByRole('main').evaluate((el) => el.scrollTo(0, 0));
+    await page.locator('[data-part=day]').evaluate((el) => el.scrollTo(0, 0));
     await expect(line(page)).toBeHidden();
 
     await answers(page).last().tap();
     await expect(act(page)).toBeInViewport({ ratio: 1 });
     expect(await under(), 'it comes over them').toBeLessThan(0);
-    await page.getByRole('main').evaluate((el, title) => el.scrollBy(0, title!.getBoundingClientRect().bottom - el.getBoundingClientRect().top + 40), await asked(page).elementHandle());
+    await page.locator('[data-part=day]').evaluate((el, title) => el.scrollBy(0, title!.getBoundingClientRect().bottom - el.getBoundingClientRect().top + 40), await asked(page).elementHandle());
     await expect(line(page)).toHaveText(first);
     await expect(act(page)).toBeInViewport({ ratio: 1 });
     await expect(call(page)).toHaveCount(0);
@@ -1127,24 +1093,5 @@ test.describe('on a phone', () => {
     await expect(act(page)).toHaveText('Envoyer « Corriger la cause »');
     await act(page).tap();
     await expect.poll(() => sent(rig)).toEqual([{ id: 'cause', keys: ['k0'] }]);
-  });
-
-  test('With no answer chosen, a new question calls only once it leaves the view', { tag: '@flow' }, async ({ page }) => {
-    await pocket(page);
-    const rig = await day(page, asks());
-    rig.asks.push({ ...cause, of: place.of });
-    await poll(page);
-    await expect(asked(page)).toBeInViewport();
-    await expect(call(page)).toHaveCount(0);
-    await page.getByRole('main').evaluate((el) => el.scrollTo(0, el.scrollHeight));
-    await expect(asked(page)).not.toBeInViewport();
-    await expect(line(page)).toBeHidden();
-    await expect(call(page)).toHaveCount(1);
-    await expect(async () => {
-      await call(page).locator('[data-part=call-open]').tap({ timeout: 500 });
-      await expect(asked(page)).toBeInViewport({ timeout: 500 });
-    }).toPass();
-    await expect(call(page)).toHaveCount(0);
-    expect(sent(rig)).toEqual([]);
   });
 });

@@ -350,3 +350,70 @@ test('A receipt that removes the top visible correction line does not jump the p
   const after = await sheet(page).evaluate((el) => el.scrollTop);
   expect(after).toBeCloseTo(before, 0);
 });
+
+test('Ctrl Z takes back what was done last, one thing per press, and respects an already handled key', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const first = ready();
+  const next = ready({ id: 'export', title: 'Exporter les factures', threadId: undefined });
+  const rig = await works(page, [first, next]);
+  rig.pull.files = [table(), changed('src/241.ts'), changed('ci.yml')];
+  await visit(page, 'Usine');
+  await lineOf(page, next.id).click();
+  await visit(page, 'Usine');
+  await lineOf(page, first.id).click();
+  const file = sheet(page).locator('[data-row="src/rates.ts"] > details');
+  await expect(file).toBeVisible();
+  if (!(await file.evaluate((el: HTMLDetailsElement) => el.open))) await file.locator('> summary').click();
+
+  const shut = page.getByRole('button', { name: new RegExp(`^Fermer l’onglet ${next.title}`) });
+  const withdraw = () => sheet(page).getByRole('button', { name: 'Retirer la correction 1' }).click();
+  const closeTab = async () => {
+    await shut.click();
+    await expect(shut).toHaveCount(0);
+  };
+  const key = (repeat = false) =>
+    page.evaluate((repeat) => {
+      const event = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, repeat, bubbles: true, cancelable: true });
+      document.activeElement!.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, repeat);
+
+  // Tab closed first, correction withdrawn second: correction comes back first, then tab.
+  await corrects(page, 9, 'Garde le jour.');
+  await closeTab();
+  await withdraw();
+  await expect(boxes(page)).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  await expect(boxes(page)).toHaveCount(1);
+  await expect(shut).toHaveCount(0);
+  await sheet(page).locator('h1').focus();
+  await page.keyboard.press('Control+z');
+  await expect(shut).toHaveCount(1);
+
+  // Correction withdrawn first, tab closed second: tab comes back first, repeat does not undo the correction.
+  await withdraw();
+  await expect(boxes(page)).toHaveCount(0);
+  await closeTab();
+  await page.keyboard.press('Control+z');
+  await expect(shut).toHaveCount(1);
+  await expect(boxes(page)).toHaveCount(0);
+  expect(await key(true), 'holding Ctrl+Z takes no second thing back').toBe(true);
+  await expect(boxes(page)).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  await expect(boxes(page)).toHaveCount(1);
+  await sheet(page).locator('h1').focus();
+  expect(await key(), 'nothing left to undo leaves Ctrl+Z alone').toBe(false);
+
+  // A key already handled elsewhere is not taken by the window undo.
+  await closeTab();
+  await page.evaluate(() => {
+    const hold = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.key.toLowerCase() !== 'z') return;
+      e.preventDefault();
+      window.removeEventListener('keydown', hold, { capture: true });
+    };
+    window.addEventListener('keydown', hold, { capture: true });
+  });
+  await page.keyboard.press('Control+z');
+  await expect(shut).toHaveCount(0);
+});

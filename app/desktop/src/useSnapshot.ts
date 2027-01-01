@@ -235,6 +235,7 @@ export function useSnapshot() {
               planning: false,
               proofs: false,
               personalDetail: false,
+              checkLog: false,
               reviewRequest: false,
               attention: false,
               access: false,

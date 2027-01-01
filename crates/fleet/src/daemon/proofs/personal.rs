@@ -14,6 +14,7 @@ struct Read {
     files: Option<usize>,
     demo: Option<bool>,
     base: Option<String>,
+    check: Option<String>,
     since: Option<String>,
 }
 
@@ -79,14 +80,14 @@ const DEMO: &str = "query Preview($owner:String!,$name:String!,$number:Int!) {
   }
 }";
 
-fn is_bidi(c: char) -> bool {
+pub(super) fn is_bidi(c: char) -> bool {
     matches!(
         c,
         '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
     )
 }
 
-fn https_url(v: &Value) -> Value {
+pub(super) fn https_url(v: &Value) -> Value {
     let Some(u) = v.as_str() else {
         return Value::Null;
     };
@@ -284,12 +285,16 @@ impl Proofs {
         let mut r: Read = serde_json::from_value(input).map_err(|_| invalid())?;
         r.repo.make_ascii_lowercase();
         let url = format!("https://github.com/{}/pull/{}", r.repo, r.number);
+        let modes = usize::from(r.files.is_some() || r.since.is_some())
+            + usize::from(r.demo.is_some())
+            + usize::from(r.check.is_some());
         if r.epoch != self.db.journal_epoch()?
             || !sha(&r.head)
             || pr_ref(&url) != Some((r.number, Some(r.repo.clone())))
             || r.repo.split('/').any(|p| matches!(p, "." | ".."))
             || r.files.is_some_and(|p| !(1..=150).contains(&p))
-            || (r.demo.is_some() && (r.files.is_some() || r.since.is_some()))
+            || r.check.as_deref().is_some_and(|c| !bounded(c, 1024))
+            || modes > 1
         {
             return Err(invalid());
         }
@@ -298,6 +303,9 @@ impl Proofs {
             repo: r.repo,
             number: r.number,
         };
+        if let Some(check) = r.check {
+            return self.check_log(&k, &r.head, r.base.as_deref(), &check).await;
+        }
         if let Some(since) = r.since.as_deref() {
             return self
                 .since_read(&k, &r.head, r.base.as_deref(), since, r.files.unwrap_or(1))

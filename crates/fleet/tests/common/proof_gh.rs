@@ -156,8 +156,178 @@ pub fn answer(root: &Path, call: &Call) -> Reply {
             }
             send(&body)
         }
-        _ => kept(root, path),
+        _ => {
+            if let Some(rest) = path.strip_prefix("actions/jobs/") {
+                method("GET");
+                return job_answer(root, call, rest, pull);
+            }
+            kept(root, path)
+        }
     }
+}
+
+fn has_escape_sequence(bytes: &[u8]) -> bool {
+    bytes.contains(&0x1b) || bytes.windows(2).any(|w| w == [0xc2, 0x9b])
+}
+
+/// Answers GitHub Actions job metadata and log endpoints for offline check-log tests.
+fn job_answer(root: &Path, call: &Call, rest: &str, mut pull: Value) -> Reply {
+    let has = |name: &str| root.join(name).exists();
+    if let Some(id) = rest.strip_suffix("/logs") {
+        let allow_escape = call
+            .argv
+            .iter()
+            .any(|arg| arg == "--allow-escape-sequences");
+        if has("old_gh") && allow_escape {
+            return Reply {
+                stderr: "unknown flag: --allow-escape-sequences\n".into(),
+                status: 1,
+                ..Reply::default()
+            };
+        }
+        if has("push_on_log") {
+            pull["headRefOid"] = json!("e".repeat(40));
+            save(root, "pull", &pull.to_string());
+        }
+        if has("base_on_log") {
+            pull["baseRefOid"] = json!("d".repeat(40));
+            save(root, "pull", &pull.to_string());
+        }
+        if has("withdraw_on_log") {
+            pull["reviewRequests"] = json!({ "pageInfo": { "hasNextPage": false }, "nodes": [] });
+            save(root, "pull", &pull.to_string());
+        }
+        if has("expired_log") {
+            return Reply {
+                stdout: json!({"message": "Gone"}).to_string(),
+                stderr: "gh: Gone (HTTP 410)\n".into(),
+                status: 1,
+                ..Reply::default()
+            };
+        }
+        if has("log_offline") || has("offline") {
+            return Reply {
+                stderr: "gh: HTTP 503\n".into(),
+                status: 1,
+                ..Reply::default()
+            };
+        }
+        if has("log_over_32mib") {
+            return Reply {
+                stdout: "2026-12-15T10:00:15.0000000Z verbose build output line 0123456789abcdef0123456789abcdef\n".into(),
+                repeat: 400_000,
+                ..Reply::default()
+            };
+        }
+        if has("log_late_step") {
+            let line =
+                "2026-12-15T10:00:02.0000000Z setup output line 0123456789abcdef0123456789abcdef\n";
+            let mut out = String::with_capacity(2_600_000);
+            while out.len() < 2_500_000 {
+                out.push_str(line);
+            }
+            out.push_str("2026-12-15T10:00:15.0000000Z late step context\n");
+            out.push_str("2026-12-15T10:00:16.0000000Z ##[error]late failure\n");
+            out.push_str("2026-12-15T10:00:26.0000000Z post step\n");
+            return Reply {
+                stdout: out,
+                ..Reply::default()
+            };
+        }
+        if has("log_spanning_2mib") {
+            let setup =
+                "2026-12-15T10:00:02.0000000Z setup output line 0123456789abcdef0123456789abcdef\n";
+            let body = "2026-12-15T10:00:14.0000000Z compiling crate output 0123456789abcdef0123456789abcdef\n";
+            let mut out = String::with_capacity(3_100_000);
+            while out.len() < 1_000_000 {
+                out.push_str(setup);
+            }
+            while out.len() < 3_000_000 {
+                out.push_str(body);
+            }
+            out.push_str("2026-12-15T10:00:18.0000000Z real failing test\n");
+            out.push_str("2026-12-15T10:00:19.0000000Z ##[error]spanning failure\n");
+            out.push_str("2026-12-15T10:00:26.0000000Z post step\n");
+            return Reply {
+                stdout: out,
+                ..Reply::default()
+            };
+        }
+        let raw_path = root.join(format!("log_raw_{id}"));
+        if raw_path.exists() {
+            let bytes = fs::read(raw_path).expect("raw log bytes");
+            if !allow_escape && has_escape_sequence(&bytes) {
+                return Reply {
+                    stderr: "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway\n".into(),
+                    status: 1,
+                    ..Reply::default()
+                };
+            }
+            return Reply {
+                raw_stdout: Some(bytes),
+                ..Reply::default()
+            };
+        }
+        let text_path = root.join(format!("log_{id}"));
+        let text = if text_path.exists() {
+            fs::read_to_string(text_path).expect("log text")
+        } else {
+            "2026-12-15T10:00:15.0000000Z test failed\n2026-12-15T10:00:16.0000000Z ##[error]Process completed with exit code 1.\n".into()
+        };
+        if !allow_escape && has_escape_sequence(text.as_bytes()) {
+            return Reply {
+                stderr: "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway\n".into(),
+                status: 1,
+                ..Reply::default()
+            };
+        }
+        return Reply {
+            stdout: text,
+            ..Reply::default()
+        };
+    }
+    if has("job_offline") || has("offline") {
+        return failed();
+    }
+    let job_path = root.join(format!("job_{rest}"));
+    if job_path.exists() {
+        return send(&parsed(root, &format!("job_{rest}")));
+    }
+    let job_id: i64 = rest.parse().expect("numeric job id");
+    send(&json!({
+        "id": job_id,
+        "head_sha": pull["headRefOid"],
+        "status": "completed",
+        "conclusion": "failure",
+        "name": "tests",
+        "html_url": format!("https://github.com/acme/app/actions/runs/10/job/{job_id}"),
+        "steps": [
+            {
+                "name": "Set up job",
+                "status": "completed",
+                "conclusion": "success",
+                "number": 1,
+                "started_at": "2026-12-15T10:00:00Z",
+                "completed_at": "2026-12-15T10:00:05Z"
+            },
+            {
+                "name": "Run tests",
+                "status": "completed",
+                "conclusion": "failure",
+                "number": 2,
+                "started_at": "2026-12-15T10:00:10Z",
+                "completed_at": "2026-12-15T10:00:20Z"
+            },
+            {
+                "name": "Post Checkout",
+                "status": "completed",
+                "conclusion": "success",
+                "number": 3,
+                "started_at": "2026-12-15T10:00:25Z",
+                "completed_at": "2026-12-15T10:00:30Z"
+            }
+        ]
+    }))
 }
 
 /// What the calls above left behind.

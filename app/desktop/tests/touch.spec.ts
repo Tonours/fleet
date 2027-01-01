@@ -1289,6 +1289,8 @@ test('Enter starts a line, the button sends, so does Ctrl Enter, and no key is o
   const keys = page.locator('kbd:visible');
   await page.locator('[data-part=close-exchange]').tap();
   await page.getByRole('radio').first().tap();
+  await expect(page.getByRole('radio').first()).toBeChecked();
+  await awake(page);
   await expect(keys).toHaveCount(0);
   await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).tap();
   await expect(page.getByRole('region', { name: 'PR GitHub' })).toBeVisible();

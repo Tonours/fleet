@@ -150,6 +150,8 @@ export interface Desktop {
   planning?: boolean;
   proofs?: boolean;
   personalDetail?: boolean;
+  /** Reading the bounded log excerpt of one failed check on `desktop-personal`. */
+  checkLog?: boolean;
   sinceRead?: boolean;
   reviewRequest?: boolean;
   /** The owner's whole queue, negotiated apart from every other private method. */
@@ -273,7 +275,7 @@ export function memberPull({ pr }: Member): AgentPull | null {
   return pull?.number === pr?.number ? pull : null;
 }
 
-/** The row of « Mes PR » that shows a pull request, and the key of its group. */
+/** The GitHub overview row that shows a pull request, and the key of its group. */
 export function listedPull(pull: { repo: string; number: number } | null, board: Snapshot) {
   if (!pull) return null;
   for (const { key, items } of board.prs?.groups ?? []) {

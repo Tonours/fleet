@@ -2105,7 +2105,13 @@ for (const [what, width, height] of [
   test(`AC-2 · ${what} leaves once every question has shown again`, { tag: '@flow' }, async ({ page }) => {
     const linked = what.startsWith('the review');
     await page.setViewportSize({ width, height });
-    const rig = await open(page, undefined, true, true, { prepare: (chat) => linked || long(chat) });
+    const rig = await open(page, undefined, true, true, {
+      prepare: (chat) => {
+        if (!linked) return long(chat);
+        // Keep the first question out of sight at the foot of the compact review.
+        if (height >= 640) chat.decisions.item.options[0].label += '\nContacts\nDossiers\nÉquipes\nProjets\nMessages';
+      },
+    });
     if (linked) await reviewChoices(page);
     else await option(page).last().click();
     await awake(page);
@@ -2129,7 +2135,7 @@ for (const [what, width, height] of [
       for (const one of shown) read.add(one);
     };
     const send = card(page).getByRole('button', { name: /^Envoyer/ });
-    await send.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+    await (linked ? card(page) : send).evaluate((el) => el.scrollIntoView({ block: 'end' }));
     await expect(questions.first()).not.toBeInViewport();
     await send.click();
     await expect(questions.first()).toBeInViewport({ ratio: 1 });

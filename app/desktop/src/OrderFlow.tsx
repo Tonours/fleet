@@ -1,11 +1,9 @@
 import { ArrowUpRight, Check, Minus, X } from 'lucide-react';
 import { useId, useState, type ReactNode, type Ref, type SVGProps } from 'react';
-import { Disclosure } from '#components/disclosure';
 import { StatusLabel, StatusMark, type Tone } from '#components/status-label';
 import { Running } from '#components/turning';
 import { Button, usePast, type Variant } from '#components/ui/button';
 import { cn } from '#lib/utils';
-import { dateLabel } from './board';
 import type { Member } from './desktop';
 import { age, axes, contestedIn, expectationNames, factText, fails, isContested, isGiven, pieceName, say, severity, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
 import { objections, owedOf, sameVersion, waived, type Flow, type Heard, type Mark, type Place, type Step, type StepPhase } from './flow';
@@ -457,41 +455,14 @@ export function Reviews({ step, order, full }: Shown & { full?: FullOrder }) {
   );
 }
 
-/** How the order went: what came before its version, what it took, and its journal. */
-export function Course({ flow: { steps: [plan, code] }, order, full, now, started }: { flow: Flow; order: OrderRow; full?: FullOrder; now: string; started: boolean }) {
+/** How the order went: what came before its version, and what it took. What happened is told in its talk. */
+export function Course({ flow: { steps: [plan, code] }, order, started }: { flow: Flow; order: OrderRow; started: boolean }) {
   const counts = took(order.tally);
-  if (!started && !counts.length && !full?.facts.length) return null;
+  if (!started && !counts.length) return null;
   return (
     <Part step={started ? 'planning' : undefined} name="Parcours" says={counts.length ? `En tout : ${counts.join(', ')}.` : undefined}>
       {started && <Proofs pieces={[...plan.pieces, ...code.pieces.filter(isGiven)]} mark={plan.mark} />}
-      {!!full?.facts.length && <Journal order={full} now={now} />}
     </Part>
-  );
-}
-
-function Journal({ order, now }: { order: FullOrder; now: string }) {
-  // A look that changed nothing is no step of the order.
-  const facts = order.facts.filter(({ kind, phase }) => kind !== 'pull' || phase);
-  const [known] = useState(facts.length);
-  const rows = facts.map((fact, i) => (
-    <li key={i} className={i >= known ? 'arrive' : undefined}>
-      <time className="fact">{fact.at !== null && dateLabel(fact.at, now)}</time>
-      <span>{factText(fact)}</span>
-    </li>
-  ));
-  const latest = rows.slice(-8).reverse();
-  const older = rows.slice(0, -8).reverse();
-  return (
-    <section aria-label="Journal de l’ordre" className="order-journal">
-      <h3>Journal de l’ordre</h3>
-      <ol>{latest}</ol>
-      {(older.length > 0 || order.earlier > 0) && (
-        <Disclosure summary="Plus ancien" className="border-0">
-          <ol>{older}</ol>
-          {order.earlier > 0 && <p className="text-muted-foreground">Le début du journal n’est pas affiché.</p>}
-        </Disclosure>
-      )}
-    </section>
   );
 }
 

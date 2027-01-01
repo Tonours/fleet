@@ -1,5 +1,6 @@
-import { ChevronDown, CornerDownLeft, MessageSquare, X } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, type ReactElement, type ReactNode, type Ref, type RefObject } from 'react';
+import { ArrowDown, ChevronDown, CornerDownLeft, MessageSquare, X } from 'lucide-react';
+import { createRef, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, type ReactElement, type ReactNode, type Ref, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { FootLine } from '#components/foot-line';
 import { StatusLabel, StatusMark } from '#components/status-label';
 import { Stopped } from '#components/stopped';
@@ -10,16 +11,25 @@ import { movement } from './beside';
 import { dated } from './board';
 import { useCall } from './Call';
 import { isFinished, type Member, type Scope } from './desktop';
-import type { AgentTarget } from './dialogue';
-import { asks, briefly, flowOf, leftOf, optionalOf, provedOf, type Files, type Left, type Place, type State } from './flow';
-import { lower, pieceName, sinceOf, span, type OrderRow } from './factory';
+import { composing, type AgentTarget } from './dialogue';
+import { asks, briefly, cautionOf, flowOf, leftOf, optionalOf, provedOf, type Files, type Left, type Place, type State } from './flow';
+import { lower, pieceName, remarksOf, sinceOf, span, type FullOrder, type OrderRow } from './factory';
 import type { OrderActs } from './FactoryLine';
 import { Markdown } from './Markdown';
+import { inView } from './inView';
+import { beside, useMedia } from './media';
+import { behindModal } from './modal';
 import { moving } from './motion';
+import { useNewer } from './newer';
 import { Live, PullButton, Sigil, Since } from './OrderFlow';
+import { Thread } from './OrderThread';
+import { host } from './phone';
+import { taken } from './PullFiles';
 import { Ring } from './Ring';
+import { singleKeys, useSingleKeys } from './singleKeys';
 import { useStill } from './still';
 import { AtRest, Clamped, Notice, Said } from './Subject';
+import { threadOf } from './thread';
 import { WaitingLine } from './waiting-line';
 import type { ChatReference } from './writing';
 
@@ -44,6 +54,8 @@ interface Props {
   /** Says whose talk it is, once the talk has the whole page of a phone. */
   title: string;
   order: OrderRow;
+  /** What happened in it, once that is read. */
+  full?: FullOrder;
   state: State;
   /** Its agent, when Fleet sees it. */
   member?: Member;
@@ -68,19 +80,38 @@ interface Props {
   /** What stays at its top and at its bottom, for who measures them. */
   head: Ref<HTMLElement>;
   foot: Ref<HTMLDivElement>;
-  /** Where its talk goes on: at its end, on the page that a phone gives it. */
-  toEnd: () => void;
+  /** What holds the page that a phone gives to its talk, as something `comes` at its end. */
+  hold: (comes?: string, keep?: string) => void;
+  /** Where its talk goes on: at its end, on that page, or at a message that is under what is read. */
+  toEnd: (asks?: string) => void;
+  lead: (row: string) => void;
   /** What is left to its owner. */
   children: ReactNode;
 }
 
 /** At the right of an order: who works on it, what they say, and what is left to its owner. */
-export function Margin({ scope, title, order, state, member, by, skew, offline, shown, whole, talk, chief, onSent, folds, acts, told, field, head, foot, toEnd, children }: Props) {
-  const notes = useRef<HTMLDivElement>(null);
-  const still = useStill(notes);
+export function Margin({ scope, title, order, full, state, member, by, skew, offline, shown, whole, talk, chief, onSent, folds, acts, told, field, head, foot, hold, toEnd, lead, children }: Props) {
   const target = targetOf(scope, member?.generation ? { memberId: member.id, generation: member.generation, privateRoot: member.privateRoot ?? null } : null);
+  const identity = JSON.stringify(target);
+  const notes = useMemo(() => createRef<HTMLDivElement>(), [identity]);
+  const still = useStill(notes);
   const open = order.closedAt === null;
   const late = open && offline;
+  /** There is something to read of it: what was said, or what happened. */
+  const opens = !!target || !!full?.facts.length || whole;
+  const letters = useSingleKeys();
+  const key = useEffectEvent((e: KeyboardEvent) => {
+    if (!shown || !opens || e.key.toLowerCase() !== 't' || e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return;
+    if (!singleKeys() || composing(e) || behindModal(e) || !(e.target instanceof Element) || taken(e.target)) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    flushSync(() => talk(!whole));
+    if (adrift()) notes.current!.focus({ preventScroll: true });
+  });
+  useLayoutEffect(() => {
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, []);
   const { mark, word, gave } = late ? { mark: 'muted' as const, word: `${scope.lost ?? 'Hors connexion'}, état ${dated('de', scope.board.at, scope.board.at)}` } : doing(order, state, member);
   return (
     <aside aria-label="Son agent" className="order-margin">
@@ -88,8 +119,14 @@ export function Margin({ scope, title, order, state, member, by, skew, offline, 
         <div>
           {whole && <b data-part="whose">{title}</b>}
           <b data-part="who">{by}</b>
-          {(target || whole) && (
-            <Button variant="ghost" className="px-2 py-1 text-[0.78125rem]/4.5 font-normal" onClick={() => talk(!whole)}>
+          {opens && (
+            <Button
+              variant="ghost"
+              className="px-2 py-1 text-[0.78125rem]/4.5 font-normal"
+              aria-keyshortcuts={letters ? 'T' : undefined}
+              title={whole ? undefined : `Tout l’échange${letters ? ' (T)' : ''}`}
+              onClick={() => talk(!whole)}
+            >
               {whole ? <X aria-hidden className="size-4" /> : <MessageSquare aria-hidden className="size-4" />}
               {whole ? 'Fermer' : 'Échange'}
               {whole && <span className="sr-only"> l’échange</span>}
@@ -104,10 +141,11 @@ export function Margin({ scope, title, order, state, member, by, skew, offline, 
         {open && !late && (order.who === 'agent' || gave === 'goes on') && <Live member={member} skew={skew} />}
       </header>
       <Talk
-        key={JSON.stringify(target)}
+        key={identity}
         scope={scope}
         target={target}
         member={member}
+        full={full}
         name={by}
         late={late}
         shown={shown}
@@ -119,10 +157,17 @@ export function Margin({ scope, title, order, state, member, by, skew, offline, 
         acts={acts}
         told={told}
         notes={notes}
-        hold={still.hold}
-        toEnd={() => {
-          still.toEnd();
-          toEnd();
+        hold={(comes, keep) => {
+          still.hold(comes, keep);
+          hold(comes, keep);
+        }}
+        toEnd={(asks) => {
+          still.toEnd(asks);
+          toEnd(asks);
+        }}
+        lead={(row) => {
+          still.lead(row);
+          lead(row);
         }}
         field={field}
         foot={foot}
@@ -134,15 +179,14 @@ export function Margin({ scope, title, order, state, member, by, skew, offline, 
 }
 
 /** The words of an agent and the field to it. It holds for one exact agent. A letter draws nothing else again. */
-function Talk({ scope, target, member, name, late, shown, whole, talk, chief, onSent, folds, acts, told, notes, hold, toEnd, field, foot, children }: {
+function Talk({ scope, target, member, full, name, late, shown, whole, talk, chief, onSent, folds, acts, told, notes, hold, toEnd, lead, field, foot, children }: {
   scope: Scope;
   target: AgentTarget | null;
   name: string;
   /** Its words are those of an earlier hour. */
   late: boolean;
   notes: RefObject<HTMLDivElement | null>;
-  hold: () => void;
-} & Pick<Props, 'member' | 'shown' | 'whole' | 'talk' | 'chief' | 'onSent' | 'folds' | 'acts' | 'told' | 'toEnd' | 'field' | 'foot' | 'children'>) {
+} & Pick<Props, 'member' | 'full' | 'shown' | 'whole' | 'talk' | 'chief' | 'onSent' | 'folds' | 'acts' | 'told' | 'hold' | 'toEnd' | 'lead' | 'field' | 'foot' | 'children'>) {
   const now = scope.board.at;
   const finished = !member || isFinished(member);
   const stopped = scope.disabled || scope.board.paused ? `${scope.lost ?? 'Fleet en pause'} · Discussion suspendue.` : undefined;
@@ -151,29 +195,70 @@ function Talk({ scope, target, member, name, late, shown, whole, talk, chief, on
   const dialogue = useAgentDialogue({
     scope, target, name, moved: member ? movement(member) : '', shown, reads, often: !finished, onSent, onReferenced() {},
   });
-  const { entries, earlier, kept, take, pending, call, written, ready } = dialogue;
+  const { entries, kept, take, pending, call, written, ready } = dialogue;
+  const lines = whole ? threadOf(dialogue, full) : [];
   const focus = () => notes.current?.focus({ preventScroll: true });
   const letters = useRef(written);
+  /** Messages and facts arrive independently. The first reading of either is history. */
+  const drawn = useRef<{ keys: ReadonlySet<string>; messages: boolean; facts: boolean; loading: boolean }>(undefined);
+  const below = useRef<string>(undefined);
   useLayoutEffect(() => {
-    if (letters.current === written) hold();
+    const was = drawn.current;
+    drawn.current = whole ? {
+      keys: new Set(lines.map(({ key }) => key)),
+      messages: dialogue.done !== undefined || !!was?.messages,
+      facts: !!full,
+      loading: dialogue.loading,
+    } : undefined;
+    const came = was ? lines.filter((line) => {
+      if ('note' in line || was.keys.has(line.key)) return false;
+      if (!('said' in line)) return was.facts;
+      return was.messages && !was.loading && !dialogue.loading;
+    }) : [];
+    /** What the owner sends leads to the end by itself. */
+    const comes = came.find((line) => !('said' in line && line.said.kind === 'mine'))?.key;
+    const gap = lines.findIndex((line) => 'note' in line && line.note === 'gap');
+    const next = gap < 0 ? undefined : lines[gap + 1]?.key;
+    if (comes !== undefined || letters.current === written) hold(comes, next !== below.current ? below.current : undefined);
+    below.current = next;
     letters.current = written;
+    const timed = came.length > 0 && moving();
+    if (!timed) return;
+    for (const { key } of came) {
+      const row = notes.current!.querySelector<HTMLElement>(`[data-target="${CSS.escape(key)}"]`);
+      /** What holds the view reads the place of the row itself. */
+      if (row && inView(row)) for (const one of row.children) one.animate([{ opacity: 0, translate: '0 8px' }, {}], timed('settle', 'out'));
+    }
   });
   /** A message that leaves shows in the talk, with what becomes of it. */
   const sent = call === 'send' && pending;
   useLayoutEffect(() => {
     if (!sent) return;
     talk(true);
-    toEnd();
+    toEnd('request' + sent);
   }, [sent]);
-  const opened = useRef(whole);
+  const sided = useMedia(beside);
+  const opened = useRef({ whole: false, sided });
   useLayoutEffect(() => {
-    if (opened.current === whole) return;
-    opened.current = whole;
-    if (whole) toEnd();
+    const was = opened.current;
+    opened.current = { whole, sided };
+    if (was.whole === whole) {
+      if (whole && sided && !was.sided) toEnd();
+      return;
+    }
+    if (whole) toEnd(sent ? 'request' + sent : undefined);
     if (whole && adrift()) focus();
     const timed = moving();
     if (timed) notes.current!.animate([{ opacity: 0.3, translate: '0 8px' }, {}], timed('settle', 'out'));
-  }, [whole]);
+  }, [whole, sided]);
+  /** What came under what is read, once the page stands where it goes. */
+  const newer = useNewer(notes, entries, whole);
+  const falls = useFalls(!!newer);
+  const pill = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const timed = newer && moving();
+    if (timed) pill.current?.animate([{ translate: '0 8px' }, {}], timed('settle', 'out'));
+  }, [!newer]);
 
   /** What stops the field takes the focus away with it. */
   useLayoutEffect(() => {
@@ -196,20 +281,27 @@ function Talk({ scope, target, member, name, late, shown, whole, talk, chief, on
         className="order-notes"
       >
         <div>
-          {whole && earlier && (
-            <Button variant="outline" className="w-fit" disabled={!!call || !reads} waiting={dialogue.loading && 'Lecture…'} onClick={dialogue.before}>
-              Messages précédents
-            </Button>
-          )}
-          {whole && dialogue.partial && <p className="fact">Historique de travail partiel.</p>}
           {!whole && late && <p data-part="dated">Ce que tu lis date {dated('de', now, now)}. Son agent continue peut-être.</p>}
-          {whole
-            ? entries.map((entry) => <Said key={entry.key} entry={entry} now={now} past />)
-            : last && (
+          {whole ? (
+            lines.length > 0 && (
+              <Thread
+                lines={lines}
+                name={name}
+                now={now}
+                before={
+                  <Button variant="outline" className="w-fit" disabled={!!call || !reads} waiting={dialogue.loading && 'Lecture…'} onClick={dialogue.before}>
+                    Messages précédents
+                  </Button>
+                }
+              />
+            )
+          ) : (
+            last && (
                 <Clamped text={last.body} label="Tout lire" lines="under:max-h-40">
                   <Markdown body={last.body} />
                 </Clamped>
-              )}
+              )
+          )}
           {!whole && since.map((entry) => <Said key={entry.key} entry={entry} now={now} />)}
           {target ? (
             <Notice dialogue={dialogue} some={whole ? entries.length > 0 : !!last || since.length > 0} reads={reads} live={live} stopped={stopped} focus={focus} />
@@ -225,6 +317,25 @@ function Talk({ scope, target, member, name, late, shown, whole, talk, chief, on
         data-ready={(ready && !pending) || undefined}
       >
         {calls}
+        {whole && (
+          <div ref={pill} role="status" className="absolute inset-x-0 bottom-[calc(100%+0.625rem)] flex justify-center empty:hidden" onClickCapture={(e) => falls(e) && e.stopPropagation()}>
+            {newer && (
+              <button
+                type="button"
+                data-part="follow-latest"
+                className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-popover pr-3 pl-2.5 text-[0.78125rem]/4.5 font-medium text-foreground shadow-overlay hover:bg-surface-strong phone:pr-4 phone:pl-3"
+                onClick={() => {
+                  lead(newer.first);
+                  if (live && !host) field.current?.focus({ preventScroll: true });
+                  else focus();
+                }}
+              >
+                <ArrowDown aria-hidden className="size-4" />
+                {newer.count > 1 ? `${newer.count} nouveaux messages` : 'Un nouveau message'}
+              </button>
+            )}
+          </div>
+        )}
         {live ? (
           <AgentField dialogue={dialogue} name={name} field={field} stopped={stopped} write={() => folds && acts && talk(true)} />
         ) : (

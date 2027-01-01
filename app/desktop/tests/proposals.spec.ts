@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Proposal } from '../src/proposals';
 import { entries } from './queue';
-import { find, open } from './rig';
+import { find, open, poll } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -42,13 +42,69 @@ async function start(page: Page, over: Partial<Proposal> = {}, { decides = true 
 
 async function read(page: Page) {
   await rows(page).nth(1).click();
-  await expect(view(page).getByRole('heading', { name: 'Proposition', exact: true })).toBeFocused();
+  await expect(view(page).getByRole('heading', { name: /^Autoriser l’action/ })).toBeFocused();
 }
 
 async function approve(page: Page) {
+  await detail(page).getByRole('radio', { name: /Approuver/ }).check();
   await detail(page).getByRole('button', { name: 'Approuver…' }).click();
   await ask(page).getByRole('button', { name: 'Approuver' }).click();
 }
+
+test('An agreement starts without a choice and a digit only prepares the confirmation', { tag: '@flow' }, async ({ page }) => {
+  const { queue } = await start(page);
+  await read(page);
+  const proposal = detail(page);
+  await expect(proposal.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(proposal.getByRole('button', { name: 'Choisis une réponse' })).toBeDisabled();
+  // On AZERTY, the number row needs Shift to produce a digit.
+  await proposal.getByRole('heading', { level: 2 }).dispatchEvent('keydown', { key: '2', code: 'Digit2', shiftKey: true });
+  await expect(proposal.getByRole('radio', { name: /Refuser/ })).toBeChecked();
+  await page.keyboard.press('1');
+  await expect(proposal.getByRole('radio', { name: /Approuver/ })).toBeChecked();
+  await page.keyboard.press('Shift+Enter');
+  await expect(ask(page)).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(ask(page).getByRole('button', { name: 'Annuler' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(ask(page)).toHaveCount(0);
+  expect(queue.verdicts).toEqual([{ act: 'read', id: 'p1' }]);
+});
+
+test('A refusal keeps its reason and note after a restart and a failed send', { tag: '@flow' }, async ({ page }) => {
+  const { queue } = await start(page);
+  await read(page);
+  const proposal = detail(page);
+  await proposal.getByRole('radio', { name: /Refuser/ }).check();
+  await proposal.getByRole('combobox').selectOption('unneeded');
+  await proposal.getByRole('textbox').fill('Déjà fait hier.');
+  queue.restart();
+  await poll(page);
+  await expect(view(page)).toContainText('Fleet a redémarré');
+  await view(page).getByRole('button', { name: 'Recharger la liste' }).click();
+  await read(page);
+  await expect(proposal.getByRole('radio', { checked: true })).toHaveCount(0);
+  await proposal.getByRole('radio', { name: /Refuser/ }).check();
+  const kept = async () => {
+    await expect(proposal.getByRole('combobox')).toHaveValue('unneeded');
+    await expect(proposal.getByRole('textbox')).toHaveValue('Déjà fait hier.');
+  };
+  await kept();
+  const { decide } = queue;
+  queue.decide = (q) => (q.act === 'read' ? decide(q) : 'rejected');
+  await proposal.getByRole('textbox').press('Control+Enter');
+  await ask(page).getByRole('button', { name: 'Refuser' }).click();
+  const why = 'Fleet n’a pas pris cette décision. La proposition attend toujours.';
+  await expect(ask(page)).toContainText(why);
+  await ask(page).getByRole('button', { name: 'Annuler' }).click();
+  await expect(view(page)).toContainText(why);
+  await kept();
+  queue.decide = decide;
+  await proposal.getByRole('button', { name: 'Refuser…' }).click();
+  await ask(page).getByRole('button', { name: 'Refuser' }).click();
+  await expect(view(page)).toContainText('Proposition refusée.');
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((key) => key.endsWith('proposal:p1:draft')))).toBe(false);
+});
 
 test('a proposal is read whole before it is approved, once', { tag: '@flow' }, async ({ page }) => {
   const { queue } = await start(page);
@@ -63,13 +119,13 @@ test('a proposal is read whole before it is approved, once', { tag: '@flow' }, a
     /Première ligne\s+Seconde ligne/,
   ]);
   await expect(detail(page)).toContainText('pr-open');
-  const under = await detail(page).evaluate((section) => {
+  await expect.poll(() => detail(page).evaluate((section) => {
     const top = (el: Element) => el.getBoundingClientRect().top;
-    const button = [...section.querySelectorAll('button')].find((one) => one.textContent === 'Approuver…')!;
+    const button = section.querySelector('input[type=radio]')!;
     return top(button) > Math.max(...[...section.querySelectorAll('pre')].map(top));
-  });
-  expect(under).toBe(true);
+  })).toBe(true);
 
+  await detail(page).getByRole('radio', { name: /Approuver/ }).check();
   await detail(page).getByRole('button', { name: 'Approuver…' }).click();
   await expect(ask(page).getByRole('button', { name: 'Annuler' })).toBeFocused();
   await expect(ask(page)).toContainText('github.comment');
@@ -91,7 +147,7 @@ test('a verdict on its way waits on its button and holds the other one', { tag: 
   const waits = detail(page).locator('button[data-waiting]');
   await expect(waits).toHaveAccessibleName('Envoi…');
   await expect(waits).toBeFocused();
-  const other = detail(page).getByRole('button', { name: 'Refuser…' });
+  const other = detail(page).getByRole('radio', { name: /Refuser/ });
   await expect(other).toBeDisabled();
   await other.click({ force: true });
   await expect(ask(page)).toHaveCount(0);
@@ -103,12 +159,13 @@ test('a verdict on its way waits on its button and holds the other one', { tag: 
 test('a rejection needs a reason and carries the note', { tag: '@flow' }, async ({ page }) => {
   const { queue } = await start(page);
   await read(page);
-  await detail(page).getByRole('button', { name: 'Refuser…' }).click();
-  const confirm = ask(page).getByRole('button', { name: 'Refuser' });
+  await detail(page).getByRole('radio', { name: /Refuser/ }).click();
+  const confirm = detail(page).getByRole('button', { name: 'Refuser…' });
   await expect(confirm).toBeDisabled();
-  await ask(page).getByRole('combobox', { name: 'Raison' }).selectOption('unneeded');
-  await ask(page).getByRole('textbox').fill('  Déjà fait  ');
+  await detail(page).getByRole('combobox', { name: 'Raison' }).selectOption('unneeded');
+  await detail(page).getByRole('textbox').fill('  Déjà fait  ');
   await confirm.click();
+  await ask(page).getByRole('button', { name: 'Refuser' }).click();
   await expect(view(page).getByText('Proposition refusée.')).toBeVisible();
   await expect(rows(page)).toHaveCount(2);
   await expect(view(page).getByText('Déjà fait')).toHaveCount(0);
@@ -142,9 +199,10 @@ for (const [status, said] of [
     await read(page);
     queue.proposals!.p1.status = status;
     queue.items = queue.items.filter(({ ids }) => !ids.includes('p1'));
+    await detail(page).getByRole('radio', { name: /Refuser/ }).click();
+    await detail(page).getByRole('combobox', { name: 'Raison' }).selectOption('unneeded');
+    await detail(page).getByRole('textbox').fill('Déjà fait.\n  Vois la #41.');
     await detail(page).getByRole('button', { name: 'Refuser…' }).click();
-    await ask(page).getByRole('combobox', { name: 'Raison' }).selectOption('unneeded');
-    await ask(page).getByRole('textbox').fill('Déjà fait.\n  Vois la #41.');
     await ask(page).getByRole('button', { name: 'Refuser' }).click();
     await expect(view(page).getByText(said)).toBeVisible();
     await expect(rows(page)).toHaveCount(2);
@@ -169,14 +227,15 @@ for (const [name, args, names, said] of [
 test('a note is counted in characters, as the daemon counts it', { tag: '@flow' }, async ({ page }) => {
   const { queue } = await start(page);
   await read(page);
-  await detail(page).getByRole('button', { name: 'Refuser…' }).click();
-  const confirm = ask(page).getByRole('button', { name: 'Refuser' });
-  await ask(page).getByRole('combobox', { name: 'Raison' }).selectOption('other');
-  await ask(page).getByRole('textbox').fill('🙂'.repeat(1001));
-  await expect(ask(page).getByText(/^1 caractère de trop, 1\s000 au plus$/)).toBeVisible();
+  await detail(page).getByRole('radio', { name: /Refuser/ }).click();
+  const confirm = detail(page).getByRole('button', { name: 'Refuser…' });
+  await detail(page).getByRole('combobox', { name: 'Raison' }).selectOption('other');
+  await detail(page).getByRole('textbox').fill('🙂'.repeat(1001));
+  await expect(detail(page).getByText(/^1 caractère de trop, 1\s000 au plus$/)).toBeVisible();
   await expect(confirm).toBeDisabled();
-  await ask(page).getByRole('textbox').fill('🙂'.repeat(1000));
+  await detail(page).getByRole('textbox').fill('🙂'.repeat(1000));
   await confirm.click();
+  await ask(page).getByRole('button', { name: 'Refuser' }).click();
   await expect(view(page).getByText('Proposition refusée.')).toBeVisible();
   expect(queue.verdicts.at(-1)).toMatchObject({ note: '🙂'.repeat(1000) });
 });
@@ -242,6 +301,7 @@ test('what somebody else decided is said as such', { tag: '@flow' }, async ({ pa
 test('a configuration says that Fleet restarts', { tag: '@flow' }, async ({ page }) => {
   await start(page, { tool: 'fleet.config', args: { file: 'fleet.toml', content: '[slack]\nenabled = true\n' } });
   await read(page);
+  await detail(page).getByRole('radio', { name: /Approuver/ }).check();
   await detail(page).getByRole('button', { name: 'Approuver…' }).click();
   await expect(ask(page)).toContainText('puis la recharge ou redémarre');
   await ask(page).getByRole('button', { name: 'Approuver' }).click();
@@ -291,7 +351,7 @@ test('a proposal reads and answers at the width of a phone', { tag: '@flow' }, a
   await start(page, { args: { url: 'https://example.com/' + 'a'.repeat(300), body: 'Texte\n'.repeat(40) } });
   await read(page);
   await page.screenshot({ path: info.outputPath('phone.png') });
-  const button = detail(page).getByRole('button', { name: 'Approuver…' });
+  const button = detail(page).getByRole('radio', { name: /Approuver/ });
   await expect(button).not.toBeInViewport();
   await button.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('phone-end.png') });

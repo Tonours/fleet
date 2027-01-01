@@ -904,9 +904,9 @@
       --one: clamp(var(--room), 100vw * var(--first, 5 / 11), 100vw - var(--room));
       grid-template-columns: var(--one) minmax(0, 1fr);
     }
-    [data-part=split]:has([data-part=workspace][data-gone]) > [data-line='0'] { display: none }
+    [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-gone]) > [data-line='0'] { display: none }
     /* The owner hid the second column: the first one takes its room, and what it holds stands in the middle. */
-    [data-part=split][data-columns]:has([data-part=workspace][data-gone]) {
+    [data-part=split][data-columns]:has(> :where(#main-pane) [data-part=workspace][data-gone]) {
       grid-template-columns: minmax(0, 1fr);
       > #main-pane { --inset: max(var(--column), calc((100vw - var(--alone)) / 2)) }
     }
@@ -921,7 +921,7 @@
       --one: clamp(var(--room), 100vw * var(--first, 5 / 15), var(--both) - var(--room));
       grid-template-columns: var(--one) calc(var(--both) - var(--one)) minmax(0, 1fr);
     }
-    [data-part=split][data-columns]:has([data-part=workspace][data-gone]) {
+    [data-part=split][data-columns]:has(> :where(#main-pane) [data-part=workspace][data-gone]) {
       --both: clamp(var(--room), 100vw * var(--second, 11 / 15), 100vw - var(--room));
       grid-template-columns: var(--both) 0 minmax(0, 1fr);
       > #main-pane { --inset: max(var(--column), calc((var(--both) - var(--alone)) / 2)) }
@@ -933,31 +933,31 @@
   @media (width < 75rem) {
     /* It leaves what it covers out of the tab order and shortcuts, once it has read its opener there. */
     [data-part=split][data-columns]:has(> #side-pane > aside[data-settled]) > #main-pane { visibility: hidden }
-    :is(#side-pane > aside, [data-part=back-leave]) > [data-part=head] {
+    :is(#side-pane > aside, [data-back-leave]) > [data-part=head] {
       gap: 0.5rem;
       min-height: 3rem;
       padding-block: 0;
       @variant phone { gap: 0.25rem; min-height: 3.25rem }
     }
-    :is(#side-pane > aside, [data-part=back-leave]) > [data-part=head] h2 { font-size: 0.875rem; line-height: 1.25rem }
+    :is(#side-pane > aside, [data-back-leave]) > [data-part=head] h2 { font-size: 0.875rem; line-height: 1.25rem }
   }
   /* The factory: its orders on the left, the conversation on the right. Under 75rem it is alone, and so is the sheet of an order. */
   [data-part=split] > #factory-pane { display: none; min-width: 0; min-height: 0 }
-  [data-part=split]:has([data-part=workspace][data-factory]) > #factory-pane { display: block; grid-area: 1 / 1 }
-  [data-part=split]:has([data-part=workspace][data-factory]) [data-part=priority] { display: none }
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-factory]) > #factory-pane { display: block; grid-area: 1 / 1 }
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-factory]) [data-part=priority] { display: none }
   @media (width < 75rem) {
-    [data-part=split]:has([data-part=workspace][data-factory]) > #main-pane { display: none }
+    [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-factory]) > #main-pane { display: none }
   }
-  [data-part=split]:has([data-part=workspace][data-sheet]) > #main-pane { display: none }
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-sheet]) > #main-pane { display: none }
   @media (min-width: 75rem) {
-    [data-part=split]:has([data-part=workspace][data-factory]:not([data-sheet])) {
+    [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-factory]:not([data-sheet])) {
       grid-template-columns: minmax(0, 1fr) clamp(24rem, 26vw, 34rem);
       > #main-pane { --inset: 1.5rem; grid-area: 1 / 2; border-left: 1px solid var(--border) }
     }
   }
   /* The day: what waits on the left, the conversation on the right. In one column only its field is left, under the day. */
   [data-part=split] > #day-pane { display: none; min-width: 0; min-height: 0 }
-  [data-part=split]:has([data-part=workspace][data-day]) > #day-pane {
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-day]) > #day-pane {
     display: grid;
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     grid-area: 1 / 1;
@@ -972,14 +972,14 @@
     opacity: 0;
     pointer-events: none;
   }
-  [data-part=split]:has([data-part=workspace][data-day]) > #main-pane {
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-day]) > #main-pane {
     /* The ground of the bar. */
     --secondary: var(--rail);
     --accent: var(--rail);
     --background: var(--surface-subtle);
     background: var(--background);
   }
-  [data-part=split]:has([data-part=workspace][data-day]:not([data-exchange])) {
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-day]:not([data-exchange])) {
     @variant under {
       grid-template-rows: minmax(0, 1fr) auto;
       > #main-pane { --inset: var(--column); grid-area: 2 / 1; container-type: inline-size; border-top: 1px solid var(--border); overflow: visible }
@@ -987,7 +987,7 @@
       @variant phone { > #main-pane { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) } }
     }
   }
-  [data-part=split]:has([data-part=workspace][data-day][data-exchange]) {
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-day][data-exchange]) {
     @variant under {
       grid-template-rows: minmax(0, 1fr);
       > #day-pane { visibility: hidden }
@@ -995,7 +995,7 @@
       @variant phone { > #main-pane { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) } }
     }
   }
-  [data-part=split]:has([data-part=workspace][data-day]) {
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-day]) {
     @variant beside {
       grid-template-columns: minmax(0, 1fr) clamp(18.75rem, 7rem + 20vw, 24rem);
       > #main-pane { --inset: 1.25rem; grid-area: 1 / 2; border-left: 1px solid var(--border) }
@@ -1029,7 +1029,7 @@
     }
     [data-stays] > [data-part=time] { animation-play-state: paused }
   }
-  [data-part=workspace]:is([data-day], [data-warm-day], [data-peek-day]) {
+  [data-part=workspace]:is([data-day], [data-warm-day=strip], [data-peek-day]) {
     [data-part=opening] > [data-part=head] { flex-wrap: wrap; row-gap: 0.25rem }
     &:not([data-exchange]) {
       @variant under {
@@ -1045,10 +1045,30 @@
     @variant beside { .foot { position: sticky; bottom: 0; z-index: 10 } }
     &[data-exchange] { .foot { position: sticky; bottom: 0; z-index: 10 } }
   }
-  /* Keep the behind sheet and Chief strip already laid out (opacity: 0, inert) so starting a back gesture does zero layout/style rebuild. */
-  [data-part=split]:has([data-part=workspace][data-warm-day]) {
+  /* Keep the behind sheet and Chief strip already laid out (opacity: 0, inert, aria-hidden) on Android so starting a back gesture does zero layout/style/paint rebuild. */
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-warm-day]) {
     overflow: hidden;
     background: var(--background);
+    > #day-pane {
+      display: grid;
+      grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+      grid-area: 1 / 1;
+      z-index: 0;
+      isolation: isolate;
+      opacity: 0;
+      pointer-events: none;
+      contain: layout style;
+    }
+  }
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-warm-day=pane]) > #main-pane {
+    grid-area: 1 / 1 / -1 / -1;
+    z-index: 2;
+    isolation: isolate;
+    overflow: hidden;
+    background: var(--background);
+    will-change: transform;
+  }
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-warm-day=strip]) {
     > #factory-pane {
       grid-area: 1 / 1 / -1 / -1;
       z-index: 2;
@@ -1064,16 +1084,6 @@
       overflow: hidden;
       will-change: transform;
     }
-    > #day-pane {
-      display: grid;
-      grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-      grid-area: 1 / 1;
-      z-index: 0;
-      isolation: isolate;
-      opacity: 0;
-      pointer-events: none;
-      contain: layout style;
-    }
     @variant under {
       grid-template-rows: minmax(0, 1fr) auto;
       > #main-pane {
@@ -1084,6 +1094,7 @@
         opacity: 0;
         pointer-events: none;
         contain: layout style;
+        container-type: inline-size;
         overflow: visible;
       }
       > #main-pane > main { overflow: visible }
@@ -1102,7 +1113,7 @@
     }
   }
   /* Shared theme tokens for the warm/peeking Chief strip so adding `data-leaving=day` never invalidates inherited custom properties. */
-  [data-part=split]:is([data-leaving=day], :has([data-part=workspace][data-warm-day])) > #main-pane {
+  [data-part=split]:is([data-leaving=day], :has(> :where(#main-pane) [data-part=workspace][data-warm-day=strip])) > #main-pane {
     --secondary: var(--rail);
     --accent: var(--rail);
     --background: var(--surface-subtle);
@@ -1134,8 +1145,11 @@
         z-index: 1 !important;
         isolation: isolate;
         pointer-events: none;
+        container-type: inline-size;
+        overflow: visible;
         animation: none !important;
       }
+      > #main-pane[data-layer=under-foot] > main { overflow: visible }
     }
     @variant beside {
       grid-template-columns: minmax(0, 1fr) clamp(18.75rem, 7rem + 20vw, 24rem);
@@ -1155,14 +1169,19 @@
   [data-part=split][data-leaving=side] > #side-pane { display: contents !important }
   #day-pane > [data-kept-hidden][data-peek-shown],
   [data-layer=under][data-kept-hidden] { opacity: 1 !important }
-  [data-stack] {
+  [data-stack=''] {
     position: relative;
     display: grid !important;
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     overflow: hidden;
     background: var(--background);
   }
-  [data-stack] > :is([data-layer], [data-part=back-leave]) { grid-area: 1 / 1 }
+  [data-stack=plain] {
+    position: relative;
+    overflow: hidden;
+    background: var(--background);
+  }
+  [data-stack=''] > :is([data-layer], [data-back-leave]) { grid-area: 1 / 1 }
   #back-shade {
     position: absolute;
     inset: 0;
@@ -1211,7 +1230,7 @@
     visibility: hidden !important;
     pointer-events: none !important;
   }
-  [data-part=back-leave] {
+  [data-back-leave] {
     position: relative;
     min-width: 0;
     min-height: 0;

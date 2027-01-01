@@ -354,7 +354,7 @@ async function playPredictiveBack() {
         assert.ok(ev.some((e) => e.phase === 'start' && e.edge === expectedEdge), `${label} edge start event (${JSON.stringify(ev)})`);
         assert.ok(ev.some((e) => e.phase === 'commit'), `${label} edge commit event (${JSON.stringify(ev)})`);
         await until('exit settled', () =>
-          page.evaluate('!document.querySelector("[data-back-shade]") && !document.querySelector("[data-part=back-leave]") && (history.state?.entries ?? 0) === 0'),
+          page.evaluate('!document.querySelector("[data-back-shade]") && !document.querySelector("[data-back-leave]") && (history.state?.entries ?? 0) === 0'),
         10_000);
         done = true;
         break;

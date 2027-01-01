@@ -1361,13 +1361,15 @@ export function Conversation({
     } finally {
       if (alive.current) {
         setHalting(false);
-        onToField(composerInput.current);
+        if (!composerInput.current?.closest('[inert]')) onToField(composerInput.current);
       }
     }
   }
   const haltKey = useEffectEvent((e: KeyboardEvent) => {
     if (e.key !== '.' || !(e.metaKey || e.ctrlKey) || e.altKey || composing(e) || behindModal(e)) return;
-    if (!stoppable || !composerInput.current?.checkVisibility()) return;
+    if (!active || !stoppable) return;
+    const input = composerInput.current;
+    if (!input || input.closest('[inert]') || !input.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return;
     e.preventDefault();
     if (!e.repeat) void halt();
   });
@@ -1489,7 +1491,7 @@ export function Conversation({
     if (reads.current.delete(read) && accepted.length && alive.current) {
       const now = latest.current;
       setAttachments((prev) => housed([...prev, ...accepted], now));
-      composerInput.current?.focus({ preventScroll: true });
+      if (!composerInput.current?.closest('[inert]')) composerInput.current?.focus({ preventScroll: true });
     }
   }
 

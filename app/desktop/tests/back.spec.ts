@@ -490,7 +490,7 @@ test.describe('predictive back gesture', () => {
     await commitBack(page);
 
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
-    await expect(page.locator('[data-part=back-leave]')).toHaveCount(0);
+    await expect(page.locator('[data-back-leave]')).toHaveCount(0);
     await expect(page.locator('[data-back-shade]')).toHaveCount(0);
 
     await find(page, 'Nora');
@@ -498,7 +498,7 @@ test.describe('predictive back gesture', () => {
     await expect(page.getByRole('textbox', { name: /Message direct à Nora/ })).toHaveValue('Garde ce brouillon au retour');
   });
 
-  test('linked order, agent-to-order, and listed-behind-agent show the real page behind', { tag: '@flow' }, async ({ page }) => {
+  test('non-warm returns slide over plain ground while warm returns show the live page behind', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
     const dark = order('dark', 'building', now, { title: 'Thème sombre', threadId: 't-dark' });
     const exporter = order('export', 'building', now, { title: 'Exporter', threadId: 't-export' });
@@ -514,7 +514,7 @@ test.describe('predictive back gesture', () => {
       },
     });
 
-    // Agent -> link to Order -> mid-gesture shows Agent behind Order.
+    // Agent -> link to Order -> non-warm behind page slides over plain ground without building Agent at start, then lands on Agent.
     await find(page, 'Nora');
     await expect(name(page)).toHaveText('Nora');
     await page.getByRole('link', { name: 'Ouvrir l’ordre Thème sombre' }).tap();
@@ -522,19 +522,20 @@ test.describe('predictive back gesture', () => {
 
     await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 260 });
     await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 260 });
-    await expect(page.locator('[data-layer=under]')).toContainText('Nora');
+    await expect(page.locator('[data-layer=front]')).toBeAttached();
+    await expect(page.locator('[data-layer=under]')).toHaveCount(0);
     await commitBack(page);
     await expect(name(page)).toHaveText('Nora');
     await expect(page.locator('[data-back-shade]')).toHaveCount(0);
 
-    // Back from Agent to Aujourd'hui.
+    // Back from Agent to Aujourd'hui (warm behind page).
     await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 260 });
     await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 260 });
     await expect(page.locator('[data-layer=under]')).toContainText('Quatre travaux t’attendent');
     await commitBack(page);
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
 
-    // Order A -> link to Order B -> mid-gesture shows Order A behind Order B.
+    // Order A -> link to Order B -> non-warm behind order slides over plain ground and cancels cleanly.
     await page.locator('[data-work]').filter({ hasText: 'Exporter' }).getByRole('button').first().tap();
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter' })).toBeVisible();
     await page.getByRole('button', { name: 'Échange', exact: true }).tap();
@@ -543,12 +544,13 @@ test.describe('predictive back gesture', () => {
 
     await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 260 });
     await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 260 });
-    await expect(page.locator('[data-layer=under]')).toContainText('Exporter');
+    await expect(page.locator('[data-layer=front]')).toBeAttached();
+    await expect(page.locator('[data-layer=under]')).toHaveCount(0);
     await backEvent(page, { phase: 'cancel' });
     await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
     await expect(page.locator('[data-back-shade]')).toHaveCount(0);
 
-    // Machine -> Order -> mid-gesture shows Machine behind Order -> commit -> Machine -> mid-gesture shows Aujourd'hui behind Machine.
+    // Machine -> Order (non-warm plain ground) -> commit -> Machine -> mid-gesture shows warm Aujourd'hui behind Machine.
     await commitBack(page);
     await commitBack(page);
     await commitBack(page);
@@ -560,7 +562,8 @@ test.describe('predictive back gesture', () => {
 
     await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 260 });
     await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 260 });
-    await expect(page.locator('[data-layer=under]')).toContainText('atelier');
+    await expect(page.locator('[data-layer=front]')).toBeAttached();
+    await expect(page.locator('[data-layer=under]')).toHaveCount(0);
     await commitBack(page);
     await expect(page.getByRole('heading', { level: 1, name: 'atelier' })).toBeVisible();
 
@@ -718,7 +721,7 @@ test.describe('predictive back gesture', () => {
       for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
       const dayEl = document.querySelector<HTMLElement>('[data-part=day]');
       const front = document.getElementById('factory-pane')!;
-      const leave = document.querySelector<HTMLElement>('[data-part=back-leave]');
+      const leave = document.querySelector<HTMLElement>('[data-back-leave]');
       return {
         dayVisible: !!dayEl && dayEl.getBoundingClientRect().height > 100 && getComputedStyle(dayEl).visibility === 'visible' && parseFloat(getComputedStyle(dayEl).opacity) > 0.5,
         frontVisible: getComputedStyle(front).visibility !== 'hidden' && getComputedStyle(front).display !== 'none',
@@ -746,7 +749,7 @@ test.describe('predictive back gesture', () => {
     expect(after.dayMounts).toBeLessThanOrEqual(1);
     expect(after.anims).toEqual([]);
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
-    await expect(page.locator('[data-part=back-leave]')).toHaveCount(0);
+    await expect(page.locator('[data-back-leave]')).toHaveCount(0);
     await expect(page.locator('[data-back-shade]')).toHaveCount(0);
   });
 
@@ -814,7 +817,7 @@ test.describe('predictive back gesture', () => {
     expect(await page.locator('[data-layer=under] input[name]').count()).toBe(0);
 
     await backEvent(page, { phase: 'commit' });
-    expect(await page.locator('[data-part=back-leave] [name]').count()).toBe(0);
+    expect(await page.locator('[data-back-leave] [name]').count()).toBe(0);
     await page.evaluate(async () => {
       const moved = new Promise((heard) => addEventListener('popstate', heard, { once: true }));
       history.back();
@@ -952,5 +955,325 @@ test.describe('predictive back gesture', () => {
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
     const scrollAfter = await page.locator('[data-part=day]').evaluate((el) => el.scrollTop);
     expect(Math.abs(scrollAfter - scrollDuring)).toBeLessThanOrEqual(2);
+  });
+
+  test('H1 & M1: hidden Chief pane is inert on phone, never warm on desktop, and Ctrl+. never stops a hidden Chief reply', { tag: '@flow' }, async ({ page }) => {
+    const exporter = order('export', 'building', now, { title: 'Exporter', threadId: 't-export' });
+    const setup = async (phone: boolean) => {
+      if (phone) {
+        await page.setViewportSize({ width: 360, height: 780 });
+        await pocket(page);
+      } else {
+        await page.setViewportSize({ width: 1024, height: 768 });
+      }
+      const rig = await day(page, {
+        today: true,
+        asks: [],
+        subjects: [{ ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'En cours.' }],
+        prepare(chat) {
+          seedMessages(chat, 2);
+          Object.assign(chat.turns[1], { state: 'pending', reply: null, finished: null });
+          Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: [exporter] });
+        },
+      });
+      await page.locator('[data-work]').filter({ hasText: 'Exporter' }).getByRole('button').first().click();
+      await expect(page.getByRole('heading', { level: 1, name: 'Exporter' })).toBeVisible();
+      return rig;
+    };
+
+    // Phone with Android bridge: warm strip is active, #main-pane is completely inert (out of Tab and a11y), and Ctrl+. does not stop Chief.
+    const phoneRig = await setup(true);
+    expect(await page.locator('#main-pane').evaluate((el) => (el as HTMLElement).inert)).toBe(true);
+    const snap = await page.locator('body').ariaSnapshot();
+    expect(snap).not.toContain('Conversation avec Fleet');
+    const stopsBefore = phoneRig.calls.filter((c) => c.stop).length;
+    await page.keyboard.press('Control+.');
+    await page.waitForTimeout(300);
+    expect(phoneRig.calls.filter((c) => c.stop).length).toBe(stopsBefore);
+    expect(phoneRig.chat.turns[1].state).toBe('pending');
+  });
+
+  test('H1 & M1 on desktop: narrow desktop (1024 px) keeps no warm pages and Ctrl+. on an order never stops Chief', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    const exporter = order('export', 'building', now, { title: 'Exporter', threadId: 't-export' });
+    const rig = await day(page, {
+      today: true,
+      asks: [],
+      subjects: [{ ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'En cours.' }],
+      prepare(chat) {
+        seedMessages(chat, 2);
+        Object.assign(chat.turns[1], { state: 'pending', reply: null, finished: null });
+        Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: [exporter] });
+      },
+    });
+    await page.locator('[data-work]').filter({ hasText: 'Exporter' }).getByRole('button').first().click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter' })).toBeVisible();
+
+    expect(await page.locator('[data-part=workspace]').getAttribute('data-warm-day')).toBeNull();
+    expect(await page.locator('[data-part=day]').count()).toBe(0);
+    const stopsBefore = rig.calls.filter((c) => c.stop).length;
+    await page.keyboard.press('Control+.');
+    await page.waitForTimeout(300);
+    expect(rig.calls.filter((c) => c.stop).length).toBe(stopsBefore);
+    expect(rig.chat.turns[1].state).toBe('pending');
+  });
+
+  test('M2: upright phone keeps the Chief strip at full height behind the gesture with container-type inline-size', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const exporter = order('export', 'building', now, { title: 'Exporter', threadId: 't-export' });
+    await day(page, {
+      today: true,
+      asks: [],
+      subjects: [{ ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'En cours.' }],
+      prepare(chat) {
+        Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: [exporter] });
+      },
+    });
+    const restHeight = await page.locator('#main-pane').evaluate((el) => Math.round(el.getBoundingClientRect().height));
+    expect(restHeight).toBeGreaterThan(60);
+
+    await page.locator('[data-work]').filter({ hasText: 'Exporter' }).getByRole('button').first().tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter' })).toBeVisible();
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.6, edge: 1, y: 300 });
+    const held = await page.locator('#main-pane').evaluate((el) => ({
+      height: Math.round(el.getBoundingClientRect().height),
+      ct: getComputedStyle(el).containerType,
+      exchangeBtn: !!el.querySelector('[data-part=open-exchange]'),
+    }));
+    expect(held.ct).toBe('inline-size');
+    expect(Math.abs(held.height - restHeight)).toBeLessThanOrEqual(2);
+    expect(held.exchangeBtn).toBe(true);
+    await commitBack(page);
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+  });
+
+  test('M3 & M4: exit picture preserves data-part, layout, and scroll across order->Usine, settled->day, machine->day, project->Usine without building Usine at start', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const exporter = order('export', 'building', now, { title: 'Exporter les factures', threadId: 't-export' });
+    const many = [
+      exporter,
+      ...Array.from({ length: 19 }, (_, i) => order(`ord-${i}`, 'building', now - i * 1000, { title: `Travail ${i}`, threadId: `t-ord-${i}` })),
+    ];
+    await page.addInitScript(() => {
+      const orig = Element.prototype.animate;
+      Element.prototype.animate = function (...args) {
+        const anim = orig.apply(this, args);
+        if (this.matches('[data-back-leave], [data-part=back-leave]')) {
+          anim.pause();
+          anim.currentTime = 0;
+        }
+        return anim;
+      };
+    });
+    await day(page, {
+      today: true,
+      asks: [],
+      subjects: [{ ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'En cours.' }],
+      decided: { proposals: 0, items: [] },
+      prepare(chat) {
+        Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: many });
+      },
+    });
+
+    const checkExitPicture = async (expectedPart: string, expectPlainGround: boolean) => {
+      await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+      await backEvent(page, { phase: 'progress', progress: 0.3, edge: 1, y: 300 });
+      const before = await page.evaluate(() => {
+        const front = document.querySelector<HTMLElement>('[data-layer=front]')!;
+        const underCount = document.querySelectorAll('[data-layer=under]').length;
+        const h1 = front.querySelector('h1');
+        const h1Top = h1 ? Math.round(h1.getBoundingClientRect().top) : null;
+        return { part: front.dataset.part, h1Top, underCount, scrollTop: Math.round(front.scrollTop) };
+      });
+      expect(before.part).toBe(expectedPart);
+      if (expectPlainGround) expect(before.underCount).toBe(0);
+      else expect(before.underCount).toBe(1);
+
+      await backEvent(page, { phase: 'commit' });
+      const pic = await page.evaluate(() => {
+        const leave = document.querySelector<HTMLElement>('[data-back-leave]');
+        if (!leave) return null;
+        const h1 = leave.querySelector('h1');
+        return {
+          part: leave.dataset.part,
+          h1Top: h1 ? Math.round(h1.getBoundingClientRect().top) : null,
+          scrollTop: Math.round(leave.scrollTop),
+        };
+      });
+      expect(pic).not.toBeNull();
+      expect(pic!.part).toBe(expectedPart);
+      expect(Math.abs((pic!.h1Top ?? 0) - (before.h1Top ?? 0))).toBeLessThanOrEqual(2);
+      expect(Math.abs(pic!.scrollTop - before.scrollTop)).toBeLessThanOrEqual(2);
+
+      await page.evaluate(async () => {
+        const moved = new Promise((heard) => addEventListener('popstate', heard, { once: true }));
+        history.back();
+        await moved;
+        document.querySelectorAll('[data-back-leave]').forEach((el) => el.getAnimations().forEach((a) => a.finish()));
+      });
+    };
+
+    // 1. order -> Usine (non-warm plain ground + preserves data-part="sheet")
+    await visit(page, 'Usine');
+    await page.locator('#factory-pane [data-item]').filter({ hasText: 'Exporter les factures' }).first().tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
+    await page.locator('[data-part=sheet]').evaluate((el) => (el.scrollTop = 24));
+    await checkExitPicture('sheet', true);
+    await expect(page.locator('[data-part=factory]')).toBeVisible();
+
+    // 2. project -> Usine (non-warm plain ground + preserves data-part="project")
+    await page.locator('[data-projects]').tap();
+    await page.getByRole('menuitem', { name: 'portail' }).tap();
+    await expect(page.locator('[data-part=project]')).toBeVisible();
+    await checkExitPicture('project', true);
+    await expect(page.locator('[data-part=factory]')).toBeVisible();
+
+    // Return to day for day-pane transitions.
+    await visit(page, 'Aujourd’hui');
+
+    // 3. settled (« Ce qu'il fait pour toi ») -> day (warm + preserves data-part="chief-page")
+    await find(page, 'Ce qu’il fait pour toi');
+    await expect(page.locator('[data-part=chief-page]')).toBeVisible();
+    await checkExitPicture('chief-page', false);
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+
+    // 4. machine -> day (warm + preserves data-part="machine")
+    await (await menu(page)).getByRole('menuitem', { name: /^atelier/ }).tap();
+    await expect(page.locator('[data-part=machine]')).toBeVisible();
+    await checkExitPicture('machine', false);
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+  });
+
+  test('Chief beside (#520): exchange gesture shows day behind, and agent opened from exchange shows exchange behind', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await day(page, { ...afternoon(), today: true });
+
+    // Open phone Échange from Aujourd'hui.
+    const workspace = page.locator('#main-pane [data-part=workspace]');
+    await page.locator('[data-part=open-exchange]').tap();
+    await expect(workspace).toHaveAttribute('data-exchange', 'true');
+
+    // Swiping back from Échange shows #main-pane in front and #day-pane behind.
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 300 });
+    expect(await page.locator('[data-layer=front]').evaluate((el) => el.id)).toBe('main-pane');
+    expect(await page.locator('[data-layer=under]').evaluate((el) => el.id)).toBe('day-pane');
+    await backEvent(page, { phase: 'cancel' });
+    await expect(workspace).toHaveAttribute('data-exchange', 'true');
+
+    // Open an agent from Échange -> swiping back shows Échange (#main-pane), NOT Aujourd'hui alone.
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 300 });
+    expect(await page.locator('[data-layer=under]').evaluate((el) => el.id)).toBe('main-pane');
+    await commitBack(page);
+    await expect(workspace).toHaveAttribute('data-exchange', 'true');
+
+    // Commit back from Échange returns cleanly to Aujourd'hui.
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.55, edge: 1, y: 300 });
+    await commitBack(page);
+    await expect(workspace).not.toHaveAttribute('data-exchange', 'true');
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+  });
+
+  test('LOW: agent->Usine by gesture keeps focus and popstate arriving at 800 ms never flashes the left page', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const exporter = order('export', 'building', now, { title: 'Exporter', threadId: 't-export' });
+    await day(page, {
+      today: true,
+      asks: [],
+      subjects: [
+        search,
+        { ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'En cours.' },
+      ],
+      prepare(chat) {
+        Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: [exporter] });
+      },
+    });
+
+    // 1. Agent -> Usine by gesture keeps focus inside Usine (not body).
+    await visit(page, 'Usine');
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.55, edge: 1, y: 300 });
+    await commitBack(page);
+    await expect(page.locator('[data-part=factory]')).toBeVisible();
+    const focusedInFactory = await page.evaluate(() => !!document.activeElement?.closest('[data-part=factory]'));
+    expect(focusedInFactory).toBe(true);
+
+    // 2. Late popstate (800 ms after commit) does not flash the left page back before popstate arrives.
+    await visit(page, 'Aujourd’hui');
+    await page.locator('[data-work]').filter({ hasText: 'Exporter' }).getByRole('button').first().tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter' })).toBeVisible();
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.55, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'commit' });
+    await page.waitForTimeout(800);
+    const at800 = await page.evaluate(() => {
+      const front = document.getElementById('factory-pane')!;
+      return getComputedStyle(front).visibility;
+    });
+    expect(at800).toBe('hidden');
+    const anims = await page.evaluate(async () => {
+      const moved = new Promise((heard) => addEventListener('popstate', heard, { once: true }));
+      history.back();
+      await moved;
+      await new Promise((r) => requestAnimationFrame(r));
+      return document.getElementById('day-pane')!.getAnimations().length;
+    });
+    expect(anims).toBe(0);
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+  });
+
+  test('M5: with motion on and Android bridge active, Tab stays out of warm hidden panes and Ctrl+. from an agent page never stops Chief', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const exporter = order('export', 'building', now, { title: 'Exporter', threadId: 't-export' });
+    const rig = await day(page, {
+      today: true,
+      asks: [],
+      subjects: [
+        search,
+        { ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'En cours.' },
+      ],
+      prepare(chat) {
+        seedMessages(chat, 2);
+        Object.assign(chat.turns[1], { state: 'pending', reply: null, finished: null });
+        Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: [exporter] });
+      },
+    });
+
+    // 1. On an order page, Tab never lands inside the warm hidden #day-pane or #main-pane.
+    await page.locator('[data-work]').filter({ hasText: 'Exporter' }).getByRole('button').first().tap();
+    await expect(page.getByRole('heading', { level: 1, name: 'Exporter' })).toBeVisible();
+    expect(await page.locator('#main-pane [data-part=workspace]').getAttribute('data-warm-day')).toBe('strip');
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press('Tab');
+      const hiddenHit = await page.evaluate(() => !!document.activeElement?.closest('#day-pane, #main-pane'));
+      expect(hiddenHit).toBe(false);
+    }
+
+    // 2. Return to Aujourd'hui and open an agent page: warm strip is active, #main-pane & #day-pane are inert/aria-hidden, Tab skips them, and Ctrl+. does not stop Chief.
+    await commitBack(page);
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+    expect(await page.locator('#main-pane [data-part=workspace]').getAttribute('data-warm-day')).toBe('strip');
+    expect(await page.locator('#main-pane').evaluate((el) => (el as HTMLElement).inert)).toBe(true);
+    expect(await page.locator('#day-pane').evaluate((el) => (el as HTMLElement).inert)).toBe(true);
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press('Tab');
+      const hiddenHit = await page.evaluate(() => !!document.activeElement?.closest('#day-pane, #main-pane'));
+      expect(hiddenHit).toBe(false);
+    }
+    const stopsBefore = rig.calls.filter((c) => c.stop).length;
+    await page.keyboard.press('Control+.');
+    await page.waitForTimeout(300);
+    expect(rig.calls.filter((c) => c.stop).length).toBe(stopsBefore);
+    expect(rig.chat.turns[1].state).toBe('pending');
   });
 });

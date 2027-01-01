@@ -486,7 +486,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   const thumb = useMedia(phone);
   const calm = useMedia('(prefers-reduced-motion: reduce)');
   /** Keep visited sheets pre-mounted off desktop with motion enabled so back gestures start without rebuilding them. */
-  const keepSheets = !roomy && !calm;
+  /** Keep warm sheets only where the Android predictive back gesture exists (never on desktop of any width). */
+  const keepSheets = !!host && !roomy && !calm;
   /** The window is wide enough to place the Chief beside a sheet (sideways phone and up). */
   const canSide = useMedia(beside);
   /** It is beside the day too. In a narrower window its field alone stays, under the day. */
@@ -1285,19 +1286,25 @@ export const Workspace = memo(function Workspace(props: Props) {
     };
   })();
   const exchangeBehind = space === 'chief' && pages.fromExchange;
-  /** Behind sheet already kept laid out behind `factory` or an open `chief` aside so gesture start does zero layout work. */
+  /** Behind sheet already kept laid out behind another space on Android so gesture start does zero layout work. */
   const warmSheet: 'day' | 'settled' | undefined =
     keepSheets &&
     !sheet &&
     !exchangeOpen &&
     !exchangeBehind &&
-    (space === 'factory' || (space === 'chief' && pages.opened)) &&
     backTarget.kind === 'space' &&
     !backTarget.exchange &&
     (backTarget.space === 'day' || backTarget.space === 'settled') &&
     seenSheets.current.has(backTarget.space)
       ? backTarget.space
       : undefined;
+  /** Whether the warm day behind also keeps `#main-pane` warm as the bottom/side Chief strip, or only `#day-pane` behind `#main-pane`. */
+  const warmKind: 'strip' | 'pane' | undefined = warmSheet
+    ? space === 'factory' || (space === 'chief' && pages.opened)
+      ? 'strip'
+      : 'pane'
+    : undefined;
+  const mainHidden = warmKind === 'strip';
 
   const pageGesture: BackGesture = {
     kind: 'page',
@@ -1311,35 +1318,31 @@ export const Workspace = memo(function Workspace(props: Props) {
 
         const target = backTarget;
 
-        // Same-container transitions inside `#day-pane` (`machine`/`settled`/`day`) or `#factory-pane`.
+        // Same-container transitions inside `#day-pane` (`machine`/`settled`/`day`): only show a behind sheet already warm.
         if (sheet && target.kind === 'space' && isSheet(target.space) && !target.exchange && target.space !== space) {
           if (!daySlot) return null;
-          const alreadyWarm = keepSheets && (target.space === 'day' || target.space === 'settled') && seenSheets.current.has(target.space);
-          if (!alreadyWarm || (target.space === 'day' && request && stands)) flushSync(() => peekStore.set(target));
           const front = dayPage(space);
+          if (!front) return null;
+          const alreadyWarm = keepSheets && (target.space === 'day' || target.space === 'settled') && seenSheets.current.has(target.space);
+          if (!alreadyWarm) return { container: daySlot, front, under: null };
+          if (target.space === 'day' && request && stands) flushSync(() => peekStore.set(target));
           const under = dayPage(target.space);
-          if (!front || !under || front === under) {
+          if (!under || under === front) {
             if (peekStore.get()) flushSync(() => peekStore.set(undefined));
-            return null;
+            return { container: daySlot, front, under: null };
           }
           const wantedTop = positions.current[target.space]?.top ?? 0;
           if (Math.abs(under.scrollTop - wantedTop) > 1) under.scrollTop = wantedTop;
           return { container: daySlot, front, under };
         }
+        // Order -> Order or Order -> Usine: never build hidden factory sheets/lists at gesture start (M4); slide over plain ground.
         if (space === 'factory' && target.kind === 'space' && target.space === 'factory') {
           if (!factorySlot) return null;
           const currentOrder = inHand.on?.order;
           if (!currentOrder || target.order === currentOrder) return null;
-          flushSync(() => peekStore.set(target));
           const front = factorySlot.querySelector<HTMLElement>(`[data-sheet-id="${CSS.escape(currentOrder)}"]`);
-          const under = target.order
-            ? factorySlot.querySelector<HTMLElement>(`[data-sheet-id="${CSS.escape(target.order)}"]`)
-            : factorySlot.querySelector<HTMLElement>('[data-part=factory]');
-          if (!front || !under || front === under) {
-            flushSync(() => peekStore.set(undefined));
-            return null;
-          }
-          return { container: factorySlot, front, under };
+          if (!front) return null;
+          return { container: factorySlot, front, under: null };
         }
 
         // Identify the leaving layer across `[data-part=split]`.
@@ -1362,52 +1365,28 @@ export const Workspace = memo(function Workspace(props: Props) {
           return null;
         }
 
-        const alreadyWarm =
-          target.kind === 'space' &&
-          !target.exchange &&
-          warmSheet === target.space &&
-          !(target.space === 'day' && request && stands);
-        if (!alreadyWarm) flushSync(() => peekStore.set(target));
-        let under: HTMLElement | null = null;
-        let extra: HTMLElement | undefined;
-        let isDay = false;
-        let isSide = false;
-
-        if (target.kind === 'space' && target.exchange) {
-          under = mainPane;
-          const wantedTop = positions.current.chief?.top ?? 0;
-          if (main.current && Math.abs(main.current.scrollTop - wantedTop) > 1) main.current.scrollTop = wantedTop;
-        } else if (target.kind === 'space' && isSheet(target.space)) {
-          under = daySlot;
+        // Warm `#day-pane` (`day` or `settled`) already laid out behind the active pane.
+        if (target.kind === 'space' && !target.exchange && warmSheet === target.space && daySlot) {
           const page = dayPage(target.space);
           if (page) page.setAttribute('data-peek-shown', '');
-          if (!alreadyWarm) {
-            const wantedTop = positions.current[target.space]?.top ?? 0;
-            if (page && Math.abs(page.scrollTop - wantedTop) > 1) page.scrollTop = wantedTop;
-          }
-          if (front !== mainPane) {
-            extra = mainPane;
-            isDay = true;
-          }
-        } else if (target.kind === 'space' && target.space === 'factory') {
-          under = factorySlot;
-        } else if (target.kind === 'side') {
-          under = target.subject
-            ? paneSlot?.querySelector<HTMLElement>(`aside[data-page-key="${CSS.escape(target.subject)}"]`) ?? null
-            : paneSlot?.querySelector<HTMLElement>('aside[data-list]') ?? null;
-          isSide = space !== 'chief';
-        } else if (target.kind === 'space') {
-          under = mainPane;
-          const wantedTop = positions.current[placeOf(target.space, target.tab)]?.top ?? 0;
-          if (main.current && Math.abs(main.current.scrollTop - wantedTop) > 1) main.current.scrollTop = wantedTop;
+          if (target.space === 'day' && request && stands) flushSync(() => peekStore.set(target));
+          const extra = front !== mainPane && warmKind === 'strip' ? mainPane : undefined;
+          return { container: split, front, under: daySlot, extra, day: !!extra };
         }
 
-        if (!under || under === front) {
-          daySlot?.querySelector('[data-peek-shown]')?.removeAttribute('data-peek-shown');
-          if (peekStore.get()) flushSync(() => peekStore.set(undefined));
-          return null;
+        // Already-mounted `#main-pane` behind an open `#side-pane > aside` (Fleet or phone « Échange »).
+        if (
+          front !== mainPane &&
+          target.kind === 'space' &&
+          ((target.exchange && exchangeBehind) || (target.space === 'chief' && space === 'chief' && pages.opened && !pages.from))
+        ) {
+          const wantedTop = positions.current.chief?.top ?? 0;
+          if (main.current && Math.abs(main.current.scrollTop - wantedTop) > 1) main.current.scrollTop = wantedTop;
+          return { container: split, front, under: mainPane };
         }
-        return { container: split, front, under, extra, day: isDay, side: isSide };
+
+        // Any other behind page is not warm: slide the leaving page over the plain ground of the window without building it at start.
+        return { container: split, front, under: null };
       },
       close() {
         daySlot?.querySelector('[data-peek-shown]')?.removeAttribute('data-peek-shown');
@@ -1650,11 +1629,31 @@ export const Workspace = memo(function Workspace(props: Props) {
   useLayoutEffect(() => {
     shown.current = space;
     announce(spaces[space]);
-    if (daySlot) daySlot.inert = !sheet || exchangeOpen;
+    if (daySlot) {
+      const hidden = !sheet || exchangeOpen;
+      daySlot.inert = hidden;
+      if (hidden) daySlot.setAttribute('aria-hidden', 'true');
+      else daySlot.removeAttribute('aria-hidden');
+    }
     return () => {
-      if (daySlot) daySlot.inert = false;
+      if (daySlot) {
+        daySlot.inert = false;
+        daySlot.removeAttribute('aria-hidden');
+      }
     };
   }, [space, sheet, exchangeOpen, daySlot, announce]);
+  /** Make the entire warm `#main-pane` (including `<main tabIndex={0}>`) inert and hidden from assistive tech while behind another space (M1). */
+  useLayoutEffect(() => {
+    const mainPane = main.current?.parentElement;
+    if (!mainPane) return;
+    mainPane.inert = mainHidden;
+    if (mainHidden) mainPane.setAttribute('aria-hidden', 'true');
+    else mainPane.removeAttribute('aria-hidden');
+    return () => {
+      mainPane.inert = false;
+      mainPane.removeAttribute('aria-hidden');
+    };
+  }, [mainHidden, main]);
   useLayoutEffect(() => void (shownTab.current = tab), [tab]);
   useLayoutEffect(() => {
     settling.current = unsettled;
@@ -2380,7 +2379,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       data-factory={space === 'factory' || undefined}
       data-sheet={alone || undefined}
       data-day={sheet || undefined}
-      data-warm-day={warmSheet ? '' : undefined}
+      data-warm-day={warmKind}
       data-exchange={exchangeOpen || undefined}
       onFocus={({ target }) => {
         aside.current = target.closest('#side-pane > aside, #list-pane');
@@ -2522,75 +2521,70 @@ export const Workspace = memo(function Workspace(props: Props) {
       {machine}
       {chiefPage}
       {factorySlot && orders && createPortal(
-        <PeekWhen store={peekStore} select={(p) => (p?.kind === 'space' && p.space === 'factory' ? p : undefined)}>
-          {(peekFactory) =>
-            complete || space === 'factory' || !!peekFactory ? (
-              <Tab active={space === 'factory' || !!peekFactory} from={from}>
-                <Factory
-                  scope={props}
-                  connection={connection}
-                  orders={factory}
-                  shown={space === 'factory'}
-                  peek={peekFactory ? { order: peekFactory.order, list: !peekFactory.order } : undefined}
-                  answer={(thread) => {
-                    const asked = thread && waits.find((one) => one.question && one.thread === thread);
-                    return asked ? reach(asked) : undefined;
-                  }}
-                  work={(thread) => (thread && threadLink(thread)?.open) || undefined}
-                  order={inHand.on?.order}
-                  held={keptTabs.flatMap(({ order }) => order ?? [])}
-                  aim={led}
-                  open={(id) => openOrder({ id, here: true })}
-                  started={(id, name, left) => {
-                    const closed = inHand.met(id) === 'closed';
-                    begin(id, name);
-                    if (!left && !closed) acts.current.openOrder({ id, starts: true }, name);
-                  }}
-                  chose={() => {
-                    /** Once they have left it, what was drawn there last moves nobody. */
-                    if (shown.current === 'factory') chose();
-                  }}
-                  onward={{
-                    next: upNext && {
-                      key: upNext.key,
-                      name: upNext.name,
-                      open: () => {
-                        /** Open it from the day so that Back cannot return to the tab that just closed. */
-                        flushSync(() => closeTab(inHand.on!.id));
-                        acts.current.openWork(upNext);
-                      },
-                    },
-                    drop: () => closeTab(inHand.on!.id),
-                  }}
-                  arrived={(page) => {
-                    if (!move.current && !elsewhere()) toOrder(page);
-                  }}
-                  creates={setCreates}
-                  names={setProject}
-                  loses={lose}
-                  missing={inHand.on && {
-                    name: inHand.on.name,
-                    page: (
-                      <Missing
-                        scope={props}
-                        thread={inHand.on.thread}
-                        read={() => {
-                          factory.act();
-                          return retry();
-                        }}
-                        drop={() => closeTab(inHand.on!.id)}
-                        search={search}
-                      />
-                    ),
-                  }}
-                  talk={discussion}
-                  begins={sheets}
-                  onSent={moved.act}
-                />
-              </Tab>
-            ) : null
-          }
-        </PeekWhen>,
+        (complete || space === 'factory') && (
+          <Tab active={space === 'factory'} from={from}>
+            <Factory
+              scope={props}
+              connection={connection}
+              orders={factory}
+              shown={space === 'factory'}
+              answer={(thread) => {
+                const asked = thread && waits.find((one) => one.question && one.thread === thread);
+                return asked ? reach(asked) : undefined;
+              }}
+              work={(thread) => (thread && threadLink(thread)?.open) || undefined}
+              order={inHand.on?.order}
+              held={keptTabs.flatMap(({ order }) => order ?? [])}
+              aim={led}
+              open={(id) => openOrder({ id, here: true })}
+              started={(id, name, left) => {
+                const closed = inHand.met(id) === 'closed';
+                begin(id, name);
+                if (!left && !closed) acts.current.openOrder({ id, starts: true }, name);
+              }}
+              chose={() => {
+                /** Once they have left it, what was drawn there last moves nobody. */
+                if (shown.current === 'factory') chose();
+              }}
+              onward={{
+                next: upNext && {
+                  key: upNext.key,
+                  name: upNext.name,
+                  open: () => {
+                    /** Open it from the day so that Back cannot return to the tab that just closed. */
+                    flushSync(() => closeTab(inHand.on!.id));
+                    acts.current.openWork(upNext);
+                  },
+                },
+                drop: () => closeTab(inHand.on!.id),
+              }}
+              arrived={(page) => {
+                if (!move.current && !elsewhere()) toOrder(page);
+              }}
+              creates={setCreates}
+              names={setProject}
+              loses={lose}
+              missing={inHand.on && {
+                name: inHand.on.name,
+                page: (
+                  <Missing
+                    scope={props}
+                    thread={inHand.on.thread}
+                    read={() => {
+                      factory.act();
+                      return retry();
+                    }}
+                    drop={() => closeTab(inHand.on!.id)}
+                    search={search}
+                  />
+                ),
+              }}
+              talk={discussion}
+              begins={sheets}
+              onSent={moved.act}
+            />
+          </Tab>
+        ),
         factorySlot,
       )}
       {listSlot && d.dialogue && createPortal(
@@ -2613,105 +2607,84 @@ export const Workspace = memo(function Workspace(props: Props) {
         listSlot,
       )}
 
-      <PeekWhen
-        store={peekStore}
-        select={(p) =>
-          p?.kind === 'space'
-            ? p.exchange
-              ? 'exchange'
-              : isSheet(p.space) && (space === 'factory' || (space === 'chief' && pages.opened))
-                ? p.space === warmSheet
-                  ? ''
-                  : p.space
-                : p.space === 'chief'
-                  ? 'chief'
-                  : ''
-            : ''
-        }
-      >
-        {(peekFleet) => {
-          const peekExchange = peekFleet === 'exchange';
-          const peekSheet = !exchangeOpen && !exchangeBehind && !peekExchange && (!!warmSheet || peekFleet === 'day' || peekFleet === 'machine' || peekFleet === 'settled');
-          const showFleet = home || peekSheet || peekExchange || peekFleet === 'chief';
-          const fleetOpening =
-            sheet || exchangeBehind || peekSheet || peekExchange
-              ? sheetOpening(
-                  space === 'settled' || (!sheet && !exchangeBehind && (warmSheet === 'settled' || peekFleet === 'settled')),
-                  exchangeOpen || peekExchange,
-                )
-              : chiefOpening;
-          const stripAlone = ((sheet && !sided) || (peekSheet && !canSide)) && !exchangeOpen && !exchangeBehind && !peekExchange;
-          return (
-            <section hidden={!showFleet} inert={(!home && (!!warmSheet || peekSheet || peekExchange || peekFleet === 'chief')) || undefined} aria-label="Fleet" className="flex min-h-[calc(100cqh-var(--over,0px))] flex-col">
-              <Tab active={showFleet} from={from}>
-                {d.dialogue ? (
-                  <Drafts.Provider value={drafting}>
-                  <Conversation
-                    key="global"
-                    chiefHome
-                    active={home}
-                    outbox={outbox}
-                    alertsVisit={alertsVisit}
-                    inspect={inspect}
-                    consult={consult}
-                    scope={props}
-                    open={() => go('chief')}
-                    deferred={deferred}
-                    settle={() => defer(false)}
-                    place={place}
-                    opening={fleetOpening}
-                    pinned={sided || exchangeOpen || flanked || exchangeBehind || peekExchange || (peekSheet && canSide)}
-                    alone={stripAlone}
-                    openExchange={stripAlone ? openExchange : undefined}
-                    raised={raised}
-                    given={given}
-                    onRead={learn}
-                    since={following || moved.here ? undefined : recap.summary}
-                    spoken={moved.spoken && (chiefVisible ? moved.spoken : { ...moved.spoken, drew: () => {} })}
-                    reach={reachTold}
-                    onSent={() => {
-                      moved.act();
-                      // Its field stands alone under the day: Fleet shows what becomes of a message sent from there, unless its owner has turned to something else since.
-                      if (!sheet || exchangeRef.current || shown.current !== space || !document.activeElement?.matches('body, [data-part=composer] *') || matchMedia(beside).matches) return;
-                      flushSync(toChief);
-                      place.leaves();
-                    }}
-                    reference={chatRef}
-                    onReferenced={() => setChatRef(null)}
-                    revealComposer={revealComposer}
-                    onRevealed={() => setRevealComposer(false)}
-                    onMessageAvailabilityChange={setConversationAvailable}
-                    onDraftChange={setConversationDraft}
-                    openChiefPage={() => toChiefPage()}
-                    onChiefPage={space === 'settled'}
-                    onAttention={space === 'settled' ? reportAttention : undefined}
-                    chiefOps={chiefOps}
-                    stopped={sheet && !exchangeOpen && halted ? <></> : halted}
-                    atWork={atWork}
-                    wake={wake}
-                  />
-                  </Drafts.Provider>
-                ) : (
-                  <Alone
-                    place={place}
-                    opening={fleetOpening}
-                    line={
-                      halted ? (
-                        <>
-                          {!sheet && halted}
-                          <QueuedMessages queue={outbox} held />
-                        </>
-                      ) : (
-                        atWork
-                      )
-                    }
-                  />
-                )}
-              </Tab>
-            </section>
-          );
-        }}
-      </PeekWhen>
+      {(() => {
+        const peekSheet = !exchangeOpen && !exchangeBehind && warmKind === 'strip';
+        const showFleet = home || peekSheet;
+        const fleetOpening =
+          sheet || exchangeBehind || peekSheet
+            ? sheetOpening(space === 'settled' || (!sheet && !exchangeBehind && warmSheet === 'settled'), exchangeOpen)
+            : chiefOpening;
+        const stripAlone = ((sheet && !sided) || (peekSheet && !canSide)) && !exchangeOpen && !exchangeBehind;
+        return (
+          <section hidden={!showFleet} inert={mainHidden || undefined} aria-label="Fleet" className="flex min-h-[calc(100cqh-var(--over,0px))] flex-col">
+            <Tab active={showFleet} from={from}>
+              {d.dialogue ? (
+                <Drafts.Provider value={drafting}>
+                <Conversation
+                  key="global"
+                  chiefHome
+                  active={home && !mainHidden}
+                  outbox={outbox}
+                  alertsVisit={alertsVisit}
+                  inspect={inspect}
+                  consult={consult}
+                  scope={props}
+                  open={() => go('chief')}
+                  deferred={deferred}
+                  settle={() => defer(false)}
+                  place={place}
+                  opening={fleetOpening}
+                  pinned={sided || exchangeOpen || flanked || exchangeBehind || (peekSheet && canSide)}
+                  alone={stripAlone}
+                  openExchange={stripAlone ? openExchange : undefined}
+                  raised={raised}
+                  given={given}
+                  onRead={learn}
+                  since={following || moved.here ? undefined : recap.summary}
+                  spoken={moved.spoken && (chiefVisible ? moved.spoken : { ...moved.spoken, drew: () => {} })}
+                  reach={reachTold}
+                  onSent={() => {
+                    moved.act();
+                    // Its field stands alone under the day: Fleet shows what becomes of a message sent from there, unless its owner has turned to something else since.
+                    if (!sheet || exchangeRef.current || shown.current !== space || !document.activeElement?.matches('body, [data-part=composer] *') || matchMedia(beside).matches) return;
+                    flushSync(toChief);
+                    place.leaves();
+                  }}
+                  reference={chatRef}
+                  onReferenced={() => setChatRef(null)}
+                  revealComposer={revealComposer}
+                  onRevealed={() => setRevealComposer(false)}
+                  onMessageAvailabilityChange={setConversationAvailable}
+                  onDraftChange={setConversationDraft}
+                  openChiefPage={() => toChiefPage()}
+                  onChiefPage={space === 'settled'}
+                  onAttention={space === 'settled' ? reportAttention : undefined}
+                  chiefOps={chiefOps}
+                  stopped={(sheet || peekSheet) && !exchangeOpen && halted ? <></> : halted}
+                  atWork={peekSheet ? false : atWork}
+                  wake={wake}
+                />
+                </Drafts.Provider>
+              ) : (
+                <Alone
+                  place={place}
+                  opening={fleetOpening}
+                  line={
+                    halted ? (
+                      <>
+                        {!sheet && halted}
+                        <QueuedMessages queue={outbox} held />
+                      </>
+                    ) : (
+                      atWork
+                    )
+                  }
+                />
+              )}
+            </Tab>
+          </section>
+        );
+      })()}
 
       <PeekWhen store={peekStore} select={(p) => p?.kind === 'space' && p.space === 'personal'}>
         {(peekPersonal) => (

@@ -6,7 +6,7 @@ export interface Peek {
   open: () => {
     container: HTMLElement;
     front: HTMLElement;
-    under: HTMLElement;
+    under: HTMLElement | null;
     extra?: HTMLElement;
     day?: boolean;
     side?: boolean;

@@ -655,6 +655,7 @@ test.describe('a phone', () => {
       const slid = () => lines.evaluate((el) => el.scrollLeft);
       /** The fold that was just opened can still move its lines: the finger goes again to where they are. */
       await expect(async () => {
+        await lines.evaluate((el) => (el.scrollLeft = 0));
         const { x, y } = (await number.boundingBox())!;
         const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', left?: number) =>
           finger.send('Input.dispatchTouchEvent', { type, touchPoints: left ? [{ x: left, y: y + 10 }] : [] });

@@ -1891,7 +1891,7 @@ test('The search leads to the orders, and the keys of the conversation stay in i
   await page.keyboard.type('usine');
   await page.keyboard.press('Enter');
   await expect(rows(page).first()).toBeFocused();
-  await page.getByRole('main').getByRole('button', { name: 'Ce qu’il fait pour toi' }).focus();
+  await page.getByRole('main').getByRole('button', { name: 'Voir lesquelles' }).focus();
   await page.keyboard.press('j');
   await expect(rows(page).and(page.locator(':focus'))).toHaveCount(0);
 });

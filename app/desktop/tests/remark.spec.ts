@@ -662,7 +662,8 @@ test('Without Fleet one goes on writing, and nothing leaves by itself', { tag: '
   rig.state.offline = true;
   await poll(page);
   await expect(act(page, 'Renvoyer 2 corrections')).toBeDisabled();
-  await expect(foot(page)).toContainText('Discussion suspendue.');
+  await expect(foot(page)).toContainText('Hors connexion depuis');
+  await expect(foot(page).getByRole('button', { name: 'Réessayer' })).toBeVisible();
   await field(page, 1).fill('Compte-les tous.');
   await corrects(page, line(page, 11), 'Rends zéro.', 3);
   await word(page).fill('Merci.');

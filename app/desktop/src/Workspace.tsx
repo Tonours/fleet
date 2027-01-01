@@ -655,9 +655,6 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** A decision opened from the queue starts from the exact reading just verified. */
   const [opened, countOpened] = useState(0);
   const cardKey = lost ? `lost:${lost.id}` : deciding ? `${deciding.id}:${opened}` : first?.key;
-  /** The request that the app opens on is there at once. The next ones appear in its place, and so does that one after them. */
-  const [inPlace, putInPlace] = useState({ card: cardKey, follows: false });
-  if (inPlace.card !== cardKey) putInPlace({ card: cardKey, follows: true });
   const drawnCard = useRef<HTMLElement>(null);
   const height = useRef(0);
   /** The pointer was on the act of the one that left. */
@@ -798,6 +795,9 @@ export const Workspace = memo(function Workspace(props: Props) {
   const exchangeOpen = exchange && sheet && !sided && !!d.dialogue;
   exchangeRef.current = exchangeOpen;
   if (exchange && (!sheet || !d.dialogue)) setExchange(false);
+  /** The request that the app opens on is there at once. The next ones appear in its place when the owner is already on the day. */
+  const [inPlace, putInPlace] = useState({ card: cardKey, follows: false });
+  if (inPlace.card !== cardKey) putInPlace({ card: cardKey, follows: day && !exchangeOpen });
   const inHand = useInHand(props.target, works, {
     visible,
     today: day && !exchangeOpen,

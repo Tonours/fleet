@@ -896,6 +896,7 @@
   :is(#side-pane > aside, [data-back-leave]) > [data-part=head] h2 { font-size: 0.875rem; line-height: 1.25rem }
   @media (min-width: 75rem) {
     #side-pane > aside { --inset: max(var(--column), calc((100vw - var(--measure)) / 2)) }
+    #side-pane > aside [data-part=agent-pull] > * { --inset: var(--column) }
     #side-pane > aside > [data-part=head] { min-height: var(--head, 3.5rem) }
   }
   /* The factory: its orders on the left, the conversation on the right. Under 75rem it is alone, and so is the sheet of an order. */

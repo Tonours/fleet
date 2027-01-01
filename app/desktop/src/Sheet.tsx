@@ -8,12 +8,13 @@ import { useBack } from './back';
 import { dated } from './board';
 import { targetOf } from './AgentDialogue';
 import type { DiscussionAction } from './Conversation';
-import type { Member, Scope } from './desktop';
+import { correctionsOf, useLeftToSend } from './corrections';
+import { hears, isFinished, pullAt, type Member, type Scope } from './desktop';
 import { composing } from './dialogue';
 import { costIn, costOf, isGiven, isStarting, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
 import { useActs } from './FactoryLine';
 import { briefly, cautionOf, flowOf, heardOf, leftOf, markSays, objections, rereads, sameVersion, type Mark, type Place, type State, type Step, type StepPhase } from './flow';
-import { Act, actOf, adrift, Margin, type Onward } from './Margin';
+import { Act, actOf, addressOf, adrift, Margin, type Onward } from './Margin';
 import { beside, folded, useMedia } from './media';
 import { Change, Checks, Course, Plan, planAt, Result, Reviews, Sigil, standOf, type Look } from './OrderFlow';
 import { rise } from './motion';
@@ -22,6 +23,7 @@ import { figure } from './pull';
 import { PullSection, seenPull } from './PullSection';
 import { useStill } from './still';
 import { useWebLink } from './WebLink';
+import { Withdrawn } from './Withdrawn';
 import type { ChatReference } from './writing';
 
 /** What Fleet reads once more is no longer sure. */
@@ -294,6 +296,8 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const [told, tell] = useState(false);
   const [spent, show] = useState(false);
   const [slot, hold] = useState<HTMLElement | null>(null);
+  const [levels, level] = useState<HTMLElement | null>(null);
+  const [handled, under] = useState<HTMLElement | null>(null);
   /** How many files of the change its owner has not read, once some are there. */
   const [unread, count] = useState<number>();
   const acts = useActs({ scope, order, listed: listing, offline, recalled, acted });
@@ -308,13 +312,19 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const [read, turn] = useState(latest);
   /** Another version came while its owner reads this one: the page stays, until they ask for it. Its agent and its act go on. */
   const waits = shown && isNext(read, latest);
-  /** The commit that Fleet had checked when its owner went on to files that came after. */
+  /** The commit that Fleet had checked when files that came after took their place on this page. */
   const [checked, passes] = useState<string>();
-  const ahead = !!checked && checked === order.pr?.head && moves(checked, seen?.known?.head);
-  if (!waits && (read.order !== order || read.full !== full || read.seen !== seen)) turn(latest);
+  const ahead = !!checked && checked === order.pr?.head && seen?.known?.head !== checked;
+  const turnOn = () => {
+    const head = order.pr?.head;
+    const files = seen?.known?.head;
+    turn(latest);
+    passes((was) => (files !== head && (was === head || moves(read.seen?.known?.head, files)) ? head : undefined));
+  };
+  if (!waits && (read.order !== order || read.full !== full || read.seen !== seen)) turnOn();
   const version = waits ? read : latest;
   /** Who comes to the page has its last version. */
-  const renew = useEffectEvent(() => waits && turn(latest));
+  const renew = useEffectEvent(() => waits && turnOn());
   useLayoutEffect(() => void renew(), [aim, shown]);
 
   const flow = flowOf(version.order);
@@ -330,6 +340,13 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const wide = started && (version.order.who === 'owner' || review.mark !== 'next' || tally.logic + tally.threat > 0 || checks.mark === 'bad');
   const pull = version.seen;
   const known = scope.board.desktop.personalDetail ? pull?.known : undefined;
+  /** The merge is not offered while the owner has corrections that did not leave. */
+  const held = useLeftToSend(scope, pr?.url);
+  /** Even without the files or their agent, what waits can still be read and withdrawn. */
+  const address = pullAt(pr?.url);
+  const writing = correctionsOf(scope, address).open.useOf(Boolean);
+  const change = pull ?? (address && { ...address, state: '' });
+  const merging = state.act === 'Fusionner' && !recalled;
   const title = order.title || order.slug;
   const heard = heardOf(version.order);
   const stand = expected && standOf(expected, heard);
@@ -381,9 +398,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const toLatest = () => {
     flushSync(() => {
       if (!sided) open(false);
-      turn(latest);
-      const files = seen?.known?.head;
-      passes(moves(read.seen?.known?.head, files) && files !== order.pr?.head ? order.pr?.head : undefined);
+      turnOn();
     });
     still.toTop();
     heading.current!.focus({ preventScroll: true });
@@ -426,11 +441,15 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
       <p key="ahead" className="fact">
         Fleet n’a pas encore contrôlé ce commit. {state.act} revient quand ce sera fait.
       </p>
+    ) : merging && held > 0 ? (
+      <p key="held" className="fact">
+        Pour fusionner sans attendre, retire {held > 1 ? 'tes corrections' : 'ta correction'}.
+      </p>
     ) : (
       actOf({ order, state, acts, recalled, answer, blocked, next: onward.next })
     );
   /** Whom the owner can write to, when this window can hold a talk with them. */
-  const target = targetOf(scope, member?.generation ? { memberId: member.id, generation: member.generation, privateRoot: member.privateRoot ?? null } : null);
+  const target = addressOf(scope, member);
 
   function key(e: KeyboardEvent<HTMLElement>) {
     if (e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent) || !e.currentTarget.contains(e.target as Node)) return;
@@ -511,17 +530,18 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
             <div>
               {!started ? <Plan step={plan} look={stateIn(plan).look} order={version.order} by={by} skew={skew} offline={offline} /> : expected && <Result all={expected} heard={heard} />}
               <Change step={code} order={version.order} head={known?.head} slot={hold}>
-                {known && (
+                {change && (known || held || writing) ? (
                   <PullSection
                     scope={scope}
-                    pull={pull!}
+                    pull={change}
                     opens={sided ? Infinity : 0}
                     active={shown && (sided || !whole)}
+                    corrects={!!member && !isFinished(member) && hears(member) && !!target && !!scope.board.desktop.agentSend}
                     past={waits}
                     title={heading}
-                    holder={{ said: slot, left: count }}
+                    holder={{ said: slot, left: count, margin: sided && !whole ? levels : null, handled }}
                   />
-                )}
+                ) : undefined}
               </Change>
             </div>
             <div>
@@ -530,6 +550,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
             </div>
             <Course flow={flow} order={version.order} started={started} />
           </div>
+          {change && <Withdrawn scope={scope} pull={change} shown={shown} />}
         </div>
         <Margin
           scope={scope}
@@ -538,6 +559,8 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           full={full}
           state={state}
           member={member}
+          pull={pull}
+          held={merging}
           by={by}
           skew={skew}
           offline={offline}
@@ -552,6 +575,8 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           field={field}
           head={pinned.who}
           foot={pinned.foot}
+          levels={level}
+          handled={under}
           hold={(comes, keep) => !sided && still.hold(comes, keep)}
           toEnd={(asks) => !sided && still.toEnd(asks)}
           lead={(row) => !sided && still.lead(row)}

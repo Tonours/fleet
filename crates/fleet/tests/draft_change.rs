@@ -11,7 +11,7 @@ use common::{
     FleetFixture, fake_binary, files, git_path, project_file_default, temp_dir, write_fleet,
 };
 use fleet::daemon::daemon::start_daemon;
-use fleet::storage::db::{NewDispatch, NewThread, Storage, ThreadKind, ThreadState};
+use fleet::storage::db::{NewThread, Storage, ThreadKind, ThreadState};
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -1129,7 +1129,7 @@ FLEET_SOCKET='{}' exec '{}' machine serve
         let hub_epoch = hub_db.journal_epoch().unwrap();
 
         hub_db
-            .record_dispatch(&NewDispatch {
+            .record_dispatch(&fleet::storage::db::NewDispatch {
                 id: "d-rem".into(),
                 project: "p1".into(),
                 slug: "rem".into(),

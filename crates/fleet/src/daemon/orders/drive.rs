@@ -289,9 +289,10 @@ pub fn reached<'a>(
 }
 
 /// What the agent has to give now, none while a review runs or the PR is unknown.
-/// Required checks that could not all be read are its own once none is known to run.
-/// While GitHub runs required checks: one that failed or was skipped, and what does not
-/// depend on them.
+/// Required checks that could not all be read are its own once nothing known to run can
+/// give them.
+/// While GitHub runs required checks: those that it can act on, and what does not depend
+/// on them.
 /// While it runs those of a base that requires none: only one that failed.
 pub fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
     let any = |state: CheckState| {
@@ -306,7 +307,7 @@ pub fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
         // Without a rule, each check that reported counts, and another can still come:
         // only one that failed is its own meanwhile.
         _ if unruled.is_some() => name == CHECKS && any(CheckState::Failed),
-        CHECKS => any(CheckState::Failed) || any(CheckState::Skipped),
+        CHECKS => pull.is_some_and(|pull| !actionable(pull).is_empty()),
         // Fleet brings it in by itself once the checks passed, unless it conflicts.
         BASE => pull.is_some_and(|pull| pull.conflicts.is_some()),
         ARCHIVE => false,

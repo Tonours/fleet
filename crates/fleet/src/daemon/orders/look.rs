@@ -127,6 +127,9 @@ pub struct Awaited {
     /// What still runs there, when a required check has no run of its own yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runs: Vec<String>,
+    /// The absent or unread checks that nothing left there can give.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lost: Vec<Check>,
     /// When Fleet first saw this head wait, in milliseconds. GitHub dates a run from
     /// its first try, which a new one can follow days later.
     pub since: i64,
@@ -474,14 +477,12 @@ fn unruled(seen: Option<Pull>, pull: &Pull, running: bool, now: i64) -> Unruled 
     }
 }
 
-/// Whether what comes from `app` can still give a check of `all` that is absent or was
-/// not read. GitHub does not always tell the app of a run, nor the one a rule asks for:
-/// only two known ones that differ rule it out.
-fn can_give(app: &Value, all: &[Check]) -> bool {
+/// Whether what comes from `app` can still give this check. GitHub does not always tell
+/// the app of a run, nor the one a rule asks for: only two known ones that differ rule
+/// it out.
+fn can_give(app: &Value, check: &Check) -> bool {
     let from = app["databaseId"].as_i64();
-    all.iter()
-        .filter(|check| matches!(check.state, CheckState::Missing | CheckState::Unread))
-        .any(|check| from.is_none() || check.app.is_none() || from == check.app)
+    from.is_none() || check.app.is_none() || from == check.app
 }
 
 /// The names in `runs` that have not ended, each once, the first ones alone. Those of
@@ -500,14 +501,21 @@ fn unended<'a>(runs: impl Iterator<Item = &'a Value>, required: &[&str]) -> Vec<
     names
 }
 
-/// The wait of `pull` for `runs`, which goes on from the PR as last read.
-fn awaited(seen: Option<&Pull>, pull: &Pull, runs: Vec<String>, now: i64) -> Awaited {
+/// The wait of `pull` for `runs`, which cannot give the checks that are `lost`. It goes
+/// on from the PR as last read.
+fn awaited(
+    seen: Option<&Pull>,
+    pull: &Pull,
+    (runs, lost): (Vec<String>, Vec<Check>),
+    now: i64,
+) -> Awaited {
     let seen = seen.filter(|seen| seen.head == pull.head);
     let known = seen.and_then(|seen| seen.awaited.as_ref());
     // A clock that was set back starts the wait again.
     let since = known.map_or(now, |known| known.since.min(now));
     Awaited {
         runs,
+        lost,
         since,
         late: now - since >= LONG_WAIT_MS,
     }
@@ -1051,55 +1059,68 @@ impl Orders {
         Ok(running)
     }
 
-    /// The runs that can still give the required checks of `pull`, none when nothing can.
-    /// A read that fails says nothing of them: the check is then missing.
+    /// The runs that can still give required checks of `pull`, with the absent or unread
+    /// ones that none of them can give. None when nothing is left to wait for. A read that
+    /// fails says nothing of the runs: the check is then missing.
     async fn runs_left(
         &self,
         gh: &str,
         (owner, name): (&str, &str),
         pull: &Pull,
         commit: &Value,
-    ) -> Option<Vec<String>> {
-        let any = |state| pull.checks.iter().any(|check| check.state == state);
+    ) -> Option<(Vec<String>, Vec<Check>)> {
         if pull.state != "OPEN" {
             return None;
         }
-        let running = any(CheckState::Running);
-        let unread = any(CheckState::Unread);
-        if !unread && !any(CheckState::Missing) {
-            return running.then(Vec::new);
+        let all = pull.checks.iter();
+        let running = all.clone().any(|check| check.state == CheckState::Running);
+        let absent =
+            all.filter(|check| matches!(check.state, CheckState::Missing | CheckState::Unread));
+        let mut lost: Vec<Check> = absent.cloned().collect();
+        if lost.is_empty() {
+            return running.then(Default::default);
         }
         // A list cut short still names some that run.
         let listed = commit["statusCheckRollup"]["contexts"]["nodes"].as_array();
         let listed = listed.into_iter().flatten();
-        let listed = listed.filter(|run| {
-            ended(run) == CheckState::Running && can_give(&run["checkSuite"]["app"], &pull.checks)
+        let gives = |app: &Value, lost: &[Check]| lost.iter().any(|check| can_give(app, check));
+        let listed: Vec<&Value> = listed
+            .filter(|run| {
+                ended(run) == CheckState::Running && gives(&run["checkSuite"]["app"], &lost)
+            })
+            .collect();
+        lost.retain(|check| {
+            let mut apps = listed.iter().map(|run| &run["checkSuite"]["app"]);
+            !apps.any(|app| can_give(app, check))
         });
-        let required: Vec<&str> = pull.checks.iter().map(|check| &*check.name).collect();
-        let names = listed.flat_map(|run| [&run["name"], &run["context"]]);
-        let left = unended(names, &required);
-        if running || !left.is_empty() {
-            return Some(left);
-        }
-        if unread {
-            return None;
-        }
         // A job that needs another is listed in its turn: only its workflow runs then.
-        let head = format!("head={}", pull.head);
-        let fields = ["-f", &head, "-f", owner, "-f", name];
-        let answer = self.ask(gh, SUITES, &fields).await.ok()?;
-        let suites = whole(&answer["data"]["repository"]["object"]["checkSuites"])?.iter();
+        let mut answer = Value::Null;
+        if lost.iter().any(|check| check.state == CheckState::Missing) {
+            let head = format!("head={}", pull.head);
+            let fields = ["-f", &head, "-f", owner, "-f", name];
+            answer = self.ask(gh, SUITES, &fields).await.unwrap_or_default();
+        }
+        let suites = whole(&answer["data"]["repository"]["object"]["checkSuites"]);
         // An app that runs nothing here leaves its suite open for ever.
-        let left = suites.filter(|suite| {
-            turn(suite).is_some()
-                && suite["status"] != "COMPLETED"
-                && can_give(&suite["app"], &pull.checks)
-        });
-        let left = unended(
-            left.map(|suite| &suite["workflowRun"]["workflow"]["name"]),
-            &[],
-        );
-        (!left.is_empty()).then_some(left)
+        let suites: Vec<&Value> = suites
+            .into_iter()
+            .flatten()
+            .filter(|suite| {
+                turn(suite).is_some()
+                    && suite["status"] != "COMPLETED"
+                    && gives(&suite["app"], &lost)
+            })
+            .collect();
+        lost.retain(|check| !suites.iter().any(|suite| can_give(&suite["app"], check)));
+        let required: Vec<&str> = pull.checks.iter().map(|check| &*check.name).collect();
+        let names = listed
+            .iter()
+            .flat_map(|run| [&run["name"], &run["context"]]);
+        let flows = suites
+            .iter()
+            .map(|suite| &suite["workflowRun"]["workflow"]["name"]);
+        let left = unended(names.chain(flows), &required);
+        (running || !left.is_empty()).then_some((left, lost))
     }
 
     /// Keeps the name of the branch an order starts from when it requires no check.
@@ -1178,7 +1199,7 @@ impl Orders {
             pull.unruled = Some(unruled(seen.clone(), &pull, running, now_ms()));
         } else {
             let left = self.runs_left(gh, (&owner, &name), &pull, &commit).await;
-            pull.awaited = left.map(|runs| awaited(seen.as_ref(), &pull, runs, now_ms()));
+            pull.awaited = left.map(|left| awaited(seen.as_ref(), &pull, left, now_ms()));
         }
         // What GitHub said holds for these two commits alone.
         if let (true, Onto::Tip(tip)) = (unsure, &onto) {

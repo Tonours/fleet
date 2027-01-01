@@ -333,27 +333,31 @@ fn in_state(pull: &Pull, state: CheckState) -> Vec<&Check> {
 }
 
 /// The required checks that the agent can act on now, by state. One that failed or was
-/// skipped is its own at once, any other only when none is known to run.
+/// skipped is its own at once, any other only when nothing that runs can give it.
 pub fn actionable(pull: &Pull) -> Vec<(CheckState, Vec<&Check>)> {
-    let runs = pull.awaited.is_some() || !in_state(pull, CheckState::Running).is_empty();
-    let states: &[CheckState] = if runs {
-        &[CheckState::Failed, CheckState::Skipped]
-    } else {
-        &[
-            CheckState::Failed,
-            CheckState::Skipped,
-            CheckState::Unread,
-            CheckState::Missing,
-        ]
+    let runs = !in_state(pull, CheckState::Running).is_empty();
+    let own = |check: &&Check| match (check.state, &pull.awaited) {
+        (CheckState::Failed | CheckState::Skipped, _) => true,
+        (_, Some(wait)) => wait.lost.contains(check),
+        (_, None) => !runs,
     };
-    let all = states.iter().map(|state| (*state, in_state(pull, *state)));
+    let states = [
+        CheckState::Failed,
+        CheckState::Skipped,
+        CheckState::Unread,
+        CheckState::Missing,
+    ];
+    let all = states.into_iter().map(|state| {
+        let held = in_state(pull, state).into_iter();
+        (state, held.filter(own).collect::<Vec<_>>())
+    });
     all.filter(|(_, held)| !held.is_empty()).collect()
 }
 
 /// The checks that the piece speaks of while the agent can act on none: those in the
 /// first state that holds one.
 fn waited(pull: &Pull) -> Option<(CheckState, Vec<&Check>)> {
-    // Those that run are then among what the missing ones wait for.
+    // What the missing ones wait for is named then, before any other that runs.
     let both = pull.awaited.as_ref().is_some_and(|wait| {
         !wait.runs.is_empty() && !in_state(pull, CheckState::Missing).is_empty()
     });

@@ -4734,6 +4734,12 @@ fn an_order_that_waits_for_others_wakes_nobody() {
 
         // Asked for before the order closed, not sent since.
         let id = made.line.thread().id;
+        for _ in 0..500 {
+            if env.storage.pending_wakes(&id).expect("wakes").is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         let closed = json!({"id": made.line.id, "reason": "enough"});
         made.orders.abandon(Some(&closed)).expect("abandoned");
         let late = NewWake {
@@ -7895,6 +7901,34 @@ fn only_what_can_come_from_the_app_of_an_absent_check_is_awaited() {
                 &two,
                 vec![over],
                 vec![of(other.clone())],
+                None,
+            ),
+            (
+                "one of two absent, listed",
+                &two,
+                vec![over, ("lint", 99, "")],
+                vec![],
+                None,
+            ),
+            (
+                "two absent, each its app",
+                &two,
+                vec![over],
+                vec![of(other.clone()), of(ours.clone())],
+                Some("ci"),
+            ),
+            (
+                "a required one of another app runs",
+                &two,
+                vec![over, listed],
+                vec![],
+                None,
+            ),
+            (
+                "a required one of another app runs, its suite behind",
+                &two,
+                vec![over, listed],
+                vec![of(ours.clone())],
                 Some("ci"),
             ),
             (
@@ -7942,24 +7976,12 @@ fn only_what_can_come_from_the_app_of_an_absent_check_is_awaited() {
                     "{case}: {shown}"
                 ),
                 None => assert!(
-                    wakes(&made.line.env)[0].contains("macos has not run on this commit"),
+                    wakes(&made.line.env)[0]
+                        .contains("checks.required: macos has not run on this commit"),
                     "{case}"
                 ),
             }
         }
-
-        // A required check that runs is awaited, whatever its app can give of the others.
-        let made = handed_to_macos().await;
-        let mut pull = needs_macos(&made.line, &[listed]);
-        pull["baseRef"]["rules"]["nodes"][0]["parameters"]["requiredStatusChecks"] = two;
-        made.line.shows(pull, &[]);
-        let shown = made.asleep(|_| true).await;
-        assert_eq!(shown["next"]["who"], "github", "{shown}");
-        assert!(
-            action(&shown).contains("scan runs; awaited since"),
-            "{shown}"
-        );
-        assert!(wakes(&made.line.env).is_empty());
     });
 }
 
@@ -9013,6 +9035,55 @@ fn a_wake_for_a_failed_check_waits_for_the_owners_answer() {
         assert!(reaches(&lacks).await, "it goes on after the answer");
         let left = storage.undelivered_answers().expect("answers");
         assert!(left.is_empty(), "the answer is typed too");
+    });
+}
+
+#[test]
+fn a_wake_that_is_no_longer_due_once_its_pane_answers_is_never_typed() {
+    run(async {
+        for passes in [true, false] {
+            let made = Rc::new(handed_to_macos().await);
+            let env = &made.line.env;
+            let on = |macos: &str| needs(&made.line, &["macos"], &[("macos", 15, macos)]);
+            let (failed, then) = (
+                on("FAILURE"),
+                on(if passes { "SUCCESS" } else { "FAILURE" }),
+            );
+            made.line.answer(&[failed]);
+            // The look at its pane leaves time for another read of the order.
+            let looked = Rc::new(Cell::new(false));
+            let (owner, looks) = (Rc::downgrade(&made), Rc::clone(&looked));
+            *env.panes.state_hook.borrow_mut() = Some(Rc::new(move |_| {
+                let made = owner.upgrade().expect("the order");
+                let first = !wakes(&made.line.env).is_empty() && !looks.replace(true);
+                let then = then.clone();
+                Box::pin(async move {
+                    if first {
+                        made.line.answer(&[then]);
+                        made.orders.sweep().await.expect("sweep");
+                        made.orders.sweep().await.expect("sweep");
+                    }
+                    None
+                })
+            }));
+            let typed = || {
+                let prompts = env.panes.prompts.borrow();
+                let all = prompts.iter();
+                all.filter(|prompt| prompt.text.contains("macos failed"))
+                    .count()
+            };
+            made.asleep(|_| looked.get()).await;
+            let id = made.line.thread().id;
+            for _ in 0..500 {
+                env.threads.sweep().await.expect("sweep");
+                if env.storage.pending_wakes(&id).expect("wakes").is_empty() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert_eq!(typed(), usize::from(!passes), "passes: {passes}");
+            assert_eq!(wakes(env).is_empty(), passes, "passes: {passes}");
+        }
     });
 }
 

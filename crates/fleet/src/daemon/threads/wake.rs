@@ -3,6 +3,15 @@ use crate::daemon::orders::{self, drive};
 use crate::storage::db::Order;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 
+/// What becomes of a wake that says what an order lacks.
+enum OrderWake {
+    Due,
+    /// Its agent waits for an answer of the owner.
+    Held,
+    /// The order no longer lacks it.
+    Over,
+}
+
 impl Threads {
     pub(super) fn wake_log(&self, id: &str, line: &str) {
         self.once(&self.wake_logs, id, line, line);
@@ -88,6 +97,50 @@ impl Threads {
         }
         Ok(false)
     }
+
+    /// What becomes of a wake that says what an order lacks. None for any other.
+    fn order_wake(&self, wake: &WakeRecord) -> CallResult<Option<OrderWake>> {
+        let Some((order, at)) = wake
+            .key
+            .split_once(":order:")
+            .and_then(|(_, order)| order.rsplit_once(':'))
+        else {
+            return Ok(None);
+        };
+        // It is no matter once the order closed or its agent gave it.
+        let facts = self.storage.order_facts(order)?;
+        let at = at.parse().unwrap_or(0);
+        let due = |open: &Order| open.id == order && drive::still_due(open, &facts, at);
+        let Some(open) = self.storage.open_order_of(&wake.thread)?.filter(due) else {
+            return Ok(Some(OrderWake::Over));
+        };
+        // Its owner answers first, as `next` says.
+        let state = self
+            .storage
+            .thread(&wake.thread)?
+            .map(|thread| thread.state);
+        let asked = orders::question(&self.storage, &open, state)?.is_some();
+        Ok(Some(if asked {
+            OrderWake::Held
+        } else {
+            OrderWake::Due
+        }))
+    }
+
+    /// Whether these wakes, once due, are to be looked at again by the next sweep: what
+    /// they tell of can change while a pane starts or a handoff is read.
+    fn wakes_held(&self, id: &str, wakes: &[WakeRecord]) -> CallResult<bool> {
+        if self.mission_held(id)? || self.review_wake_held(wakes)? {
+            return Ok(true);
+        }
+        for wake in wakes {
+            if !matches!(self.order_wake(wake)?, None | Some(OrderWake::Due)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     async fn wake_step(self: &Rc<Self>, id: &str) -> CallResult<()> {
         if self.halted() || self.storage.paused()? || self.mission_held(id)? {
             return Ok(());
@@ -127,22 +180,13 @@ impl Threads {
                 }
                 continue;
             }
-            // What an order lacked is no matter once it closed or its agent gave it.
-            if let Some((_, order)) = wake.key.split_once(":order:")
-                && let Some((order, at)) = order.rsplit_once(':')
-            {
-                let facts = self.storage.order_facts(order)?;
-                let at = at.parse().unwrap_or(0);
-                let due = |open: &Order| open.id == order && drive::still_due(open, &facts, at);
-                let Some(open) = self.storage.open_order_of(id)?.filter(due) else {
+            match self.order_wake(&wake)? {
+                Some(OrderWake::Over) => {
                     self.storage.drop_wake(&wake.key)?;
                     continue;
-                };
-                // Its owner answers first, as `next` says.
-                let state = thread.as_ref().map(|thread| thread.state);
-                if orders::question(&self.storage, &open, state)?.is_some() {
-                    continue;
                 }
+                Some(OrderWake::Held) => continue,
+                Some(OrderWake::Due) | None => {}
             }
             // Orders drive their own PR checks and reviews via `orders/drive.rs`:
             // PR review comments, passed checks, and failed checks (including optional
@@ -282,7 +326,7 @@ impl Threads {
         let session = match existing {
             Some(session) => session,
             None => {
-                if self.mission_held(id)? || self.review_wake_held(&wakes)? {
+                if self.wakes_held(id, &wakes)? {
                     return Ok(());
                 }
                 self.note_author(&thread)?;
@@ -397,7 +441,7 @@ impl Threads {
             lines.insert(0, "Fleet removed regenerable caches while this thread slept, and the project no longer has a setup to rebuild them. Reinstall the dependencies before using them.".into());
         }
         let text = self.wake_handoff(&thread, &project, &lines).await?;
-        if self.mission_held(id)? || self.review_wake_held(&wakes)? {
+        if self.wakes_held(id, &wakes)? {
             return Ok(());
         }
         // `prompt` looks again whether the order was put aside, `say` does not.

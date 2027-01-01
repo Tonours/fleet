@@ -227,15 +227,20 @@ In rewritten mode (`rewritten: true`), it compares `base...since` against
 `base...head` file by file and returns each differing file's whole pull request
 patch against the current base (not the delta since `since`). A file of
 `base...since` missing from `base...head` is dropped when its blob at `head`
-equals its blob at `since`; otherwise it is listed with `status: "absent"`
-(no longer in the pull request diff, without asserting who removed it). When
+equals its blob at `since`—either matched in `since...head` with the same
+removed state, or absent from an uncapped `since...head` whose merge-base is
+`since` and not named as `previous_filename` of any renamed row there;
+otherwise it is listed with `status: "absent"` (no longer in the pull request
+diff, without asserting who removed it). When `since...head` hits the 300-file
+cap and at least one file of the whole answer stays `absent`, every page
+reports `truncated: true`. When
 the merge-base moved, hunk coordinates are stripped while keeping the heading
 after `@@`: moving the same edit to an identical block inside one function
 stays undetectable, and a file may be listed even without an author edit when
 the base edits a line beside the hunk or renames its heading. A file mode
 change alone is not detected because GitHub's compare file fields carry no
 mode. Replies carry `total`, `more` (pages of 20 files), `truncated` (true
-when GitHub's 300-file comparison cap is reached) and `files` with optional
+when any comparison cap prevents a complete answer) and `files` with optional
 `previousPath` on renames and the same 4,000-character patch and colleague text
 bounds.
 

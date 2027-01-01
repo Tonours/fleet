@@ -1709,3 +1709,228 @@ fn since_read_base_to_since_404_returns_gone() {
         assert!(v.get("files").is_none());
     });
 }
+
+#[test]
+fn since_read_stack_merge_and_cherry_merge_drop_unchanged_blobs() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let repo = GitRepo::new();
+        repo.put("p.rs", &lines(30, "l"));
+        repo.put("q.rs", &lines(30, "l"));
+        repo.commit("init");
+        repo.git(&["checkout", "-qb", "parent"]);
+        repo.put("p.rs", &replace_line(&lines(30, "l"), 10, "PARENT"));
+        repo.put("pnew.rs", "x\n");
+        repo.commit("parent");
+        repo.git(&["checkout", "-qb", "child"]);
+        repo.put("q.rs", &replace_line(&lines(30, "l"), 10, "CHILD"));
+        let since = repo.commit("child");
+        repo.git(&["checkout", "-q", "main"]);
+        repo.git(&["merge", "-q", "--squash", "parent"]);
+        let base = repo.commit("squash");
+        repo.git(&["checkout", "-q", "child"]);
+        repo.git(&["merge", "-q", "-m", "update", "main"]);
+        let head = repo.head();
+
+        set_pr_revs(&f, &base, &head, 3, &[]);
+        set_compares(&f, &repo.compare_map(&base, &since, &head));
+        let stack_merge = api
+            .call("desktop-personal", None, Some(since_req(&f, &head, &since)))
+            .await
+            .unwrap();
+        assert_eq!(stack_merge["state"], "ok", "{stack_merge}");
+        assert_eq!(stack_merge["rewritten"], true);
+        assert_eq!(stack_merge["truncated"], false);
+        assert_eq!(stack_merge["total"], 0, "{stack_merge}");
+        assert_eq!(stack_merge["files"], json!([]));
+
+        let repo2 = GitRepo::new();
+        repo2.put("fix.rs", &lines(20, "f"));
+        repo2.put("feat.rs", &lines(20, "g"));
+        repo2.commit("init");
+        repo2.git(&["checkout", "-qb", "pr"]);
+        repo2.put("fix.rs", &replace_line(&lines(20, "f"), 5, "FIXED"));
+        let fix_commit = repo2.commit("fix");
+        repo2.put("feat.rs", &replace_line(&lines(20, "g"), 5, "FEAT"));
+        let since2 = repo2.commit("feat");
+        repo2.git(&["checkout", "-q", "main"]);
+        repo2.put("main_other.rs", "m\n");
+        repo2.commit("main-move");
+        repo2.git(&["cherry-pick", &fix_commit]);
+        let base2 = repo2.head();
+        repo2.git(&["checkout", "-q", "pr"]);
+        repo2.git(&["merge", "-q", "-m", "sync", "main"]);
+        let head2 = repo2.head();
+
+        set_pr_revs(&f, &base2, &head2, 3, &[]);
+        set_compares(&f, &repo2.compare_map(&base2, &since2, &head2));
+        let cherry_merge = api
+            .call(
+                "desktop-personal",
+                None,
+                Some(since_req(&f, &head2, &since2)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cherry_merge["state"], "ok", "{cherry_merge}");
+        assert_eq!(cherry_merge["rewritten"], true);
+        assert_eq!(cherry_merge["truncated"], false);
+        assert_eq!(cherry_merge["total"], 0, "{cherry_merge}");
+        assert_eq!(cherry_merge["files"], json!([]));
+    });
+}
+
+#[test]
+fn since_read_merge_real_revert_rename_and_restored_deletion_stay_absent() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let repo = GitRepo::new();
+        repo.put("a.rs", &lines(20, "a"));
+        repo.put("b.rs", &lines(20, "b"));
+        repo.commit("init");
+        repo.git(&["checkout", "-qb", "pr"]);
+        repo.put("a.rs", &replace_line(&lines(20, "a"), 5, "PR_A"));
+        repo.put("b.rs", &replace_line(&lines(20, "b"), 5, "PR_B"));
+        let since = repo.commit("pr");
+        repo.git(&["checkout", "-q", "main"]);
+        repo.put("m.rs", "main\n");
+        let base = repo.commit("main");
+        repo.git(&["checkout", "-q", "pr"]);
+        repo.git(&["merge", "-q", "--no-commit", "main"]);
+        repo.put("b.rs", &lines(20, "b"));
+        let head = repo.commit("merge-revert-b");
+
+        set_pr_revs(&f, &base, &head, 2, &[]);
+        set_compares(&f, &repo.compare_map(&base, &since, &head));
+        let reverted = api
+            .call("desktop-personal", None, Some(since_req(&f, &head, &since)))
+            .await
+            .unwrap();
+        assert_eq!(reverted["state"], "ok", "{reverted}");
+        assert_eq!(reverted["rewritten"], true);
+        assert_eq!(reverted["total"], 1, "{reverted}");
+        assert_eq!(reverted["files"][0]["path"], "b.rs");
+        assert_eq!(reverted["files"][0]["status"], "absent");
+
+        let repo2 = GitRepo::new();
+        repo2.put("old.rs", &lines(30, "l"));
+        repo2.commit("init");
+        repo2.git(&["checkout", "-qb", "pr"]);
+        repo2.put("old.rs", &replace_line(&lines(30, "l"), 10, "PR"));
+        let since2 = repo2.commit("pr");
+        repo2.git(&["checkout", "-q", "main"]);
+        repo2.git(&["mv", "old.rs", "new.rs"]);
+        let base2 = repo2.commit("rename");
+        repo2.git(&["checkout", "-q", "pr"]);
+        repo2.git(&["merge", "-q", "-m", "merge-rename", "main"]);
+        let head2 = repo2.head();
+
+        set_pr_revs(&f, &base2, &head2, 2, &[]);
+        set_compares(&f, &repo2.compare_map(&base2, &since2, &head2));
+        let renamed = api
+            .call(
+                "desktop-personal",
+                None,
+                Some(since_req(&f, &head2, &since2)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(renamed["state"], "ok", "{renamed}");
+        assert_eq!(renamed["rewritten"], true);
+        let statuses: Vec<(&str, &str)> = renamed["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (r["path"].as_str().unwrap(), r["status"].as_str().unwrap()))
+            .collect();
+        assert_eq!(statuses, vec![("new.rs", "modified"), ("old.rs", "absent")]);
+
+        let repo3 = GitRepo::new();
+        repo3.put("a.rs", &lines(10, "a"));
+        repo3.put("d.rs", &lines(10, "d"));
+        repo3.commit("init");
+        repo3.git(&["checkout", "-qb", "pr"]);
+        repo3.put("a.rs", &replace_line(&lines(10, "a"), 2, "PR"));
+        repo3.git(&["rm", "-q", "d.rs"]);
+        let since3 = repo3.commit("delete-d");
+        repo3.git(&["checkout", "-q", "main"]);
+        repo3.put("m.rs", "main\n");
+        let base3 = repo3.commit("main");
+        repo3.git(&["checkout", "-q", "pr"]);
+        repo3.git(&["merge", "-q", "--no-commit", "main"]);
+        repo3.put("d.rs", &lines(10, "d"));
+        let head3 = repo3.commit("restore-d");
+
+        set_pr_revs(&f, &base3, &head3, 2, &[]);
+        set_compares(&f, &repo3.compare_map(&base3, &since3, &head3));
+        let restored = api
+            .call(
+                "desktop-personal",
+                None,
+                Some(since_req(&f, &head3, &since3)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(restored["state"], "ok", "{restored}");
+        assert_eq!(restored["rewritten"], true);
+        assert_eq!(restored["total"], 1, "{restored}");
+        assert_eq!(restored["files"][0]["path"], "d.rs");
+        assert_eq!(restored["files"][0]["status"], "absent");
+    });
+}
+
+#[test]
+fn since_read_capped_probe_marks_truncated_on_every_page_when_absent_remains() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let repo = GitRepo::new();
+        repo.put("p.rs", &lines(20, "p"));
+        repo.put("q.rs", &lines(20, "q"));
+        repo.commit("init");
+        repo.git(&["checkout", "-qb", "parent"]);
+        repo.put("p.rs", &replace_line(&lines(20, "p"), 5, "PARENT"));
+        repo.put("pnew.rs", "x\n");
+        repo.commit("parent");
+        repo.git(&["checkout", "-qb", "child"]);
+        repo.put("q.rs", &replace_line(&lines(20, "q"), 5, "CHILD"));
+        for i in 0..21 {
+            repo.put(&format!("c/{i:02}.rs"), &format!("c{i}\n"));
+        }
+        let since = repo.commit("child");
+        repo.git(&["checkout", "-q", "main"]);
+        repo.git(&["merge", "-q", "--squash", "parent"]);
+        for i in 0..310 {
+            repo.put(&format!("a/{i:03}.rs"), &format!("base{i}\n"));
+        }
+        let base = repo.commit("busy-main");
+        repo.git(&["checkout", "-q", "child"]);
+        repo.git(&["rebase", "-q", "--onto", "main", "parent"]);
+        for i in 0..21 {
+            repo.put(&format!("c/{i:02}.rs"), &format!("c{i}-next\n"));
+        }
+        let head = repo.commit("child-edit");
+
+        set_pr_revs(&f, &base, &head, 2, &[&since]);
+        set_compares(&f, &repo.compare_map(&base, &since, &head));
+
+        let p1 = api
+            .call("desktop-personal", None, Some(since_req(&f, &head, &since)))
+            .await
+            .unwrap();
+        assert_eq!(p1["state"], "ok", "{p1}");
+        assert_eq!(p1["rewritten"], true);
+        assert_eq!(p1["total"], 23, "{p1}");
+        assert_eq!(p1["more"], true);
+        assert_eq!(p1["truncated"], true, "{p1}");
+
+        let mut req_p2 = since_req(&f, &head, &since);
+        req_p2["files"] = json!(2);
+        let p2 = api
+            .call("desktop-personal", None, Some(req_p2))
+            .await
+            .unwrap();
+        assert_eq!(p2["state"], "ok", "{p2}");
+        assert_eq!(p2["more"], false);
+        assert_eq!(p2["truncated"], true, "{p2}");
+    });
+}

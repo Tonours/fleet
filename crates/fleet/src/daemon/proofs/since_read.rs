@@ -125,7 +125,7 @@ fn bound_field(raw: &str, max: usize, own: bool) -> (&str, bool) {
 
 fn probe_compare_filter(start: usize, end: usize) -> String {
     format!(
-        "{{status,ahead_by,behind_by,total_commits,merge_base_sha:(.merge_base_commit.sha // null),commits:((.commits // [])[:250] | map({{sha,parents:((.parents // []) | map(.sha))}})),files_count:((.files // []) | length),blobs:((.files // [])[:300] | map({{filename,status,sha}})),files:((.files // [])[:300][{start}:{end}] | map({{filename,previous_filename,status,sha,additions,deletions,patch:(if (.patch | type) == \"string\" then .patch[:4001] else null end)}}))}}"
+        "{{status,ahead_by,behind_by,total_commits,merge_base_sha:(.merge_base_commit.sha // null),commits:((.commits // [])[:250] | map({{sha,parents:((.parents // []) | map(.sha))}})),files_count:((.files // []) | length),blobs:((.files // [])[:300] | map({{filename,previous_filename,status,sha}})),files:((.files // [])[:300][{start}:{end}] | map({{filename,previous_filename,status,sha,additions,deletions,patch:(if (.patch | type) == \"string\" then .patch[:4001] else null end)}}))}}"
     )
 }
 
@@ -263,24 +263,59 @@ fn parse_files(cmp: &Value) -> Option<(Vec<CompareFile>, usize)> {
     Some((parsed?, count))
 }
 
-fn probe_blobs(cmp: &Value) -> HashMap<&str, (bool, &str)> {
-    cmp["blobs"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| {
-            let name = row["filename"].as_str()?;
-            let sha = row["sha"].as_str().filter(|s| strict_sha(s))?;
-            let removed = row["status"].as_str() == Some("removed");
-            Some((name, (removed, sha)))
-        })
-        .collect()
+/// Blob summary extracted from `since...head` to tell unchanged files from truly absent ones.
+struct ProbeBlobs<'a> {
+    by_path: HashMap<&'a str, (bool, &'a str)>,
+    renamed_from: HashSet<&'a str>,
+    complete_from_since: bool,
+    capped: bool,
+}
+
+impl<'a> ProbeBlobs<'a> {
+    fn parse(cmp: &'a Value, since: &str) -> Self {
+        let rows = cmp["blobs"].as_array();
+        let by_path = rows
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                let name = row["filename"].as_str()?;
+                let sha = row["sha"].as_str().filter(|s| strict_sha(s))?;
+                let removed = row["status"].as_str() == Some("removed");
+                Some((name, (removed, sha)))
+            })
+            .collect();
+        let renamed_from = rows
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["previous_filename"].as_str())
+            .collect();
+        let capped = cmp["files_count"]
+            .as_u64()
+            .is_none_or(|n| n as usize >= MAX_COMPARE_FILES);
+        let complete_from_since = !capped && merge_base_sha(cmp) == Some(since);
+        Self {
+            by_path,
+            renamed_from,
+            complete_from_since,
+            capped,
+        }
+    }
+
+    /// Whether `file` from `base...since` is proved to keep the same blob at `head`.
+    fn unchanged_at_head(&self, file: &CompareFile) -> bool {
+        let path = file.filename.as_str();
+        if let Some(&(head_removed, head_sha)) = self.by_path.get(path) {
+            return head_removed == (file.status == "removed")
+                && file.sha.as_deref() == Some(head_sha);
+        }
+        self.complete_from_since && !self.renamed_from.contains(path)
+    }
 }
 
 fn diff_rewritten(
     old_files: &[CompareFile],
     new_files: &[CompareFile],
-    head_blobs: &HashMap<&str, (bool, &str)>,
+    head_blobs: &ProbeBlobs<'_>,
     same_base: bool,
     new_truncated: bool,
     own: bool,
@@ -307,14 +342,7 @@ fn diff_rewritten(
     if !new_truncated {
         for of in old_files {
             if !consumed.contains(of.filename.as_str()) {
-                let same_blob = of.sha.as_deref().is_some_and(|old_sha| {
-                    head_blobs
-                        .get(of.filename.as_str())
-                        .is_some_and(|&(head_removed, head_sha)| {
-                            head_removed == (of.status == "removed") && head_sha == old_sha
-                        })
-                });
-                if same_blob {
+                if head_blobs.unchanged_at_head(of) {
                     continue;
                 }
                 let (path, path_cut) = bound_field(&of.filename, MAX_PATH_BYTES, own);
@@ -550,7 +578,7 @@ impl Proofs {
                 let same_base = merge_base_sha(&old_cmp)
                     .zip(merge_base_sha(&new_cmp))
                     .is_some_and(|(a, b)| a == b);
-                let head_blobs = probe_blobs(&probe);
+                let head_blobs = ProbeBlobs::parse(&probe, since);
                 let all_changed = diff_rewritten(
                     &old_files,
                     &new_files,
@@ -560,13 +588,15 @@ impl Proofs {
                     remote.own,
                 );
                 let total = all_changed.len();
+                let has_absent = all_changed.iter().any(|f| f["status"] == "absent");
                 let list: Vec<Value> = all_changed
                     .into_iter()
                     .skip(start)
                     .take(PAGE_SIZE)
                     .collect();
                 let more = start + list.len() < total;
-                (true, list, total, more, old_truncated || new_truncated)
+                let truncated = old_truncated || new_truncated || (head_blobs.capped && has_absent);
+                (true, list, total, more, truncated)
             };
 
         let Some(after_reply) = self
@@ -742,6 +772,8 @@ mod tests {
     #[test]
     fn rewritten_diff_reports_absent_drops_same_blob_and_suppresses_when_truncated() {
         let blob = sha_of('a');
+        let since = sha_of('1');
+        let other_mb = sha_of('0');
         let old = vec![make_file(
             "gone.rs",
             "modified",
@@ -749,12 +781,47 @@ mod tests {
             Some(&blob),
         )];
         let new = Vec::new();
-        let empty = HashMap::new();
+        let diverged_empty = json!({"merge_base_sha": other_mb, "files_count": 0, "blobs": []});
+        let empty = ProbeBlobs::parse(&diverged_empty, &since);
         let complete = diff_rewritten(&old, &new, &empty, true, false, true);
         assert_eq!(complete.len(), 1);
         assert_eq!(complete[0]["status"], "absent");
-        let same_blob = HashMap::from([("gone.rs", (false, blob.as_str()))]);
+
+        let with_same_blob = json!({
+            "merge_base_sha": other_mb,
+            "files_count": 1,
+            "blobs": [{"filename": "gone.rs", "previous_filename": null, "status": "modified", "sha": blob}]
+        });
+        let same_blob = ProbeBlobs::parse(&with_same_blob, &since);
         assert!(diff_rewritten(&old, &new, &same_blob, true, false, true).is_empty());
+
+        let from_since_unchanged = json!({"merge_base_sha": since, "files_count": 0, "blobs": []});
+        let unchanged = ProbeBlobs::parse(&from_since_unchanged, &since);
+        assert!(diff_rewritten(&old, &new, &unchanged, true, false, true).is_empty());
+
+        let from_since_renamed = json!({
+            "merge_base_sha": since,
+            "files_count": 1,
+            "blobs": [{"filename": "moved.rs", "previous_filename": "gone.rs", "status": "renamed", "sha": blob}]
+        });
+        let renamed = ProbeBlobs::parse(&from_since_renamed, &since);
+        assert_eq!(
+            diff_rewritten(&old, &new, &renamed, true, false, true).len(),
+            1
+        );
+
+        let removed_old = vec![make_file("gone.rs", "removed", None, Some(&blob))];
+        let readded_at_head = json!({
+            "merge_base_sha": since,
+            "files_count": 1,
+            "blobs": [{"filename": "gone.rs", "previous_filename": null, "status": "added", "sha": blob}]
+        });
+        let restored = ProbeBlobs::parse(&readded_at_head, &since);
+        assert_eq!(
+            diff_rewritten(&removed_old, &new, &restored, true, false, true).len(),
+            1
+        );
+
         let truncated = diff_rewritten(&old, &new, &empty, true, true, true);
         assert!(truncated.is_empty());
     }

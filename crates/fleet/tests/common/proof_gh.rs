@@ -448,6 +448,7 @@ fn compare(root: &Path, call: &Call, mut pull: Value, spec: &str) -> Reply {
                 .map(|row| {
                     json!({
                         "filename": row["filename"],
+                        "previous_filename": row.get("previous_filename").cloned().unwrap_or(Value::Null),
                         "status": row["status"],
                         "sha": row.get("sha").cloned().unwrap_or(Value::Null),
                     })

@@ -273,3 +273,86 @@ test('Moved pull requests open their sheet directly, open PullsDialog with Aujou
   await expect(dialog).toHaveCount(0);
   await expect(pullSheet(page).getByRole('heading', { level: 1, name: 'Affiner les droits' })).toBeVisible();
 });
+
+for (const motion of ['no-preference', 'reduce'] as const)
+  for (const far of [false, true])
+    test(`N1 · Demandes existantes stays still under the pointer when a PR arrives above (${motion}, far=${far})`, { tag: '@flow' }, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: motion });
+      await page.addInitScript(() => {
+        let real: { invoke: (n: string, q: unknown) => Promise<unknown> };
+        Object.defineProperty(window, '__TAURI_INTERNALS__', {
+          configurable: true,
+          get: () => real,
+          set(v) {
+            const inv = v.invoke;
+            v.invoke = async (n: string, q: unknown) => {
+              const r = (await inv(n, q)) as { reviews?: Array<Record<string, unknown>> } | null;
+              if (n === 'exchange' && r && Array.isArray(r.reviews) && r.reviews.length) {
+                const one = r.reviews[0];
+                r.reviews = [one, ...[43, 44, 45].map((number) => ({ ...one, number, id: `${one.id ?? ''}${number}` }))];
+              }
+              return r;
+            };
+            real = v;
+          },
+        });
+      });
+      let more = 0;
+      const iso = (min: number) => new Date(now - min * 60_000).toISOString();
+      const own = (number: number, title: string, fact = 'Changes requested') => ({
+        repo: 'atelier/web',
+        number,
+        title,
+        fact,
+        head: 'c'.repeat(40),
+        updatedAt: iso(number),
+        forYou: true,
+      });
+      await page.setViewportSize({ width: 1440, height: far ? 330 : 420 });
+      await open(
+        page,
+        (b) => {
+          b.needsYou.questions.items = [];
+          b.desktop.missions = [];
+          b.desktop.agents = [];
+          b.desktop.proofs = true;
+          b.desktop.reviewRequest = true;
+          b.prs = {
+            total: 5 + more,
+            read: 5 + more,
+            readAt: iso(2),
+            requests: [],
+            groups: [
+              ...(more ? [{ key: 'merge', items: Array.from({ length: more }, (_, i) => own(900 + i, `Arrivée ${i}`, 'Ready to merge')) }] : []),
+              { key: 'feedback', items: Array.from({ length: 5 }, (_, i) => own(10 + i, `Retour ${i}`)) },
+            ],
+          };
+        },
+        true,
+        true,
+        {
+          now,
+          today: true,
+          prepare(chat) {
+            chat.proofs.request('delivered');
+          },
+        },
+      );
+      const buttons = page.getByRole('button', { name: /Consulter la demande existante/ });
+      await expect(buttons).toHaveCount(4);
+      const button = buttons.nth(1);
+      await button.evaluate((el, f) => el.scrollIntoView({ block: f ? 'start' : 'center' }), far);
+      const box = (await button.boundingBox())!;
+      const at = { x: box.x + 30, y: box.y + box.height / 2 };
+      const aimed = await button.getAttribute('aria-label');
+      await page.mouse.move(at.x, at.y);
+      more = 1;
+      await poll(page);
+      await expect(page.getByText('Arrivée 0').first()).toBeAttached();
+      expect(Math.abs((await button.boundingBox())!.y - box.y)).toBeLessThan(2);
+      const under = await page.evaluate(
+        ({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('aria-label') ?? null,
+        at,
+      );
+      expect(under).toBe(aimed);
+    });

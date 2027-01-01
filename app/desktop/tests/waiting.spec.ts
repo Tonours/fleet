@@ -553,10 +553,30 @@ for (const at of ['the button', 'the page'])
     if (at === 'the page') await dayPane(page).focus();
     await scrollDay(page, 0.7);
     await expect(card(page)).not.toBeInViewport();
-    const from = await dayPane(page).evaluate((el) => el.scrollTop);
+    const read = dayPane(page).getByRole('button', { name: /Navigation mobile/ });
+    await expect(read).toBeInViewport({ ratio: 1 });
+    const from = await top(read);
+    await read.evaluate((el) => {
+      const ys: number[] = [];
+      let on = true;
+      const track = () => {
+        ys.push(Math.round(el.getBoundingClientRect().top));
+        if (on) requestAnimationFrame(track);
+      };
+      requestAnimationFrame(track);
+      (window as unknown as { __stopReadTrack?: () => number[] }).__stopReadTrack = () => {
+        on = false;
+        return ys;
+      };
+    });
     arrive();
     await expect(told(page)).toHaveCount(1);
-    expect(Math.abs((await dayPane(page).evaluate((el) => el.scrollTop)) - from)).toBeLessThanOrEqual(1);
+    await expect(words(page)).toHaveText('On garde les raccourcis du menu précédent ?');
+    await expect(card(page)).not.toBeInViewport();
+    expect(Math.abs((await top(read)) - from)).toBeLessThanOrEqual(1);
+    const frames = await page.evaluate(() => (window as unknown as { __stopReadTrack?: () => number[] }).__stopReadTrack!());
+    expect(frames.length).toBeGreaterThan(0);
+    for (const y of frames) expect(Math.abs(y - Math.round(from))).toBeLessThanOrEqual(1);
     await expect(at === 'the page' ? dayPane(page) : headline(page)).toBeFocused();
   });
 

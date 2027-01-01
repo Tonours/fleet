@@ -131,6 +131,32 @@ export function useSnapshot() {
         ? candidates.find((el) => el.getBoundingClientRect().bottom > top)
         : undefined;
       const offset = anchor?.getBoundingClientRect().top;
+      const dayPane = document.querySelector<HTMLElement>('#day-pane [data-part=day]');
+      const dayView = dayPane ? clearing(dayPane) : undefined;
+      const dayTargets = dayPane && dayPane.scrollTop > 0
+        ? Array.from(
+            dayPane.querySelectorAll<HTMLElement>(
+              '[data-part=top] .choice-row, [data-part=top] textarea, [data-part=top] input, [data-part=works] button.work, [data-part=requests] [data-pull]',
+            ),
+          )
+        : [];
+      const dayBlocks = dayPane && dayPane.scrollTop > 0
+        ? Array.from(
+            dayPane.querySelectorAll<HTMLElement>(
+              '[data-part=top], [data-part=works] button.work, [data-part=requests] [data-pull]',
+            ),
+          )
+        : [];
+      const inDayView = (el: HTMLElement) => {
+        if (!dayView) return false;
+        const r = el.getBoundingClientRect();
+        return r.bottom > dayView.top && r.top < dayView.bottom;
+      };
+      const dayAnchor =
+        [...dayTargets].reverse().find((el) => el.matches(':hover')) ??
+        dayTargets.find((el) => el.matches(':focus, :focus-within') && inDayView(el)) ??
+        dayBlocks.find((el) => !!dayView && el.getBoundingClientRect().bottom > dayView.top);
+      const dayOffset = dayAnchor?.getBoundingClientRect().top;
       const tracking = trackingPlace(main);
       if (next && main.querySelector('[data-part=empty] button:focus')) main.focus({ preventScroll: true });
       if (terminal || (next && !next.desktop)) context.current = {};
@@ -147,11 +173,14 @@ export function useSnapshot() {
         const { denyPrivate, stop } = actions;
         const scope = { target, board: { ...next, desktop: next.desktop }, disabled: false, lost: null, denyPrivate, stop };
         drawWithFirstDecision(scope, () => flushSync(commit));
-      } else if (anchor || next) flushSync(commit);
+      } else if (anchor || dayAnchor || next) flushSync(commit);
       else commit();
       if (tracking !== undefined) holdTracking(main, tracking);
       else if (anchor?.isConnected && offset !== undefined) {
         main.scrollTop += anchor.getBoundingClientRect().top - offset;
+      }
+      if (dayPane && dayAnchor?.isConnected && dayOffset !== undefined) {
+        dayPane.scrollTop += dayAnchor.getBoundingClientRect().top - dayOffset;
       }
       pending = false;
       asked.end();

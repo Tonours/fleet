@@ -698,6 +698,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     drawnCard.current = el;
     if (height.current) {
       el.style.minHeight = height.current + 'px';
+      el.parentElement?.style.removeProperty('min-height');
       /** A question comes up from under the one that left. */
       const page = el.querySelector<HTMLElement>('[data-part=asking]');
       if (page) {
@@ -707,6 +708,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     }
     return () => {
       height.current = el.offsetHeight;
+      if (el.parentElement) el.parentElement.style.minHeight = height.current + 'px';
       onAct.current = !!el.querySelector('.acts:hover');
       const held = document.activeElement;
       if (!(held instanceof HTMLElement) || !el.contains(held)) return;
@@ -724,7 +726,16 @@ export const Workspace = memo(function Workspace(props: Props) {
   useLayoutEffect(() => {
     const release = () => {
       height.current = 0;
-      drawnCard.current?.style.removeProperty('min-height');
+      const card = drawnCard.current;
+      const host = card?.parentElement ?? holder;
+      if (!card?.style.minHeight && !host.style.minHeight) return;
+      const box = card?.isConnected ? card : host;
+      const scroller = box.closest<HTMLElement>('[data-part=day]');
+      const before = scroller && !scroller.hasAttribute('data-hand') ? box.getBoundingClientRect().bottom : undefined;
+      const above = before !== undefined && scroller!.scrollTop > 0 && before <= clearing(scroller!).top;
+      card?.style.removeProperty('min-height');
+      host.style.removeProperty('min-height');
+      if (above) scroller!.scrollTop = Math.max(0, scroller!.scrollTop + box.getBoundingClientRect().bottom - before!);
     };
     if (awaited) {
       const timer = setTimeout(release, 1000);

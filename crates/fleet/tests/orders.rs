@@ -7850,3 +7850,69 @@ fn desktop_orders_emits_structured_held_without_leaking_to_show_or_status() {
         );
     });
 }
+
+#[test]
+fn desktop_orders_passes_thread_terminal_and_paused_holds_through_page() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        let orders = line.orders();
+        let thread = line.thread().id;
+        let row_held = || {
+            let page = orders.page(None).expect("page");
+            page["open"]
+                .as_array()
+                .expect("open")
+                .iter()
+                .find(|row| row["id"] == line.id)
+                .expect("row")["held"]
+                .clone()
+        };
+
+        // Paused while thread is starting (judgement.hold is None).
+        line.env.storage.set_paused(true).expect("pause");
+        assert_eq!(
+            row_held(),
+            json!({ "kind": "paused", "machine": "atelier" })
+        );
+        line.env.storage.set_paused(false).expect("resume");
+
+        // Blocked in terminal with no open question.
+        line.env
+            .storage
+            .set_thread_state(&thread, ThreadState::Blocked, &ThreadFields::default())
+            .expect("blocked");
+        assert_eq!(
+            row_held(),
+            json!({ "kind": "terminal", "machine": "atelier" })
+        );
+
+        // Thread resolved.
+        line.env
+            .storage
+            .set_thread_state(&thread, ThreadState::Resolved, &ThreadFields::default())
+            .expect("resolved");
+        assert_eq!(
+            row_held(),
+            json!({ "kind": "threadResolved", "machine": "atelier" })
+        );
+
+        // Thread failed.
+        line.env
+            .storage
+            .set_thread_state(&thread, ThreadState::Failed, &ThreadFields::default())
+            .expect("failed");
+        assert_eq!(
+            row_held(),
+            json!({ "kind": "threadFailed", "machine": "atelier" })
+        );
+
+        // Thread gone.
+        db(&line.env)
+            .execute("DELETE FROM threads WHERE id = ?1", [&thread])
+            .expect("delete thread");
+        assert_eq!(
+            row_held(),
+            json!({ "kind": "threadGone", "machine": "atelier" })
+        );
+    });
+}

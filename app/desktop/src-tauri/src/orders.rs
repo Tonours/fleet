@@ -188,6 +188,20 @@ struct Held {
     pulls: Vec<OpenPull>,
 }
 
+/// Deserializes `held` leniently: a future or malformed payload is dropped alone
+/// so the page still crosses and the window falls back on the sentence.
+fn held_or_none<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Held>, D::Error> {
+    let raw = Option::<serde_json::Value>::deserialize(deserializer)?;
+    let Some(value) = raw else {
+        return Ok(None);
+    };
+    Ok(serde_json::from_value::<Held>(value)
+        .ok()
+        .filter(|held| named(&held.kind)))
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Row {
@@ -208,8 +222,13 @@ pub struct Row {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     waits_since: Option<i64>,
     hold: Option<String>,
-    /// Structured hold data, when the order waits for its owner. An older daemon leaves it out.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Structured hold data, when the order waits for its owner. An older daemon leaves it out;
+    /// a malformed or incompatible future payload is dropped alone so the page still crosses.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "held_or_none"
+    )]
     held: Option<Held>,
     /// Why its owner put it aside.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -431,10 +450,7 @@ impl Row {
     fn valid(&self) -> bool {
         let closed = matches!(self.phase, Phase::Delivered | Phase::Abandoned);
         let link = |pull: &Pull| pull.url.starts_with("https://github.com/");
-        named(&self.id)
-            && closed == self.closed_at.is_some()
-            && self.pr.as_ref().is_none_or(link)
-            && self.held.as_ref().is_none_or(|held| named(&held.kind))
+        named(&self.id) && closed == self.closed_at.is_some() && self.pr.as_ref().is_none_or(link)
     }
 }
 
@@ -695,6 +711,12 @@ mod tests {
 
         let mut bad = page();
         bad["open"][0]["held"] = json!({"kind": "../bad"});
-        assert!(reading(&asked(json!({})), bad).is_err());
+        let shown = serde_json::to_value(reading(&asked(json!({})), bad).unwrap()).unwrap();
+        assert!(shown["open"][0].get("held").is_none(), "{shown}");
+
+        let mut wrong_shape = page();
+        wrong_shape["open"][0]["held"] = json!({"kind": "futureHold", "count": "not-a-number"});
+        let shown = serde_json::to_value(reading(&asked(json!({})), wrong_shape).unwrap()).unwrap();
+        assert!(shown["open"][0].get("held").is_none(), "{shown}");
     }
 }

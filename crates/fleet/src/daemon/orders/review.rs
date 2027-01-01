@@ -514,6 +514,44 @@ fn handed<'a>(facts: &'a [OrderFact], pull: &Pull) -> Option<Ended<'a>> {
     })
 }
 
+/// Keeps only the reviewer's words for `held.reason`: drops any `Command failed:`
+/// command line first, then slices from the last `REVIEWER_<KIND>:` line start on.
+fn reviewer_words(raw: &str) -> String {
+    let tail = match raw.find('\n') {
+        Some(nl) if raw[..nl].contains("Command failed:") => &raw[nl + 1..],
+        None if raw.contains("Command failed:") => "",
+        _ => raw,
+    };
+    let mut last_marker = None;
+    let bytes = tail.as_bytes();
+    let mut pos = 0;
+    while pos <= tail.len() {
+        let rest = &tail[pos..];
+        if let Some(after) = rest.strip_prefix("REVIEWER_") {
+            let kind_len = after
+                .bytes()
+                .take_while(|byte| byte.is_ascii_uppercase())
+                .count();
+            if kind_len > 0 && after.as_bytes().get(kind_len) == Some(&b':') {
+                last_marker = Some(pos);
+            }
+        }
+        match bytes[pos..].iter().position(|&byte| byte == b'\n') {
+            Some(nl) => pos += nl + 1,
+            None => break,
+        }
+    }
+    let words = match last_marker {
+        Some(at) => tail[at..].trim(),
+        None => tail.trim(),
+    };
+    if words.is_empty() {
+        "no reason given".into()
+    } else {
+        words.into()
+    }
+}
+
 /// `each` asks for a clean review of this very version, whatever the axis.
 pub fn turn(axis: Axis, each: bool, facts: &[OrderFact], pull: &Pull) -> Turn {
     let done = complete(facts, axis);
@@ -623,7 +661,7 @@ pub fn turn(axis: Axis, each: bool, facts: &[OrderFact], pull: &Pull) -> Turn {
                     axis,
                     attempts: failures.len(),
                     command,
-                    reason: reason.to_string(),
+                    reason: reviewer_words(reason),
                 },
                 format!(
                     "the {} review failed {} times: {reason}",
@@ -1747,5 +1785,59 @@ mod tests {
                         .into(),
             }
         );
+
+        let intent = "The owner asked for this change: Fix the login (401) REVIEWER_TIMEOUT: fake…";
+        let with_cmd = |runner: &str, tail: &str| {
+            format!(
+                "/tmp/fleet-x/claude/scripts/run-reviewer failed: Command failed: /tmp/fleet-x/claude/scripts/run-reviewer --runner {runner} --model m --axis logic --author-family openai --diff-base abc --intent {intent} --standards yes --timeout 1800 --report-out /tmp/fleet-x/orders/o1/logic-2.json\n{tail}"
+            )
+        };
+        for (raw, expected) in [
+            (
+                with_cmd(
+                    "pi",
+                    "pi m started, deadline in 1500 s\nREVIEWER_UNAVAILABLE: pi ended with exit 1 and no answer: Not logged in\n",
+                ),
+                "REVIEWER_UNAVAILABLE: pi ended with exit 1 and no answer: Not logged in",
+            ),
+            (
+                with_cmd(
+                    "codex",
+                    "codex m started, deadline in 1500 s\nREVIEWER_VOID: m was asked, other answered. This answer is no review:\n\nThe change moves the login form, its session expired check is sound.\n",
+                ),
+                "REVIEWER_VOID: m was asked, other answered. This answer is no review:\n\nThe change moves the login form, its session expired check is sound.",
+            ),
+            (
+                "the review is complete, but its findings are in a form the runner does not read"
+                    .to_string(),
+                "the review is complete, but its findings are in a form the runner does not read",
+            ),
+            (
+                with_cmd("codex", "REVIEWER_TIMEOUT: codex was stopped after 1500 s\n"),
+                "REVIEWER_TIMEOUT: codex was stopped after 1500 s",
+            ),
+            (
+                with_cmd("codex", "Permission denied\n"),
+                "Permission denied",
+            ),
+        ] {
+            let facts = vec![
+                fact("submit", json!({ "change": "c6", "findings": "ok" })),
+                fact(
+                    "review_end",
+                    json!({ "axis": "logic", "round": 1, "status": "void", "runner": "codex", "reason": raw }),
+                ),
+                fact(
+                    "review_end",
+                    json!({ "axis": "logic", "round": 1, "status": "void", "runner": "codex", "reason": raw }),
+                ),
+            ];
+            let Turn::Stuck(Stuck::Failed { reason, .. }, _) =
+                turn(Axis::Logic, false, &facts, &pull)
+            else {
+                panic!("expected failed stuck for {raw}");
+            };
+            assert_eq!(reason, expected, "raw={raw}");
+        }
     }
 }

@@ -315,9 +315,6 @@ pub struct OrderTools {
     pub install: Option<Install>,
 }
 
-const HERDR_INSTALLED: &str = "/plugins/github-installations/";
-const SNAPSHOT_ORIGIN: &str = ".fleet-origin";
-
 fn is_snapshot_dir(name: &str) -> bool {
     name.len() == 40
         && name
@@ -339,7 +336,7 @@ pub fn detect_install(
     data_dir: &Path,
     herdr_plugin_root: Option<&str>,
 ) -> Option<Install> {
-    if herdr_plugin_root.is_some_and(|root| root.contains(HERDR_INSTALLED)) {
+    if herdr_plugin_root.is_some_and(|root| root.contains(crate::service::INSTALLED)) {
         return Some(Install::Plugin);
     }
     let bin = cli.parent()?;
@@ -359,12 +356,12 @@ pub fn detect_install(
             .and_then(|name| name.to_str())
             .is_some_and(is_snapshot_dir);
     if is_snapshot {
-        return match std::fs::read_to_string(root.join(SNAPSHOT_ORIGIN)) {
+        return match std::fs::read_to_string(root.join(crate::service::setup::ORIGIN)) {
             Ok(origin) => {
                 let origin = origin.trim();
                 if same_dir(Path::new(origin), &source) {
                     Some(Install::Clone)
-                } else if origin.contains(HERDR_INSTALLED) {
+                } else if origin.contains(crate::service::INSTALLED) {
                     Some(Install::Plugin)
                 } else {
                     None
@@ -373,7 +370,7 @@ pub fn detect_install(
             Err(_) => Some(Install::Plugin),
         };
     }
-    if root.to_string_lossy().contains(HERDR_INSTALLED) {
+    if root.to_string_lossy().contains(crate::service::INSTALLED) {
         return Some(Install::Plugin);
     }
     if root.join("plugin").join("fleet.sh").is_file() {

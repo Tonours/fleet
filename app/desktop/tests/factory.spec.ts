@@ -401,7 +401,7 @@ test('An outage with structured install and machine shows only the command that 
   await enter(page);
   await rows(page).first().click();
   await expect(cause(page)).toContainText(`${lost} n’est plus là.`);
-  await expect(cause(page)).toContainText('Lance sur atelier :');
+  await expect(cause(page)).toContainText('Lance sur ce poste :');
   await expect(cause(page).getByRole('listitem')).toHaveText([
     /^Installé avec le plugin de Herdr ?herdr plugin action invoke fleet-update --plugin fleet$/,
   ]);

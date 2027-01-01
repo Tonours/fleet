@@ -47,10 +47,10 @@ export function OutageRow({ ref, outage: { held, since }, open, skew, offline }:
 }
 
 /** What is missing, then what puts it back. The orders that wait for it are over it, where `up` leads. */
-export function OutagePage({ ref, outage: { file, failure, since, machine, install }, target, now, up }: { ref: Ref<HTMLElement>; outage: Outage; target: Scope['target']; now: string; up: () => void }) {
+export function OutagePage({ ref, outage: { file, failure, since, install }, target, now, up }: { ref: Ref<HTMLElement>; outage: Outage; target: Scope['target']; now: string; up: () => void }) {
   /** The computer runs the command: a phone only shows it. */
   const copies = !host;
-  const where = machine ?? hostOf(target);
+  const where = hostOf(target);
   const known = knownInstall(install) ? byInstall[install] : undefined;
   const commands = known ? [known] : ways;
   return (

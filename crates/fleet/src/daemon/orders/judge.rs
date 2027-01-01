@@ -144,7 +144,6 @@ pub enum HoldReason {
     Reserved {
         file: String,
         base: String,
-        count: u64,
     },
     Stalled {
         count: u64,
@@ -226,10 +225,9 @@ impl HoldReason {
                 held.file = file;
                 held.install = install;
             }
-            Self::Reserved { file, base, count } => {
+            Self::Reserved { file, base } => {
                 held.file = Some(file);
                 held.base = Some(base);
-                held.count = Some(count);
             }
             Self::Stalled { count } => {
                 held.count = Some(count);
@@ -853,6 +851,121 @@ mod tests {
                 "machine": "atelier",
                 "file": "/opt/fleet/bin/fleet",
                 "install": "plugin"
+            })
+        );
+
+        let reserved = serde_json::to_value(
+            HoldReason::Reserved {
+                file: "config/routes.yml".into(),
+                base: "main".into(),
+            }
+            .into_held(Some("atelier".into()), Some(Install::Plugin)),
+        )
+        .expect("json");
+        assert_eq!(
+            reserved,
+            json!({
+                "kind": "reserved",
+                "machine": "atelier",
+                "file": "config/routes.yml",
+                "base": "main"
+            })
+        );
+    }
+
+    #[test]
+    fn judge_produces_moving_and_unread_hold_reasons_with_exact_counts() {
+        use super::{HoldReason, PLAN, judge};
+        use crate::daemon::orders::Evidence;
+        use crate::daemon::orders::review::Axis;
+        use crate::storage::db::OrderFact;
+
+        let fact = |kind: &str, body: serde_json::Value| OrderFact {
+            kind: kind.into(),
+            producer: "daemon".into(),
+            body,
+            observed_at: "2026-01-01T00:00:00Z".into(),
+        };
+        let pull = serde_json::from_value(json!({
+            "number": 7, "url": "https://github.com/acme/web/pull/7", "state": "OPEN",
+            "draft": false, "open": 1, "base": "main", "head": "h6", "checks": [],
+            "behind": false, "change": "c6", "raised": null
+        }))
+        .expect("pull");
+        let asked = vec![
+            Evidence {
+                name: PLAN.into(),
+                from: "author".into(),
+                when: None,
+                ask: None,
+                each: false,
+            },
+            Evidence {
+                name: "review.logic".into(),
+                from: "reviewer".into(),
+                when: None,
+                ask: None,
+                each: false,
+            },
+        ];
+
+        let mut moving_facts = vec![fact("plan", json!({ "digest": "p1" }))];
+        for i in 1..=5 {
+            moving_facts.push(fact(
+                "review_end",
+                json!({
+                    "axis": "logic",
+                    "round": 1,
+                    "status": "complete",
+                    "change": format!("c{i}"),
+                    "verdict": "PASS",
+                    "findings": [],
+                    "questions": []
+                }),
+            ));
+        }
+        moving_facts.push(fact("submit", json!({ "change": "c6", "plan": "p1" })));
+        let judged_moving = judge(&asked, &moving_facts, Some(&pull), false);
+        assert_eq!(
+            judged_moving.hold_reason,
+            Some(HoldReason::Moving {
+                axis: Axis::Logic,
+                count: 5
+            })
+        );
+
+        let unread_facts = vec![
+            fact("plan", json!({ "digest": "p1" })),
+            fact("submit", json!({ "change": "c6", "plan": "p1" })),
+            fact(
+                "review_end",
+                json!({
+                    "axis": "logic",
+                    "round": 1,
+                    "status": "void",
+                    "runner": "codex",
+                    "reason": "REVIEWER_TIMEOUT: codex was stopped after 1500 s"
+                }),
+            ),
+            fact(
+                "review_end",
+                json!({
+                    "axis": "logic",
+                    "round": 1,
+                    "status": "void",
+                    "runner": "codex",
+                    "reason": "REVIEWER_TIMEOUT: codex was stopped after 1500 s"
+                }),
+            ),
+        ];
+        let judged_unread = judge(&asked, &unread_facts, Some(&pull), false);
+        assert_eq!(
+            judged_unread.hold_reason,
+            Some(HoldReason::Unread {
+                axis: Axis::Logic,
+                count: 2,
+                command: Some("codex".into()),
+                reason: "REVIEWER_TIMEOUT: codex was stopped after 1500 s".into(),
             })
         );
     }

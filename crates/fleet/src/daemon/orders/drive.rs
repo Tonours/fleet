@@ -127,7 +127,6 @@ pub fn stalled(
                 Some(file) => HoldReason::Reserved {
                     file: file.clone(),
                     base: pull.base.clone(),
-                    count: woken,
                 },
                 None => HoldReason::Stalled { count: woken },
             },
@@ -461,7 +460,6 @@ mod tests {
             HoldReason::Reserved {
                 file: "config/routes.yml".into(),
                 base: "main".into(),
-                count: 3,
             }
         );
 

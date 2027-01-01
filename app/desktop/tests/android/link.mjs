@@ -208,10 +208,13 @@ if (draws)
       return field === document.activeElement && !field.value && message?.textContent.includes('Bonjour') &&
         message.getBoundingClientRect().top < field.getBoundingClientRect().top;
     })()`));
-    /** Android ties the emptied field to its keyboard again, and loses a BACK that comes before. */
+    /** Android ties the emptied field to its keyboard again, for up to 10 s on a slow emulator, and loses a BACK that comes before. */
     await wait(3000);
-    shell('input keyevent BACK');
-    await until('the whole page', async () => !(await typing()));
+    for (let left = 3; await typing(); left--) {
+      assert.ok(left > 0, 'the keyboard stays after three BACK');
+      shell('input keyevent BACK');
+      await until('the whole page', async () => !(await typing())).catch((error) => console.log(error.message));
+    }
   });
 
 await step('nothing is approved without a finger', async () => {

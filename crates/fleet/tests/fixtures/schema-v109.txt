@@ -1183,7 +1183,8 @@ trigger|factory_orders_branch|threads|CREATE TRIGGER factory_orders_branch AFTER
         SELECT json_group_array(value) FROM (
             SELECT value FROM json_each(factory_orders.branches) UNION SELECT NEW.branch
         )
-    ) WHERE thread = NEW.id AND closed_at IS NULL;
+    ) WHERE thread = NEW.id AND closed_at IS NULL AND thread_pruned = 0
+        AND created_at = NEW.created_at AND project = NEW.project AND slug = NEW.slug AND repo = NEW.repo;
 END
 trigger|factory_session|sessions|CREATE TRIGGER factory_session AFTER INSERT ON sessions WHEN NEW.thread IS NOT NULL BEGIN
     UPDATE sessions SET factory_order = (

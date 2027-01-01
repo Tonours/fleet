@@ -150,6 +150,7 @@ test('a finger leads the field and the slash list, even over an earlier message'
   await scrolls(page.getByRole('main'), 0);
   const read = await top(last(page));
   const input = await field(page).elementHandle();
+  if (!input) throw new Error('The composer must exist to measure the gap');
   const readGap = () => list.evaluate((menu, input) =>
     input.getBoundingClientRect().top - menu.getBoundingClientRect().bottom, input);
   const gap = await readGap();

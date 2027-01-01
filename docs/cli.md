@@ -534,6 +534,10 @@ applies to the work as launched. A new verdict brings the proposal back to
 the top of recent decisions. The owner view also keeps the 20 most recently
 judged improvements visible, even after 20 more launches.
 You can still correct the outcomes of orders admitted before schema 109.
+Their original thread association is unknown after upgrade because the
+same thread identifier could have been reused. Fleet keeps their existing
+facts and leaves earlier sessions and questions unattributed. For an open
+order whose work must continue, abandon the old order and submit it again.
 Confirming a recovered order's checkout lets it establish a restart or a
 follow-up PR on that checkout. Comparisons and verdict witnesses require a
 checkout identity recorded at admission.

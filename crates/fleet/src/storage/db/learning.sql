@@ -2,10 +2,11 @@
 -- before the closing fact can record it. NULL means no observation.
 ALTER TABLE factory_orders ADD COLUMN pruned_owner_questions INTEGER CHECK (pruned_owner_questions >= 0);
 -- Preserve the loss of the thread even when its question count was unknown.
+-- Earlier schemas kept no thread generation. A replacement could reuse
+-- every field of the old admission, so no existing order has a proven
+-- thread binding. Keep its recorded facts without attaching live work.
 ALTER TABLE factory_orders ADD COLUMN thread_pruned INTEGER NOT NULL DEFAULT 0 CHECK (thread_pruned IN (0,1));
-UPDATE factory_orders AS o SET thread_pruned = 1
-WHERE NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = o.thread
-    AND t.created_at = o.created_at AND t.project = o.project AND t.slug = o.slug AND t.repo = o.repo);
+UPDATE factory_orders SET thread_pruned = 1;
 -- Capture the checkout at admission. Resolving a symlink again when the
 -- owner decides a verdict could silently move old evidence to a new repo.
 -- Leave earlier orders NULL: their paths cannot prove a historical match.
@@ -14,6 +15,16 @@ ALTER TABLE factory_orders ADD COLUMN checkout TEXT;
 -- A retained session can outlive its thread. Capture the admission while
 -- it is known, even if the clock went backwards before the pane started.
 CREATE INDEX factory_orders_thread ON factory_orders(thread);
+DROP TRIGGER factory_orders_branch;
+CREATE TRIGGER factory_orders_branch AFTER UPDATE OF branch ON threads WHEN NEW.branch IS NOT NULL BEGIN
+    UPDATE factory_orders SET branch = NEW.branch, branches = (
+        SELECT json_group_array(value) FROM (
+            SELECT value FROM json_each(factory_orders.branches) UNION SELECT NEW.branch
+        )
+    ) WHERE thread = NEW.id AND closed_at IS NULL AND thread_pruned = 0
+        AND created_at = NEW.created_at AND project = NEW.project AND slug = NEW.slug AND repo = NEW.repo;
+END;
+
 ALTER TABLE sessions ADD COLUMN factory_order TEXT;
 CREATE TRIGGER factory_session AFTER INSERT ON sessions WHEN NEW.thread IS NOT NULL BEGIN
     UPDATE sessions SET factory_order = (
@@ -26,45 +37,9 @@ CREATE TRIGGER factory_session AFTER INSERT ON sessions WHEN NEW.thread IS NOT N
     ) WHERE id = NEW.id;
 END;
 
--- Older sessions have no recorded admission. The current session is
--- known directly. Clock changes make timestamps ambiguous after an id
--- was reused, so only use the interval for a single admission.
-UPDATE sessions AS s SET factory_order = (
-    SELECT o.id FROM factory_orders o JOIN threads t ON t.id = o.thread
-        AND t.created_at = o.created_at AND t.project = o.project
-        AND t.slug = o.slug AND t.repo = o.repo
-    WHERE o.thread = s.thread AND (s.id = t.session_id OR (
-        s.started_at >= o.created_at AND NOT EXISTS (
-            SELECT 1 FROM factory_orders other WHERE other.thread = o.thread AND other.id <> o.id
-        )
-    ))
-        AND (o.closed_at IS NULL OR s.started_at <= o.closed_at)
-    ORDER BY o.rowid DESC LIMIT 1
-) WHERE thread IN (SELECT thread FROM factory_orders);
-
--- A thread id can be reused while some of its questions still exist.
--- Bind each question to the order that was open when it was asked. At
--- upgrade, a retained answer can belong to a pruned predecessor. The
--- current session is authoritative even when the clock has moved back.
--- For older sessions use their binding. For a sessionless question,
--- a timestamp alone cannot distinguish two admissions of the same id.
+-- Existing questions also lack a proven admission. New questions record
+-- their order when asked.
 ALTER TABLE questions ADD COLUMN factory_order TEXT;
-UPDATE questions AS q SET factory_order = (
-    SELECT o.id FROM factory_orders o JOIN threads t ON t.id = o.thread
-        AND t.created_at = o.created_at AND t.project = o.project
-        AND t.slug = o.slug AND t.repo = o.repo
-    WHERE o.closed_at IS NULL AND q.from_thread = t.id
-        AND (q.project IS NULL OR q.project = t.project)
-        AND CASE
-            WHEN q.session_id IS NULL THEN q.created_at >= t.created_at AND NOT EXISTS (
-                SELECT 1 FROM factory_orders other WHERE other.thread = o.thread AND other.id <> o.id
-            )
-            WHEN q.session_id = t.session_id THEN 1
-            ELSE EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.session_id
-                         AND s.factory_order = o.id)
-        END
-    ORDER BY o.rowid DESC LIMIT 1
-) WHERE q.from_thread IS NOT NULL;
 
 CREATE TABLE factory_learning (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,

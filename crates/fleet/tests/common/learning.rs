@@ -555,12 +555,20 @@ fn upgrade_learning(env: &Env) {
             "DROP TABLE factory_learning;
              DROP INDEX factory_orders_thread;
              DROP TRIGGER factory_session;
+             DROP TRIGGER factory_orders_branch;
              ALTER TABLE sessions DROP COLUMN factory_order;
              ALTER TABLE questions DROP COLUMN factory_order;
              ALTER TABLE factory_orders DROP COLUMN checkout;
              ALTER TABLE factory_orders DROP COLUMN thread_pruned;
              ALTER TABLE factory_orders DROP COLUMN pruned_owner_questions;
              DROP INDEX factory_improvement_work;
+             CREATE TRIGGER factory_orders_branch AFTER UPDATE OF branch ON threads WHEN NEW.branch IS NOT NULL BEGIN
+                 UPDATE factory_orders SET branch = NEW.branch, branches = (
+                     SELECT json_group_array(value) FROM (
+                         SELECT value FROM json_each(factory_orders.branches) UNION SELECT NEW.branch
+                     )
+                 ) WHERE thread = NEW.id AND closed_at IS NULL;
+             END;
              UPDATE factory_improvements SET body=json_remove(body,'$.binding','$.proposedRoute','$.metric','$.remedy');
              PRAGMA user_version=108;",
         )
@@ -1676,7 +1684,7 @@ fn closing_an_order_keeps_owner_questions_before_either_prune_path() {
                         q.created_at = order.created_at.clone();
                     } else {
                         q.created_at = "2001-01-01T00:00:00.000Z".into();
-                        // The live session still proves its origin during the upgrade.
+                        // A session bound at admission proves its origin despite the clock.
                         q.session_id = Some("s1".into());
                     }
                 });
@@ -1697,7 +1705,7 @@ fn closing_an_order_keeps_owner_questions_before_either_prune_path() {
                     q.created_at = order.created_at.clone()
                 });
             }
-            // Questions from before the upgrade must keep their association too.
+            // Before schema 109 neither the question nor its session kept an admission.
             if !general {
                 upgrade_learning(&line.env);
             }
@@ -1771,7 +1779,12 @@ fn closing_an_order_keeps_owner_questions_before_either_prune_path() {
             );
             let facts = storage.order_facts(&order.id).unwrap();
             let last = &facts.last().unwrap().body;
-            assert_eq!(last["ownerQuestions"], owners + 2 * usize::from(late));
+            let expected = if general {
+                json!(owners + 2 * usize::from(late))
+            } else {
+                Value::Null
+            };
+            assert_eq!(last.get("ownerQuestions"), Some(&expected));
             assert!(!last.to_string().contains("private answer"));
         }
     });
@@ -1856,7 +1869,7 @@ fn an_open_bound_question_leaves_the_closing_count_unknown() {
 }
 
 #[test]
-fn questions_belong_to_the_live_thread_after_a_legacy_id_is_reused() {
+fn legacy_questions_remain_unbound_when_their_thread_id_was_reused() {
     run(async {
         let line = Line::new(RECIPE).await;
         let storage = &line.env.storage;
@@ -1933,11 +1946,10 @@ fn questions_belong_to_the_live_thread_after_a_legacy_id_is_reused() {
                 .unwrap()
         };
         assert_eq!(binding("after"), None);
-        assert_eq!(binding("current").as_deref(), Some(order.id.as_str()));
-        assert_eq!(
-            storage.open_order_of(&order.thread).unwrap().unwrap().id,
-            order.id
-        );
+        assert_eq!(binding("current"), None);
+        assert_eq!(binding("before"), None);
+        assert_eq!(binding("delayed"), None);
+        assert!(storage.open_order_of(&order.thread).unwrap().is_none());
         for (id, expected) in [
             (order.id.as_str(), Value::Null),
             (prior.id.as_str(), Value::Null),
@@ -2069,6 +2081,74 @@ fn a_replacement_thread_does_not_inherit_the_pruned_open_order() {
             storage
                 .move_order(&order, OrderPhase::Abandoned, "owner", "give up")
                 .unwrap()
+        );
+    });
+}
+
+#[test]
+fn migration_cannot_bind_a_colliding_thread_to_an_open_order() {
+    run(async {
+        let line = Line::new(RECIPE).await;
+        let storage = &line.env.storage;
+        let order = storage.order(&line.id).unwrap().unwrap();
+        let conn = db(&line.env);
+        line.env
+            .end_session("s1", fleet::storage::db::SessionOutcome::Gone);
+        conn.execute(
+            "UPDATE threads SET state='resolved',resolution='owner',resolved_at=created_at WHERE id=?",
+            [&order.thread],
+        ).unwrap();
+        storage.prune("2099-01-01T00:00:00.000Z").unwrap();
+        assert!(storage.thread(&order.thread).unwrap().is_none());
+        assert_eq!(count(&line.env, "sessions WHERE id='s1'"), 0);
+        conn.execute(
+            "INSERT INTO threads (id, project, slug, repo, dir, task, state, created_by, created_at, updated_at)
+             SELECT thread, project, slug, repo, '/replacement', 'Different work', 'working', 'owner', created_at, created_at
+             FROM factory_orders WHERE id=?",
+            [&order.id],
+        ).unwrap();
+        line.env.session("s2", &order.thread, "worker");
+        conn.execute(
+            "UPDATE threads SET session_id='s2' WHERE id=?",
+            [&order.thread],
+        )
+        .unwrap();
+        asks(&line, "before-upgrade", |q| {
+            q.session_id = Some("s2".into())
+        });
+        answered(&line, "before-upgrade", 1, [None, Some("reply")], "owner");
+        upgrade_learning(&line.env);
+
+        assert!(storage.open_order_of(&order.thread).unwrap().is_none());
+        line.env.session("s3", &order.thread, "worker");
+        asks(&line, "after-upgrade", |q| q.session_id = Some("s3".into()));
+        answered(&line, "after-upgrade", 2, [None, Some("reply")], "owner");
+        conn.execute(
+            "UPDATE threads SET branch='replacement' WHERE id=?",
+            [&order.thread],
+        )
+        .unwrap();
+        for table in ["sessions", "questions"] {
+            let bound: i64 = conn
+                .query_row(
+                    &format!("SELECT count(*) FROM {table} WHERE factory_order=?"),
+                    [&order.id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(bound, 0, "{table}");
+        }
+        let refreshed = storage.order(&order.id).unwrap().unwrap();
+        assert_eq!(refreshed.branch, order.branch);
+        assert!(
+            storage
+                .move_order(&refreshed, OrderPhase::Abandoned, "owner", "give up")
+                .unwrap()
+        );
+        let facts = storage.order_facts(&order.id).unwrap();
+        assert_eq!(
+            facts.last().unwrap().body.get("ownerQuestions"),
+            Some(&Value::Null)
         );
     });
 }

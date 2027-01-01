@@ -18,7 +18,7 @@ function database(t) {
   const db = new DatabaseSync(path);
   db.exec(`CREATE TABLE proposals (id TEXT PRIMARY KEY, summary TEXT, status TEXT, decided_at TEXT, decided_via TEXT, external_ref TEXT);
     CREATE TABLE questions (id TEXT PRIMARY KEY, from_thread TEXT, project TEXT, text TEXT, status TEXT, answered_at TEXT, answered_by TEXT, answer_key TEXT, answer_text TEXT, session_id TEXT, created_at TEXT);
-    CREATE TABLE threads (id TEXT PRIMARY KEY, project TEXT NOT NULL, slug TEXT NOT NULL, repo TEXT, created_at TEXT NOT NULL, session_id TEXT);
+    CREATE TABLE threads (id TEXT PRIMARY KEY, project TEXT NOT NULL, slug TEXT NOT NULL, repo TEXT, created_at TEXT NOT NULL, session_id TEXT, branch TEXT);
     CREATE TABLE sessions (id TEXT PRIMARY KEY, thread TEXT, started_at TEXT);
     CREATE TABLE pr_autofix (repo TEXT, number INTEGER, passes INTEGER, head TEXT, state TEXT, delivered INTEGER, claimed_at INTEGER, updated_at TEXT, thread TEXT);`);
   t.after(() => db.close());
@@ -176,7 +176,7 @@ test('a learning source over its limit leaves the week open', t => {
   factoryTables(db, ['orders', 'order_studies']);
   db.exec(`INSERT INTO factory_orders VALUES ('revised', 'request', 'project', 'fix',
     '/checkout', 'worker', 'normal', '{}', 'digest', 'delivered', 1, '2026-10-25', '${window.from}')`);
-  factoryTables(db, ['learning']);
+  factoryTables(db, ['order_branch', 'learning']);
   db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 10001)
     INSERT INTO factory_learning(order_id, kind, body, recorded_at)
       SELECT 'revised', 'outcome', '{"outcome":"clear","cause":"unknown"}', '${window.from}' FROM n`);
@@ -213,7 +213,7 @@ test('the frozen audit counts factory activity independently from its sample and
     ('i5', 1, '{"target":"private project","slug":"fix"}', 'started', 'worker', '${window.from}');`);
   // Upgrading recovers the order launch. Both decisions count once and the
   // weekly report keeps the original work ids and checkout private.
-  factoryTables(db, ['learning']);
+  factoryTables(db, ['order_branch', 'learning']);
   const launches = db.prepare("SELECT improvement FROM factory_learning WHERE kind='launch'").all();
   assert.deepEqual(launches.map(row => row.improvement), ['i1']);
   const fact = db.prepare('INSERT INTO factory_learning(order_id, improvement, kind, body, recorded_at) VALUES (?, ?, ?, ?, ?)');
@@ -254,7 +254,7 @@ test('missing factory tables and unrecognized observations never zero-fill or lo
   assert.equal(audit.status, 'completed');
   assert.deepEqual(audit.factory, { orders: null, studies: { complete: 0, failed: 0 }, proposed: 0,
     decisions: { started: 0, dismissed: 0 }, learning: null });
-  factoryTables(db, ['orders', 'learning']);
+  factoryTables(db, ['orders', 'order_branch', 'learning']);
   db.exec(`INSERT INTO factory_studies(orders, status, started_at, ended_at) VALUES ('[]', 'complete', '2026-11-09', '2026-11-10');
     INSERT INTO factory_improvements VALUES ('i', 1, '{}', 'started', 'w', '2026-11-10');
     INSERT INTO factory_learning(improvement, kind, body, recorded_at) VALUES ('i', 'verdict', '{"value":"private future value"}', '2026-11-10');`);
@@ -290,7 +290,7 @@ test('upgrading counts a legacy dismissal once, in its decision week, without in
       ('before', 1, '{}', 'dismissed', NULL, '2026-11-01T23:59:59.999Z'),
       ('legacy', 1, '{}', 'dismissed', NULL, '2026-11-02T00:00:00.000Z'),
       ('after', 1, '{}', 'dismissed', NULL, '2026-11-09T00:00:00.000Z');`);
-  factoryTables(db, ['learning']);
+  factoryTables(db, ['order_branch', 'learning']);
   db.exec(`INSERT INTO factory_improvements VALUES ('new', 1, '{}', 'dismissed', NULL, '2026-11-05');
     INSERT INTO factory_learning(improvement, kind, body, recorded_at) VALUES ('new', 'dismiss', '{"reason":"later"}', '2026-11-05');`);
   const { decisions, learning } = runWeekly(config, day).factory;
@@ -301,7 +301,7 @@ test('upgrading counts a legacy dismissal once, in its decision week, without in
 
 test('setting an improvement aside via the original CLI keeps other evidence measurable', t => {
   const { config, db } = database(t);
-  factoryTables(db, ['orders', 'order_studies', 'learning']);
+  factoryTables(db, ['orders', 'order_studies', 'order_branch', 'learning']);
   db.exec(`INSERT INTO factory_studies(orders, status, started_at, ended_at) VALUES ('[]', 'complete', '2026-11-02', '2026-11-02');
     INSERT INTO factory_improvements VALUES ('i', 1, '{}', 'dismissed', NULL, '2026-11-03');
     INSERT INTO factory_learning(improvement, kind, body, recorded_at) VALUES ('i', 'dismiss', '{"reason":null}', '2026-11-03');`);

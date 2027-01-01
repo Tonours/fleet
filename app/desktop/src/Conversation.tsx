@@ -797,17 +797,6 @@ export function Conversation({
   const [holdRecovery, setHoldRecovery] = useState(false);
   const transcript = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
-  const caret = useRef<{ start: number; end: number; dir: 'forward' | 'backward' | 'none' | null } | null>(null);
-  const rememberCaret = (el: HTMLTextAreaElement) => {
-    caret.current = { start: el.selectionStart, end: el.selectionEnd, dir: el.selectionDirection };
-  };
-  useLayoutEffect(() => {
-    if (!active || !caret.current || !composerInput.current) return;
-    const el = composerInput.current;
-    if (document.activeElement === el) return;
-    const len = el.value.length;
-    el.setSelectionRange(Math.min(caret.current.start, len), Math.min(caret.current.end, len), caret.current.dir ?? undefined);
-  }, [active]);
   const atRest = useRef<HTMLButtonElement>(null);
   /** What was typed in this window and has not left, by what it is about: `undefined` is the text of the owner. */
   const wrote = useRef(new Set<string | undefined>());
@@ -976,9 +965,18 @@ export function Conversation({
     onReferenced?.();
   }, [reference, page, busy, uncertain, ahead]);
 
-  const recoverPending = !deferred && uncertain;
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const deferredRef = useRef(deferred);
+  deferredRef.current = deferred;
+  const uncertainRef = useRef(uncertain);
+  uncertainRef.current = uncertain;
+  const missed = useRef(false);
   useEffect(() => {
-    if (!booted || scope.disabled || busy || (!id.current && paused)) return asked.end();
+    if (!booted || !activeRef.current || scope.disabled || busy || (!id.current && paused)) {
+      if (booted && !activeRef.current) missed.current = true;
+      return asked.end();
+    }
     const n = ++sequence.current;
     const current = () => alive.current && sequence.current === n;
     async function load() {
@@ -1060,7 +1058,7 @@ export function Conversation({
       setUncertain(true);
       setMissingPending(undefined);
       setConflictingPending((old) => old === pending ? old : undefined);
-      if (deferred || holdRecovery) return;
+      if (deferredRef.current || holdRecovery) return;
       const request = parsePendingMessage(pending);
       if (!request || request.epoch !== epoch || request.conversation !== data.id) {
         setConflictingPending(pending);
@@ -1106,16 +1104,35 @@ export function Conversation({
       if (loadingSeq.current === n) loading.current = false;
       sequence.current++;
     };
-  }, [booted, revision, offset, before, scope.disabled, busy, paused, recoverPending, outbox?.latest?.operation]);
+  }, [booted, revision, offset, before, scope.disabled, busy, paused, outbox?.latest?.operation]);
+
+  const wasDeferred = useRef(deferred);
+  useEffect(() => {
+    const resumed = wasDeferred.current && !deferred;
+    wasDeferred.current = deferred;
+    if (resumed && uncertainRef.current && activeRef.current) reload((n) => n + 1);
+  }, [deferred]);
 
   // A slow operation lookup must finish even when snapshots arrive faster.
   const poll = usePoll(active);
+  const lastPoll = useRef(poll);
   useEffect(() => {
+    const ticked = poll !== lastPoll.current;
+    lastPoll.current = poll;
+    if (!active) {
+      if (booted && ticked) missed.current = true;
+      return;
+    }
+    if (!ticked && !missed.current) return;
+    missed.current = false;
     if (loading.current || scope.disabled || busy) return;
     if (following.current === sequence.current) overdue.current = true;
     else reload((n) => n + 1);
-  }, [poll]);
-  useEffect(() => onReturn(() => reload((n) => n + 1)), []);
+  }, [active, poll]);
+  useEffect(() => onReturn(() => {
+    if (!activeRef.current) missed.current = true;
+    else reload((n) => n + 1);
+  }), []);
 
   function forgetTracking() {
     const key = prefix + page?.id + ':pending';
@@ -2160,26 +2177,9 @@ export function Conversation({
               rows={1}
               readOnly={(busy || uncertain) && !leaves}
               value={written}
-              onChange={(e) => {
-                rememberCaret(e.currentTarget);
-                type(e.target.value);
-              }}
+              onChange={(e) => type(e.target.value)}
               onPaste={onPaste}
               {...completion.field}
-              onInput={(e) => {
-                rememberCaret(e.currentTarget);
-                completion.field.onInput(e);
-              }}
-              onSelect={(e) => {
-                rememberCaret(e.currentTarget);
-                completion.field.onSelect(e);
-              }}
-              onKeyUp={(e) => rememberCaret(e.currentTarget)}
-              onMouseUp={(e) => rememberCaret(e.currentTarget)}
-              onBlur={() => {
-                if (composerInput.current) rememberCaret(composerInput.current);
-                completion.field.onBlur();
-              }}
               onKeyDown={(e) => {
                 if (completion.key(e)) return;
                 if (submitsMessage(e.nativeEvent)) {

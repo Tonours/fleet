@@ -75,7 +75,7 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
   const at = Math.min(picked, offers.length - 1);
   /** The name is whole: Enter sends it, as it would without the list. */
   const whole = !moved && !offers[at]?.run && offers[at]?.name.toLowerCase() === query;
-  useBack(open, () => name && leave(name.from));
+  useBack(open, () => name && leave(name.from), true);
 
   /** The name is typed over what they wrote of it, so that they can undo it. A keyboard that composes it stops there. */
   function take(offer: Offer) {

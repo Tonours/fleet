@@ -367,10 +367,11 @@ export const Workspace = memo(function Workspace(props: Props) {
   const shownTab = useRef(tab);
   const dayTitle = useRef<HTMLHeadingElement>(null);
   const chiefTitle = useRef<HTMLHeadingElement>(null);
+  const exchangeRef = useRef(false);
   /** The title of the page where the owner answers: the day, or Fleet from anywhere else. The page of a machine has its own. */
   const [title] = useState(() => ({
     get current() {
-      return (isSheet(shown.current) ? dayTitle : chiefTitle).current;
+      return (isSheet(shown.current) && !exchangeRef.current ? dayTitle : chiefTitle).current;
     },
   }));
   /** Holds what the owner is asked, for the page that shows it. */
@@ -729,8 +730,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   });
   const count = countOf(waits);
   /** What the owner went through since the day, up to this place. A page of Fleet can lead back there. */
-  const [trail, setTrail] = useState<(Stand & { linked?: boolean })[]>(day ? [] : [{ space }]);
-  const behind: (Stand & { linked?: boolean })[] = day ? [] : space === 'chief' && !pages.leads && trail.at(-1)?.space !== 'chief' ? [{ space: 'chief', tab }] : trail;
+  const [trail, setTrail] = useState<(Stand & { linked?: boolean; exchange?: boolean })[]>(day ? [] : [{ space }]);
+  const behind: (Stand & { linked?: boolean; exchange?: boolean })[] = day ? [] : space === 'chief' && !pages.leads && trail.at(-1)?.space !== 'chief' ? [{ space: 'chief', tab }] : trail;
   const hour = clock.read().at;
   const seen = (hour: string): Late => ({ of: dated('de', hour, new Date().toISOString()), at: dated('à', hour, new Date().toISOString()) });
   /** The order that Usine was asked for and could not read. */
@@ -748,9 +749,12 @@ export const Workspace = memo(function Workspace(props: Props) {
   const visible = works.waits.find((work) =>
     space === 'chief' ? pages.thread && work.thread === pages.thread && (pages.opened || !work.asks.length) : pull && work.pr === pull,
   );
+  const exchangeOpen = exchange && sheet && !sided && !!d.dialogue;
+  exchangeRef.current = exchangeOpen;
+  if (exchange && (!sheet || !d.dialogue)) setExchange(false);
   const inHand = useInHand(props.target, works, {
     visible: visible?.key,
-    today: day,
+    today: day && !exchangeOpen,
     tab,
     /** In Fleet the app can show another subject than the one that its owner opened. */
     shows: ({ id, thread = '' }: Taken) => id === tab && (space !== 'chief' || thread === pages.thread),
@@ -777,10 +781,6 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** The sheet of an order takes the whole window. */
   const alone = !!sheeted && !(led?.starts && led.id === sheeted && begun !== led);
   const flanked = roomy && space === 'factory' && !alone;
-  const exchangeOpen = exchange && sheet && !sided && !!d.dialogue;
-  const exchangeRef = useRef(false);
-  exchangeRef.current = exchangeOpen;
-  if (exchange && !exchangeOpen) setExchange(false);
   const home = space === 'chief' || sheet || flanked;
   const chiefVisible = space === 'chief' || flanked || (sheet && (sided || exchangeOpen));
   const low = useMedia('(height < 30rem)');
@@ -788,7 +788,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** Where the card of a work that calls stands: in the foot of the right column, else of the only page, else in a row. The day shows them all: none calls there. */
   const talks = flanked || sheet || (space === 'chief' && (pages.columns || !pages.opened));
   const seat: Seat = alone ? 'sheet'
-    : low && !sided ? (space === 'chief' && talks ? 'talk-row' : 'row')
+    : low && !sided ? ((space === 'chief' || exchangeOpen) && talks ? 'talk-row' : 'row')
     : space === 'chief' && pages.subjects.some(({ hidden }) => !hidden) ? 'page'
     : talks ? 'talk' : 'row';
   /** What it asks stands in this conversation. */
@@ -835,6 +835,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     defer(quiet);
     setAbsent(undefined);
     setBlockedBySend(undefined);
+    const wasExchange = exchangeRef.current;
     setExchange(false);
     const from = shown.current;
     const left = shownTab.current;
@@ -875,8 +876,8 @@ export const Workspace = memo(function Workspace(props: Props) {
           ? [...behind.filter((one) => one.space !== 'chief'), { space: 'chief' as const, tab: left }]
           : behind;
       const kept = origin.filter((one) => !(one.space === to && one.tab === work));
-      const stayed = from === 'chief' || from === 'settled' || (from === 'factory' && left !== work);
-      setTrail([...kept, stayed ? { ...here, linked: true } : here]);
+      const stayed = from === 'chief' || from === 'settled' || (from === 'factory' && left !== work) || wasExchange;
+      setTrail([...kept, stayed ? { ...here, linked: true, ...(wasExchange && { exchange: true }) } : here]);
     } else {
       const exact = behind.findIndex((one) => one.space === to && one.tab === work);
       const met = exact >= 0 ? exact : behind.findIndex((one) => one.space === to);
@@ -1171,9 +1172,11 @@ export const Workspace = memo(function Workspace(props: Props) {
   function stepBack() {
     if (space === 'chief' && pages.opened) closePage();
     else {
+      const leaving = behind.at(-1);
       const { space: to, tab: next } = behind.at(-2) ?? { space: 'day' as const };
       const kept = to === 'chief' && pages.leads;
       go(to, false, true, next, kept);
+      if (leaving?.exchange && isSheet(to)) setExchange(true);
       if (to === 'factory') setLed(undefined);
       setTrail(kept ? behind.slice(0, -2) : behind.slice(0, -1));
     }
@@ -1202,7 +1205,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   useBack(exchangeOpen && typing, () => {
     const active = document.activeElement;
     if (active instanceof HTMLElement && active.matches('textarea, input')) active.blur();
-  });
+  }, 'sheet');
   /** The button that brings the column back takes the place of the one that hid it. */
   function hideColumn() {
     flushSync(pages.hide);

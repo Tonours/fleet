@@ -563,9 +563,9 @@ export function outageOf(orders: OrderRow[]): Outage | undefined {
   return said ? { held, since: Math.min(...held.map(sinceOf)), file, failure } : undefined;
 }
 
-/** What waits for the owner comes first, the one that has waited longest before the others. */
+/** What waits for the owner comes first, the one that has waited longest before the others. A long wait on GitHub comes last. */
 export function ranked(orders: OrderRow[]): OrderRow[] {
-  const rank = (order: OrderRow) => (isMine(order) ? sinceOf(order) : Number.MAX_SAFE_INTEGER);
+  const rank = (order: OrderRow) => (isMine(order) ? sinceOf(order) : Number.MAX_SAFE_INTEGER - (isSlow(order) ? 0 : 1));
   return [...orders].sort((a, b) => rank(a) - rank(b));
 }
 

@@ -1924,7 +1924,8 @@ export const Workspace = memo(function Workspace(props: Props) {
       e.preventDefault();
       return;
     }
-    if (at.closest('input, select, [role=combobox], [role=listbox], [role=menu], [contenteditable=true]')) return;
+    /** A menu that leaves keeps the focus until it is gone, and takes no key any more. */
+    if (at.closest('input, select, [role=combobox], [role=listbox], [role=menu]:not([data-closed]), [contenteditable=true]')) return;
     if (space === 'chief' && key.startsWith('arrow') && !e.shiftKey) {
       if (steps.key(e)) e.preventDefault();
       return;

@@ -3,7 +3,7 @@ import type { FullOrder } from '../src/factory';
 import { afternoon, beside, day, every, night, search } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { afterWorkspaceResize, awake, call, clear, confirm, deaf, draftChoices, filled, find, here, ink, invitation, journal, lines, machine, menu, open, poll, recall, seedMessages, today, tool, tour, unmarked, visit } from './rig';
+import { afterWorkspaceResize, awake, call, clear, confirm, deaf, draftChoices, filled, find, here, ink, invitation, journal, lines, machine, menu, open, poll, seedMessages, today, tool, tour, unmarked, visit } from './rig';
 import { bars, enlarge, finger, goBack, large, pocket, small, unfit } from './phone';
 import { act, agent, checking, contested, lineOf, other, read, ready, sheet, worker } from './sheet';
 import { syntheticProfileOption } from './scenario';

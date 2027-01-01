@@ -152,6 +152,8 @@ export async function visit(page: Page, view: View | 'Aujourd’hui') {
     await toTools(page);
     await otherViews(page).click();
     await viewOf(page, view).click();
+    /** It keeps the keys while it leaves. */
+    await expect(page.getByRole('menu')).toHaveCount(0);
   }
   if (view === 'Usine' && await projectPage(page).isVisible()) {
     await expect(here(page)).toHaveText(await projectPage(page).getByRole('heading', { level: 1 }).innerText());

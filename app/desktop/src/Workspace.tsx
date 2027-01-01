@@ -2212,7 +2212,10 @@ export const Workspace = memo(function Workspace(props: Props) {
         personal: news.personal && 'du nouveau',
         reviews: news.reviews && 'nouvelle demande',
       }}
-      go={(id) => go(id, false, false)}
+      go={(id) => {
+        if (id === 'factory' && writes) setLed({});
+        go(id, false, false);
+      }}
     />
   );
   const ofOrders: WorkActs = {

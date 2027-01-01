@@ -267,12 +267,16 @@ fn canceled(
 }
 
 /// The record without the wakes that its agent never got: they tell nothing of what it
-/// was asked, nor do they end a stall.
+/// was asked, nor do they end a stall. Once its thread was pruned, and every wake with it,
+/// nothing tells them from the others: all count.
 pub fn reached<'a>(
     storage: &Storage,
     order: &Order,
     facts: &'a [OrderFact],
 ) -> CallResult<Cow<'a, [OrderFact]>> {
+    if storage.thread(&order.thread)?.is_none() {
+        return Ok(Cow::Borrowed(facts));
+    }
     let mut lost = Vec::new();
     for (at, fact) in facts.iter().enumerate() {
         if canceled(storage, order, facts, fact)? {

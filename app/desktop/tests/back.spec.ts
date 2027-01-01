@@ -74,8 +74,8 @@ test('the back button goes back from page to page, and leaves the app from its h
   // A finger goes through the day between two views, a key does not.
   await page.keyboard.press('f');
   await expect(here(page)).toHaveText(/Le Chief/);
-  await page.keyboard.press('r');
-  await expect(here(page)).toHaveText(/Reviews/);
+  await find(page, 'atelier');
+  await expect(here(page)).toHaveText(/atelier/);
   await goBack(page);
   await expect(here(page)).toHaveText(/Le Chief/);
   await goBack(page);
@@ -85,12 +85,12 @@ test('the back button goes back from page to page, and leaves the app from its h
 test('a page opened from another space goes back to it', { tag: '@flow' }, async ({ page }) => {
   await pocket(page);
   await day(page, afternoon());
-  await visit(page, 'Reviews');
+  await find(page, 'atelier');
   await find(page, 'Nora');
   await expect(name(page)).toHaveText('Nora');
   await goBack(page);
   await expect(name(page)).toHaveCount(0);
-  await expect(here(page)).toHaveText(/Reviews/);
+  await expect(here(page)).toHaveText(/atelier/);
   await goBack(page);
   await leaves(page, 'Aujourd’hui');
 });
@@ -715,7 +715,7 @@ test.describe('predictive back gesture', () => {
     await expect(here(page)).toHaveText(/^Aujourd’hui/);
   });
 
-  test('peeking at Aujourd’hui behind Reviews keeps the live decision card and its draft intact on cancel', { tag: '@flow' }, async ({ page }) => {
+  test('peeking at Aujourd’hui behind a PR sheet keeps the live decision card and its draft intact on cancel', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
     await open(page, undefined, true, true, { now });
     const decision = page.locator('[data-part=day] [data-part=ask-decision]');
@@ -728,7 +728,7 @@ test.describe('predictive back gesture', () => {
     } else {
       await decision.getByRole('radio').first().check();
     }
-    await visit(page, 'Reviews');
+    await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
 
     await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
     await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 280 });
@@ -738,7 +738,7 @@ test.describe('predictive back gesture', () => {
 
     await backEvent(page, { phase: 'cancel' });
     await expect(page.locator('[data-back-shade]')).toHaveCount(0);
-    await expect(here(page)).toHaveText(/^Reviews/);
+    await expect(here(page)).toHaveText(/^Affiner les droits/);
 
     await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });
     await backEvent(page, { phase: 'progress', progress: 0.6, edge: 1, y: 280 });
@@ -874,7 +874,7 @@ test.describe('predictive back gesture', () => {
     const radio = page.locator('[data-part=day] [data-part=ask-decision]').getByRole('radio').first();
     await radio.check();
     await expect(radio).toBeChecked();
-    await visit(page, 'Reviews');
+    await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
     await expect.poll(() => page.evaluate(() => history.state?.entries ?? 0)).toBe(1);
 
     await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 280 });

@@ -8,6 +8,7 @@ import { memberState, pullState } from './facts.ts';
 import { briefly, flowOf, leftOf, stateOf } from './flow.ts';
 import { capital, point, pullHeading, shortName, wholeName } from './names.ts';
 import { watchdog } from './question.ts';
+import { assess, grouped } from './reviewState.ts';
 import { asks, kindOf } from './subjects.ts';
 import { inWords, some, type Waiting } from './waiting.ts';
 
@@ -247,11 +248,32 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
   /** An agent that waits for its owner, when the reading leaves out what it asks. */
   const calling = ({ pane }: Member) =>
     ({ ...ofState[pane?.state === 'blocked' ? 'Débloquer' : 'Répondre'], mark: 'attention', word: callsFor(pane?.state), asks: [] } as const);
-  /** The reviews that colleagues ask of the owner. The agent or the order that has such a PR is one work with it, from its start to its end. */
+  /** The reviews that colleagues ask of the owner, and tracked reviews with an alert. The agent or the order that has such a PR is one work with it, from its start to its end. */
+  const assessedReviews = grouped(board).map(assess);
+  const reviewAlerts = new Map(
+    assessedReviews
+      .filter((item) => item.causes.length > 0)
+      .map((item) => [pullKey('reviews', item.group), item] as const),
+  );
   const reviews = new Map((board.prs?.requests ?? []).map((pr) => {
     const key = pullKey('reviews', pr);
-    const says = pr.author ? `${pr.author} te demande une relecture.` : 'On te demande une relecture.';
-    return [key, { ...rowOf('reviews', pr), key: `pull:${key}`, gesture: 'read', act: 'Relire la PR', mark: 'attention', says, word: 'À relire', asks: [] }] as const;
+    const alert = reviewAlerts.get(key);
+    const failed = alert ? alert.observationFailed || alert.current.some((r) => r.failed) : false;
+    const baseSays = pr.author ? `${pr.author} te demande une relecture.` : 'On te demande une relecture.';
+    const says = alert ? `${baseSays} · ${alert.causes.join(' · ')}` : baseSays;
+    return [
+      key,
+      {
+        ...rowOf('reviews', pr),
+        key: `pull:${key}`,
+        gesture: 'read',
+        act: 'Relire la PR',
+        mark: failed ? 'destructive' : 'attention',
+        says,
+        word: failed ? 'Échec' : 'À relire',
+        asks: [],
+      },
+    ] as const;
   }));
 
   const threads = new Set<string>();
@@ -335,8 +357,8 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
       continue;
     }
     threads.add(member.id);
+    if (item.pull) pulls.add(prOf(item.pull));
     const listed = listedPull(item.pull, board);
-    if (listed) pulls.add(prOf(listed.row));
     const review = reviewOf(item.pull);
     const work = review ? { ...review, thread: member.id } : row;
     const toRead = listed ? { leads: rowOf('personal', listed.row).leads } : {};
@@ -368,6 +390,7 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
     for (const pr of items) {
       const teller = /^Order (.+) says when it may ship$/.exec(pr.fact)?.[1];
       if (pulls.has(prOf(pr)) || orders.some(({ id }) => id === teller)) continue;
+      pulls.add(prOf(pr));
       const says = pullState(pr.fact, board);
       const work = { ...rowOf('personal', pr), key: `pull:${prOf(pr)}`, says, word: brief(says) };
       const own = pr.forYou ? ofPull[group] : undefined;
@@ -402,6 +425,30 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
       work.says = n === 1 ? '1 correction non envoyée' : `${n} corrections non envoyées`;
       if ('gesture' in work && 'act' in work && work.gesture === 'merge') work.act = 'Relire les corrections';
     }
+  }
+  if (reviewAlerts.size) {
+    const appendAlert = (work: Work) => {
+      if (!work.pr || work.key.startsWith('pull:reviews:')) return undefined;
+      const alert = reviewAlerts.get(work.pr.replace(/^personal:/, 'reviews:'));
+      if (!alert) return undefined;
+      const note = alert.causes.join(' · ');
+      if (!work.says.includes(note)) work.says = work.says ? `${work.says} · ${note}` : note;
+      return alert;
+    };
+    for (const work of [...day.waits, ...day.halted]) appendAlert(work);
+    day.going = day.going.filter((work) => {
+      const alert = appendAlert(work);
+      if (!alert) return true;
+      const failed = alert.observationFailed || alert.current.some((r) => r.failed);
+      day.waits.push({
+        ...work,
+        gesture: 'read',
+        act: 'Voir la PR',
+        mark: failed ? 'destructive' : 'attention',
+        asks: [],
+      });
+      return false;
+    });
   }
   const turns = Object.keys(gestures);
   const since = ({ since }: Mine) => since ?? Number.MAX_SAFE_INTEGER;

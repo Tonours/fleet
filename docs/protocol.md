@@ -219,7 +219,7 @@ base merged in or truncated commit list), `since` must be an ancestor of `head`
 inside the pull request or equal to, or an ancestor of, one of the last 20
 `HEAD_REF_FORCE_PUSHED_EVENT` `beforeCommit`s (checked with at most 5 ancestry
 compares), and strictly ahead of `base` (`ahead_by > 0`); otherwise, or if
-`since` is absent from this repository or GitHub returns HTTP 404, it answers
+GitHub answers HTTP 404 to a comparison that names `since`, it answers
 `state: "gone"` with `head`, `base` and `since` and neither paths nor patches
 so the window falls back to the whole pull request.
 

@@ -98,7 +98,10 @@ export function AlertDialog({
     hand.current = false;
     const given = confirm();
     fail(false);
-    if (!(given instanceof Promise)) return close();
+    if (!(given instanceof Promise)) {
+      left.current = undefined;
+      return show(false);
+    }
     left.current = Date.now();
     set({ since: left.current, says: silent });
     /** Its end shows in the same update as what came of it, as that of a button. */

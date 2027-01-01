@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Attempt, HistoryKey, Watch } from '../src/desktop';
-import { journal, open, poll, visit } from './rig';
+import { journal, open, poll, scrolls, visit } from './rig';
 
 const day = (page: Page) => page.locator('[data-part=day]');
 const followed = (page: Page) => page.locator('[data-part=followed-reviews]');
@@ -371,6 +371,15 @@ test('I1 · the review being read, searched from Aujourd’hui, keeps its place'
   await expect.poll(() => detail.evaluate((el) => el.scrollTop)).toBe(850);
 });
 
+/** The owner reads a passage at that height, and the page knows it before the next reading. */
+async function stands(passage: Locator, above: number) {
+  const to = await passage.evaluate((el, above) => {
+    const scroller = el.closest<HTMLElement>('[data-part=sheet]')!;
+    return scroller.scrollTop + el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - above;
+  }, above);
+  await scrolls(passage.page().getByRole('region', { name: 'Détail de la review' }), to);
+}
+
 for (const away of [false, true])
   for (const [change, read, above] of [
     ['a longer title', 6, 40],
@@ -398,10 +407,7 @@ for (const away of [false, true])
       const title = detail.locator('h1');
       const passage = detail.locator('[data-part=outcome]').filter({ hasText: rows[read].head });
       await expect(title).toHaveText('atelier/docs #1');
-      await passage.evaluate((el, above) => {
-        const scroller = el.closest<HTMLElement>('[data-part=sheet]')!;
-        scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - above;
-      }, above);
+      await stands(passage, above);
       const place = () =>
         passage.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest<HTMLElement>('[data-part=sheet]')!.getBoundingClientRect().top));
       expect(await place()).toBe(above);
@@ -464,10 +470,7 @@ test('I1 · an older attempt read again leaves the passage in place', { tag: '@f
   const passage = detail.locator('[data-part=outcome]').filter({ hasText: 'Note 6.' });
   const place = () =>
     passage.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest<HTMLElement>('[data-part=sheet]')!.getBoundingClientRect().top));
-  await passage.evaluate((el) => {
-    const scroller = el.closest<HTMLElement>('[data-part=sheet]')!;
-    scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 100;
-  });
+  await stands(passage, 100);
   expect(await place()).toBe(100);
   await page.evaluate(() => {
     (window as unknown as { older: { delivery: string } }).older.delivery = 'unavailable';

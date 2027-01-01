@@ -271,7 +271,6 @@ export function listenToLeaving() {
       if (session.addedExtraInert) session.extra.inert = false;
     }
     session.container.removeAttribute('data-leaving');
-    session.container.removeAttribute('data-leaving-exchange');
     session.container.removeAttribute('data-stack');
     session.peek.close();
   }
@@ -359,10 +358,8 @@ export function listenToLeaving() {
     }
 
     const isSplit = container.matches('[data-part=split]');
-    if (isSplit) {
-      if (exchange) container.setAttribute('data-leaving-exchange', '');
-      else container.setAttribute('data-leaving', day ? 'day' : side ? 'side' : '');
-    } else container.setAttribute('data-stack', under ? '' : 'plain');
+    if (isSplit) container.setAttribute('data-leaving', day ? 'day' : side ? 'side' : exchange ? 'exchange' : '');
+    else container.setAttribute('data-stack', under ? '' : 'plain');
 
     const alreadyInert = (el: HTMLElement) =>
       el.inert || (el.children.length > 0 && Array.from(el.children).every((c) => !(c instanceof HTMLElement) || c.inert || c.hidden));

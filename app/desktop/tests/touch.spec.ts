@@ -1099,6 +1099,8 @@ async function called(page: Page, goes?: (page: Page) => Promise<unknown>, other
   await expect(call(page)).toHaveCount(1);
   return rig;
 }
+/** Until its page shows one still reads the day, where nothing calls. */
+const toMachine = async (page: Page) => (await machine(page, 'atelier')).waitFor();
 const toAgent = async (page: Page) => {
   await every(page);
   await page.getByRole('complementary').getByRole('listitem').getByRole('button').first().tap();
@@ -1114,7 +1116,7 @@ const places: [string, string, string, ((page: Page) => Promise<unknown>)?][] = 
   ['Fleet', 'main .foot', '.call-row'],
   ['an agent', '[data-part=subject] .foot', '.call-row', toAgent],
   ['Usine', '.call-row', '.call-row', (page) => visit(page, 'Usine')],
-  ['a machine', 'main .foot', 'main .foot', (page) => machine(page, 'atelier')],
+  ['a machine', 'main .foot', 'main .foot', toMachine],
   ['the sheet of an order', '.order-foot', '.order-foot', toSheet],
 ];
 

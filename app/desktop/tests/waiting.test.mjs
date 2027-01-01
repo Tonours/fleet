@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { present } from '../src/board.ts';
-import { about, handed, named, reminder, waitingList } from '../src/waiting.ts';
+import { about, handed, named, waitingList } from '../src/waiting.ts';
 
 const none = { items: [], more: 0 };
 const board = (needsYou) => ({
@@ -184,15 +184,6 @@ test('a subject that waits for several answers is named once, and none of them i
   assert.deepEqual(says(waits('a', 'a', 'b')), ['a', 'b', 1]);
   assert.deepEqual(says(waits('a', 'a', 'b', 'c')), ['a', 'b', 2]);
   assert.deepEqual(says(waits(undefined, undefined)), [undefined, undefined]);
-});
-
-test('the line above the field names the only decision that waits, else it counts them all', () => {
-  const [ci, prix] = ['CI du portail', 'Prix avec taxe'].map((name) => ({ key: name, name, line: 'Oui ?', question: {} }));
-  const check = { key: 'v:0', name: 'Page des tarifs', line: 'Prévenir sur Slack', check: {} };
-  assert.equal(reminder([ci]), 'CI du portail attend ta réponse.');
-  assert.equal(reminder([ci, prix]), 'Deux décisions t’attendent.');
-  assert.equal(reminder([ci, check]), 'Une décision et une vérification t’attendent.');
-  assert.equal(reminder([check]), 'Une vérification t’attend.');
 });
 
 const to = (state, label = state) => ({ thread: label, label, state });

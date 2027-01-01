@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   afterWorkspaceResize,
   attention,
+  call,
   faint,
   filled,
   focusMark,
@@ -10,7 +11,6 @@ import {
   menu,
   open,
   openCheck,
-  recall,
   request,
   seedMessages,
   source,
@@ -155,7 +155,8 @@ test(
       .locator('h2')
       .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
     expect(questionSize).toBe(24);
-    await expect(recall(page)).toHaveCount(0);
+    // Its card holds another one: this question is in view.
+    await expect(call(page)).toHaveCount(1);
 
     // Returning to bottom follow still works cleanly.
     await page.getByRole('button', { name: 'Dernier message' }).click();
@@ -209,14 +210,14 @@ test(
     await expect(page.locator('[data-part=opening]')).toContainText('Deux demandes ne sont pas dans ce relevé.');
     await expect(request(page)).toHaveCount(0);
     await expect(today(page)).toHaveAccessibleName('Aujourd’hui 7 pour toi');
-    expect(await attention(page), 'the bar').toEqual([]);
+    expect(await attention(page), 'the card alone').toEqual([expect.stringMatching(/^SlackÀ vérifier, et 1 autre/)]);
     await openCheck(page, 'Slack');
     await expect(request(page)).toBeInViewport({ ratio: 1 });
     await expect(request(page).getByRole('heading')).toHaveText('Envoi Slack incertain');
     await expect(headline(page)).toBeFocused();
     expect(Math.abs((await anchor.boundingBox())!.y - yBefore)).toBeLessThanOrEqual(1);
     await expect(request(page).getByRole('button', { name: 'M’en parler' })).toBeVisible();
-    expect(await attention(page)).toEqual(['pastille']);
+    expect(await attention(page)).toEqual(['pastille', expect.stringMatching(/^api/)]);
     expect(await tinted(page)).toEqual([]);
 
     await request(page).getByRole('button', { name: 'api', exact: true }).click();
@@ -293,14 +294,14 @@ test(
     await page.keyboard.press('0');
     for (const width of [360, 390, 1280]) {
       await page.setViewportSize({ width, height: 800 });
-      const at = await source(page).locator('[data-part=late-dot]').evaluate((mark) => {
+      const at = () => source(page).locator('[data-part=late-dot]').evaluate((mark) => {
         const name = mark.nextElementSibling!;
         return {
           gap: name.getBoundingClientRect().left - mark.getBoundingClientRect().right,
           cut: name.scrollWidth > name.clientWidth,
         };
       });
-      expect(at, width + ' px').toEqual({ gap: 8, cut: false });
+      await expect.poll(at, width + ' px').toEqual({ gap: 8, cut: false });
     }
 
     // The menu of the bar opens the page of the machine, which takes the focus.
@@ -309,7 +310,7 @@ test(
     await page.getByRole('menuitem', { name: 'Ce poste' }).press('Enter');
     const here = page.getByRole('region', { name: 'Ce poste', exact: true });
     await expect(here.getByRole('heading', { level: 1 })).toBeFocused();
-    await expect(here).toContainText('Elle répond.');
+    await expect(here).toContainText('Fleet répond.');
     await expect(here.getByRole('listitem').filter({ hasText: 'GitHub' })).toHaveText('GitHub10:12, plus rien depuis');
   },
 );
@@ -389,7 +390,7 @@ test(
     await machine(page);
     await expect(here).toContainText('Ne répond plus depuis');
     await expect(here).toContainText('Vérifie que le daemon Fleet est lancé sur ce poste');
-    await expect(here).not.toContainText(/Repos confirmé|Elle répond|complet/);
+    await expect(here).not.toContainText(/Repos confirmé|Fleet répond|complet/);
     await expect(here).toContainText('Ton brouillon est gardé.');
     await visit(page, 'Fleet');
 
@@ -445,7 +446,7 @@ for (const [width, height, colorScheme] of [
       await expect(page.getByRole('button', { name: 'Continuer' })).toBeAttached();
       await afterWorkspaceResize(page);
 
-      const reach = wide ? request(page).locator('[data-part=door]').first() : recall(page);
+      const reach = wide ? request(page).locator('[data-part=door]').first() : call(page).locator('[data-part=call-open]');
       await expect(reach).toBeInViewport({ ratio: 1 });
       await expect(reach).toHaveCSS('transition-duration', '0s');
       await expect(page.locator('[data-part=priority] .appear')).toHaveCSS('animation-name', 'none');
@@ -455,8 +456,7 @@ for (const [width, height, colorScheme] of [
       expect(latest.x + latest.width <= column.x || latest.x >= column.x + column.width).toBe(true);
       expect(latest.x).toBeGreaterThanOrEqual(0);
       expect(latest.x + latest.width).toBeLessThanOrEqual(width);
-      if (wide) await expect(recall(page)).toHaveCount(0);
-      else {
+      if (!wide) {
         const line = (await reach.boundingBox())!;
         expect(line.y).toBeGreaterThanOrEqual(latest.y + latest.height);
         expect(line.y + line.height).toBeLessThanOrEqual((await composer(page).boundingBox())!.y);
@@ -533,10 +533,14 @@ for (const [mode, keyboard, holdDetail] of [
   ['keyboard with late detail', true, true],
   ['mouse as detail arrives', false, true],
 ] as const) {
-  test(`G4 · on one page a line above the field brings back what waits, by ${mode}`, { tag: '@flow' }, async ({ page }) => {
+  test(`G4 · on one page the card of what began to wait out of view leads there, by ${mode}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 650 });
     let arrived = false;
-    const rig = await open(page, b => arrived ? makeMixed(b) : makeQuiet(b), true, true, {
+    const rig = await open(page, b => {
+      const [first] = b.needsYou.questions.items;
+      makeQuiet(b);
+      if (arrived) b.needsYou.questions = { items: [first], more: 0 };
+    }, true, true, {
       prepare: chat => {
         chat.decisions.item.text = 'Quelle option retenir ? ' + 'Voici les conséquences pour les utilisateurs. '.repeat(85);
       },
@@ -555,18 +559,21 @@ for (const [mode, keyboard, holdDetail] of [
     const detail = holdDetail ? rig.holdRequest('decision') : null;
     arrived = true;
     await rig.refresh();
-    const line = recall(page);
-    await expect(line).toHaveText('Huit décisions et quatre vérifications t’attendent.');
+    const line = call(page).locator('[data-part=call-open]');
     await expect(line).toBeInViewport({ ratio: 1 });
     expect(Math.abs((await anchor.boundingBox())!.y - y)).toBeLessThanOrEqual(1);
     if (keyboard) await line.press('Enter');
-    else if (!detail) await line.click();
+    // A press of the mouse on what has just come falls.
+    else if (!detail) await expect(async () => {
+      await line.click({ timeout: 500 });
+      await expect(headline(page)).toBeFocused({ timeout: 500 });
+    }).toPass();
     if (detail) {
       await main.evaluate((el, jump) => {
         const observer = new MutationObserver(() => {
           if (!el.querySelector('[data-part=ask-decision] h2')?.textContent?.includes('Quelle option retenir')) return;
           observer.disconnect();
-          if (jump) document.querySelector<HTMLElement>('[data-part=recall]')!.click();
+          if (jump) document.querySelector<HTMLElement>('[data-part=call-open]')!.click();
         });
         observer.observe(el, { subtree: true, childList: true, characterData: true });
       }, !keyboard);
@@ -586,10 +593,12 @@ for (const [mode, keyboard, holdDetail] of [
     };
     await shown();
 
+    // Opened, it calls no more, wherever its owner reads. Its key still leads there.
+    await main.focus();
     await main.evaluate((el) => (el.scrollTop = 0));
-    await expect(line).toBeInViewport({ ratio: 1 });
-    if (keyboard) await line.press('Enter');
-    else await line.click();
+    await expect(headline(page)).not.toBeInViewport();
+    await expect(line).toHaveCount(0);
+    await page.keyboard.press('1');
     await shown();
   });
 }

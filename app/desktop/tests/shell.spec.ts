@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
   appWindow,
+  awake,
   choose,
   headline,
   here,
@@ -9,10 +10,10 @@ import {
   otherViews,
   places,
   readingLine,
-  recall,
   request,
   reviewChoices,
   seedMessages,
+  sends,
   stopped,
   today,
   viewOf,
@@ -207,12 +208,10 @@ test('1 shows the question again when only the foot of the request was in view',
   });
   await expect(card).toBeInViewport();
   await expect(card.locator('h2')).not.toBeInViewport();
-  await expect(recall(page)).toBeVisible();
   await page.keyboard.press('1');
   await expect(headline(page)).toBeFocused();
   await expect(headline(page)).toBeInViewport({ ratio: 1 });
   await expect(card.locator('h2')).toBeInViewport({ ratio: 1 });
-  await expect(recall(page)).toHaveCount(0);
 });
 
 test('a hint names a key only where that key works', { tag: '@flow' }, async ({ page }) => {
@@ -275,7 +274,8 @@ test('an answer gives its place to the decision that waits, and the digits answe
   const card = page.locator('[data-part=ask-decision]');
   await request(page).getByRole('button', { name: 'Navigation', exact: true }).click();
   await card.getByRole('textbox').fill('Oui, garde-les.');
-  await card.getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await awake(page);
+  await card.getByRole('button', { name: sends }).click();
   await expect(page.locator('[data-part=answered]')).toHaveCount(1);
   await expect(request(page).locator('h2')).toHaveText('Sans droit d’export, on grise le bouton ?');
   await expect(headline(page)).toBeFocused();
@@ -339,7 +339,7 @@ test('help lists every shortcut that works', { tag: '@flow' }, async ({ page }) 
   await page.keyboard.press('?');
   const help = page.getByRole('dialog', { name: 'Raccourcis' });
   await expect(help.locator('kbd')).toHaveText([
-    ...['0', 'A', 'Alt 0', 'Alt 1–9', '←', '→', 'N', 'Suppr'],
+    ...['0', 'A', 'Alt 0', 'Alt 1–9', '←', '→', 'N', 'Suppr', 'Ctrl/⌘ Z'],
     ...['1', 'F', '2', 'P', '3', 'R', 'J', 'K'],
     ...['←', '→', '↑', '↓', 'L', 'Échap'],
     ...['1–9', '↑', '↓', 'Entrée', 'Échap'],
@@ -365,7 +365,7 @@ test('G9 · help reads the keys first and shows them last', { tag: '@flow' }, as
       };
     }),
   );
-  expect(pairs).toHaveLength(27);
+  expect(pairs).toHaveLength(28);
   for (const pair of pairs) expect(pair).toEqual({ order: ['DT', 'DD'], keys: true, shown: true });
   await expect(help.locator('dd')).toContainText(['Aujourd’hui', 'Fleet', 'Mes PR', 'Reviews']);
   const columns = () =>
@@ -512,7 +512,7 @@ test('the first connection names its machine', { tag: '@flow' }, async ({ page }
   const rig = await open(page);
   rig.holdRequest('snapshot');
   await choose(page, 'macbook-work');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connexion à macbook-work…');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(['Connexion à macbook-work…']);
   await expect(page.getByText(/choisis une autre machine/)).toBeVisible();
 });
 

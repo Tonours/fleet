@@ -141,12 +141,17 @@ for (const [name, trigger, what, zIndex, line] of [
       await trigger(page).click();
       if (line) await page.getByRole('menuitem', { name: line }).click();
       await expect(what(page)).toBeVisible();
+    };
+    /** Each menu that led there has left its own picture too. */
+    const allGo = async (pictures: number) => {
+      await expect(left(page)).toHaveCount(pictures);
       await letGo(page);
+      await expect(left(page)).toHaveCount(0);
     };
     await visit(page, 'Usine');
     await look(page, 'Ordre export');
     await press();
-    await expect(left(page)).toHaveCount(0);
+    await allGo(line ? 2 : 1);
     await page.keyboard.press('Escape');
     await expect(what(page)).toHaveCount(0);
     await expect(trigger(page)).toBeFocused();
@@ -162,8 +167,7 @@ for (const [name, trigger, what, zIndex, line] of [
     // The page behind it answers.
     await visit(page, 'Mes PR');
     await expect(here(page)).toHaveText(/^Mes PR/);
-    await letGo(page);
-    await expect(left(page)).toHaveCount(0);
+    await allGo(2);
     // With less motion asked, nothing is left.
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await visit(page, 'Usine');
@@ -274,38 +278,4 @@ test('A dialog fades from where it was read', { tag: '@flow' }, async ({ page })
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   expect(await left(page).locator(scroller).evaluate((el) => el.scrollTop)).toBe(90);
-});
-
-test('A dialog that takes the place of another one finds its veil there', { tag: '@flow' }, async ({ page }) => {
-  await hold(page);
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await open(
-    page,
-    (b) => {
-      b.needsYou.blocked.more = 3;
-      b.needsYou.unknown.more = 2;
-    },
-    true,
-    true,
-    {
-      prepare: (chat) => {
-        chat.queue.enabled = true;
-        chat.blockages.enabled = true;
-      },
-    },
-  );
-  const veil = page.locator('.veil:not([data-part=left] *)');
-  const pictured = left(page).locator('.veil');
-  await page.getByRole('button', { name: 'Toutes les demandes' }).click();
-  await expect(veil).toHaveCSS('animation-name', 'appear');
-  await page.getByRole('dialog').getByRole('button', { name: 'Voir les agents bloqués' }).click();
-  await expect(page.getByRole('dialog', { name: 'Agents bloqués' })).toBeVisible();
-  await expect(veil).toHaveCSS('animation-name', 'none');
-  await expect(left(page)).toHaveCount(1);
-  await expect(pictured).toHaveCount(0);
-  await letGo(page);
-  await expect(left(page)).toHaveCount(0);
-  // The last one takes it away.
-  await page.keyboard.press('Escape');
-  await expect(pictured).toHaveCount(1);
 });

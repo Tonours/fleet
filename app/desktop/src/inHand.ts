@@ -1,7 +1,7 @@
 import type { Tone } from '#components/status-label';
 import type { Space } from './desktop.ts';
 import { line } from './factory.ts';
-import { worksIn, type Day, type Work } from './works.ts';
+import { worksIn, type Day, type Mine, type Work } from './works.ts';
 
 /** What tells a work from another one. A reading can lack any of the three. */
 type Refs = Pick<Work, 'order' | 'thread' | 'pr'>;
@@ -81,6 +81,15 @@ export function open(tabs: Tabs, { order, thread, pr, name, at, page }: Omit<Tab
   while (tabs.some((tab) => tab.id === id)) id += '+';
   return { tabs: [...tabs, { id, order, thread, pr, name, at, page }], id };
 }
+
+/** One that its owner closed, and where it stood. */
+export interface Closed {
+  tab: Tab;
+  at: number;
+}
+
+/** Puts it back where it was, unless its work was opened again since. */
+export const restore = (tabs: Tabs, { tab, at }: Closed): Tabs => (same(tabs, tab) ? tabs : [...tabs.slice(0, at), tab, ...tabs.slice(at)]);
 
 /**
  * The same tabs with what this reading knows of their works. One that it does not have keeps what was known. While the
@@ -176,6 +185,7 @@ export function told(
     unknown,
     followed,
     shown,
+    drafted,
   }: {
     orders?: 'reading' | 'failed';
     late?: Late;
@@ -183,11 +193,13 @@ export function told(
     stale?: Late;
     /** The pull requests of « Reviews », whether or not somebody asks for one still, and whether its review came to its end. */
     followed?: ReadonlyMap<string, boolean>;
-    /** The order that its owner has just launched, and the one that its page could not read. */
-    launched?: string;
+    /** The orders that its owner launched since the window opened, and the one that its page could not read. */
+    launched?: ReadonlySet<string>;
     unknown?: string;
     /** The tab that shows: its page reads its order by itself. */
     shown?: string;
+    /** Whether the field of this agent holds words that were not sent. */
+    drafted?: (thread: string) => boolean;
   } = {},
 ): Told {
   const unread = tab.order ? orders : undefined;
@@ -195,14 +207,15 @@ export function told(
   if (!work) {
     const met = !tab.order || tab.at !== undefined || tab.order === unknown;
     const read = bare(tab) && tab.page.to === 'pull' && tab.page.space === 'reviews' ? followed?.get(tab.pr!) : undefined;
-    const why = unread ?? (tab.at === line.length ? 'merged' : read !== undefined ? (read ? 'reviewed' : 'followed') : met ? 'lost' : tab.order === launched ? 'starts' : tab.id === shown ? 'reading' : 'lost');
+    const why = unread ?? (tab.at === line.length ? 'merged' : read !== undefined ? (read ? 'reviewed' : 'followed') : met ? 'lost' : launched?.has(tab.order!) ? 'starts' : tab.id === shown ? 'reading' : 'lost');
     return { ...lacks[why], at: tab.at, waits: false };
   }
   const { word, says, mark, at = tab.at } = work;
   const waits = (day.waits as readonly Work[]).includes(work);
   const now = { work, word, says, mark, at, waits };
   const hour = (work.order && stale) || late;
-  if (!hour || day.aside.includes(work)) return now;
+  if (day.aside.includes(work)) return now;
+  if (!hour) return !waits && tab.id !== shown && work.thread && drafted?.(work.thread) ? { ...now, word: 'Brouillon', says: 'Ton message n’est pas encore envoyé.' } : now;
   if (!waits) return { ...now, word: `état ${hour.of}`, mark: 'resting' };
   const seen = /^Prêt/.test(word) ? `Prêt ${hour.at}` : /^À /.test(word) ? `${word}, vu ${hour.at}` : `${word} ${hour.at}`;
   return { ...now, word: seen };
@@ -212,8 +225,13 @@ type Waits = Refs & Pick<Work, 'key'>;
 /** What waited at the last reading, and what of it calls: it began to wait since its owner looked. */
 export interface Calls {
   waits: readonly Waits[];
-  calls: ReadonlySet<string>;
+  /** The turn of each one, in the order in which they began. It keeps it whatever becomes of its key. */
+  calls: ReadonlyMap<string, number>;
+  /** How many turns were given. */
+  given: number;
 }
+/** A work that calls, with its turn. */
+export type Called = Mine & { turn: number };
 const listed = (waits: readonly Waits[]) => JSON.stringify(waits.map(({ key, order, thread, pr }) => [key, order, thread, pr]));
 
 /**
@@ -221,12 +239,22 @@ const listed = (waits: readonly Waits[]) => JSON.stringify(waits.map(({ key, ord
  * work has another key once an order or an agent follows it: it waited already.
  */
 export function calling(was: Calls | undefined, waits: readonly Waits[], seen: (key: string) => boolean): Calls {
-  const calls = waits.filter((work) => {
-    const had = was?.waits.find(({ key }) => key === work.key) ?? same(was?.waits ?? [], work);
-    return was && (!had || was.calls.has(had.key)) && !seen(work.key);
-  });
-  const alike = was && was.calls.size === calls.length && listed(was.waits) === listed(waits);
-  return alike ? was : { waits, calls: new Set(calls.map(({ key }) => key)) };
+  if (!was) return { waits, calls: new Map(), given: 0 };
+  let { given } = was;
+  const calls = waits
+    .flatMap((work) => {
+      const had = was.waits.find(({ key }) => key === work.key) ?? same(was.waits, work);
+      const turn = had ? was.calls.get(had.key) : ++given;
+      return turn && !seen(work.key) ? [[work.key, turn] as const] : [];
+    })
+    .sort(([, a], [, b]) => a - b);
+  const alike = calls.length === was.calls.size && listed(was.waits) === listed(waits);
+  return alike ? was : { waits, calls: new Map(calls), given };
+}
+
+/** Its owner has opened this work, or puts it off: it calls again once it has stopped waiting, and begins anew. */
+export function hushed(now: Calls, key: string): Calls {
+  return now.calls.has(key) ? { ...now, calls: new Map([...now.calls].filter(([one]) => one !== key)) } : now;
 }
 
 /** In pixels at the usual size of the text: the day, a work, the number of the others, and the button of a new one, which does not grow. */

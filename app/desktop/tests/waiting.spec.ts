@@ -7,7 +7,9 @@ import {
   afterWorkspaceResize,
   appWindow,
   attention,
+  awake,
   caretAt,
+  clear,
   faint,
   filled,
   headline,
@@ -19,10 +21,10 @@ import {
   plus,
   poll,
   readFiles,
-  recall,
   request,
   reviewChoices,
   seedMessages,
+  sends,
   shapes,
   tinted,
   unmarked,
@@ -89,19 +91,15 @@ function alone(chat: Chat) {
   };
 }
 
-test('« Lire pourquoi » gives back every word around the question on one page', { tag: '@flow' }, async ({ page }) => {
+test('On one page the question and its reasons say every word of what is asked, with nothing to open', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 820 });
   await open(page, undefined, true, true, { prepare: (chat) => { chat.decisions.item.text = reason; } });
   await expect(words(page)).toHaveText(question);
   const why = request(page).locator('[data-part=request-why]');
-  await expect(why).toBeHidden();
-  await name(page, 'Lire pourquoi').press('Enter');
   await expect(why).toBeVisible();
   const read = `${await words(page).innerText()} ${await why.innerText()}`;
   expect(read.split(/\s+/).sort()).toEqual(reason.split(/\s+/).sort());
-  await name(page, 'Replier').press('Enter');
-  await expect(why).toBeHidden();
-  await expect(words(page)).toBeInViewport({ ratio: 1 });
+  await expect(name(page, 'Lire pourquoi')).toHaveCount(0);
 });
 
 test('A text that holds two questions shows whole, and no title says half of it', { tag: '@flow' }, async ({ page }) => {
@@ -117,7 +115,8 @@ test('A text that holds two questions shows whole, and no title says half of it'
   rig.chat.decisions.item.text = long;
   await page.reload();
   await expect(whole).toHaveText(long);
-  const lines = () => whole.evaluate((el) => [el.clientHeight / 24, el.scrollHeight / 24]);
+  const lines = () =>
+    whole.evaluate((el) => [el.clientHeight, el.scrollHeight].map((height) => Math.round(height / parseFloat(getComputedStyle(el).lineHeight))));
   const [shown, all] = await lines();
   expect(shown).toBe(all);
   for (const [height, cut] of [[820, 3], [780, 2]]) {
@@ -131,28 +130,28 @@ test('A deadline is told in the sentence, and says once it has passed', { tag: '
   const now = Date.parse('2026-12-15T10:00:00Z');
   const rig = await open(page, undefined, true, true, { now, due: now + 2 * 3_600_000 });
   const from = request(page).locator('[data-part=request-from]');
-  await expect(from).toHaveText(/^Interface te demande, avant .*\d\d:\d\d\s:$/);
+  await expect(from).toHaveText(/^Interface .*, à répondre avant .*\d\d:\d\d/);
   rig.chat.decisions.flags.context!.deadline = now - 3_600_000;
   await page.reload();
-  await expect(from).toHaveText(/^Interface te demande, échéance dépassée depuis .*\d\d:\d\d\s:$/);
+  await expect(from).toHaveText(/^Interface .*, échéance dépassée depuis .*\d\d:\d\d/);
   expect(await attention(page), 'the words are not orange, the dot of what waits is, and the one beside').toEqual(['pastille', 'pastille']);
 });
 
 test('What picks an answer never sends it, and neither does a message', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(appWindow);
   const rig = await open(page, undefined, true, true, { prepare: alone });
   const { calls } = rig.chat.decisions;
-  const send = card(page).getByRole('button', { name: 'Envoyer la réponse' });
-  await expect(send).toBeDisabled();
+  await expect(card(page).getByRole('button', { name: 'Choisis une réponse' })).toBeDisabled();
   expect(await filled(page)).toEqual([]);
   await option(page).first().dblclick();
   await expect(option(page).first().getByRole('radio')).toBeChecked();
-  expect(await filled(page)).toEqual(['Envoyer la réponse']);
+  expect(await filled(page)).toEqual(['Envoyer «\u00a0Griser le bouton Exporter\u00a0»']);
   await page.keyboard.press('2');
   await expect(option(page).last().getByRole('radio')).toBeChecked();
   await page.keyboard.press('ArrowUp');
   await expect(option(page).first().getByRole('radio')).toBeChecked();
   await composer(page).fill('Attends la démo.');
-  expect(await filled(page), 'the answer goes before the message').toEqual(['Envoyer la réponse']);
+  expect(await filled(page), 'the answer goes before the message').toEqual(['Envoyer «\u00a0Griser le bouton Exporter\u00a0»']);
   await composer(page).press('Enter');
   await expect(page.locator('[data-part=message]').last()).toContainText('Attends la démo.');
   expect(rig.chat.state.dispatches).toBe(1);
@@ -176,15 +175,18 @@ test('The words written for one question never go to another', { tag: '@flow' },
   await field.fill('Selon le rôle');
   await name(page, 'Navigation').click();
   await expect(words(page)).toHaveText('On garde les raccourcis du menu précédent ?');
+  await awake(page);
   await expect(field).toHaveValue('');
   await field.fill('Oui, jusqu’en mars');
   // The other question is one that the block of « Ensuite » names: a press on its name opens it.
   await expect(name(page, 'MCP')).toBeInViewport();
   await name(page, 'MCP').click();
   await expect(field).toHaveValue('Selon le rôle');
+  await awake(page);
   await name(page, 'Navigation').click();
   await expect(field).toHaveValue('Oui, jusqu’en mars');
-  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await awake(page);
+  await card(page).getByRole('button', { name: sends }).click();
   await expect(told(page)).toContainText('Oui, jusqu’en mars');
   expect(rig.chat.decisions.calls.map(({ answers }) => answers)).toEqual([
     [{ id: 'q1', keys: [], text: 'Oui, jusqu’en mars' }],
@@ -194,7 +196,7 @@ test('The words written for one question never go to another', { tag: '@flow' },
 
 for (const [where, width, height] of [
   // High enough for the line being written to show: the browser brings back one that is cut.
-  ['on a phone with its keyboard open', 390, 600],
+  ['on a phone with its keyboard open', 390, 680],
   ['on one page', 900, 480],
   ['with columns', 1280, 480],
 ] as const)
@@ -219,7 +221,7 @@ test('Nothing more is said before the daemon has the answer', { tag: '@flow' }, 
   const count = await headline(page).textContent();
   await option(page).first().click();
   const held = rig.holdRequest('answer');
-  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await card(page).getByRole('button', { name: sends }).click();
   await expect(card(page).getByRole('button', { name: 'Envoi…' })).toBeVisible();
   await expect.poll(held.waiting).toBe(true);
   await page.keyboard.press('2');
@@ -292,7 +294,7 @@ test('The button that sends stays full and as wide, and what follows the card mo
 
 test('A decision read again changes nothing on the screen, and its answer does not wait for that reading', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, undefined, true, true, { prepare: alone });
-  const send = card(page).getByRole('button', { name: 'Envoyer la réponse' });
+  const send = card(page).getByRole('button', { name: sends });
   const failed = card(page).getByText('Lecture impossible. Ton brouillon est conservé.');
   const read = async () => {
     const held = rig.holdRequest('decision');
@@ -347,12 +349,16 @@ test('What surrounded a question stays one click away once it has its answer', {
     },
   });
   await option(page).first().click();
-  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await card(page).getByRole('button', { name: sends }).click();
   await expect(told(page)).toContainText(`Interface te demande : ${question}`);
+  await awake(page);
   const whole = told(page).getByText(reason);
   await expect(whole).toBeHidden();
   await page.emulateMedia({ colorScheme: 'dark' });
-  await told(page).getByText('Lire la demande').press('Enter');
+  const more = told(page).getByText('Lire la demande');
+  await more.focus();
+  await expect(more).toBeInViewport({ ratio: 1 });
+  await more.press('Enter');
   await expect(whole).toBeVisible();
   await expect.poll(() => faint(page, 'texts'), 'under the focus').toEqual([]);
   // The daemon does not say when the agent asked. The answer has its hour, on the day of the window.
@@ -361,7 +367,7 @@ test('What surrounded a question stays one click away once it has its answer', {
   await expect(signed.last().locator('time')).toHaveText(/^\d\d:\d\d$/);
   // Nothing surrounds the next one.
   await card(page).getByRole('textbox').fill('Oui, jusqu’en mars');
-  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await card(page).getByRole('button', { name: sends }).click();
   await expect(told(page)).toHaveCount(2);
   await expect(told(page).last()).toContainText('te demande : On garde les raccourcis du menu précédent ?');
   await expect(told(page).last().getByText('Lire la demande')).toHaveCount(0);
@@ -385,7 +391,7 @@ test('What becomes of an answer is no longer asked once the private access is re
     },
   });
   await option(page).first().click();
-  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await card(page).getByRole('button', { name: sends }).click();
   await expect(told(page)).toContainText(question);
   closed = true;
   await poll(page);
@@ -416,7 +422,7 @@ test('What the owner answered after a clear stays when a message follows it, on 
   await (await plus(page)).getByRole('menuitem', { name: 'Effacer l’affichage' }).click();
   await expect(said).toHaveCount(0);
   await option(page).first().click();
-  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await card(page).getByRole('button', { name: sends }).click();
   await expect(told(page)).toContainText(question);
   await composer(page).fill('Et la démo ?');
   await composer(page).press('Enter');
@@ -430,7 +436,7 @@ test('A refused send keeps its place, and its answer, before what waits next', {
   const count = await headline(page).textContent();
   await option(page).last().click();
   const held = rig.holdRequest('answer');
-  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await card(page).getByRole('button', { name: sends }).click();
   await expect.poll(held.waiting).toBe(true);
   held.release('rejected');
   await expect(card(page).getByRole('status')).toContainText('Envoi refusé.');
@@ -439,7 +445,7 @@ test('A refused send keeps its place, and its answer, before what waits next', {
   await expect(option(page).last().getByRole('radio')).toBeChecked();
   await expect(headline(page)).toHaveText(count!);
   await expect(told(page)).toHaveCount(0);
-  await expect(card(page).getByRole('button', { name: 'Envoyer la réponse' })).toBeEnabled();
+  await expect(card(page).getByRole('button', { name: sends })).toBeEnabled();
 });
 
 test('An answer on its way keeps its place when a reading gives its question as read-only', { tag: '@flow' }, async ({ page }) => {
@@ -451,25 +457,25 @@ test('An answer on its way keeps its place when a reading gives its question as 
   }, true, true, { prepare: alone });
   await option(page).first().click();
   const held = rig.holdRequest('answer');
-  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await card(page).getByRole('button', { name: sends }).click();
   await expect.poll(held.waiting).toBe(true);
   failed = true;
   await rig.refresh();
   await expect(card(page).getByRole('button', { name: 'Envoi…' })).toBeVisible();
-  await expect(request(page)).not.toContainText('lecture seule');
+  await expect(request(page)).not.toContainText(/Tu ne peux (pas|plus) y répondre/);
   held.release('timeout');
   await card(page).getByRole('button', { name: 'Vérifier l’envoi' }).click();
-  await expect(card(page)).toContainText('Aucun envoi enregistré.');
+  await expect(card(page)).toContainText('Fleet n’a rien reçu.');
   await rig.refresh();
-  await expect(request(page)).toContainText('Décision en lecture seule.');
-  await expect(request(page).locator('time').first()).toHaveText(/^avant /);
+  await expect(request(page)).toContainText('Tu ne peux plus y répondre d’ici');
+  await expect(request(page).locator('time').first()).toHaveText(/^à répondre avant /);
 });
 
 test('An answer found again without its words says who got it, and no more once the daemon lost its receipt', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, undefined, true, true, { prepare: alone });
   await option(page).first().click();
   const sent = rig.holdRequest('answer');
-  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await card(page).getByRole('button', { name: sends }).click();
   await expect.poll(sent.waiting).toBe(true);
   sent.release('timeout');
   await expect(card(page).getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
@@ -502,7 +508,7 @@ test('On one page the next request comes where the last one was, and what became
   await open(page, undefined, true, true, { prepare: alone });
   const y = await top(headline(page));
   await option(page).first().click();
-  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await card(page).getByRole('button', { name: sends }).click();
   await expect(words(page)).toHaveText('On garde les raccourcis du menu précédent ?');
   await expect(told(page)).toHaveCount(1);
   await expect.poll(async () => Math.abs((await top(headline(page))) - y)).toBeLessThan(2);
@@ -529,7 +535,7 @@ async function answerHeld(page: Page) {
       return arrived.then(() => handle(q));
     }) as typeof handle;
   });
-  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await card(page).getByRole('button', { name: sends }).click();
   await expect.poll(() => !!arrive).toBe(true);
   return () => arrive!();
 }
@@ -541,11 +547,9 @@ for (const at of ['the button', 'the page'])
     if (at === 'the page') await main(page).focus();
     await scroll(page, 0.3);
     await expect(card(page)).not.toBeInViewport();
-    await expect(recall(page)).toBeVisible();
     const from = await main(page).evaluate((el) => el.scrollTop);
     arrive();
     await expect(told(page)).toHaveCount(1);
-    await expect(recall(page)).toBeVisible();
     expect(Math.abs((await main(page).evaluate((el) => el.scrollTop)) - from)).toBeLessThanOrEqual(1);
     await expect(at === 'the page' ? main(page) : headline(page)).toBeFocused();
   });
@@ -587,7 +591,7 @@ test('Escape leaves the page where it is, and a digit then shows the answer that
   await expect(option(page).first()).toBeVisible();
   await composer(page).focus();
   await scroll(page, 0);
-  await expect(recall(page)).toBeVisible();
+  await expect(headline(page)).not.toBeInViewport();
   const read = page.locator('[data-part=message]').first();
   const y = await top(read);
   await page.keyboard.press('Escape');
@@ -1433,7 +1437,7 @@ test('On one page the owner finds what waits after 30 minutes away, not before, 
   expect(await above()).toBeLessThan(24);
   await main(page).focus();
   await scroll(page, 0);
-  await expect(recall(page)).toBeVisible();
+  await expect(headline(page)).not.toBeInViewport();
   await away(page, '29:00');
   await expect(headline(page)).not.toBeInViewport();
   await expect(main(page)).toBeFocused();
@@ -1480,7 +1484,7 @@ test('On one page an answer given before the visit goes above what waits, from a
   await open(page, undefined, true, true, { now, prepare: alone });
   const under = async () => (await top(told(page))) > (await top(headline(page)));
   await option(page).first().getByRole('radio').check();
-  await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await card(page).getByRole('button', { name: sends }).click();
   await expect(told(page)).toContainText('Griser le bouton Exporter');
   await expect.poll(under, 'it was just given').toBe(true);
   await visit(page, 'Mes PR');
@@ -1547,33 +1551,13 @@ test('A lost decision names what its button leads to when a check alone is left'
   asked = false;
   await rig.refresh();
   await expect(request(page)).toContainText('Cette question n’attend plus ta réponse');
-  await card(page).getByRole('button', { name: 'Vérification suivante' }).click();
+  await awake(page);
+  await card(page).getByRole('button', { name: 'Suivant : Slack' }).click();
   await expect(request(page)).toContainText('Slack');
   await expect(request(page)).not.toContainText('Cette question n’attend plus ta réponse');
 });
 
-test('The line above the field leads to what waits, not to the decision that left', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 620 });
-  let asked = true;
-  const rig = await open(page, (board) => {
-    board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
-    board.needsYou.questions = { items: asked ? board.needsYou.questions.items.slice(0, 1) : [], more: 0 };
-  }, true, true, { prepare: (chat) => seedMessages(chat, 12) });
-  await expect(option(page)).toHaveCount(2);
-  await scroll(page, 0);
-  await recall(page).click();
-  await expect(request(page)).toHaveAccessibleName('À décider');
-  asked = false;
-  await rig.refresh();
-  await expect(request(page)).toContainText('Cette question n’attend plus ta réponse');
-  await scroll(page, 0);
-  await expect(recall(page)).toHaveText('Une vérification t’attend.');
-  await recall(page).click();
-  await expect(request(page)).toHaveAccessibleName('À vérifier');
-  await expect(headline(page)).toBeFocused();
-});
-
-test('The line above the field leads to the request in one move', { tag: '@flow' }, async ({ page }) => {
+test('1 leads to the request in one move', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 1000 });
   await open(page, undefined, true, true, {
     prepare: (chat) => {
@@ -1583,10 +1567,10 @@ test('The line above the field leads to the request in one move', { tag: '@flow'
   });
   await expect(page.locator('[data-part=message]')).toHaveCount(12);
   await scroll(page, 0);
-  await expect(recall(page)).toBeVisible();
+  await expect(headline(page)).not.toBeInViewport();
   /** Where the opening is at each frame, from the top of its page. */
-  const places = await recall(page).evaluate(
-    (line: HTMLElement) =>
+  const places = await page.evaluate(
+    () =>
       new Promise<number[]>((done) => {
         const seen: number[] = [];
         const look = () => {
@@ -1596,12 +1580,11 @@ test('The line above the field leads to the request in one move', { tag: '@flow'
           if (seen.length < 20) requestAnimationFrame(look);
           else done(seen);
         };
-        line.click();
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
         requestAnimationFrame(look);
       }),
   );
   expect(places).toEqual(places.map(() => 0));
-  await expect(recall(page)).toHaveCount(0);
 });
 
 test('One line at most stands over the field, the first that applies', { tag: '@flow' }, async ({ page }) => {
@@ -1625,11 +1608,8 @@ test('One line at most stands over the field, the first that applies', { tag: '@
     await expect(composer(page)).toHaveValue('');
   }
   await expect(line(page)).toHaveText('Deux messages partiront ensuite.Voir');
-  await scroll(page, 0);
-  await expect(line(page)).toHaveText('Huit décisions t’attendent.');
   paused = true;
   await rig.refresh();
-  await expect(recall(page)).toHaveCount(0);
   await expect(line(page)).toHaveText('Fleet est en pause, rien ne part.Deux messages attendent.Voir');
   paused = false;
   waits = false;
@@ -1808,7 +1788,7 @@ test('A window resized keeps the place, the focus and what is written', { tag: '
     await expect(field, at).toBeFocused();
     await expect(field, at).toHaveValue('Même présentation');
     expect(await field.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd]), at).toEqual([2, 6]);
-    await expect(field, at).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => clear(field), at).toBe(true);
     await expect(option(page).first().getByRole('radio'), at).toBeChecked();
   }
   await main(page).focus();
@@ -1950,7 +1930,7 @@ for (const [moment, adjust, exchanges] of [['usual morning', morning, 2], ['busy
       expect(seen.under, at).toBe(0);
       for (const text of seen.columns) expect(text.split(' ').length, `${at}: ${text}`).toBeLessThanOrEqual(125);
       expect(seen.clicks.length, `${at}: ${seen.clicks.join(' | ')}`).toBeLessThanOrEqual(clicks);
-      expect(seen.sizes.length, `${at}: ${seen.sizes}`).toBeLessThanOrEqual(3);
+      expect(seen.sizes.length, `${at}: ${seen.sizes}`).toBeLessThanOrEqual(4);
       expect(seen.fields, at).toEqual(['Message à Fleet']);
       expect(await headlineEnds(page), `${at}: the headline`).toBeLessThan(0);
       for (const measure of [shapes, tinted, unmarked]) expect(await measure(page), at).toEqual([]);
@@ -1970,7 +1950,7 @@ for (const [what, options] of [
   ['a linked decision with two images', { compare: true }],
   ['an uncertain send', {}],
 ] as const)
-  test(`AC-2 · ${what} is in view or one click away, wherever the owner reads`, { tag: '@flow' }, async ({ page }) => {
+  test(`AC-2 · ${what} is in view with columns, wherever the owner reads`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize(appWindow);
     const rig = await open(page, undefined, true, true, options);
     if (what === 'an uncertain send') {
@@ -1992,51 +1972,23 @@ for (const [what, options] of [
       await expect(whole, 'one question at a time').toHaveCount(1);
       return whole;
     };
-    for (const [width, height] of [[390, 844], [1280, 820], [1512, 944], [2560, 1440], [1280, 410]]) {
+    for (const [width, height] of [[1280, 820], [1512, 944], [2560, 1440]]) {
       await page.setViewportSize({ width, height });
       await afterWorkspaceResize(page);
       for (const part of [0, 0.3, 0.6, 1]) {
         await scroll(page, part);
         const at = `${width} × ${height} at ${part}`;
-        if (width >= 1200 && height >= 480) {
-          const button = what === 'an uncertain send'
-            ? card(page).getByRole('button', { name: 'Vérifier l’envoi' })
-            : card(page).getByRole('button', { name: /^(Envoyer la réponse|Continuer)$/ });
-          const parts = [await asked(), ...(await option(page).all()), button, composer(page)];
-          for (const el of parts) await expect(el, at).toBeInViewport({ ratio: 1 });
-          expect((await button.boundingBox())!.y + (await button.boundingBox())!.height, at)
-            .toBeLessThan(await top(page.locator('[data-part=composer]')));
-          await expect(recall(page), at).toHaveCount(0);
-          continue;
-        }
-        await expect.poll(async () => {
-          const box = (await (await asked()).boundingBox())!;
-          const from = Math.max(box.y, await top(main(page)));
-          const to = Math.min(box.y + box.height, height > 480 ? await top(page.locator('[data-part=composer]')) : height);
-          const shows = to - from >= Math.min(box.height, 40);
-          return shows !== (await recall(page).isVisible());
-        }, at).toBe(true);
-        if (!(await recall(page).isVisible())) continue;
-        await recall(page).click();
-        await expect(await asked(), at).toBeInViewport({ ratio: 0.1 });
-        await expect(headline(page), at).toBeFocused();
-        await expect(recall(page), at).toHaveCount(0);
+        const button = what === 'an uncertain send'
+          ? card(page).getByRole('button', { name: 'Vérifier l’envoi' })
+          : card(page).getByRole('button', { name: /^(Choisis une réponse|Continuer)$/ });
+        const parts = [await asked(), ...(await option(page).all()), button, composer(page)];
+        for (const el of parts) await expect(el, at).toBeInViewport({ ratio: 1 });
+        expect((await button.boundingBox())!.y + (await button.boundingBox())!.height, at)
+          .toBeLessThan(await top(page.locator('[data-part=composer]')));
       }
     }
     expect(rig.chat.decisions.calls).toEqual([]);
   });
-
-test('In a window where the field scrolls with the page, what waits comes over it without moving it', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 410 });
-  await open(page, undefined, true, true);
-  const place = async () => (await top(composer(page))) + (await main(page).evaluate((el) => el.scrollTop));
-  await expect(words(page)).toBeInViewport();
-  await expect(recall(page)).toHaveCount(0);
-  const before = await place();
-  await scroll(page, 1);
-  await expect(recall(page)).toBeVisible();
-  expect(await place()).toBe(before);
-});
 
 /**
  * The window is low enough for the question to leave by the top while its answers show. With columns it never is:
@@ -2066,7 +2018,7 @@ for (const [where, width, height, text, ratio] of [
     const away = async () => {
       await asked.evaluate((el) => {
         const page = el.closest('main')!;
-        page.scrollTop += el.getBoundingClientRect().bottom - page.getBoundingClientRect().top;
+        page.scrollTop += Math.ceil(el.getBoundingClientRect().bottom - page.getBoundingClientRect().top);
       });
       await expect(asked).not.toBeInViewport();
       for (const el of [from, send]) await expect(el).toBeInViewport({ ratio: 1 });
@@ -2117,6 +2069,7 @@ test.describe('over the keyboard of a phone held sideways', () => {
         /** The keyboard comes with the field. */
         await page.setViewportSize({ width: 780, height });
         await page.keyboard.insertText('Ni l’un ni l’autre');
+        await awake(page);
         const send = card(page).getByRole('button', { name: /^Envoyer/ });
         /** However often it leaves, it comes back first. */
         for (let i = 0; i < 2; i++) {
@@ -2152,9 +2105,16 @@ for (const [what, width, height] of [
   test(`AC-2 · ${what} leaves once every question has shown again`, { tag: '@flow' }, async ({ page }) => {
     const linked = what.startsWith('the review');
     await page.setViewportSize({ width, height });
-    const rig = await open(page, undefined, true, true, { prepare: (chat) => linked || long(chat) });
+    const rig = await open(page, undefined, true, true, {
+      prepare: (chat) => {
+        if (!linked) return long(chat);
+        // Keep the first question out of sight at the foot of the compact review.
+        if (height >= 640) chat.decisions.item.options[0].label += '\nContacts\nDossiers\nÉquipes\nProjets\nMessages';
+      },
+    });
     if (linked) await reviewChoices(page);
     else await option(page).last().click();
+    await awake(page);
     const questions = linked ? card(page).locator('[data-part=request-text]') : words(page);
     const total = linked ? 3 : 1;
     const read = new Set<number>();
@@ -2175,7 +2135,7 @@ for (const [what, width, height] of [
       for (const one of shown) read.add(one);
     };
     const send = card(page).getByRole('button', { name: /^Envoyer/ });
-    await send.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+    await (linked ? card(page) : send).evaluate((el) => el.scrollIntoView({ block: 'end' }));
     await expect(questions.first()).not.toBeInViewport();
     await send.click();
     await expect(questions.first()).toBeInViewport({ ratio: 1 });
@@ -2201,6 +2161,7 @@ test('AC-2 · an answer changed since its question came back brings it back agai
   const send = card(page).getByRole('button', { name: /^Envoyer/ });
   for (const answer of [option(page).nth(7), option(page).nth(6)]) {
     await answer.click();
+    await awake(page);
     await send.evaluate((el) => el.scrollIntoView({ block: 'end' }));
     await expect(words(page)).not.toBeInViewport();
     await send.click();

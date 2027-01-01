@@ -1,5 +1,5 @@
 import type { Act, Effect, Lesson, LineAPI, ProjectLine, Workflow } from '../src/line';
-import type { FullOrder, OrderAPI, OrderPage, OrderPhase, OrderRow, Piece, Study, Tally } from '../src/factory';
+import { titleOf, type FullOrder, type OrderAPI, type OrderPage, type OrderPhase, type OrderRow, type Piece, type Study, type Tally } from '../src/factory.ts';
 
 type Request = OrderAPI['orders'][0];
 
@@ -148,7 +148,7 @@ export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: strin
   { phases: ['reviewing'], own: { who: 'fleet', action: 'review.logic: round 1 runs' }, word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.' },
   {
     phases: ['reviewing'], own: { who: 'fleet', action: 'review.threat: round 2 runs', evidence: evidence({ 'review.logic': only('logic'), 'review.threat': runs(2) }) },
-    word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.',
+    word: 'Relecture, tour 2', mark: 'running', now: 'Un autre agent relit le changement.',
     then: 'Seul Claude a répondu à 1 objection grave. Ensuite, sans autre défaut : ta décision sur l’objection. Tu n’as rien à faire.',
     listed: 'Tu n’as rien à faire.',
   },
@@ -303,6 +303,8 @@ export function factoryPeer(now: number) {
     failure: undefined as string | undefined,
     /** An order whose own reading fails. */
     lost: undefined as string | undefined,
+    /** The order that takes its time to be read. */
+    slow: undefined as string | undefined,
     calls: [] as Request[],
     /** Whether the daemon tells of a change: a call with `after` then waits for one. */
     follows: false,
@@ -334,6 +336,7 @@ export function factoryPeer(now: number) {
     if (peer.failure) return peer.failure;
     const at = new Date(now).toISOString();
     if ('order' in q) {
+      while (peer.slow === q.order) await new Promise((done) => setTimeout(done, 20));
       if (peer.lost === q.order) return 'timeout';
       const found = peer.orders.find(({ id }) => id === q.order);
       return found ? { version: 1, at, order: found } : 'rejected';
@@ -393,8 +396,9 @@ export function factoryPeer(now: number) {
     }
     if (q.act === 'improve' || q.act === 'dismiss') {
       const started = q.act === 'improve';
-      const work = started ? `fait-${q.id}` : null;
-      if (work) peer.orders = [order(work, 'planning', now), ...peer.orders];
+      const { request } = peer.study!.improvements.find((one) => one.id === q.id)!;
+      const work = started ? `o${q.id.replace(/\D/g, '').padStart(9, '0')}` : null;
+      if (work) peer.orders = [order(work, 'planning', now, { title: titleOf(request) }), ...peer.orders];
       const improvements = peer.study!.improvements.map((one) => (one.id === q.id ? { ...one, state: started ? ('started' as const) : ('dismissed' as const), work } : one));
       /** What waits for the owner comes first. */
       improvements.sort((a, b) => Number(a.state !== 'open') - Number(b.state !== 'open'));

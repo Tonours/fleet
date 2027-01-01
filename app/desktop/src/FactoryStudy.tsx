@@ -1,10 +1,10 @@
-import { Fragment, useState } from 'react';
+import { Fragment } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button, useFalls } from '#components/ui/button';
 import { dated } from './board';
 import type { Scope } from './desktop';
-import { orderName, ordersOf, readBy, restsOn, studyOf, studyState, type Improvement, type Study, type StudyRun } from './factory';
+import { isOrder, orderName, ordersOf, readBy, restsOn, studyOf, studyState, titleOf, type Improvement, type Study, type StudyRun } from './factory';
 import { useAct } from './FactoryLine';
 import { WaitingLine } from './waiting-line';
 
@@ -14,6 +14,8 @@ interface Props {
   now: string;
   offline: boolean;
   acted: () => void;
+  /** An improvement became this order. */
+  started: (id: string, name: string) => void;
   /** Opens the order that an improvement became, when the list has it. */
   opens: (work: string) => (() => void) | undefined;
   /** The improvements whose agent is still at it. */
@@ -66,12 +68,18 @@ function Reason({ one, study }: { one: Improvement; study: Study }) {
 }
 
 /** What a model found in the traces of the last orders. It proposes, and only the owner starts one. */
-export function Studied({ scope, study: read, now, offline, acted, opens, going, agent }: Props) {
-  const { wait, send, of } = useAct(scope, acted);
-  const off = offline || !!wait;
+export function Studied({ scope, study: read, now, offline, acted, started, opens, going, agent }: Props) {
   /** It stays as it was pressed until what was asked of it is over: what is read since would move the act that waits. */
-  const [study, show] = useState(read);
-  if (!wait && study !== read) show(read);
+  const { wait, busy, send, of, study = read } = useAct(
+    scope,
+    (work, act) => {
+      acted();
+      const one = act.act === 'improve' && read.improvements.find(({ id }) => id === act.id);
+      if (one && isOrder(work)) started(work, titleOf(one.request) || one.title);
+    },
+    { study: read },
+  );
+  const off = offline || busy || !!wait;
   const { last, unread, every, earlier = [] } = study;
   const running = last?.status === 'running';
   const waiting = study.improvements.filter(({ state }) => state === 'open');
@@ -96,7 +104,7 @@ export function Studied({ scope, study: read, now, offline, acted, opens, going,
         {unread > 0 && !running && (
           <>
             <p className="m-0 text-muted-foreground">{ordersOf(unread)} à lire.</p>
-            <Button variant="outline" disabled={off} during="Lancement…" wait={of('study').wait} onClick={() => send({ act: 'study' })}>
+            <Button variant="outline" disabled={off} waiting={of('study').busy && 'Lancement…'} wait={of('study').wait} onClick={() => send({ act: 'study' })}>
               Analyser maintenant
             </Button>
           </>
@@ -124,10 +132,10 @@ export function Studied({ scope, study: read, now, offline, acted, opens, going,
                       <p className="m-0 max-w-[70ch] whitespace-pre-line text-foreground">{one.cause}</p>
                       <Reason one={one} study={study} />
                       <div className="mt-1 flex flex-wrap gap-2">
-                        <Button variant="default" disabled={off} atOnce during="Lancement…" wait={of('improve', one.id).wait} onClick={() => send({ act: 'improve', id: one.id })}>
+                        <Button variant="default" disabled={off} atOnce waiting={of('improve', one.id).busy && 'Lancement…'} wait={of('improve', one.id).wait} onClick={() => send({ act: 'improve', id: one.id })}>
                           Lancer sur {one.target}
                         </Button>
-                        <Button variant="ghost" disabled={off} wait={of('dismiss', one.id).wait} onClick={() => send({ act: 'dismiss', id: one.id })}>
+                        <Button variant="ghost" disabled={off} waiting={of('dismiss', one.id).busy && 'Un instant…'} wait={of('dismiss', one.id).wait} onClick={() => send({ act: 'dismiss', id: one.id })}>
                           Écarter
                         </Button>
                         <WaitingLine {...of(one.id)} />

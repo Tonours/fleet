@@ -357,25 +357,31 @@ export function Reviews({
   retry,
   active,
   loaded,
+  pages,
+  setPages,
   jump,
   readAnother,
   chose,
+  onReading,
   talkAbout,
 }: Scope & {
   retry: () => void;
   active: boolean;
   /** What this space currently lists, for the palette. */
   loaded: RefObject<Loaded[]>;
+  /** The older attempts that it was asked for: the bar tells of them too. */
+  pages: HistoryPage[];
+  setPages: (pages: HistoryPage[]) => void;
   jump?: { target?: string };
   /** Called when this space shows another review than the last one read. */
   readAnother: () => void;
   /** The owner chooses another review. */
   chose: () => void;
+  onReading: (pull?: string) => void;
   talkAbout?: DiscussionAction;
 }) {
   const desktop = useDesktop();
   const d = board.desktop;
-  const [pages, setPages] = useState<HistoryPage[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -497,6 +503,10 @@ export function Reviews({
   }, [active, desktop, d.dialogue, group, selectedPull]);
   // Only the reader changes the review shown here. Another one is read from its title.
   const shown = active && desktop && d.dialogue && group ? pullKey('reviews', group) : undefined;
+  const showing = shown && group ? pullKey('personal', group) : undefined;
+  useLayoutEffect(() => {
+    if (active) onReading(showing);
+  }, [active, onReading, showing]);
   const lastShown = useRef(shown);
   useLayoutEffect(() => {
     if (!shown || shown === lastShown.current) return;

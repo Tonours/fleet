@@ -3,9 +3,9 @@ import { standing, type AgentExactRef, type ObservedAgent } from './agents.ts';
 import { threadOf } from './beside.ts';
 import type { Question, VerificationItem } from './board.ts';
 import { isFinished, listedPull, memberPull, pullKey, type Member, type Reading } from './desktop.ts';
-import { isHalted, isMine, outageOf, remarksOf, sinceOf, type OrderRow, type Outage } from './factory.ts';
+import { isHalted, isMine, outageOf, sinceOf, type OrderRow, type Outage } from './factory.ts';
 import { memberState, pullState } from './facts.ts';
-import { flowOf, optionalOf, stateOf, weakness } from './flow.ts';
+import { briefly, flowOf, leftOf, stateOf } from './flow.ts';
 import { capital, point, pullHeading, shortName, wholeName } from './names.ts';
 import { watchdog } from './question.ts';
 import { asks, kindOf } from './subjects.ts';
@@ -110,22 +110,19 @@ const questionOf = ({ action }: OrderRow) => /^answer its question: `fleet conte
 /** The ids of some questions, with the ones that a group holds. An older daemon gives none. */
 const idsOf = (questions: readonly Question[]) => new Set<string | undefined>(questions.flatMap(({ id, members = [] }) => (id ? [id, ...members] : members)));
 
+/** Whether it waits for its owner in its terminal, whatever else this reading says of it. */
+export const inTerminal = ({ word }: Work) => word === callsFor('blocked');
+
 /** What a sentence says first. What tells how, by whom or since when stays in the sentence. */
 const brief = (says: string) => says.replace(/(?: ·|,| (?:avec|depuis|jusqu|par|sur)(?![\p{L}])).*$/su, '');
 /** An agent that holds its terminal, or asks something that the reading leaves out. */
 const callsFor = (state?: string) => (state === 'blocked' ? 'Au terminal' : 'Une question');
 
-/** Why an order waits: its state in a sentence, then what is to look at before a merge. */
+/** Why an order waits: its state in a sentence, then what its merge goes without. */
 function reason(order: OrderRow): string {
   const { act, now } = stateOf(order, 'Son agent');
-  if (act !== 'Fusionner') return now;
-  const [weak, optional] = [weakness(order.pr?.weakened ?? []), optionalOf(order)?.words];
-  return [
-    now,
-    weak && `${weak}.`,
-    optional && `${optional}.`,
-    order.remarks && `${remarksOf(order.remarks)} à lire.`,
-  ].filter(Boolean).join(' ');
+  const left = act === 'Fusionner' && briefly(leftOf(order));
+  return left ? `${now} ${left}.` : now;
 }
 
 const checked: Record<VerificationItem['kind'], (n: number) => string> = {
@@ -363,12 +360,16 @@ export function dayOf({ board, agents, waits, orders, past = [] }: Read): Day {
 
 /**
  * What the machine of a reading works on, in one group: its orders, its agents and what it asks. A PR that none of its
- * agents follows any more runs nowhere, and a repository that waits to be trusted is an access, not a work.
+ * agents follows any more runs nowhere. A blocked agent that no work has and a repository to trust are no works: its
+ * page lists them apart.
  */
 export function onMachine({ waits, going, halted, aside }: Day, agents: readonly ObservedAgent[]): Day {
   const followed = new Set(agents.flatMap(({ pull, finished }) => (pull && !finished ? [prOf(pull)] : [])));
-  const here = ({ key, pr, leads }: Work) =>
-    key.startsWith('pull:') ? !!pr && followed.has(pr) : leads.to !== 'request' || leads.item.check?.kind !== 'trust';
+  const here = ({ key, pr, leads }: Work) => {
+    if (key.startsWith('pull:')) return !!pr && followed.has(pr);
+    const kind = key.startsWith('ask:') && leads.to === 'request' && leads.item.check?.kind;
+    return kind !== 'blocked' && kind !== 'trust';
+  };
   return { waits: [], going: [...waits, ...going, ...halted].filter(here), halted: [], aside };
 }
 
@@ -394,14 +395,11 @@ export interface Held extends Day {
 export function holding(drawn: Day, now: Day, open = ''): Held {
   const rows = [...drawn.waits, ...drawn.going, ...drawn.halted];
   const works = new Set(worksIn(now));
-  /**
-   * What became of each row: its order when that one is over or put aside, whatever its agent goes on with, else the work
-   * of the same key, or one of the same PR or of the same order that has no row.
-   */
+  /** What became of each row: the work of the same order, else of the same key, else one of the same PR that has no row. */
   const become = new Map<string, Work>();
-  for (const [id, among] of [['order', new Set(now.aside)], ['key', works], ['pr', works], ['order', works]] as const)
+  for (const id of ['order', 'key', 'pr'] as const)
     for (const row of rows) {
-      const work = row[id] && !become.has(row.key) && [...works].find((work) => among.has(work) && work[id] === row[id]);
+      const work = row[id] && !become.has(row.key) && [...works].find((work) => work[id] === row[id]);
       if (!work) continue;
       become.set(row.key, work);
       works.delete(work);

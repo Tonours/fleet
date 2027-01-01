@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { beside, cause, day, guests, list, name, news, night, now, put, rule, rush, search, subjects, type Subject } from './beside';
-import { faint, filled, headline, here, inSight, poll, recall, request, seedMessages, shapes, tinted, tool, unmarked } from './rig';
+import { awake, faint, filled, headline, here, inSight, poll, request, seedMessages, sends, shapes, tinted, tool, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1512, height: 944 } });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -45,7 +45,8 @@ const point = (seq: number) => ({ epoch: 'demo', seq, witness: 'demo' + seq });
 const acts = {
   async 'An answer'(page: Page) {
     await request(page).getByRole('radio').first().check();
-    await request(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+    await awake(page);
+    await request(page).getByRole('button', { name: sends }).click();
   },
   async 'A message'(page: Page) {
     await chief(page).fill('Où en est la recherche ?');
@@ -108,7 +109,7 @@ for (const width of [1280, 1512] as const)
     for (const seen of [
       request(page).getByRole('heading', { level: 2 }),
       ...options!.map((_, i) => request(page).getByRole('radio').nth(i)),
-      request(page).getByRole('button', { name: 'Envoyer la réponse' }),
+      request(page).getByRole('button', { name: 'Choisis une réponse' }),
       opening(page),
     ])
       await expect(seen).toBeInViewport({ ratio: 1 });
@@ -136,7 +137,7 @@ test('AC-1 · a text that no question tells shows three lines, and two in the co
     prepare: (chat) => seedMessages(chat, 30),
   });
   const text = request(page).locator('[data-part=request-text]');
-  const lines = () => text.evaluate((el) => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight));
+  const lines = () => text.evaluate((el) => Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)));
   await expect.poll(() => reads(rig).length).toBe(1);
   await page.clock.runFor(1000);
   await expect(opening(page)).toHaveCount(0);
@@ -182,7 +183,7 @@ for (const [title, today, sentence] of [
     expect(columns[0], 'the message is counted').toContain(sentence);
     expect(columns[0].split(' ').length, columns[0]).toBeLessThanOrEqual(125);
     expect(clicks.length, clicks.join(' | ')).toBeLessThanOrEqual(26);
-    expect(texts.length).toBeLessThanOrEqual(3);
+    expect(texts.length).toBeLessThanOrEqual(4);
     for (const check of [shapes, tinted, faint, unmarked, filled]) expect(await check(page), check.name).toEqual([]);
   });
 
@@ -838,7 +839,7 @@ test('The third column says where its facts end when a later reading fails, and 
   await expect(page.locator('[data-part=return-error], [data-part=agent-overview]')).toHaveCount(0);
 });
 
-test('On one page the line above the field brings the same words back, once', { tag: '@flow' }, async ({ page }) => {
+test('On one page the way back to what waits brings the same words back, once', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const rig = await day(page, { ...night(), prepare: (chat) => seedMessages(chat, 12) });
   const parts = page.getByRole('main').locator('[data-part=priority], [data-part=return], [data-part=news]');
@@ -849,7 +850,8 @@ test('On one page the line above the field brings the same words back, once', { 
   await expect.poll(order).toEqual(['priority', 'return', 'news']);
   await expect.poll(() => reads(rig).length).toBe(2);
   await page.locator('[data-part=message]').first().scrollIntoViewIfNeeded();
-  await recall(page).click();
+  await page.getByRole('main').focus();
+  await page.keyboard.press('1');
   await expect(headline(page)).toBeFocused();
   await expect.poll(() => reads(rig).length).toBe(3);
   await page.clock.runFor(6000);

@@ -20,6 +20,7 @@ import {
 } from './board';
 import { many, Rows, useHand, useMoves, useRowMenu, useRows, useStill } from './Day';
 import type { WorkActs } from './FactoryLine';
+import { LineAct } from './ListSection';
 import { usePoll } from './pollClock';
 import { holding, onMachine, type Day, type Work } from './works';
 
@@ -72,10 +73,10 @@ export function Readings({ board, error, freshness, works = 0 }: {
 }
 
 /**
- * The page of a machine: whether it answers, what it works on, and how old each of its readings is. Once it gives no
- * sign any more, what it last said stays, with its hour and what to do.
+ * The page of a machine: whether it answers, what it works on, what is stuck there, and how old each of its readings is.
+ * Once it gives no sign any more, what it last said stays, with its hour and what to do.
  */
-export function Machine({ target, board, error, freshness, day, agents, acts, skew, reading, whole, visit, unfolded, heading, strip, run, notes, kept, retry, open, create, write }: {
+export function Machine({ target, board, error, freshness, day, agents, acts, skew, reading, whole, visit, unfolded, heading, strip, run, notes, lists, kept, retry, open, create, write }: {
   target: Target;
   board: Snapshot;
   /** Why it could not be read again. */
@@ -101,6 +102,8 @@ export function Machine({ target, board, error, freshness, day, agents, acts, sk
   run?: ReactNode;
   /** What is missing from the works. */
   notes?: ReactNode;
+  /** The private lists, each a section. */
+  lists?: ReactNode;
   /** A draft of the owner waits here. */
   kept: boolean;
   retry: () => unknown;
@@ -115,10 +118,15 @@ export function Machine({ target, board, error, freshness, day, agents, acts, sk
   const page = useRef<HTMLElement>(null);
   const over = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const first = useRef<HTMLElement>(null);
   const ghosts = useRef<HTMLDivElement>(null);
   const again = useRef<HTMLButtonElement>(null);
   const names = useId();
   const hand = useHand(visit);
+  /** A pointer or a finger on a private list. It stays under it, while the works and the list over it go on. */
+  const other = useHand(visit);
+  const [aimed, aim] = useState<HTMLElement | null>(null);
+  const { onPointerMove, onPointerLeave, onTouchStart } = other.list;
   const now = useMemo(() => onMachine(day, agents), [day, agents]);
   const [drawn, draw] = useState(now);
   if (!hand.on && drawn !== now) draw(now);
@@ -131,7 +139,8 @@ export function Machine({ target, board, error, freshness, day, agents, acts, sk
   /** What came since the hand did goes after the rows that were there: none moves. */
   const { going: rows, came } = hand.on ? holding(drawn, now) : { ...now, came: [] };
   const works = [...rows, ...came];
-  useStill(hand.on, page, over, list);
+  useStill(hand.on && !other.on, page, over, list);
+  useStill(other.on && aimed, page, first, list, { current: aimed });
   useMoves(list, ghosts, new Set(works.map(({ key }) => key)));
   const press = (work: Work) => {
     if (!all && works.findIndex(({ key }) => key === work.key) >= many) spread();
@@ -144,7 +153,7 @@ export function Machine({ target, board, error, freshness, day, agents, acts, sk
       ref={page}
       aria-labelledby={names}
       data-part="machine"
-      data-hand={hand.on || undefined}
+      data-hand={hand.on || other.on || undefined}
       className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none]"
       {...walk}
     >
@@ -155,14 +164,9 @@ export function Machine({ target, board, error, freshness, day, agents, acts, sk
             <span className="flex flex-wrap gap-x-4">
               Machine
               {!error && (
-                <Button
-                  variant="link"
-                  className="-my-0.75 min-h-6 border-0 p-0 text-[length:inherit] leading-[inherit] font-normal phone:-my-3.25 phone:min-h-11"
-                  during="Lecture…"
-                  onClick={retry}
-                >
+                <LineAct during="Lecture…" onClick={retry}>
                   Lire à nouveau
-                </Button>
+                </LineAct>
               )}
             </span>
           </p>
@@ -208,11 +212,11 @@ export function Machine({ target, board, error, freshness, day, agents, acts, sk
             </div>
           </>
         ) : (
-          <p>{board.paused ? 'Elle répond. Pendant la pause, vérifie l’heure de chaque lecture.' : 'Elle répond.'}</p>
+          <p>{board.paused ? 'Fleet répond. Pendant la pause, vérifie l’heure de chaque lecture.' : 'Fleet répond.'}</p>
         )}
       </div>
       <div ref={list} data-part="works">
-        <section data-group="going" aria-labelledby={names + 'works'} {...hand.list}>
+        <section ref={first} data-group="going" aria-labelledby={names + 'works'} {...hand.list}>
           <h2 id={names + 'works'}>Travaux</h2>
           <div className="min-w-0">
             {reading ? (
@@ -243,6 +247,13 @@ export function Machine({ target, board, error, freshness, day, agents, acts, sk
             {notes}
           </div>
         </section>
+        <div
+          data-part="lists"
+          onPointerOver={({ target }) => aim((target as Element).closest<HTMLElement>('[data-part=lists] > section'))}
+          {...{ onPointerMove, onPointerLeave, onTouchStart }}
+        >
+          {lists}
+        </div>
         <section aria-labelledby={names + 'readings'}>
           <h2 id={names + 'readings'}>Lectures</h2>
           <div className="min-w-0">

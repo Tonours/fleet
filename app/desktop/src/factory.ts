@@ -203,6 +203,8 @@ export type OrderAPI = {
 
 export const ordersOf = (n: number) => `${n} ${n > 1 ? 'ordres' : 'ordre'}`;
 export const improvementsOf = (n: number) => `${n} ${n > 1 ? 'améliorations' : 'amélioration'}`;
+/** Whether the daemon gave this id to an order. It writes them without i, l, o and u, so hardly a word is one. */
+export const isOrder = (id: string) => /^o[0-9a-hjkmnp-tv-z]{9}$/.test(id);
 export const objectionsOf = (n: number) => `${n} ${n > 1 ? 'objections graves' : 'objection grave'}`;
 export const remarksOf = (n: number) => `${n} ${n > 1 ? 'remarques' : 'remarque'}`;
 
@@ -441,7 +443,7 @@ const said: [RegExp, (...values: string[]) => string][] = [
 ];
 
 /** The start of a sentence that follows a colon. A name that begins it keeps its letters. */
-const lower = (text: string) => (/^(?:PR|CI|[A-ZÀ-Ý]{2})/.test(text) ? text : text[0].toLowerCase() + text.slice(1));
+export const lower = (text: string) => (/^(?:PR|CI|[A-ZÀ-Ý]{2})/.test(text) ? text : text[0].toLowerCase() + text.slice(1));
 
 /** In French, or as the daemon wrote it when this window does not know the sentence. */
 export function say(text: string): string {
@@ -480,16 +482,28 @@ const reached: Record<OrderPhase, string> = {
   abandoned: 'Ordre abandonné',
 };
 
-/** One line of the journal. */
+/** One line of what happened. */
 export function factText({ kind, phase, axis: read, round, status, blocking, remarks }: OrderFact): string {
   const review = `Relecture ${axis(read ?? '')}`;
   if (kind === 'review') return `${review} lancée${round ? `, tour ${round}` : ''}`;
   if (kind === 'review_end') {
-    const found = blocking === undefined ? '' : ` : ${blocking ? objectionsOf(blocking) : 'rien de bloquant'}${remarks ? `, ${remarksOf(remarks)}` : ''}`;
-    return `${review} ${status === 'complete' ? 'rendue' : 'sans résultat'}${round ? `, tour ${round}` : ''}${found}`;
+    const turn = round ? `, tour ${round}` : '';
+    if (status !== 'complete') return `${review} sans résultat${turn}`;
+    if (blocking === undefined) return `${review} rendue${turn}`;
+    return `${review}${turn} : ${blocking ? objectionsOf(blocking) : 'rien de bloquant'}${remarks ? `, ${remarksOf(remarks)}` : ''}`;
   }
   if (phase) return kind === 'phase' || kind === 'pull' ? reached[phase] : `${kinds[kind] ?? kind} · ${phases[phase]}`;
   return kinds[kind] ?? kind;
+}
+
+/** What it changes for its order: what is acquired, what stands in the way, or a mere step. */
+export function factTone({ kind, phase, status, blocking }: OrderFact): 'success' | 'warning' | 'destructive' | 'muted' | 'next' {
+  if (kind === 'review_end') return status !== 'complete' ? 'warning' : blocking ? 'destructive' : blocking === 0 ? 'success' : 'next';
+  if (kind === 'lost') return 'destructive';
+  if (kind === 'stalled') return 'warning';
+  if (phase === 'abandoned') return 'muted';
+  const acquired = kind === 'plan' || kind === 'archive' || kind === 'back' || phase === 'reviewing' || phase === 'ready' || phase === 'delivered';
+  return acquired ? 'success' : 'next';
 }
 
 /** How long something has gone on, to the second at first. */

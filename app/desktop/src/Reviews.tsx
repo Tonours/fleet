@@ -255,22 +255,22 @@ export function FollowedReviews({
   const d = board.desktop;
   const { items, archive, next, gaps, busy, error, load } = data;
   const requestsUnavailable = !board.prs?.requests;
-  const quiet = items.filter(
-    (item) =>
-      !item.group.requested &&
-      item.causes.length === 0 &&
-      !shown.has(pullKey('personal', item.group)),
-  );
+  const followed = items
+    .filter((item) => !item.group.requested && !shown.has(pullKey('personal', item.group)))
+    .sort((a, b) => Number(b.causes.length > 0) - Number(a.causes.length > 0));
+  const alertedCount = followed.filter((item) => item.causes.length > 0).length;
   const [expanded, setExpanded] = useState(() => unfolded.current.includes('followed-reviews'));
-  if (!quiet.length && !requestsUnavailable && !gaps.length && !next && !error && !archive.length) return null;
+  if (!followed.length && !requestsUnavailable && !gaps.length && !next && !error && !archive.length) return null;
 
-  const hint = quiet.length
-    ? `${quiet.length} PR suivie${quiet.length > 1 ? 's' : ''}`
-    : requestsUnavailable
-      ? 'demandes indisponibles'
-      : gaps.length
-        ? 'relevé incomplet'
-        : `${d.history.total} enregistrements`;
+  const hintParts = [
+    requestsUnavailable && 'demandes GitHub indisponibles',
+    alertedCount > 0 && `${alertedCount} alerte${alertedCount > 1 ? 's' : ''}`,
+    followed.length > 0 && `${followed.length} PR suivie${followed.length > 1 ? 's' : ''}`,
+    !requestsUnavailable && !followed.length && gaps.length > 0 && 'relevé incomplet',
+  ].filter(Boolean);
+  const hint = hintParts.length
+    ? hintParts.join(' · ')
+    : `${d.history.total} enregistrement${d.history.total > 1 ? 's' : ''}`;
 
   return (
     <Disclosure
@@ -300,9 +300,9 @@ export function FollowedReviews({
             Relevé incomplet · {gaps.join(' · ')}
           </p>
         )}
-        {quiet.length > 0 && (
+        {followed.length > 0 && (
           <div className="divide-y divide-border">
-            {quiet.map((item) => {
+            {followed.map((item) => {
               const rowKey = pullKey('reviews', item.group);
               return (
                 <Button

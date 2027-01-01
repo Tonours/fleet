@@ -1802,7 +1802,7 @@ test.describe('place', () => {
       },
     });
     await expect(place(page, 'Ranger les images')).toHaveText('Ranger les imagesIntrouvable');
-    await expect(place(page, 'Traduire le menu'), 'it came to no end').toHaveText('Traduire le menuÉchec');
+    await expect(place(page, 'Traduire le menu'), 'it came to no end').toHaveText('Traduire le menuSuivie');
     await expect(place(page, 'Corriger les exemples')).not.toContainText('Relue');
     asked = false;
     await poll(page);

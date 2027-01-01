@@ -359,22 +359,6 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
       else day.going.push({ ...work, mark: 'resting' });
     }
   day.waits.push(...reviews.values());
-  for (const item of assessedReviews) {
-    if (item.group.requested || !item.causes.length) continue;
-    if (pulls.has(prOf(item.group))) continue;
-    const key = pullKey('reviews', item.group);
-    const failed = item.observationFailed || item.current.some((r) => r.failed);
-    day.waits.push({
-      ...rowOf('reviews', { repo: item.group.repo, number: item.group.number, title: '' }),
-      key: `pull:${key}`,
-      gesture: 'read',
-      act: 'Vérifier la relecture',
-      mark: failed ? 'destructive' : 'warning',
-      says: item.causes.join(' · '),
-      word: failed ? 'Échec' : 'À vérifier',
-      asks: [],
-    });
-  }
 
   // What no work of the reading asks: an effect without an agent, a folder to trust, an agent that has left.
   for (const one of [...alone, ...[...asked.values()].flat()]) {

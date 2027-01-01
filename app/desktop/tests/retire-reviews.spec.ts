@@ -59,7 +59,7 @@ test('With orders, Autres vues lists only Usine', { tag: '@flow' }, async ({ pag
   await expect(page.getByRole('menuitem')).toHaveCount(1);
 });
 
-test('Alerted tracked reviews appear on Aujourd’hui and quiet ones stay folded with history pagination', { tag: '@flow' }, async ({ page }) => {
+test('Tracked reviews stay folded with alerts surfaced in summary and history pagination', { tag: '@flow' }, async ({ page }) => {
   await open(
     page,
     (b) => {
@@ -95,24 +95,24 @@ test('Alerted tracked reviews appear on Aujourd’hui and quiet ones stay folded
   }, attempt('run-21', 'atelier/archive', 21, 'cccc3333cccc3333cccc3333cccc3333cccc3333', '2026-12-11T10:00:00Z'));
 
   const day = page.locator('[data-part=day]');
-  // Alerted tracked review is directly on Aujourd’hui under Relectures.
-  await expect(day.getByRole('button', { name: /atelier\/portail#19/ })).toBeVisible();
-  // Quiet tracked review stays folded under Suivi des relectures.
+  // Tracked reviews (both alerted and quiet) stay under Suivi des relectures with alerts surfaced in the closed summary.
   const folded = day.locator('[data-part=followed-reviews]');
   await expect(folded).toBeVisible();
-  await expect(folded.getByRole('button', { name: /atelier\/portail #20/ })).toBeHidden();
+  await expect(folded.locator('summary')).toContainText('1 alerte');
+  await expect(folded.getByRole('button', { name: /#20\b/ })).toBeHidden();
   await folded.locator('summary').click();
-  await expect(folded.getByRole('button', { name: /atelier\/portail #20/ })).toBeVisible();
+  await expect(folded.locator('button[data-pull$="#19"]')).toBeVisible();
+  await expect(folded.locator('button[data-pull$="#20"]')).toBeVisible();
   await expect(folded.getByText(/Historique partiel/)).toBeVisible();
   await folded.getByRole('button', { name: 'Charger les anciens essais' }).click();
   await expect.poll(() => page.evaluate(() => (window as unknown as { __paged: number }).__paged)).toBeGreaterThanOrEqual(1);
-  await expect(folded.getByRole('button', { name: /atelier\/archive #21/ })).toBeVisible();
+  await expect(folded.locator('button[data-pull$="#21"]')).toBeVisible();
 
-  // Opening a quiet review from the folded disclosure opens its sheet directly, and returning keeps the fold open.
-  await folded.getByRole('button', { name: /atelier\/archive #21/ }).click();
+  // Opening a tracked review from the folded disclosure opens its sheet directly, and returning keeps the fold open.
+  await folded.locator('button[data-pull$="#21"]').click();
   await expect(page.getByRole('region', { name: 'Détail de la review' })).toContainText('atelier/archive');
   await today(page).click();
-  await expect(folded.getByRole('button', { name: /atelier\/archive #21/ })).toBeVisible();
+  await expect(folded.locator('button[data-pull$="#21"]')).toBeVisible();
 });
 
 test('A review missing from a partial list (requestsMore > 0) never says absente du dernier relevé', { tag: '@flow' }, async ({ page }) => {
@@ -231,3 +231,88 @@ for (const dialogue of [true, false])
     await expect(sheet.getByRole('link', { name: /Relire #42 sur GitHub/ })).toBeVisible();
     await expect(sheet.getByText(/Aucune lecture disponible/)).toHaveCount(0);
   });
+
+test('B1 · loading older attempts never hides a failed review or removes an existing row', { tag: '@flow' }, async ({ page }) => {
+  const now = Date.parse('2026-12-15T10:00:00Z');
+  const iso = (min: number) => new Date(now - min * 60_000).toISOString();
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions = { items: [], more: 0 };
+      b.desktop.watch = [];
+      b.prs!.requests = [];
+      b.desktop.history = {
+        version: 1,
+        epoch: 'demo',
+        reset: false,
+        total: 3,
+        items: [attempt('new', 'atelier/portail', 20, 'b'.repeat(40), iso(80))],
+        next: { epoch: 'demo', at: iso(80), id: 'new' },
+      };
+    },
+    true,
+    true,
+    { now, today: true },
+  );
+  await page.evaluate(
+    (items) => {
+      const win = window as unknown as { __TAURI_INTERNALS__: { invoke: (n: string, q: unknown) => Promise<unknown> } };
+      const { invoke } = win.__TAURI_INTERNALS__;
+      win.__TAURI_INTERNALS__.invoke = async (n, q) =>
+        n === 'reviews' ? { version: 1, epoch: 'demo', reset: false, total: 3, items, next: null } : invoke(n, q);
+    },
+    [
+      attempt('old', 'atelier/portail', 20, 'b'.repeat(40), iso(3000), { verdict: 'failed', state: 'failed' }),
+      attempt('arch', 'atelier/portail', 21, 'b'.repeat(40), iso(4000), { verdict: 'failed', state: 'failed' }),
+    ],
+  );
+  const day = page.locator('[data-part=day]');
+  const fold = day.locator('[data-part=followed-reviews]');
+  await fold.locator('summary').click();
+  await expect(day.getByText(/#20\b/).first()).toBeVisible();
+  await fold.getByRole('button', { name: 'Charger les anciens essais' }).click();
+  await expect(fold.getByRole('button', { name: 'Charger les anciens essais' })).toHaveCount(0);
+  await expect(day.getByText(/#20\b/).first()).toBeVisible();
+  await expect(day.getByText(/#21\b/).first()).toBeVisible();
+});
+
+test('M5 · unrequested review alerts stay visible without inflating pour toi count', { tag: '@flow' }, async ({ page }) => {
+  const now = Date.parse('2026-12-15T10:00:00Z');
+  const iso = (min: number) => new Date(now - min * 60_000).toISOString();
+  await open(
+    page,
+    (b) => {
+      for (const list of Object.values(b.needsYou)) {
+        list.items = [];
+        list.more = 0;
+      }
+      b.desktop.missions = [];
+      b.desktop.agents = [];
+      b.desktop.watch = [];
+      b.prs = { total: 0, read: 0, readAt: iso(2), groups: [], requests: [] };
+      b.desktop.history = {
+        version: 1,
+        epoch: 'demo',
+        reset: false,
+        total: 10,
+        next: null,
+        items: Array.from({ length: 10 }, (_, i) =>
+          attempt('old-' + i, 'atelier/portail', 100 + i, 'b'.repeat(40), iso(120 + i), {
+            posted: false,
+            verdict: 'commented',
+            delivery: 'pending',
+          }),
+        ),
+      };
+    },
+    true,
+    true,
+    { now, today: true },
+  );
+  await expect(page.locator('[data-part=day] h1')).toHaveText('Rien ne t’attend');
+  await expect(today(page)).toHaveAccessibleName('Aujourd’hui rien pour toi');
+  const fold = page.locator('[data-part=followed-reviews]');
+  await expect(fold).toContainText(/10 alertes/);
+  await fold.locator('summary').click();
+  await expect(fold.locator('button[data-pull$="#100"]')).toContainText('Publication non confirmée');
+});

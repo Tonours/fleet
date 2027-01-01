@@ -3085,3 +3085,22 @@ test.describe('move', () => {
     expect(keptMoving.after).toBe(keptMoving.before);
   });
 });
+
+test('An agent shared by two missions still marks its draft on its tab', { tag: '@flow' }, async ({ page }) => {
+  await start(page, [one('dark', 'building', 'Thème sombre', { threadId: 't-shared' }), ...several().slice(1)], {
+    subjects: [{ ...search, id: 't-shared', agent: 'Nora', slug: 'theme-sombre' }],
+    adjust(board) {
+      const m0 = board.desktop.missions[0];
+      const member = m0.members.find((m) => m.id === 't-shared');
+      if (member) {
+        board.desktop.missions.push({ ...m0, id: 'mission-2', members: [{ ...member }] });
+      }
+    },
+  });
+  await place(page, 'Aujourd’hui').click();
+  await row(page, 'Thème sombre').click();
+  const field = page.getByRole('region', { name: 'Ordre', exact: true }).getByRole('textbox');
+  await field.fill('Pense aux accents.');
+  await place(page, 'Aujourd’hui').click();
+  await expect(place(page, 'Thème sombre')).toContainText('Brouillon');
+});

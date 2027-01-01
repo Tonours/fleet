@@ -273,30 +273,33 @@ function KnownPull({
           </p>
         )}
         {problem && !stays ? (
-          <p role="status" className="m-0 text-base">
-            {problem === 'changed' ? (
-              'Un nouveau commit vient d’arriver. Il sera lu au prochain relevé.'
-            ) : (
-              <>
-                La lecture de cette PR a échoué.{' '}
-                <Button
-                  variant="link"
-                  className="border-0 p-0 text-base text-foreground"
-                  aria-disabled={busy || stale}
-                  during="Lecture…"
-                  onClick={() => {
-                    if (busy || stale) return;
-                    setTries(0);
-                    return load('detail', true);
-                  }}
-                >
-                  Réessayer
-                </Button>
-              </>
-            )}
-          </p>
+          <>
+            <p role="status" className="m-0 text-base">
+              {problem === 'changed' ? (
+                'Un nouveau commit vient d’arriver. Il sera lu au prochain relevé.'
+              ) : (
+                <>
+                  La lecture de cette PR a échoué.{' '}
+                  <Button
+                    variant="link"
+                    className="border-0 p-0 text-base text-foreground"
+                    aria-disabled={busy || stale}
+                    during="Lecture…"
+                    onClick={() => {
+                      if (busy || stale) return;
+                      setTries(0);
+                      return load('detail', true);
+                    }}
+                  >
+                    Réessayer
+                  </Button>
+                </>
+              )}
+            </p>
+            {holder && stale && <ToFiles pull={pull} />}
+          </>
         ) : detail ? (
-          !holder && (
+          !holder ? (
             <p className="appear m-0 text-base">
               {checksLine(detail.checks, when).map((part, i) =>
                 typeof part === 'string' ? (
@@ -312,6 +315,8 @@ function KnownPull({
                 ),
               )}
             </p>
+          ) : (
+            !shown.length && !reading && stale && <ToFiles pull={pull} />
           )
         ) : reading ? (
           <p role="status" className="m-0 text-base">
@@ -353,7 +358,7 @@ function KnownPull({
           margin={holder?.margin}
         />
       )}
-      {counted && shown.length < counted.changed && (
+      {counted && shown.length < counted.changed && !(holder && !shown.length && !reading && stale) && (
         <div className={cn('flex items-center gap-3 px-(--inset)', (shown.length > 0 || !holder) && 'pt-4', !shown.length && !holder && 'border-t')}>
           {!shown.length && reading && !more.some ? (
             <p role="status" className="m-0">

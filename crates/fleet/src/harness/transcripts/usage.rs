@@ -15,7 +15,8 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read as _, Seek as _};
+use std::io::{self, BufRead, BufReader, Read as _, Seek as _};
+use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 
 /// The default cap on the bytes read of one transcript.
@@ -184,13 +185,34 @@ pub(crate) fn study_files(
     Some(matched)
 }
 
-/// The names in `dir`; `None` when it exists but cannot be listed.
+/// A missing component is optional only under a reachable directory.
+/// `NotFound` also applies to a dangling link at the path or an ancestor.
+fn absent_directory(dir: &Path, error: &io::Error) -> bool {
+    if error.kind() != io::ErrorKind::NotFound {
+        return false;
+    }
+    for path in dir.ancestors() {
+        let path = if path.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            path
+        };
+        match fs::symlink_metadata(path) {
+            Ok(_) => return path != dir && fs::metadata(path).is_ok_and(|info| info.is_dir()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+/// The names in `dir`; `None` when discovery could not list it.
 fn listing(dir: &str) -> Option<Vec<String>> {
     match fs::read_dir(dir) {
         Ok(found) => found
             .map(|entry| entry.ok()?.file_name().into_string().ok())
             .collect(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(Vec::new()),
+        Err(error) if absent_directory(Path::new(dir), &error) => Some(Vec::new()),
         Err(_) => None,
     }
 }
@@ -243,13 +265,12 @@ fn files(
                                         unlisted = true;
                                     }
                                 }
-                                Ok(_) => {}
-                                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                                Err(_) => unlisted = true,
+                                Err(error) if absent_directory(&agents, &error) => {}
+                                _ => unlisted = true,
                             }
                         }
                     }
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) if absent_directory(Path::new(&folder), &error) => {}
                     Err(_) => unlisted = true,
                 }
                 dirs.push(folder);
@@ -1078,7 +1099,6 @@ mod tests {
             .join(claude_folder("/work"))
             .join("session");
         fs::create_dir_all(&dir).unwrap();
-        symlink("subagents", dir.join("subagents")).unwrap();
         let end = parse_ms("2020-06-05T00:00:00.000Z").unwrap();
         let mut budget = Budget {
             file_bytes: 4096,
@@ -1094,9 +1114,12 @@ mod tests {
                 budget,
             )
         };
-        assert!(discover(&mut budget).is_none());
-        fs::remove_file(dir.join("subagents")).unwrap();
-        assert_eq!(discover(&mut budget), Some(Vec::new()));
+        for target in ["subagents", "missing"] {
+            symlink(target, dir.join("subagents")).unwrap();
+            assert!(discover(&mut budget).is_none(), "{target}");
+            fs::remove_file(dir.join("subagents")).unwrap();
+            assert_eq!(discover(&mut budget), Some(Vec::new()));
+        }
     }
 
     #[test]
@@ -1219,28 +1242,38 @@ mod tests {
     }
 
     #[test]
-    fn study_discovery_distinguishes_missing_and_unreadable_codex_folders() {
-        let home = tempfile::tempdir().unwrap();
-        let read = || {
-            study_files(
-                TranscriptKind::Codex,
-                "/work",
-                home.path().to_str().unwrap(),
-                0,
-                parse_ms("2099-01-01T00:00:00.000Z").unwrap(),
-                &mut Budget::default(),
-            )
-        };
-        assert_eq!(read(), Some(vec![]));
-        // A non-directory fails read_dir even when the tests run as root.
-        let mut dir = home.path().to_path_buf();
-        for component in ["sessions", "2026", "11", "30"] {
-            dir.push(component);
-            fs::write(&dir, "").unwrap();
-            assert_eq!(read(), None, "{dir:?}");
-            fs::remove_file(&dir).unwrap();
-            fs::create_dir(&dir).unwrap();
+    fn study_discovery_distinguishes_missing_and_unreadable_session_folders() {
+        use std::os::unix::fs::symlink;
+
+        for (kind, path) in [
+            (TranscriptKind::Codex, &["sessions", "2026", "11", "30"][..]),
+            (TranscriptKind::Pi, &["sessions", "--work--"][..]),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let read = || {
+                study_files(
+                    kind,
+                    "/work",
+                    home.path().to_str().unwrap(),
+                    0,
+                    parse_ms("2099-01-01T00:00:00.000Z").unwrap(),
+                    &mut Budget::default(),
+                )
+            };
             assert_eq!(read(), Some(vec![]));
+            let mut dir = home.path().to_path_buf();
+            for component in path {
+                dir.push(component);
+                // These fail to list even when the tests run as root.
+                fs::write(&dir, "").unwrap();
+                assert_eq!(read(), None, "file {dir:?}");
+                fs::remove_file(&dir).unwrap();
+                symlink("missing", &dir).unwrap();
+                assert_eq!(read(), None, "dangling link {dir:?}");
+                fs::remove_file(&dir).unwrap();
+                fs::create_dir(&dir).unwrap();
+                assert_eq!(read(), Some(vec![]));
+            }
         }
     }
 

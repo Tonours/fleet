@@ -84,8 +84,8 @@ END;
 -- Leave these unbound until the owner confirms the current target with
 -- launchLegacy. An evidence order may belong to a different project.
 -- For started work, schemas 104 through 108 kept the work id and decision time.
--- Threads can be pruned and their ids reused. Recover only a unique admission
--- for this proposal between completion of the study and the decision.
+-- Recover a unique admission. Order ids are persistent even when the clock
+-- moves back. Apply the study-to-decision window only to reusable thread ids.
 -- Its work kind is known, but these versions did not record the route.
 -- The original path is only a hint for an explicit owner confirmation.
 -- Even an older checkout could have replaced the original before upgrade.
@@ -104,7 +104,7 @@ WITH work AS (
     WHERE i.state = 'started' AND s.status = 'complete'
         AND w.project = json_extract(i.body, '$.target')
         AND w.slug = json_extract(i.body, '$.slug')
-        AND w.created_at BETWEEN s.ended_at AND i.decided_at
+        AND (w.kind = 'order' OR w.created_at BETWEEN s.ended_at AND i.decided_at)
         AND w.repo LIKE '/%'
     GROUP BY i.id HAVING COUNT(*) = 1
 )

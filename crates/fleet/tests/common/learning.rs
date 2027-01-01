@@ -946,12 +946,37 @@ fn upgraded_work_requires_confirmation_when_a_missing_checkout_returns() {
 #[test]
 fn upgraded_work_follows_the_original_order_or_thread_through_activation() {
     run(async {
-        for takes in [true, false] {
+        for (takes, rollback, reused) in [
+            (true, true, false),
+            (true, false, false),
+            (false, false, false),
+            (false, false, true),
+        ] {
             let made = Studied::new(1, takes, Some(&[improvement("one", "p1")]));
             let work = work(&made).await;
             let conn = db(&made.env);
+            if rollback {
+                // The study clock was ahead. The original checkout still
+                // predates the order, as required for legacy confirmation.
+                let order = made.env.storage.order(&work).unwrap().unwrap();
+                let ended = iso_string(parse_ms(&order.created_at).unwrap() + 1);
+                conn.execute("UPDATE factory_studies SET ended_at=?", [&ended])
+                    .unwrap();
+            }
+            if reused {
+                conn.execute(
+                    "UPDATE threads SET created_at='2099-01-01T00:00:00.000Z' WHERE id=?",
+                    [&work],
+                )
+                .unwrap();
+            }
             upgrade_learning(&made.env);
             let one = proposal(&made).await;
+            if reused {
+                assert_eq!(one["learning"]["stage"], "unknown");
+                assert!(one["learning"]["legacyTarget"].is_null());
+                continue;
+            }
             let kind = if takes { "order" } else { "thread" };
             assert_eq!(one["learning"]["workKind"], kind);
             assert!(one["learning"]["route"].is_null());

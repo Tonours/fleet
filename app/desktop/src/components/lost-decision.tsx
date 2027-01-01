@@ -71,7 +71,7 @@ export function LostDecision({
             const answer = spoken(q, saved.answers[i]);
             return (
               <div key={q.id} className="max-w-(--answers) rounded-lg border border-border px-4 py-3">
-                {saved.detail.questions.length > 1 && <p className="m-0 text-sm/5">{q.text}</p>}
+                {(saved.detail.questions.length > 1 || q.text !== question.text) && <p className="m-0 text-sm/5 whitespace-pre-wrap">{q.text}</p>}
                 <p className="m-0 text-sm/5 whitespace-pre-wrap">
                   {answer ? <strong className="text-foreground">{answer}</strong> : 'Sans réponse'}
                 </p>

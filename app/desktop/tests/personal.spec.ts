@@ -157,7 +157,7 @@ test('The first PR stays selected when a poll reorders the list', { tag: '@flow'
   await expect(detail.getByText('Les droits suivent le rôle.')).toBeVisible();
   changed = true;
   await rig.refresh();
-  await expect(page.getByRole('button', { name: /Autre demande/ })).toBeVisible();
+  await expect(page.locator('[data-item]').filter({ hasText: 'Autre demande' })).toBeVisible();
   await expect(detail.getByRole('heading', { name: /Affiner les droits/ })).toBeVisible({ timeout: 1500 });
 });
 

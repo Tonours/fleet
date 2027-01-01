@@ -10,7 +10,8 @@ import {
   type ProfileIdentity,
 } from './dialogueState';
 import { localStore } from './localKeys';
-import { Button } from '#components/ui/button';
+import { Leaving, until } from './waiting-line';
+import { Button, type Wait } from '#components/ui/button';
 import { cn } from '#lib/utils';
 
 type Item = Message & { profileIdentity: ProfileIdentity; useDefault: boolean };
@@ -58,6 +59,8 @@ export function useChiefQueue(scope: Scope) {
   const [stop, pause] = useState(queue.items.length ? 'File restaurée en pause.' : '');
   const [latest, setLatest] = useState<Turn>();
   const [confirmed, confirm] = useState<string>();
+  /** What the message that leaves waits for. */
+  const [wait, tell] = useState<Wait>();
   const current = useRef(queue);
   const expectedRaw = useRef(stored.raw);
   const owner = useRef(scope);
@@ -212,7 +215,13 @@ export function useChiefQueue(scope: Scope) {
           fingerprint: identity.fingerprint,
         };
         try {
-          const { turn } = await exchange(owner.current, 'message', request);
+          const { turn } = await until(exchange(owner.current, 'message', request), {
+            told: (wait) => active && tell(wait),
+            async receipt() {
+              const { turn } = await exchange(owner.current, 'operation', { epoch, operation: item.operation });
+              return turn ? { turn } : undefined;
+            },
+          });
           accepted(item, turn);
         } catch (reason) {
           if (!valid()) return;
@@ -237,11 +246,12 @@ export function useChiefQueue(scope: Scope) {
     void run();
     return () => {
       active = false;
+      tell(undefined);
       window.clearTimeout(timer);
     };
   }, [first?.operation, blocked, stop, epoch, prefix, confirmed]);
 
-  return { ...queue, add, remove, latest, stop, resume, review };
+  return { ...queue, wait, add, remove, latest, stop, resume, review };
 }
 
 export type ChiefQueue = ReturnType<typeof useChiefQueue>;
@@ -270,7 +280,7 @@ export function QueuedMessages({ queue, last, held }: {
             : stop
               ? `${waits} ${stop}`
               : checking
-                ? 'Vérification de l’envoi…'
+                ? queue.wait ? <Leaving wait={queue.wait} /> : 'Vérification de l’envoi…'
                 : `${count} ${many ? 'partiront' : 'partira'} ensuite.`}
         </span>
         {stop && !held && (

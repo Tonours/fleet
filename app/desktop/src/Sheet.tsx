@@ -608,7 +608,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
             </div>
             <div>
               <Checks step={checks} order={version.order} caution={cautionOf(version.order)} />
-              <Reviews step={review} order={version.order} full={moves(version.full?.pr?.head, pr?.head) ? undefined : version.full} />
+              <Reviews step={review} order={version.order} full={decides && moves(version.full?.pr?.head, pr?.head) ? undefined : version.full} />
             </div>
             <Course flow={flow} order={version.order} started={started} />
           </div>

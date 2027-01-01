@@ -1,6 +1,11 @@
 -- An order can outlive its agent. Keep the count if the thread is pruned
 -- before the closing fact can record it. NULL means no observation.
 ALTER TABLE factory_orders ADD COLUMN pruned_owner_questions INTEGER CHECK (pruned_owner_questions >= 0);
+-- Preserve the loss of the thread even when its question count was unknown.
+ALTER TABLE factory_orders ADD COLUMN thread_pruned INTEGER NOT NULL DEFAULT 0 CHECK (thread_pruned IN (0,1));
+UPDATE factory_orders AS o SET thread_pruned = 1
+WHERE o.closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = o.thread
+    AND t.created_at = o.created_at AND t.project = o.project AND t.slug = o.slug AND t.repo = o.repo);
 -- Capture the checkout at admission. Resolving a symlink again when the
 -- owner decides a verdict could silently move old evidence to a new repo.
 -- Leave earlier orders NULL: their paths cannot prove a historical match.
@@ -15,7 +20,8 @@ CREATE TRIGGER factory_session AFTER INSERT ON sessions WHEN NEW.thread IS NOT N
         SELECT o.id FROM factory_orders o JOIN threads t ON t.id = o.thread
             AND t.created_at = o.created_at AND t.project = o.project
             AND t.slug = o.slug AND t.repo = o.repo
-        WHERE o.thread = NEW.thread AND (o.closed_at IS NULL OR NEW.started_at <= o.closed_at)
+        WHERE o.thread = NEW.thread AND o.thread_pruned = 0
+            AND (o.closed_at IS NULL OR NEW.started_at <= o.closed_at)
         ORDER BY o.rowid DESC LIMIT 1
     ) WHERE id = NEW.id;
 END;

@@ -193,6 +193,8 @@ const COMPATIBLE_QUESTION: &str = "q.from_thread = o.thread AND (q.factory_order
     q.factory_order IS NULL AND (q.project IS NULL OR q.project = o.project)
     AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.session_id AND s.thread = o.thread
         AND s.factory_order IS NOT NULL AND s.factory_order <> o.id)))";
+const ADMITTED_THREAD: &str = "t.id = o.thread AND t.created_at = o.created_at
+    AND t.project = o.project AND t.slug = o.slug AND t.repo = o.repo";
 
 /// At pruning, a bound question can still add to the saved total when
 /// answered. At closure the fact is final, so even a bound open question
@@ -206,11 +208,10 @@ fn owner_questions(pruning: bool) -> String {
     format!(
         "CASE WHEN EXISTS (SELECT 1 FROM questions q WHERE {COMPATIBLE_QUESTION}
             AND ((q.factory_order IS NULL AND q.answered_by = 'owner') OR ({open})))
-         THEN NULL ELSE coalesce(o.pruned_owner_questions,
-            (SELECT (SELECT count(*) FROM questions q WHERE q.from_thread = t.id
+         THEN NULL WHEN o.thread_pruned = 1 THEN o.pruned_owner_questions
+         ELSE (SELECT (SELECT count(*) FROM questions q WHERE q.from_thread = t.id
                         AND q.factory_order = o.id AND q.answered_by = 'owner')
-             FROM threads t WHERE t.id = o.thread AND t.created_at = o.created_at
-                AND t.project = o.project AND t.slug = o.slug AND t.repo = o.repo)) END"
+               FROM threads t WHERE {ADMITTED_THREAD}) END"
     )
 }
 
@@ -220,8 +221,9 @@ pub(super) fn keep_owner_questions(conn: &Connection, gone: &str, value: &dyn To
     execute(
         conn,
         &format!(
-            "UPDATE factory_orders AS o SET pruned_owner_questions = {}
-             WHERE o.closed_at IS NULL AND o.pruned_owner_questions IS NULL AND o.thread IN ({gone})",
+            "UPDATE factory_orders AS o SET pruned_owner_questions = {}, thread_pruned = 1
+             WHERE o.closed_at IS NULL AND o.thread_pruned = 0 AND o.thread IN ({gone})
+               AND EXISTS (SELECT 1 FROM threads t WHERE {ADMITTED_THREAD})",
             owner_questions(true)
         ),
         [value],

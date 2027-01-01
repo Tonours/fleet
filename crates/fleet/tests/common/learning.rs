@@ -558,6 +558,7 @@ fn upgrade_learning(env: &Env) {
              ALTER TABLE sessions DROP COLUMN factory_order;
              ALTER TABLE questions DROP COLUMN factory_order;
              ALTER TABLE factory_orders DROP COLUMN checkout;
+             ALTER TABLE factory_orders DROP COLUMN thread_pruned;
              ALTER TABLE factory_orders DROP COLUMN pruned_owner_questions;
              DROP INDEX factory_improvement_work;
              UPDATE factory_improvements SET body=json_remove(body,'$.binding','$.proposedRoute','$.metric','$.remedy');
@@ -1846,13 +1847,24 @@ fn questions_belong_to_the_live_thread_after_a_legacy_id_is_reused() {
             )
             .unwrap();
         assert_eq!(stale, 2);
-        asks(&line, "after", |_| {});
+        asks(&line, "after", |q| q.created_at = order.created_at.clone());
         answered(&line, "after", 2, [None, Some("after")], "owner");
         // Even a question recorded *now* can come from the retained old session.
         for (id, session) in [("delayed", "s1"), ("current", "s2")] {
             asks(&line, id, |q| q.session_id = Some(session.into()));
             answered(&line, id, 3, [None, Some("reply")], "owner");
         }
+        let binding = |id| {
+            db(&line.env)
+                .query_row(
+                    "SELECT factory_order FROM questions WHERE id=?",
+                    [id],
+                    |r| r.get::<_, Option<String>>(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(binding("after"), None);
+        assert_eq!(binding("current").as_deref(), Some(order.id.as_str()));
         assert_eq!(
             storage.open_order_of(&order.thread).unwrap().unwrap().id,
             order.id
@@ -1870,6 +1882,80 @@ fn questions_belong_to_the_live_thread_after_a_legacy_id_is_reused() {
             let facts = storage.order_facts(id).unwrap();
             assert_eq!(facts.last().unwrap().body["ownerQuestions"], expected);
         }
+    });
+}
+
+#[test]
+fn a_reused_thread_with_the_same_time_preserves_a_pruned_unknown_count() {
+    run(async {
+        let line = Line::new(RECIPE).await;
+        let storage = &line.env.storage;
+        let prior = storage.order(&line.id).unwrap().unwrap();
+        asks(&line, "unattributed", |q| {
+            q.created_at = "2001-01-01T00:00:00.000Z".into()
+        });
+        line.env
+            .end_session("s1", fleet::storage::db::SessionOutcome::Gone);
+        let conn = db(&line.env);
+        conn.execute(
+            "UPDATE threads SET state='resolved',resolution='owner',resolved_at=created_at WHERE id=?",
+            [&prior.thread],
+        ).unwrap();
+        storage.prune("2099-01-01T00:00:00.000Z").unwrap();
+        assert!(storage.thread(&prior.thread).unwrap().is_none());
+        let snapshot = || {
+            conn.query_row(
+                "SELECT thread_pruned, pruned_owner_questions FROM factory_orders WHERE id=?",
+                [&prior.id],
+                |r| Ok((r.get::<_, bool>(0)?, r.get::<_, Option<i64>>(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(snapshot(), (true, None));
+
+        let next = admit_sample(
+            &line.env,
+            &prior.slug,
+            &prior.thread,
+            &prior.repo,
+            &prior.project,
+        );
+        conn.execute(
+            "UPDATE threads SET created_at=?1 WHERE id=?2",
+            [&prior.created_at, &prior.thread],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE factory_orders SET created_at=?1 WHERE id=?2",
+            [&prior.created_at, &next.id],
+        )
+        .unwrap();
+        line.env.session("s2", &next.thread, "worker");
+        asks(&line, "delayed", |q| {
+            q.created_at = prior.created_at.clone()
+        });
+        asks(&line, "current", |q| q.session_id = Some("s2".into()));
+        let binding = |id| {
+            conn.query_row(
+                "SELECT factory_order FROM questions WHERE id=?",
+                [id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(binding("delayed"), None);
+        assert_eq!(binding("current").as_deref(), Some(next.id.as_str()));
+        assert_eq!(snapshot(), (true, None));
+        assert!(
+            storage
+                .move_order(&prior, OrderPhase::Delivered, "daemon", "merged")
+                .unwrap()
+        );
+        let facts = storage.order_facts(&prior.id).unwrap();
+        assert_eq!(
+            facts.last().unwrap().body.get("ownerQuestions"),
+            Some(&Value::Null)
+        );
     });
 }
 
@@ -2969,6 +3055,41 @@ fn an_overlap_at_a_handover_omits_both_ambiguous_windows() {
                 .unwrap();
         assert_eq!(asked["orders"][0]["omittedSessions"], 2);
         assert_eq!(asked["orders"][0]["windows"], json!([]));
+    });
+}
+
+#[test]
+fn a_session_starting_during_a_study_window_can_overlap_after_a_clock_rollback() {
+    run(async {
+        for (start, omitted) in [("00:01", 0), ("00:03", 1)] {
+            let made = Studied::new(1, true, Some(&[]));
+            let conn = db(&made.env);
+            conn.execute(
+                "UPDATE factory_orders SET created_at='2026-11-29T00:00:00.000Z'",
+                [],
+            )
+            .unwrap();
+            made.keep_threads();
+            for (id, thread, from, to) in [
+                ("ours", "o-n0", "00:02", "00:04"),
+                ("other", "other", start, "00:02"),
+            ] {
+                conn.execute(
+                    "INSERT INTO sessions(id,run_id,kind,harness,cwd,thread,started_at,ended_at,outcome)
+                     VALUES(?1,?2,'pane','codex',?3,?4,?5,?6,'ended')",
+                    rusqlite::params![id, made.env.run_id, made.repo, thread,
+                        format!("2026-11-30T{from}:00.000Z"), format!("2026-11-30T{to}:00.000Z")],
+                ).unwrap();
+            }
+            made.call(json!({"act":"run"})).await.unwrap();
+            made.settled().await;
+            let asked: Value =
+                serde_json::from_slice(&std::fs::read(made.scripts.join("asked.json")).unwrap())
+                    .unwrap();
+            let order = &asked["orders"][0];
+            assert_eq!(order["omittedSessions"], omitted);
+            assert_eq!(order["windows"].as_array().unwrap().len(), 1 - omitted);
+        }
     });
 }
 

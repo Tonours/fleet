@@ -1,5 +1,5 @@
 import { ArrowDown, ChevronDown, CornerDownLeft, MessageSquare, X } from 'lucide-react';
-import { createRef, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, type ReactElement, type ReactNode, type Ref, type RefObject } from 'react';
+import { createRef, useCallback, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, type ReactElement, type ReactNode, type Ref, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { FootLine } from '#components/foot-line';
 import { StatusLabel, StatusMark } from '#components/status-label';
@@ -117,6 +117,14 @@ export function Margin({ scope, title, order, full, state, member, pull, seenHea
   const identity = JSON.stringify(target);
   const notes = useMemo(() => createRef<HTMLDivElement>(), [identity]);
   const levelBox = useRef<HTMLDivElement>(null);
+  const setLevelBox = useCallback(
+    (el: HTMLDivElement | null) => {
+      levelBox.current = el;
+      if (typeof levels === 'function') levels(el);
+      else if (levels) levels.current = el;
+    },
+    [levels],
+  );
   const still = useStill(notes);
   useLayoutEffect(() => (levelBox.current ? watchLevels(levelBox.current) : undefined), []);
   const open = order.closedAt === null;
@@ -165,14 +173,7 @@ export function Margin({ scope, title, order, full, state, member, pull, seenHea
         </p>
         {open && !late && (order.who === 'agent' || gave === 'goes on') && <Live member={member} skew={skew} />}
       </header>
-      <div
-        ref={(el) => {
-          levelBox.current = el;
-          if (typeof levels === 'function') levels(el);
-          else if (levels) levels.current = el;
-        }}
-        data-part="levels"
-      />
+      <div ref={setLevelBox} data-part="levels" />
       <Talk
         key={identity}
         scope={scope}

@@ -84,7 +84,8 @@ export type PictureWidth = 'desk' | 'phone';
 
 /** A point on a picture of the result, kept as shares (0..1) of the full picture width and height. */
 export interface Point {
-  width: PictureWidth;
+  /** Picture form when known (`'desk'` or `'phone'`), omitted when ambiguous. */
+  width?: PictureWidth;
   /** Stable key of the proof scenario. */
   scenario: string;
   /** Title of the scenario, when known. */
@@ -126,9 +127,9 @@ export const isPoint = (one: Correction): one is PointCorrection => 'point' in o
 
 /** Where a point is on its picture, in plain French. */
 export function pointLabel({ width, title, at: [x, y] }: Point) {
-  const form = width === 'phone' ? 'téléphone' : 'ordinateur';
+  const form = width === 'phone' ? ' téléphone' : width === 'desk' ? ' ordinateur' : '';
   const where = `${Math.round(x * 100)} %, ${Math.round(y * 100)} %`;
-  return `image ${form}${title ? `, ${title}` : ''} (${where})`;
+  return `image${form}${title ? `, ${title}` : ''} (${where})`;
 }
 
 /** The corrections of a pull request that this device keeps. The words are apart: a letter changes no line. */
@@ -309,7 +310,10 @@ const isLineCorrection = (one: unknown): one is LineCorrection =>
 const isPointCorrection = (one: unknown): one is PointCorrection => {
   if (!holds(one, { id: 'string', n: 'number', point: 'object', head: 'string' })) return false;
   const point = Reflect.get(one as object, 'point') as Record<string, unknown> | null;
-  if (!point || (point.width !== 'desk' && point.width !== 'phone') || typeof point.scenario !== 'string') return false;
+  if (!point || typeof point.scenario !== 'string') return false;
+  if (point.width !== undefined && point.width !== 'desk' && point.width !== 'phone') return false;
+  if (point.title !== undefined && typeof point.title !== 'string') return false;
+  if (point.digest !== undefined && typeof point.digest !== 'string') return false;
   return Array.isArray(point.at) && point.at.length === 2 && isShare(point.at[0]) && isShare(point.at[1]);
 };
 const isCorrection = (one: unknown): one is Correction => isLineCorrection(one) || isPointCorrection(one);

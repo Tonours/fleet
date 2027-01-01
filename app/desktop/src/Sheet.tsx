@@ -362,11 +362,14 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const title = order.title || order.slug;
   const heard = heardOf(version.order);
   const stand = expected && standOf(expected, heard);
-  const resultEntry = stand
-    ? { id: 'result' as const, name: 'Résultat', ...(heard === 'again' ? again : { look: stand[0], says: stand[1] }) }
-    : resultStatus.shown
-      ? { id: 'result' as const, name: 'Résultat', look: resultStatus.step?.[0] ?? ('muted' as const), says: resultStatus.step?.[1] ?? 'à voir' }
-      : undefined;
+  const resultEntry =
+    resultStatus.step?.[0] === 'destructive'
+      ? { id: 'result' as const, name: 'Résultat', look: resultStatus.step[0], says: resultStatus.step[1] }
+      : stand
+        ? { id: 'result' as const, name: 'Résultat', ...(heard === 'again' ? again : { look: stand[0], says: stand[1] }) }
+        : resultStatus.shown
+          ? { id: 'result' as const, name: 'Résultat', look: resultStatus.step?.[0] ?? ('muted' as const), says: resultStatus.step?.[1] ?? 'à voir' }
+          : undefined;
   const counted = objected ? `${objected} ${objected > 1 ? 'objections' : 'objection'}` : version.order.remarks ? remarksOf(version.order.remarks) : undefined;
   const parts: Entry[] = [
     ...(cause

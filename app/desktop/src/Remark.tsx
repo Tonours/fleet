@@ -137,12 +137,35 @@ export const Figure = ({ n }: { n: number }) => (
 export const placeOf = (one: Correction) =>
   isPoint(one) ? pointLabel(one.point) : `${one.file}, ligne ${numberOf(one.line)}${one.line.now === undefined ? ' retirée' : ''}`;
 
+/** Where the keyboard goes after Escape or withdrawal of a point correction: neighbor pin, picture, or section heading. */
+function pointReturnTarget(card: HTMLElement, ownId: string, keepOwnPin: boolean): HTMLElement | undefined {
+  const scroller = card.closest('.scroller');
+  const result = scroller?.querySelector<HTMLElement>('[data-step=result]');
+  const pins = result ? [...result.querySelectorAll<HTMLElement>('[data-part=pin]')] : [];
+  const index = pins.findIndex((pin) => pin.dataset.pin === ownId);
+  if (keepOwnPin && index >= 0) return pins[index];
+  if (index >= 0) {
+    const neighbor = pins[index + 1] ?? pins[index - 1];
+    if (neighbor) return neighbor;
+  } else if (pins.length > 0) {
+    return pins[0];
+  }
+  const shot = result?.querySelector<HTMLElement>('.result-shot[tabindex]');
+  if (shot) return shot;
+  return (
+    result?.querySelector<HTMLElement>('h2') ??
+    card.closest<HTMLElement>('[data-part=agent-pull]')?.querySelector<HTMLElement>('h3') ??
+    card.closest<HTMLElement>('article')?.querySelector<HTMLElement>('h1') ??
+    undefined
+  );
+}
+
 /**
  * A correction, under its line or picture, or in the margin where it is level with it. It is a field at rest too: a press puts the
  * caret where it falls, and nothing changes height when one leaves. It has no act: this device keeps each letter, and what
  * sends them all is at the foot of the page. On its way it can only be read, and once it has left it is no field any more.
  */
-export const Remark = memo(function Remark({ desk, one, level, moved, onConfirm }: {
+export const Remark = memo(function Remark({ desk, one, level, moved, onConfirm, action }: {
   desk: Desk;
   one: Correction;
   /** The `data-target` of its line or pin, in a margin. */
@@ -151,6 +174,8 @@ export const Remark = memo(function Remark({ desk, one, level, moved, onConfirm 
   moved?: string;
   /** Confirms a moved point correction on the picture currently seen. */
   onConfirm?: () => void;
+  /** Secondary note and action, e.g. to unframe an out-of-band point correction. */
+  action?: { note: string; label: string; onClick: () => void };
 }) {
   const words = desk.useWords(one.id);
   const leaves = desk.useLeaves(one.id);
@@ -214,7 +239,10 @@ export const Remark = memo(function Remark({ desk, one, level, moved, onConfirm 
         onKeyDown={(e) => {
           if (e.key !== 'Escape' || composing(e.nativeEvent)) return;
           e.preventDefault();
-          lineOf(card.current!)?.focus({ preventScroll: true });
+          const target = isPoint(one)
+            ? pointReturnTarget(card.current!, one.id, !!words.trim())
+            : lineOf(card.current!);
+          target?.focus({ preventScroll: true });
         }}
       />
       <Button
@@ -223,7 +251,9 @@ export const Remark = memo(function Remark({ desk, one, level, moved, onConfirm 
         className={cn('mt-1.75 mr-1.5 size-6 pointer-coarse:-mt-px pointer-coarse:mr-0', leaves && 'invisible')}
         aria-label={`Retirer la correction ${n}`}
         onClick={() => {
-          const over = lineOf(card.current!);
+          const over = isPoint(one)
+            ? pointReturnTarget(card.current!, one.id, false)
+            : lineOf(card.current!);
           withdrawn(card.current!, () => desk.withdraw(one));
           over?.focus({ preventScroll: true });
         }}
@@ -234,10 +264,18 @@ export const Remark = memo(function Remark({ desk, one, level, moved, onConfirm 
         <span data-part="moved">
           <span>{moved}</span>
           {onConfirm && !leaves && (
-            <Button variant="link" className="h-auto border-0 p-0 text-[0.78125rem]/4.5 text-foreground" onClick={onConfirm}>
+            <Button variant="link" className="border-0 p-0 text-[0.78125rem]/4.5 text-foreground" onClick={onConfirm}>
               Garder ici
             </Button>
           )}
+        </span>
+      )}
+      {action && (
+        <span data-part="moved" data-tone="muted">
+          <span>{action.note}</span>
+          <Button variant="link" className="border-0 p-0 text-[0.78125rem]/4.5 text-foreground" onClick={action.onClick}>
+            {action.label}
+          </Button>
         </span>
       )}
     </span>

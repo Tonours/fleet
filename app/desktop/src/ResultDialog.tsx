@@ -36,8 +36,15 @@ import { parts } from './tally';
 import { Leaving, underway, until, WaitingLine } from './waiting-line';
 import { limited } from './writing';
 
-const label = { passed: 'Réussi', failed: 'Échec', blocked: 'Bloqué', untested: 'À vérifier' };
-const tone: Record<keyof typeof label, BadgeTone> = {
+/** French verdict labels shared between the Result section and the verification dialog. */
+export const proofLabel: Record<Proof['check']['result'], string> = {
+  passed: 'Réussi',
+  failed: 'Échec',
+  blocked: 'Bloqué',
+  untested: 'À vérifier',
+};
+/** Badge tones matching each proof verdict. */
+export const proofTone: Record<Proof['check']['result'], BadgeTone> = {
   passed: 'success',
   failed: 'destructive',
   blocked: 'warning',
@@ -94,6 +101,50 @@ const blank: Editor = {
   check: { title: '', scenario: '', kind: 'manual', result: 'passed', steps: '' },
   request: '',
 };
+/** Plain-text body of one proof check, shared by `Observation` and the Result section's picture-free list. */
+export function PlainObservation({ proof }: { proof: Proof }) {
+  const c = proof.check;
+  return (
+    <li className="rounded-lg border border-border bg-background p-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <span className="font-medium text-foreground">{c.title}</span>
+        <StatusLabel badge tone={proofTone[c.result]}>
+          {proofLabel[c.result]}
+        </StatusLabel>
+      </div>
+      {c.kind === 'api' && (c.input || c.output) && (
+        <div className={sides}>
+          {c.input && (
+            <figure className="min-w-0">
+              <figcaption className={side}>Entrée</figcaption>
+              <pre className={text}>{c.input}</pre>
+            </figure>
+          )}
+          {c.output && (
+            <figure className="min-w-0">
+              <figcaption className={side}>Sortie observée</figcaption>
+              <pre className={text}>{c.output}</pre>
+            </figure>
+          )}
+        </div>
+      )}
+      {c.kind === 'ui' && (c.before || c.after) && (
+        <div className="mt-2 grid gap-1 text-sm text-muted-foreground">
+          {c.before && <p className="m-0">Avant : {c.before}</p>}
+          {c.after && <p className="m-0 text-foreground">Après : {c.after}</p>}
+        </div>
+      )}
+      {c.kind === 'manual' && c.after && <p className="mt-1.5 mb-0 text-sm text-foreground">{c.after}</p>}
+      {c.reason && <p className="mt-1.5 mb-0 text-sm text-muted-foreground">{c.reason}</p>}
+      {(c.reason || c.result === 'untested') && c.steps && (
+        <p className="mt-1 mb-0 text-xs text-muted-foreground">
+          <strong>À reproduire</strong> · {c.steps}
+        </p>
+      )}
+    </li>
+  );
+}
+
 function Observation({ proof, pair, at, past, peers = [] }: {
   proof: Proof;
   pair?: Pair;
@@ -110,8 +161,8 @@ function Observation({ proof, pair, at, past, peers = [] }: {
           data-blocked={!past && c.result === 'blocked' ? '' : undefined}
           className="scroll-my-3 rounded-sm focus:bg-secondary"
         >{c.title}</h3>
-        <StatusLabel badge tone={tone[c.result]}>
-          {label[c.result]}
+        <StatusLabel badge tone={proofTone[c.result]}>
+          {proofLabel[c.result]}
         </StatusLabel>
       </div>
       <small className="text-sm">

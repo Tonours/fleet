@@ -2,38 +2,49 @@ import { ArrowUpRight, ChevronsUpDown, Ellipsis, Maximize2 } from 'lucide-react'
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Disclosure } from '#components/disclosure';
-import { StatusLabel, type BadgeTone } from '#components/status-label';
+import { ImageModal } from '#components/image-preview';
+import { StatusLabel } from '#components/status-label';
 import { ToolLine, ToolMenu } from '#components/tool-menu';
 import { Button } from '#components/ui/button';
-import { Dialog } from '#components/ui/dialog';
 import { cn } from '#lib/utils';
 import type { PictureWidth, PointCorrection } from './correction';
 import { correctionsOf } from './corrections';
 import type { Scope } from './desktop';
-import { composing, exchange } from './dialogue';
+import { composing, exchange, launches } from './dialogue';
 import type { Expectation } from './factory';
 import type { Heard } from './flow';
 import { watchPointLead } from './lead';
 import { phone, useMedia } from './media';
 import { behindModal } from './modal';
 import { Expectations, Part, resultHeard, type Look } from './OrderFlow';
+import { usePoll } from './pollClock';
 import { picture, type Proof, type Pull, type ResultView } from './proofs';
-import { taken } from './PullFiles';
+import { AdriftPoints, taken } from './PullFiles';
 import { Figure, Remark, setLevels, writeIn } from './Remark';
-import { bandFromImages, clampShare, decodeImage, pointMoved, selectProofs, type Band, type Size } from './result';
-import { ResultDialog } from './ResultDialog';
+import {
+  bandFromImages,
+  clampShare,
+  decodeImage,
+  livePictureFor,
+  pointMoved,
+  selectProofs,
+  type Band,
+  type LivePicture,
+  type LivePictures,
+  type Size,
+} from './result';
+import { PlainObservation, proofLabel, proofTone, ResultDialog } from './ResultDialog';
+import { shortRevision } from './Revision';
 import { singleKeys } from './singleKeys';
 import { tally } from './tally';
 import { useWebLink } from './WebLink';
 
 type Side = 'before' | 'after';
-type SideMedia =
-  | { state: 'loading' }
-  | { state: 'ok'; src: string; width: number; height: number; image: HTMLImageElement; digest: string }
-  | { state: 'broken' };
+type OkMedia = { state: 'ok'; src: string; width: number; height: number; image: HTMLImageElement; digest: string };
+type SideMedia = { state: 'loading' } | OkMedia | { state: 'broken' };
 interface ProofMedia {
-  before: SideMedia;
-  after: SideMedia;
+  before?: SideMedia;
+  after?: SideMedia;
   band: Band | null;
 }
 type ReadState =
@@ -43,26 +54,18 @@ type ReadState =
   | { status: 'unlinked' }
   | { status: 'error'; view?: ResultView; reason: string };
 
+interface Enlarged {
+  src: string;
+  alt: string;
+  minWidth: number;
+  naturalWidth: number;
+}
+
 /** What the Result section reports to the sheet's steps bar. */
 export interface ResultStatus {
   shown: boolean;
   step?: [Look, string];
 }
-
-const proofLabel: Record<Proof['check']['result'], string> = {
-  passed: 'Réussi',
-  failed: 'Échec',
-  blocked: 'Bloqué',
-  untested: 'À vérifier',
-};
-const proofTone: Record<Proof['check']['result'], BadgeTone> = {
-  passed: 'success',
-  failed: 'destructive',
-  blocked: 'warning',
-  untested: 'muted',
-};
-const codeBlock =
-  'mt-1 max-h-48 overflow-x-auto rounded-md border border-border bg-surface-subtle p-2.5 font-mono text-xs/5 whitespace-pre-wrap';
 
 /** Keeps the horizontal fade on a desktop capture that slides under a finger. */
 function watchPan(el: HTMLDivElement | null) {
@@ -82,7 +85,7 @@ function watchPan(el: HTMLDivElement | null) {
   };
 }
 
-/** Summarises the step tone and accessible label from recorded proofs when no expectations exist. */
+/** Summarises the step tone and accessible label from recorded proofs. */
 function proofStep(view: ResultView): [Look, string] {
   if (!view.current.length) return ['muted', 'aucune vérification'];
   if (view.current.some((p) => p.check.result === 'failed')) return ['destructive', 'en échec'];
@@ -91,60 +94,40 @@ function proofStep(view: ResultView): [Look, string] {
   return ['success', 'vérifié'];
 }
 
-/** One non-image proof shown plainly when no picture stands for the result. */
-function PlainObservation({ proof }: { proof: Proof }) {
-  const c = proof.check;
-  return (
-    <li className="rounded-lg border border-border bg-background p-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <span className="font-medium text-foreground">{c.title}</span>
-        <StatusLabel badge tone={proofTone[c.result]}>
-          {proofLabel[c.result]}
-        </StatusLabel>
-      </div>
-      {c.kind === 'api' && (c.input || c.output) && (
-        <div className="mt-2 grid gap-2 sm:grid-cols-2">
-          {c.input && (
-            <div className="min-w-0">
-              <span className="text-xs text-muted-foreground">Entrée</span>
-              <pre className={codeBlock}>{c.input}</pre>
-            </div>
-          )}
-          {c.output && (
-            <div className="min-w-0">
-              <span className="text-xs text-muted-foreground">Sortie observée</span>
-              <pre className={codeBlock}>{c.output}</pre>
-            </div>
-          )}
-        </div>
-      )}
-      {c.kind === 'ui' && (c.before || c.after) && (
-        <div className="mt-2 grid gap-1 text-sm text-muted-foreground">
-          {c.before && <p className="m-0">Avant : {c.before}</p>}
-          {c.after && <p className="m-0 text-foreground">Après : {c.after}</p>}
-        </div>
-      )}
-      {c.kind === 'manual' && c.after && <p className="mt-1.5 mb-0 text-sm text-foreground">{c.after}</p>}
-      {c.reason && <p className="mt-1.5 mb-0 text-sm text-muted-foreground">{c.reason}</p>}
-      {(c.reason || c.result === 'untested') && c.steps && (
-        <p className="mt-1 mb-0 text-xs text-muted-foreground">À reproduire : {c.steps}</p>
-      )}
-    </li>
+function samePictures(a?: LivePictures, b?: LivePictures) {
+  if (a === b) return true;
+  if (!a || !b || a.head !== b.head || a.items.length !== b.items.length) return false;
+  return a.items.every(
+    (one, i) =>
+      one.head === b.items[i].head &&
+      one.scenario === b.items[i].scenario &&
+      one.title === b.items[i].title &&
+      one.width === b.items[i].width &&
+      one.digest === b.items[i].digest,
   );
 }
 
 function DemoLink({ url }: { url: string }) {
-  const { activate, failure } = useWebLink(url);
+  const { item, activate, failure } = useWebLink(url);
+  if (!item) {
+    return (
+      <span role="status" className="px-2 py-1 text-[0.78125rem]/4.5 text-muted-foreground">
+        Adresse de démo refusée
+      </span>
+    );
+  }
   return (
     <>
       <Button
         variant="ghost"
         role="link"
-        className="px-2 py-1 text-[0.78125rem]/4.5 font-normal phone:min-h-11"
+        title={item.url}
+        className="max-w-full min-w-0 px-2 py-1 text-[0.78125rem]/4.5 font-normal phone:min-h-11"
         onClick={activate}
       >
-        Essayer la démo
-        <ArrowUpRight aria-hidden className="size-4" />
+        <span className="shrink-0">Essayer la démo</span>
+        <span className="truncate text-muted-foreground">· {item.host}</span>
+        <ArrowUpRight aria-hidden className="size-4 shrink-0" />
       </Button>
       {failure}
     </>
@@ -171,7 +154,7 @@ interface Props {
 /**
  * The « Résultat » section of an order's sheet: before and after on computer and phone, framed on
  * what changed, with point corrections shared with line corrections, and plain fallbacks when a
- * picture is missing or unreadable.
+ * picture is missing, unreadable, or from another version.
  */
 export function ResultSection({
   scope,
@@ -191,6 +174,7 @@ export function ResultSection({
   const prRef = useMemo(() => (pull ? { repo: pull.repo, number: pull.number } : undefined), [pull?.repo, pull?.number]);
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const pullKey = pull ? `${pull.repo.toLowerCase()}#${pull.number}` : '';
+  const poll = usePoll(active && !past && !scope.disabled && !!scope.board.desktop.proofs && !!pull);
 
   const [read, setRead] = useState<ReadState>({ status: 'idle' });
   const [reloadSeq, setReloadSeq] = useState(0);
@@ -200,31 +184,38 @@ export function ResultSection({
   const [when, setWhen] = useState<Side>('after');
   const [chosenWidth, setChosenWidth] = useState<PictureWidth | null>(null);
   const [whole, setWhole] = useState(false);
-  const [enlarged, setEnlarged] = useState(false);
+  const [aim, setAim] = useState<{ x: number; y: number } | null>(null);
+  const [enlarged, setEnlarged] = useState<Enlarged | null>(null);
   const [dialog, setDialog] = useState(false);
 
   const shotRef = useRef<HTMLDivElement>(null);
   const panRef = useRef<HTMLDivElement>(null);
   const sectionRef = useRef<HTMLDivElement>(null);
+  const mediaCache = useRef<Map<string, OkMedia>>(new Map());
 
   /** Reset proof state when the PR changes. */
   const prevPull = useRef(pullKey);
   if (prevPull.current !== pullKey) {
     prevPull.current = pullKey;
+    mediaCache.current.clear();
     setRead({ status: 'idle' });
     setMedia({});
     setDemo(null);
     setWhen('after');
     setChosenWidth(null);
     setWhole(false);
-    setEnlarged(false);
+    setAim(null);
+    setEnlarged(null);
   }
 
-  /** Fetch proofs for this PR when the daemon supports `proofs`. */
+  /** Fetch proofs for this PR on open, commit change, and existing snapshot polls without any new timer. */
   useEffect(() => {
     if (!scope.board.desktop.proofs || !pull || past || scope.disabled) return;
     let alive = true;
-    setRead((current) => ({ status: 'loading', view: 'view' in current ? current.view : undefined }));
+    setRead((current) => {
+      if (current.status === 'ok' && (!head || current.view.head === head)) return current;
+      return { status: 'loading', view: 'view' in current ? current.view : undefined };
+    });
     void exchange(scope, 'proof', {
       repo: pull.repo,
       number: pull.number,
@@ -245,7 +236,11 @@ export function ResultSection({
           }));
           return;
         }
-        setRead({ status: 'ok', view: res });
+        setRead((current) =>
+          current.status === 'ok' && current.view.head === res.head && current.view.seen === res.seen
+            ? current
+            : { status: 'ok', view: res },
+        );
       })
       .catch(() => {
         if (!alive) return;
@@ -258,7 +253,7 @@ export function ResultSection({
     return () => {
       alive = false;
     };
-  }, [scope.board.desktop.proofs, pullKey, head, epoch, past, scope.disabled, reloadSeq]);
+  }, [scope.board.desktop.proofs, pullKey, head, epoch, past, scope.disabled, poll, reloadSeq]);
 
   /** Fetch optional preview deployment URL via `desktop-personal` (`demo: true`). */
   useEffect(() => {
@@ -284,109 +279,182 @@ export function ResultSection({
     };
   }, [scope.board.desktop.personalDetail, pullKey, head, epoch, past, scope.disabled]);
 
-  const view = 'view' in read ? read.view : undefined;
+  const rawView = 'view' in read ? read.view : undefined;
+  /** Never display, correct, or keep images from a commit other than the one shown on the sheet. */
+  const viewMatches =
+    !!rawView &&
+    read.status === 'ok' &&
+    (!head || rawView.head === head);
+  const view = viewMatches ? rawView : undefined;
+  const mismatchHead = read.status === 'ok' && !!rawView && !!head && rawView.head !== head ? rawView.head : undefined;
   const currentHead = head || view?.head || '';
-
-  /** Load and decode each UI proof's before/after images independently so one failure never hides the rest. */
-  useEffect(() => {
-    if (!view || !pull || scope.disabled) return;
-    const uiProofs = view.current.filter((p) => p.check.kind === 'ui' && p.images);
-    if (!uiProofs.length) {
-      setMedia({});
-      return;
-    }
-    let alive = true;
-    const activeCheck = () => alive;
-    const initial: Record<number, ProofMedia> = {};
-    for (const p of uiProofs) initial[p.id] = { before: { state: 'loading' }, after: { state: 'loading' }, band: null };
-    setMedia(initial);
-
-    for (const proof of uiProofs) {
-      const loadSide = async (side: Side): Promise<SideMedia> => {
-        try {
-          const src = await picture(scope, prRef!, proof, side, activeCheck);
-          const image = await decodeImage(src);
-          const digest = proof.images![side === 'before' ? 0 : 1].digest;
-          return { state: 'ok', src, width: image.naturalWidth, height: image.naturalHeight, image, digest };
-        } catch {
-          return { state: 'broken' };
-        }
-      };
-      void Promise.all([loadSide('before'), loadSide('after')]).then(([before, after]) => {
-        if (!alive) return;
-        const band =
-          before.state === 'ok' && after.state === 'ok' ? bandFromImages(before.image, after.image) : null;
-        setMedia((old) => ({ ...old, [proof.id]: { before, after, band } }));
-      });
-    }
-    return () => {
-      alive = false;
-    };
-  }, [view?.head, view?.seen, pullKey, scope.disabled, mediaSeq]);
 
   /** Natural sizes of decoded pictures, used to classify computer vs phone widths. */
   const sizes = useMemo(() => {
     const map = new Map<number, Size>();
     for (const [id, entry] of Object.entries(media)) {
-      const pic = entry.after.state === 'ok' ? entry.after : entry.before.state === 'ok' ? entry.before : undefined;
+      const pic = entry.after?.state === 'ok' ? entry.after : entry.before?.state === 'ok' ? entry.before : undefined;
       if (pic) map.set(Number(id), { width: pic.width, height: pic.height });
     }
     return map;
   }, [media]);
 
-  const { desk: deskProof, phone: phoneProof, others } = useMemo(
+  const { desk: deskProof, phone: phoneProof, plain: plainProof, others } = useMemo(
     () => selectProofs(view?.current ?? [], sizes),
     [view?.current, sizes],
   );
-  const hasPictures = !!deskProof || !!phoneProof;
+  const hasPictures = !!deskProof || !!phoneProof || !!plainProof;
   const bothWidths = !!deskProof && !!phoneProof;
-  const activeWidth: PictureWidth =
+  const activeProof: Proof | undefined =
     chosenWidth === 'phone' && phoneProof
-      ? 'phone'
+      ? phoneProof
       : chosenWidth === 'desk' && deskProof
-        ? 'desk'
+        ? deskProof
         : narrow
-          ? phoneProof
-            ? 'phone'
-            : 'desk'
-          : deskProof
-            ? 'desk'
-            : 'phone';
-  const activeProof = activeWidth === 'phone' ? phoneProof ?? deskProof : deskProof ?? phoneProof;
+          ? phoneProof ?? plainProof ?? deskProof
+          : deskProof ?? plainProof ?? phoneProof;
+  const activeWidth: PictureWidth | undefined =
+    activeProof && activeProof === deskProof
+      ? 'desk'
+      : activeProof && activeProof === phoneProof
+        ? 'phone'
+        : undefined;
+
+  /** Lazily load ONLY the displayed picture (and `before` on desktop `Après` to frame what changed); keep decoded media across brief outages. */
+  useEffect(() => {
+    if (!view || !activeProof || !prRef || scope.disabled || !activeProof.images) return;
+    const needed: Side[] = [when];
+    if (when === 'after' && activeWidth !== 'phone') needed.push('before');
+    let alive = true;
+    const activeCheck = () => alive;
+
+    const loadSide = async (side: Side): Promise<SideMedia> => {
+      const digest = activeProof.images![side === 'before' ? 0 : 1].digest;
+      const key = `${activeProof.id}:${side}:${digest}`;
+      const cached = mediaCache.current.get(key);
+      if (cached) return cached;
+      try {
+        const src = await picture(scope, prRef, activeProof, side, activeCheck);
+        const image = await decodeImage(src);
+        const ok: OkMedia = { state: 'ok', src, width: image.naturalWidth, height: image.naturalHeight, image, digest };
+        mediaCache.current.set(key, ok);
+        return ok;
+      } catch {
+        return { state: 'broken' };
+      }
+    };
+
+    const toFetch: Side[] = [];
+    const fromCache: Partial<Record<Side, OkMedia>> = {};
+    for (const side of needed) {
+      const digest = activeProof.images[side === 'before' ? 0 : 1].digest;
+      const key = `${activeProof.id}:${side}:${digest}`;
+      const cached = mediaCache.current.get(key);
+      if (cached) fromCache[side] = cached;
+      else toFetch.push(side);
+    }
+
+    setMedia((old) => {
+      const prev = old[activeProof.id] ?? { band: null };
+      let next: ProofMedia | undefined;
+      for (const side of needed) {
+        const digest = activeProof.images![side === 'before' ? 0 : 1].digest;
+        const cached = fromCache[side];
+        const currentSide = prev[side];
+        if (cached) {
+          if (currentSide?.state !== 'ok' || currentSide.digest !== digest) {
+            next = { ...(next ?? prev), [side]: cached };
+          }
+        } else if (currentSide?.state !== 'ok' || currentSide.digest !== digest) {
+          if (currentSide?.state !== 'loading') {
+            next = { ...(next ?? prev), [side]: { state: 'loading' } };
+          }
+        }
+      }
+      if (!next) return old;
+      const b = next.before;
+      const a = next.after;
+      if (b?.state === 'ok' && a?.state === 'ok' && !next.band) {
+        next.band = bandFromImages(b.image, a.image);
+      }
+      return { ...old, [activeProof.id]: next };
+    });
+
+    for (const side of toFetch) {
+      void loadSide(side).then((result) => {
+        if (!alive) return;
+        setMedia((old) => {
+          const prev = old[activeProof.id] ?? { band: null };
+          const updated: ProofMedia = { ...prev, [side]: result };
+          const b = updated.before;
+          const a = updated.after;
+          updated.band = b?.state === 'ok' && a?.state === 'ok' ? bandFromImages(b.image, a.image) : null;
+          return { ...old, [activeProof.id]: updated };
+        });
+      });
+    }
+
+    return () => {
+      alive = false;
+    };
+  }, [view?.head, view?.seen, activeProof?.id, activeWidth, when, pullKey, scope.disabled, mediaSeq]);
+
   const activeMedia = activeProof ? media[activeProof.id] : undefined;
   const activeSide: SideMedia | undefined = activeMedia ? activeMedia[when] : undefined;
+  const otherSide: SideMedia | undefined = activeMedia ? activeMedia[when === 'after' ? 'before' : 'after'] : undefined;
   const band = activeWidth === 'desk' ? activeMedia?.band ?? null : null;
   const framed = !!band && !whole && activeSide?.state === 'ok';
 
-  /** Keep the desk informed of active after-picture digests so stale points are detected reliably. */
-  const deskDigest = deskProof?.images?.[1].digest;
-  const phoneDigest = phoneProof?.images?.[1].digest;
+  /** Publish the verified live after-pictures for this commit to `desk.pictures` (single source of truth). */
+  const livePictures = useMemo<LivePictures | undefined>(() => {
+    if (!view) return undefined;
+    const items: LivePicture[] = [];
+    const add = (proof: Proof | undefined, width: PictureWidth | undefined) => {
+      if (!proof?.images) return;
+      items.push({
+        head: view.head,
+        scenario: proof.check.scenario,
+        title: proof.check.title,
+        ...(width ? { width } : {}),
+        digest: proof.images[1].digest,
+      });
+    };
+    add(deskProof, 'desk');
+    add(phoneProof, 'phone');
+    add(plainProof, undefined);
+    return { head: view.head, items };
+  }, [view, deskProof, phoneProof, plainProof]);
+
   useLayoutEffect(() => {
-    const current = desk.digests.get();
-    if (current.desk === deskDigest && current.phone === phoneDigest) return;
-    desk.digests.set({ ...(deskDigest ? { desk: deskDigest } : {}), ...(phoneDigest ? { phone: phoneDigest } : {}) });
-  }, [desk, deskDigest, phoneDigest]);
+    if (samePictures(desk.pictures.get(), livePictures)) return;
+    desk.pictures.set(livePictures);
+  }, [desk, livePictures]);
+
+  useEffect(() => () => desk.pictures.set(undefined), [desk]);
 
   const points = desk.usePoints(currentHead);
   const openId = desk.open.useOf((one) => one?.id);
-  const digests = useMemo<Partial<Record<PictureWidth, string>>>(
-    () => ({ ...(deskDigest ? { desk: deskDigest } : {}), ...(phoneDigest ? { phone: phoneDigest } : {}) }),
-    [deskDigest, phoneDigest],
-  );
+
+  /** Clear keyboard reticle whenever picture state or placement capability changes. */
+  useEffect(() => {
+    setAim(null);
+  }, [activeProof?.id, activeWidth, when, framed, view?.head, corrects, past]);
 
   /** Report section visibility and step state to Sheet. */
   const shown =
     !!expectations?.length ||
     !!view ||
+    !!mismatchHead ||
     read.status === 'error' ||
+    (read.status === 'loading' && (!!rawView || points.length > 0)) ||
     !!demo ||
     points.length > 0;
   const stepInfo = useMemo<ResultStatus>(
     () => ({
       shown,
-      step: !expectations?.length && view ? proofStep(view) : undefined,
+      step: view ? proofStep(view) : undefined,
     }),
-    [shown, expectations?.length, view],
+    [shown, view],
   );
   const report = useEffectEvent((status: ResultStatus) => onStatus?.(status));
   useLayoutEffect(() => {
@@ -398,14 +466,23 @@ export function ResultSection({
     if (!pull) return;
     return watchPointLead(pull, (one) => {
       setWhen('after');
-      setChosenWidth(one.point.width);
-      const targetProof = one.point.width === 'phone' ? phoneProof : deskProof;
+      const targetProof =
+        deskProof?.check.scenario === one.point.scenario
+          ? deskProof
+          : phoneProof?.check.scenario === one.point.scenario
+            ? phoneProof
+            : plainProof?.check.scenario === one.point.scenario
+              ? plainProof
+              : undefined;
+      if (targetProof === deskProof) setChosenWidth('desk');
+      else if (targetProof === phoneProof) setChosenWidth('phone');
+      else if (one.point.width) setChosenWidth(one.point.width);
       const targetBand = targetProof ? media[targetProof.id]?.band : null;
       if (targetBand && (one.point.at[1] < targetBand.top || one.point.at[1] > targetBand.bottom)) {
         setWhole(true);
       }
     });
-  }, [pullKey, deskProof?.id, phoneProof?.id, media]);
+  }, [pullKey, deskProof, phoneProof, plainProof, media]);
 
   /** `B` shortcut toggles Avant / Après when single-key shortcuts are active. */
   const onKey = useEffectEvent((e: globalThis.KeyboardEvent) => {
@@ -429,22 +506,46 @@ export function ResultSection({
 
   if (!shown) return null;
 
-  const canPlace = corrects && !past && when === 'after' && activeSide?.state === 'ok' && !!activeProof;
-  const proofHead = activeProof?.head || currentHead;
-  const visiblePins =
-    when === 'after' && activeProof ? points.filter((one) => one.point.width === activeWidth) : [];
+  const canPlace = corrects && !past && viewMatches && when === 'after' && activeSide?.state === 'ok' && !!activeProof;
+  const activeLivePic: LivePicture | undefined =
+    view && activeProof && activeSide?.state === 'ok'
+      ? {
+          head: view.head,
+          scenario: activeProof.check.scenario,
+          title: activeProof.check.title,
+          ...(activeWidth ? { width: activeWidth } : {}),
+          digest: activeSide.digest,
+        }
+      : undefined;
+
+  const liveByScenario = new Map((livePictures?.items ?? []).map((p) => [p.scenario, p]));
+  const adriftPoints = points.filter((one) => !liveByScenario.has(one.point.scenario));
+  const attachedPoints = points.filter((one) => liveByScenario.has(one.point.scenario));
+  const activeProofPoints =
+    activeProof ? attachedPoints.filter((one) => one.point.scenario === activeProof.check.scenario) : [];
+
+  const isOutOfBand = (one: PointCorrection) =>
+    framed && !!band && (one.point.at[1] < band.top || one.point.at[1] > band.bottom);
+  const inFramePins =
+    when === 'after' && activeSide?.state === 'ok'
+      ? activeProofPoints.filter((one) => !isOutOfBand(one))
+      : [];
+  const outOfFramePoints =
+    when === 'after' && activeSide?.state === 'ok'
+      ? activeProofPoints.filter((one) => isOutOfBand(one))
+      : [];
 
   function placePoint(x: number, y: number, anchor?: HTMLElement | null) {
-    if (!canPlace || !activeProof || activeSide?.state !== 'ok') return;
+    if (!canPlace || !activeProof || activeSide?.state !== 'ok' || !view) return;
     const one = desk.onPoint(
       {
-        width: activeWidth,
+        ...(activeWidth ? { width: activeWidth } : {}),
         scenario: activeProof.check.scenario,
         title: activeProof.check.title,
         at: [clampShare(x), clampShare(y)],
         digest: activeSide.digest,
       },
-      proofHead,
+      view.head,
     );
     const was = desk.open.get();
     const page = sectionRef.current?.closest<HTMLElement>('.scroller');
@@ -461,18 +562,57 @@ export function ResultSection({
   function handleCanvasClick(e: MouseEvent<HTMLDivElement>) {
     if ((e.target as Element).closest('[data-pin]')) return;
     if (!canPlace) return;
+    setAim(null);
     const rect = e.currentTarget.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     placePoint((e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height, e.currentTarget);
   }
 
   function handleShotKey(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.target !== e.currentTarget || composing(e.nativeEvent)) return;
-    if (e.key !== 'Enter' && e.key.toLowerCase() !== 'c') return;
+    if (e.target !== e.currentTarget) return;
+    if (composing(e.nativeEvent) || behindModal(e.nativeEvent) || launches(e.nativeEvent)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Escape' && aim) {
+      e.preventDefault();
+      e.stopPropagation();
+      setAim(null);
+      return;
+    }
     if (!canPlace) return;
-    e.preventDefault();
     const centerY = framed && band ? (band.top + band.bottom) / 2 : 0.5;
-    placePoint(0.5, centerY, e.currentTarget);
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const step = e.shiftKey ? 0.01 : 0.05;
+      const minY = framed && band ? Math.max(0.02, band.top + 0.01) : 0.02;
+      const maxY = framed && band ? Math.min(0.98, band.bottom - 0.01) : 0.98;
+      const base = aim ?? { x: 0.5, y: centerY };
+      const dx = e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0;
+      const dy = e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0;
+      const nx = clampShare(Math.min(0.98, Math.max(0.02, base.x + dx)));
+      const ny = clampShare(Math.min(maxY, Math.max(minY, base.y + dy)));
+      setAim({ x: nx, y: ny });
+      const pan = panRef.current;
+      if (pan && pan.scrollWidth > pan.clientWidth) {
+        pan.scrollLeft = Math.max(0, nx * pan.scrollWidth - pan.clientWidth / 2);
+      }
+      return;
+    }
+    if (e.key.toLowerCase() === 'c' && !e.shiftKey) {
+      if (!singleKeys()) return;
+      e.preventDefault();
+      if (!aim) setAim({ x: 0.5, y: clampShare(centerY) });
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      if (!aim) {
+        setAim({ x: 0.5, y: clampShare(centerY) });
+        return;
+      }
+      const pos = aim;
+      setAim(null);
+      placePoint(pos.x, pos.y, e.currentTarget);
+    }
   }
 
   function focusPinRemark(one: PointCorrection) {
@@ -481,28 +621,76 @@ export function ResultSection({
     if (card) writeIn(card);
   }
 
-  /** Split point remarks between those level in the side margin and those inline under the result. */
-  const levelPoints =
-    margin && when === 'after' && activeSide?.state === 'ok'
-      ? visiblePins
-      : [];
-  const inlinePoints = margin
-    ? points.filter((one) => !levelPoints.includes(one) && (!hasPictures || one.id === openId || one.point.width === activeWidth))
-    : points.filter((one) => !hasPictures || one.id === openId || one.point.width === activeWidth);
+  function openEnlarged() {
+    if (activeSide?.state !== 'ok') return;
+    const rendered = shotRef.current?.querySelector('img')?.getBoundingClientRect().width ?? 0;
+    setEnlarged({
+      src: activeSide.src,
+      alt: altText,
+      minWidth: rendered,
+      naturalWidth: activeSide.width,
+    });
+  }
+
+  /** Only in-frame pins on `Après` stand level in the side margin; out-of-frame points stay inline under the picture. */
+  const levelPoints = margin ? inFramePins : [];
+  const inlineAttached = margin
+    ? attachedPoints.filter(
+        (one) =>
+          !levelPoints.includes(one) &&
+          (outOfFramePoints.includes(one) ||
+            one.id === openId ||
+            (activeProof?.check.scenario === one.point.scenario && (when === 'before' || activeSide?.state !== 'ok'))),
+      )
+    : attachedPoints.filter(
+        (one) =>
+          one.id === openId ||
+          activeProof?.check.scenario === one.point.scenario,
+      );
 
   function remarkProps(one: PointCorrection) {
-    const moved = !one.sent && pointMoved(one, currentHead, digests[one.point.width]);
-    const sameActive = activeSide?.state === 'ok' && one.point.width === activeWidth && !!currentHead;
+    const live = livePictureFor(one, currentHead, livePictures);
+    const moved = !one.sent && pointMoved(one, currentHead, live);
+    const canKeepHere =
+      moved &&
+      when === 'after' &&
+      viewMatches &&
+      !!activeLivePic &&
+      activeProof?.check.scenario === one.point.scenario;
+    const out = outOfFramePoints.includes(one);
     return {
       moved: moved ? `Posée sur ${one.head.slice(0, 7)}, l’image a changé` : undefined,
-      onConfirm:
-        moved && sameActive && activeSide.state === 'ok'
-          ? () => desk.reanchor(one, currentHead, activeSide.digest)
-          : undefined,
+      onConfirm: canKeepHere && activeLivePic ? () => desk.reanchor(one, activeLivePic) : undefined,
+      action: out
+        ? {
+            note: 'Hors du cadre',
+            label: 'Voir toute la page',
+            onClick: () => {
+              flushSync(() => setWhole(true));
+              focusPinRemark(one);
+            },
+          }
+        : undefined,
     };
   }
 
-  const hasTools = !!(scope.board.desktop.proofs && prRef && (view || read.status === 'error'));
+  function adriftReason(one: PointCorrection) {
+    if (mismatchHead) return `posée sur ${one.head.slice(0, 7)}, autre version lue`;
+    if (read.status === 'error') return `posée sur ${one.head.slice(0, 7)}, vérifications illisibles`;
+    if (read.status === 'loading') return `posée sur ${one.head.slice(0, 7)}, lecture en cours`;
+    if (hasPictures && activeWidth && one.point.width === activeWidth) {
+      return `posée sur ${one.head.slice(0, 7)}, autre scénario affiché`;
+    }
+    return `posée sur ${one.head.slice(0, 7)}, absente de cette version`;
+  }
+
+  function adriftConfirm(one: PointCorrection) {
+    if (one.sent || when !== 'after' || !viewMatches || !activeLivePic) return undefined;
+    if (one.point.width !== activeWidth) return undefined;
+    return () => desk.reanchor(one, activeLivePic);
+  }
+
+  const hasTools = !!(scope.board.desktop.proofs && prRef && (rawView || read.status === 'error'));
   const altText = activeProof
     ? `${when === 'before' ? 'Avant' : 'Après'} · ${activeProof.check.title}`
     : when === 'before'
@@ -530,7 +718,7 @@ export function ResultSection({
               }
             >
               {activeSide?.state === 'ok' && (
-                <ToolLine tool={{ label: 'Agrandir l’image', open: () => setEnlarged(true) }} />
+                <ToolLine tool={{ label: 'Agrandir l’image', open: openEnlarged }} />
               )}
               <ToolLine tool={{ label: 'Vérifications et partage…', open: () => setDialog(true) }} />
             </ToolMenu>
@@ -578,7 +766,7 @@ export function ResultSection({
               aria-label="Agrandir l’image"
               title="Agrandir l’image"
               className="size-8 phone:size-11"
-              onClick={() => setEnlarged(true)}
+              onClick={openEnlarged}
             >
               <Maximize2 aria-hidden className="size-4" />
             </Button>
@@ -588,11 +776,13 @@ export function ResultSection({
     </>
   ) : undefined;
 
-  const onlyExpectations = !!expectations?.length && !hasPictures && !view && read.status !== 'error';
+  const onlyExpectations = !!expectations?.length && !hasPictures && !view && !mismatchHead && read.status !== 'error';
   const ratio =
     framed && activeSide?.state === 'ok' && band
       ? `${activeSide.width} / ${Math.max(1, activeSide.height * band.height)}`
       : undefined;
+  const placeholderRatio =
+    otherSide?.state === 'ok' ? `${otherSide.width} / ${otherSide.height}` : undefined;
   const shiftTop =
     framed && activeSide?.state === 'ok' && band
       ? `${-((band.top * activeSide.height) / activeSide.width) * 100}%`
@@ -607,20 +797,57 @@ export function ResultSection({
         says={onlyExpectations ? resultHeard(heard) : undefined}
         header={headerSlot}
       >
-
         {read.status === 'error' && (
           <p role="status" className="m-0 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
             <span>{read.reason}</span>
             {!scope.disabled && (
               <Button
                 variant="link"
-                className="h-auto border-0 p-0 text-sm text-foreground"
+                className="border-0 p-0 text-sm text-foreground"
                 onClick={() => setReloadSeq((n) => n + 1)}
               >
                 Réessayer
               </Button>
             )}
           </p>
+        )}
+
+        {read.status === 'loading' && !view && (
+          <p role="status" className="m-0 text-sm text-muted-foreground">
+            Lecture des vérifications…
+          </p>
+        )}
+
+        {mismatchHead && head && (
+          <p role="status" data-part="version-mismatch" className="m-0 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+            <span>
+              Ces vérifications portent sur la version <span className="font-mono">{shortRevision(mismatchHead, [head])}</span>, pas sur{' '}
+              <span className="font-mono">{shortRevision(head, [mismatchHead])}</span>.
+            </span>
+            {!scope.disabled && (
+              <Button
+                variant="link"
+                className="border-0 p-0 text-sm text-foreground"
+                onClick={() => setReloadSeq((n) => n + 1)}
+              >
+                Réessayer
+              </Button>
+            )}
+          </p>
+        )}
+
+        {hasPictures && activeProof && activeProof.check.result !== 'passed' && (
+          <div data-part="result-verdict" className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-sm">
+            <StatusLabel badge tone={proofTone[activeProof.check.result]}>
+              {proofLabel[activeProof.check.result]}
+            </StatusLabel>
+            <span className="font-medium text-foreground">{activeProof.check.title}</span>
+            {(activeProof.check.reason || activeProof.check.after) && (
+              <p className="m-0 basis-full text-sm text-muted-foreground">
+                {activeProof.check.reason || activeProof.check.after}
+              </p>
+            )}
+          </div>
         )}
 
         {hasPictures && activeProof && (
@@ -652,7 +879,7 @@ export function ResultSection({
                     role={canPlace ? 'group' : undefined}
                     aria-label={
                       canPlace
-                        ? `${altText}. Touche C ou Entrée pour poser une correction.`
+                        ? `${altText}. Flèches pour choisir un endroit, Entrée pour poser une correction.`
                         : undefined
                     }
                     title={
@@ -661,6 +888,9 @@ export function ResultSection({
                         : undefined
                     }
                     onKeyDown={handleShotKey}
+                    onBlur={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setAim(null);
+                    }}
                   >
                     <div
                       className="result-canvas"
@@ -675,8 +905,16 @@ export function ResultSection({
                         draggable={false}
                         className="block h-auto w-full select-none"
                       />
-                      {visiblePins.map((one) => {
-                        const moved = !one.sent && pointMoved(one, currentHead, digests[one.point.width]);
+                      {aim && (
+                        <span
+                          aria-hidden="true"
+                          data-part="aim"
+                          style={{ left: `${aim.x * 100}%`, top: `${aim.y * 100}%` }}
+                        />
+                      )}
+                      {inFramePins.map((one) => {
+                        const moved = !one.sent && pointMoved(one, currentHead, livePictureFor(one, currentHead, livePictures));
+                        const form = one.point.width === 'phone' ? ' téléphone' : one.point.width === 'desk' ? ' ordinateur' : '';
                         return (
                           <button
                             key={one.id}
@@ -686,7 +924,7 @@ export function ResultSection({
                             data-target={'remark:' + one.id}
                             data-moved={moved || undefined}
                             data-sent={one.sent ? '' : undefined}
-                            aria-label={`Correction ${one.n}, image ${one.point.width === 'phone' ? 'téléphone' : 'ordinateur'} (${Math.round(one.point.at[0] * 100)} %, ${Math.round(one.point.at[1] * 100)} %)${moved ? ', posée sur une autre version' : ''}`}
+                            aria-label={`Correction ${one.n}, image${form} (${Math.round(one.point.at[0] * 100)} %, ${Math.round(one.point.at[1] * 100)} %)${moved ? ', posée sur une autre version' : ''}`}
                             style={{ left: `${one.point.at[0] * 100}%`, top: `${one.point.at[1] * 100}%` }}
                             onClick={(e) => {
                               e.stopPropagation();
@@ -699,14 +937,25 @@ export function ResultSection({
                       })}
                     </div>
                   </div>
+                  {aim && (
+                    <span role="status" className="sr-only">
+                      Repère à {Math.round(aim.x * 100)} %, {Math.round(aim.y * 100)} %. Déplace avec les flèches, puis Entrée pour poser.
+                    </span>
+                  )}
                 </figure>
               ) : activeSide?.state === 'broken' ? (
-                <div role="status" data-part="broken-image" className="result-broken" data-width={activeWidth}>
+                <div
+                  role="status"
+                  data-part="broken-image"
+                  data-state="broken"
+                  className="result-broken"
+                  data-width={activeWidth}
+                >
                   <span>Image illisible. Le reste de la page reste disponible.</span>
                   {!scope.disabled && (
                     <Button
                       variant="link"
-                      className="h-auto border-0 p-0 text-sm text-foreground"
+                      className="border-0 p-0 text-sm text-foreground"
                       onClick={() => setMediaSeq((n) => n + 1)}
                     >
                       Réessayer
@@ -714,7 +963,13 @@ export function ResultSection({
                   )}
                 </div>
               ) : (
-                <div role="status" className="result-broken" data-width={activeWidth}>
+                <div
+                  role="status"
+                  data-state="loading"
+                  className="result-broken"
+                  data-width={activeWidth}
+                  style={placeholderRatio ? { aspectRatio: placeholderRatio } : undefined}
+                >
                   <span>Lecture de l’image…</span>
                 </div>
               )}
@@ -756,7 +1011,7 @@ export function ResultSection({
                     {view.repeat.length} scénario{view.repeat.length > 1 ? 's' : ''} à rejouer.{' '}
                     <Button
                       variant="link"
-                      className="h-auto border-0 p-0 text-sm text-foreground"
+                      className="border-0 p-0 text-sm text-foreground"
                       onClick={() => setDialog(true)}
                     >
                       Ouvrir les vérifications
@@ -768,12 +1023,22 @@ export function ResultSection({
           </div>
         )}
 
-        {inlinePoints.length > 0 && (
+        {inlineAttached.length > 0 && (
           <div className="result-remarks">
-            {inlinePoints.map((one) => (
+            {inlineAttached.map((one) => (
               <Remark key={one.id} desk={desk} one={one} {...remarkProps(one)} />
             ))}
           </div>
+        )}
+
+        {adriftPoints.length > 0 && (
+          <AdriftPoints
+            items={adriftPoints}
+            desk={desk}
+            reason={adriftReason}
+            moved={adriftReason}
+            confirm={adriftConfirm}
+          />
         )}
 
         {expectations && expectations.length > 0 && (
@@ -802,21 +1067,14 @@ export function ResultSection({
           margin,
         )}
 
-      {enlarged && activeSide?.state === 'ok' && (
-        <Dialog
-          label={altText}
-          header={<strong className="block truncate">{altText}</strong>}
-          close={() => setEnlarged(false)}
-          dismissible
-          className="w-fit max-w-[92vw] max-h-[92vh] min-w-[min(90vw,20rem)]"
-        >
-          <img
-            data-part="image-preview"
-            alt={altText}
-            src={activeSide.src}
-            className="mx-auto block max-h-[calc(92vh-6rem)] max-w-full object-contain"
-          />
-        </Dialog>
+      {enlarged && (
+        <ImageModal
+          src={enlarged.src}
+          name={enlarged.alt}
+          minWidth={enlarged.minWidth}
+          naturalWidth={enlarged.naturalWidth}
+          close={() => setEnlarged(null)}
+        />
       )}
 
       {dialog && prRef && (

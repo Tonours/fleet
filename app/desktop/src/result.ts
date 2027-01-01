@@ -1,4 +1,4 @@
-import type { PictureWidth, PointCorrection } from './correction.ts';
+import { isPoint, type Corrections, type PictureWidth, type PointCorrection } from './correction.ts';
 import type { Proof } from './proofs.ts';
 
 /** Vertical slice of a picture that holds what changed, in shares (0..1) of its full height. */
@@ -22,18 +22,27 @@ export interface Raster {
 }
 
 const phoneName = /\b(t[ée]l[ée]phone|mobile|phone)\b/i;
+const deskName = /\b(ordinateur|desktop|desk|bureau|wide)\b/i;
 
 /** Clamps a picture coordinate to [0, 1] and rounds to four decimal places for stable storage. */
 export const clampShare = (value: number) =>
   Math.round(Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0)) * 10000) / 10000;
 
-/** Infers whether a UI proof shows a phone or a computer, from its decoded size or its name. */
-export function widthOf(proof: Pick<Proof, 'check'>, size?: Size): PictureWidth {
-  if (size && size.width > 0 && size.height > 0) {
-    if (size.width < size.height || size.width <= 500) return 'phone';
-    return 'desk';
+/**
+ * Infers whether a UI proof shows a phone or a computer, from its decoded width or its name.
+ * Height never decides (a tall 1440x2600 page is a computer). Returns undefined when unsure.
+ */
+export function widthOf(proof: Pick<Proof, 'check'>, size?: Size): PictureWidth | undefined {
+  if (size && size.width > 0) {
+    if (size.width <= 500) return 'phone';
+    if (size.width >= 768) return 'desk';
   }
-  return phoneName.test(`${proof.check.scenario} ${proof.check.title}`) ? 'phone' : 'desk';
+  const text = `${proof.check.scenario} ${proof.check.title}`;
+  const hasPhone = phoneName.test(text);
+  const hasDesk = deskName.test(text);
+  if (hasPhone && !hasDesk) return 'phone';
+  if (hasDesk && !hasPhone) return 'desk';
+  return undefined;
 }
 
 /**
@@ -106,10 +115,11 @@ export function bandFromImages(before: HTMLImageElement, after: HTMLImageElement
   return changedBand(a, b);
 }
 
-/** Pairs desktop and phone UI proofs with captures, and keeps non-picture proofs apart. */
+/** Pairs desktop and phone UI proofs with captures, keeps an unsure one in `plain`, and separates the rest. */
 export function selectProofs(current: readonly Proof[], sizes?: ReadonlyMap<number, Size>) {
   let desk: Proof | undefined;
   let phone: Proof | undefined;
+  let plain: Proof | undefined;
   const others: Proof[] = [];
   for (const proof of current) {
     if (proof.check.kind === 'ui' && proof.images) {
@@ -122,15 +132,82 @@ export function selectProofs(current: readonly Proof[], sizes?: ReadonlyMap<numb
         phone = proof;
         continue;
       }
+      if (form === undefined && !plain) {
+        plain = proof;
+        continue;
+      }
     }
     others.push(proof);
   }
-  return { desk, phone, others };
+  return { desk, phone, plain, others };
 }
 
-/** Whether a point correction was placed on another commit or another image than the one now seen. */
-export function pointMoved(one: PointCorrection, head: string, digest?: string) {
+/** A live after-picture currently displayed for one commit. */
+export interface LivePicture {
+  head: string;
+  scenario: string;
+  title?: string;
+  width?: PictureWidth;
+  digest?: string;
+}
+
+/** The verified live after-pictures published for one commit. */
+export interface LivePictures {
+  head: string;
+  items: readonly LivePicture[];
+}
+
+/**
+ * Looks up the live after-picture matching a point correction on `head`.
+ * Returns `undefined` when proofs for `head` are not verified yet, or `null` when verified and absent.
+ */
+export function livePictureFor(
+  one: PointCorrection,
+  head: string,
+  pictures?: LivePictures,
+): LivePicture | null | undefined {
+  if (!pictures || (head && pictures.head !== head)) return undefined;
+  return pictures.items.find((p) => p.scenario === one.point.scenario) ?? null;
+}
+
+/**
+ * Whether a point correction was placed on another commit, scenario, title, width, or picture digest
+ * than the live picture now seen for it.
+ */
+export function pointMoved(one: PointCorrection, head: string, live?: LivePicture | null) {
   if (head && one.head !== head) return true;
-  if (digest && one.point.digest && one.point.digest !== digest) return true;
+  if (live === null) return true;
+  if (!live) return false;
+  if (live.head && one.head !== live.head) return true;
+  if (one.point.scenario !== live.scenario) return true;
+  if ((one.point.title ?? '') !== (live.title ?? '')) return true;
+  if (one.point.width !== live.width) return true;
+  if (live.digest && one.point.digest !== live.digest) return true;
+  if (!live.digest && one.point.digest) return true;
   return false;
+}
+
+/**
+ * Re-anchors one point correction onto a live picture, replacing commit, scenario, title, width, and digest together.
+ * Refuses when the point is already sent or currently leaving.
+ */
+export function reanchorPoint(state: Corrections, id: string, to: LivePicture): Corrections {
+  if (state.leaving?.ids.includes(id)) return state;
+  let changed = false;
+  const items = state.items.map((item) => {
+    if (item.id !== id || !isPoint(item) || item.sent) return item;
+    changed = true;
+    return {
+      ...item,
+      head: to.head,
+      point: {
+        at: item.point.at,
+        scenario: to.scenario,
+        ...(to.title ? { title: to.title } : {}),
+        ...(to.width ? { width: to.width } : {}),
+        ...(to.digest ? { digest: to.digest } : {}),
+      },
+    };
+  });
+  return changed ? { ...state, items } : state;
 }

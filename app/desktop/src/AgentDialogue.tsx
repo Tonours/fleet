@@ -12,7 +12,7 @@ import { dateLabel, inSentence, unsent } from './board';
 import { useCompletion } from './Completion';
 import { agentFinished, handed, isPoint, leftToSend, letterBack, told, unsentOf, type Corrections } from './correction';
 import { correctionsOf } from './corrections';
-import { pointMoved } from './result';
+import { livePictureFor, pointMoved } from './result';
 import { hears, memberPull, type Scope } from './desktop';
 import {
   cachePrefix, exchange, launches, memory, operationId, submitsMessage,
@@ -532,10 +532,10 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
     if (letterOf(kept) !== letterOf(writing)) return warn('Ce brouillon a changé sur ce poste. Rouvre le fil avant de poursuivre.');
     warn('');
     const seen = desk.kept.get();
-    const digests = desk.digests.get();
+    const pictures = desk.pictures.get();
     const pendingItems = unsentOf(seen);
     if (staleVersion && pendingItems.some(isPoint)) return;
-    if (pendingItems.some((one) => isPoint(one) && pointMoved(one, head, digests[one.point.width]))) return;
+    if (pendingItems.some((one) => isPoint(one) && pointMoved(one, head, livePictureFor(one, head, pictures)))) return;
     const letter = letterBack(seen, kept, pull.number, head);
     if (!letter?.ids.length) return;
     const { body, told, ids } = letter;

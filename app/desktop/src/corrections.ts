@@ -10,6 +10,7 @@ import { localKeys } from './localKeys';
 import type { Pull } from './proofs';
 import type { Line, Same } from './pull';
 import { identity } from './requests';
+import { reanchorPoint, type LivePicture, type LivePictures } from './result';
 
 /** What the owner writes on the lines of a pull request, for all that shows it. */
 function desk(key: string) {
@@ -78,20 +79,18 @@ function desk(key: string) {
       const { items } = kept.get();
       return { id: operationId(), n: nextNumber(items, head), point, head };
     },
-    /** Confirms a point correction on the seen commit and picture digest. */
-    reanchor(one: PointCorrection, head: string, digest?: string) {
-      kept.change((state) => ({
-        ...state,
-        items: state.items.map((item) =>
-          item.id === one.id && isPoint(item)
-            ? { ...item, head, point: { ...item.point, ...(digest ? { digest } : {}) } }
-            : item,
-        ),
-      }));
-      if (open.get()?.id === one.id) open.set({ ...one, head, point: { ...one.point, ...(digest ? { digest } : {}) } });
+    /** Confirms a point correction on the seen commit and live picture; refused while leaving or sent. */
+    reanchor(one: PointCorrection, to: LivePicture) {
+      let next: PointCorrection | undefined;
+      kept.change((state) => {
+        const after = reanchorPoint(state, one.id, to);
+        if (after !== state) next = after.items.find((item): item is PointCorrection => item.id === one.id && isPoint(item));
+        return after;
+      });
+      if (next && open.get()?.id === one.id) open.set(next);
     },
-    /** Current picture digests by width, used to detect when a later version moved a point. */
-    digests: shared<Readonly<Partial<Record<Point['width'], string>>>>({}),
+    /** Verified live after-pictures for the commit displayed on the sheet. */
+    pictures: shared<LivePictures | undefined>(undefined),
     /** They are read on this version from now on. */
     follow(found: ReturnType<typeof placed>, head: string) {
       if (followed(kept.get(), found, head) !== kept.get()) kept.change((state) => followed(state, found, head));

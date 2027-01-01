@@ -120,15 +120,27 @@ const phoneAfter = makePng(360, 640, [255, 255, 255], [
 
 interface MockResult {
   head: string;
+  seen?: string;
   current: Proof[];
   files: Map<string, Generated>;
   corrupt?: Set<string>;
   demo?: string | null;
   repeat?: { scenario: string; title: string; steps: string }[];
   state?: string;
+  fetched?: string[];
+  detailGate?: () => Promise<void> | undefined;
+  fileGate?: (key: string) => Promise<void> | undefined;
 }
 
-function uiProof(id: number, head: string, scenario: string, title: string, before: Generated, after: Generated): Proof {
+function uiProof(
+  id: number,
+  head: string,
+  scenario: string,
+  title: string,
+  before: Generated,
+  after: Generated,
+  extra?: Partial<Proof['check']>,
+): Proof {
   return {
     id,
     head,
@@ -148,6 +160,7 @@ function uiProof(id: number, head: string, scenario: string, title: string, befo
       data: 'jeu de test',
       before: 'Sans filtre.',
       after: 'Avec trois filtres.',
+      ...extra,
     },
   };
 }
@@ -183,7 +196,7 @@ async function openWithResult(
     },
     prepare(chat) {
       const original = chat.handle;
-      chat.handle = (q) => {
+      chat.handle = async (q) => {
         if (q.personal && q.personal.demo && q.personal.number === pr.number) {
           return {
             version: 1,
@@ -198,6 +211,9 @@ async function openWithResult(
         if (q['proof-file'] && q['proof-file'].number === pr.number) {
           const pf = q['proof-file'];
           const key = `${pf.proof}:${pf.side}`;
+          if (pf.offset === 0) mock.fetched?.push(key);
+          const waitFile = mock.fileGate?.(key);
+          if (waitFile) await waitFile;
           const asset = mock.files.get(key);
           if (!asset) return { version: 1, state: 'unavailable' };
           const bytes = mock.corrupt?.has(key)
@@ -208,20 +224,22 @@ async function openWithResult(
             state: 'ok',
             visibility: 'PRIVATE',
             head: mock.head,
-            seen: mock.head + '-seen',
+            seen: mock.seen ?? mock.head + '-seen',
             ...pf,
             bytes: asset.bytes.length,
             chunk: bytes.subarray(pf.offset, pf.offset + 48 * 1024).toString('base64'),
           };
         }
         if (q.proof && q.proof.number === pr.number && q.proof.action === 'detail') {
+          const waitDetail = mock.detailGate?.();
+          if (waitDetail) await waitDetail;
           if (mock.state && mock.state !== 'ok') return { version: 1, state: mock.state };
           return {
             version: 1,
             state: 'ok',
             visibility: 'PRIVATE',
             head: mock.head,
-            seen: mock.head + '-seen',
+            seen: mock.seen ?? mock.head + '-seen',
             base: '0'.repeat(40),
             current: mock.current,
             history: [],
@@ -281,8 +299,10 @@ test('Before and after on computer and phone, framed on what changed, B shortcut
   await expect(result.locator('.result-shot')).toHaveAttribute('data-width', 'phone');
   await expect(result.locator('.result-fold')).toHaveCount(0);
 
-  // Demo link opens the preview URL.
-  await result.getByRole('link', { name: 'Essayer la démo' }).click();
+  // Demo link writes the host and opens the preview URL.
+  const demoLink = result.getByRole('link', { name: /Essayer la démo.*demo\.example\.org/ });
+  await expect(demoLink).toBeVisible();
+  await demoLink.click();
   expect(browser.opened).toEqual([mock.demo]);
 
   // Enlarge a picture opens a dismissible modal with the dialog move (`open`, `settle`, `out`) and its reduced form (100 ms fade).
@@ -537,4 +557,426 @@ test('Rare acts under Résultat open the verification dialog', { tag: '@flow' },
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(step(page, 'Résultat')).toBeVisible();
+});
+
+test('Grave 1: a point whose picture disappeared on v2 stays visible in an adrift box and can be withdrawn to unblock merge', { tag: '@flow' }, async ({ page }) => {
+  const mock = defaultMock();
+  const { chat, pull } = await openWithResult(page, mock);
+  const result = part(page, 'Résultat');
+  await decodedImg(result);
+
+  // Place a point on Téléphone.
+  await result.getByRole('button', { name: 'Téléphone' }).click();
+  await decodedImg(result);
+  const phoneBox = (await result.locator('.result-shot').boundingBox())!;
+  await page.mouse.click(phoneBox.x + phoneBox.width * 0.5, phoneBox.y + phoneBox.height * 0.4);
+  const field1 = sheet(page).getByRole('textbox', { name: /^Correction 1, image téléphone/ });
+  await expect(field1).toBeFocused();
+  await page.keyboard.type('Bouton trop serré sur téléphone.');
+  await page.keyboard.press('Escape');
+
+  // Version 2 drops the phone capture completely (only desktop remains).
+  const v2 = second(ready());
+  const head2 = v2.pr!.head!;
+  mock.head = head2;
+  mock.files.set('1:after', deskV2After);
+  mock.current = [uiProof(1, head2, 'search-desk', 'Filtres de recherche', deskBefore, deskV2After)];
+  pull.head = head2;
+  pull.files = [changed('src/auth/afterLogin.ts', {}, 'login v2')];
+  chat.factory.orders = [v2];
+  await poll(page);
+
+  const foot = agent(page).locator('.foot');
+  await foot.getByRole('button', { name: 'Lire la nouvelle version' }).click();
+  await decodedImg(result);
+
+  // The orphaned phone point must still have its remark box visible, readable, and removable (no Garder ici since phone image is gone).
+  const adrift = result.locator('[data-part=adrift-points]');
+  await expect(adrift).toBeVisible();
+  const adriftField = adrift.getByRole('textbox', { name: /^Correction 1, image téléphone/ });
+  await expect(adriftField).toHaveValue('Bouton trop serré sur téléphone.');
+  await expect(adrift.getByRole('button', { name: 'Garder ici' })).toHaveCount(0);
+
+  // Clicking SendBack trouble button leads straight to the visible adrift remark.
+  await foot.getByRole('button', { name: 'Correction 1 : image changée' }).click();
+  await expect(adriftField).toBeFocused();
+
+  // Withdrawing it unblocks the merge button.
+  await adrift.getByRole('button', { name: 'Retirer la correction 1' }).click();
+  await expect(adrift).toHaveCount(0);
+  await expect(foot.getByRole('link', { name: /Fusionner #241/ })).toBeVisible();
+});
+
+test('Grave 2: never displays, edits, or keeps an image for a different commit (fail, loading, Fleet ahead, scenario swap)', { tag: '@flow' }, async ({ page }) => {
+  const mock = defaultMock();
+  const { chat, pull } = await openWithResult(page, mock);
+  const result = part(page, 'Résultat');
+  await decodedImg(result);
+
+  // Place point 1 on v1 desktop picture.
+  const shotBox = (await result.locator('.result-shot').boundingBox())!;
+  await page.mouse.click(shotBox.x + shotBox.width * 0.4, shotBox.y + shotBox.height * 0.5);
+  await page.keyboard.type('Point sur v1.');
+  await page.keyboard.press('Escape');
+
+  // Case (1): v2 detail read fails -> v1 image must NOT be displayed on v2, cannot place or keep here.
+  const v2 = second(ready());
+  const head2 = v2.pr!.head!;
+  mock.head = head2;
+  mock.state = 'unavailable';
+  pull.head = head2;
+  pull.files = [changed('src/auth/afterLogin.ts', {}, 'login v2')];
+  chat.factory.orders = [v2];
+  await poll(page);
+  await agent(page).locator('.foot').getByRole('button', { name: 'Lire la nouvelle version' }).click();
+
+  await expect(result.locator('.result-shot img')).toHaveCount(0);
+  await expect(result).toContainText('Impossible de lire les vérifications');
+  await expect(result.locator('[data-part=adrift-points]')).toBeVisible();
+  await expect(result.getByRole('button', { name: 'Garder ici' })).toHaveCount(0);
+
+  // Case (2): v2 detail is loading -> still no v1 image shown, no Garder ici.
+  let releaseDetail: (() => void) | undefined;
+  mock.state = 'ok';
+  mock.files.set('1:after', deskV2After);
+  mock.current = [uiProof(1, head2, 'search-desk', 'Filtres de recherche', deskBefore, deskV2After)];
+  mock.detailGate = () => new Promise<void>((resolve) => { releaseDetail = resolve; });
+  await result.getByRole('button', { name: 'Réessayer' }).click();
+  await expect(result.locator('.result-shot img')).toHaveCount(0);
+  await expect(result.getByRole('button', { name: 'Garder ici' })).toHaveCount(0);
+  releaseDetail!();
+  mock.detailGate = undefined;
+  await decodedImg(result);
+
+  // Medium 6: Garder ici only exists on Après, never on Avant.
+  await expect(sheet(page).locator('[data-part=moved]').getByRole('button', { name: 'Garder ici' })).toBeVisible();
+  await result.getByRole('button', { name: 'Avant' }).click();
+  await expect(sheet(page).getByRole('button', { name: 'Garder ici' })).toHaveCount(0);
+  await result.getByRole('button', { name: 'Après' }).click();
+  await expect(sheet(page).locator('[data-part=moved]').getByRole('button', { name: 'Garder ici' })).toBeVisible();
+
+  // Case (4): another scenario takes first place on the SAME commit (head2) -> point moved, reanchor updates scenario/title/digest together.
+  await sheet(page).locator('[data-part=moved]').getByRole('button', { name: 'Garder ici' }).click();
+  await expect(sheet(page).locator('[data-part=moved]')).toHaveCount(0);
+
+  const otherAfter = makePng(960, 540, [255, 255, 255], [
+    ...deskBaseRects,
+    { x: 40, y: 92, w: 680, h: 42, color: [200, 210, 230] },
+  ]);
+  mock.seen = head2 + '-swapped';
+  mock.files.set('9:before', deskBefore);
+  mock.files.set('9:after', otherAfter);
+  mock.current = [uiProof(9, head2, 'other-desk', 'Autre écran', deskBefore, otherAfter)];
+  await poll(page);
+
+  await expect(result.locator('[data-part=adrift-points]')).toBeVisible();
+  await expect(agent(page).locator('.foot').getByRole('button', { name: 'Correction 1 : image changée' })).toBeVisible();
+  await result.locator('[data-part=adrift-points]').getByRole('button', { name: 'Garder ici' }).click();
+  await expect(result.locator('[data-part=adrift-points]')).toHaveCount(0);
+  await expect(sheet(page).getByRole('textbox', { name: /^Correction 1, image ordinateur, Autre écran/ })).toBeVisible();
+
+  // Case (3): Fleet proofs head is ahead of the sheet's displayed head -> page says which revision it is, shows no image, places nothing.
+  const head3 = '3'.repeat(40);
+  mock.head = head3;
+  mock.seen = head3 + '-ahead';
+  mock.current = [uiProof(10, head3, 'other-desk', 'Autre écran', deskBefore, otherAfter)];
+  await poll(page);
+  await expect(result.locator('.result-shot img')).toHaveCount(0);
+  await expect(result).toContainText('3333333');
+  await expect(result.getByRole('button', { name: 'Garder ici' })).toHaveCount(0);
+});
+
+test('Grave 3: a verification recorded after opening on the same commit appears on the next poll', { tag: '@flow' }, async ({ page }) => {
+  const mock: MockResult = {
+    head: pr.head,
+    seen: pr.head + '-empty',
+    current: [],
+    files: new Map(),
+  };
+  await openWithResult(page, mock);
+  const result = part(page, 'Résultat');
+  await expect(result.locator('[data-part=no-picture]')).toBeVisible();
+
+  // Verification finishes on the SAME commit and is recorded in the daemon.
+  mock.seen = pr.head + '-recorded';
+  mock.files.set('1:before', deskBefore);
+  mock.files.set('1:after', deskAfter);
+  mock.current = [uiProof(1, pr.head, 'search-desk', 'Filtres de recherche', deskBefore, deskAfter)];
+  await poll(page);
+
+  await decodedImg(result);
+  await expect(result.locator('[data-part=no-picture]')).toHaveCount(0);
+});
+
+test('Medium 4: a failed result with images displays Échec, its reason, and marks Résultat failed on the steps bar', { tag: '@flow' }, async ({ page }) => {
+  const mock: MockResult = {
+    head: pr.head,
+    files: new Map([['1:before', deskBefore], ['1:after', deskAfter]]),
+    current: [
+      uiProof(1, pr.head, 'search-desk', 'Filtres de recherche', deskBefore, deskAfter, {
+        result: 'failed',
+        reason: 'Le bouton Rechercher déborde sur la droite.',
+      }),
+    ],
+  };
+  await openWithResult(page, mock, ready());
+  const result = part(page, 'Résultat');
+  await decodedImg(result);
+  await expect(result).toContainText('Échec');
+  await expect(result).toContainText('Le bouton Rechercher déborde sur la droite.');
+  await expect(step(page, 'Résultat')).toHaveAttribute('aria-label', /en échec/);
+});
+
+test('Medium 5: tall 1440x2600 is classified as a computer (height decides nothing)', { tag: '@flow' }, async ({ page }) => {
+  const tall = makePng(1440, 2600, [255, 255, 255], [{ x: 40, y: 80, w: 600, h: 60, color: [40, 44, 58] }]);
+  const mockTall: MockResult = {
+    head: pr.head,
+    files: new Map([['1:before', tall], ['1:after', tall]]),
+    current: [uiProof(1, pr.head, 'home', 'Page longue', tall, tall)],
+  };
+  await openWithResult(page, mockTall);
+  const result = part(page, 'Résultat');
+  await decodedImg(result);
+  await expect(result.locator('.result-shot')).toHaveAttribute('data-width', 'desk');
+});
+
+test('Medium 5: ambiguous 600x800 asserts neither computer nor phone', { tag: '@flow' }, async ({ page }) => {
+  const mid = makePng(600, 800, [255, 255, 255], [{ x: 40, y: 80, w: 300, h: 60, color: [40, 44, 58] }]);
+  const mockMid: MockResult = {
+    head: pr.head,
+    files: new Map([['1:before', mid], ['1:after', mid]]),
+    current: [uiProof(1, pr.head, 'home', 'Vue neutre', mid, mid)],
+  };
+  await openWithResult(page, mockMid);
+  const result = part(page, 'Résultat');
+  await decodedImg(result);
+  await expect(result.locator('.result-shot')).not.toHaveAttribute('data-width', 'desk');
+  await expect(result.locator('.result-shot')).not.toHaveAttribute('data-width', 'phone');
+  const box = (await result.locator('.result-shot').boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.3);
+  await expect(sheet(page).getByRole('textbox', { name: /^Correction 1, image, Vue neutre/ })).toBeFocused();
+});
+
+test('Medium 7: agent page (Subject) lets the owner read and withdraw point corrections', { tag: '@flow' }, async ({ page }) => {
+  await openWithResult(page);
+  const result = part(page, 'Résultat');
+  await decodedImg(result);
+
+  const shotBox = (await result.locator('.result-shot').boundingBox())!;
+  await page.mouse.click(shotBox.x + shotBox.width * 0.35, shotBox.y + shotBox.height * 0.5);
+  await page.keyboard.type('Visible sur la page agent.');
+  await page.keyboard.press('Escape');
+
+  // Open the agent's page (Subject.tsx) via « Autres actions » -> « Voir son travail ».
+  await sheet(page).getByRole('button', { name: 'Autres actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Voir son travail' }).click();
+
+  const subject = page.locator('[data-part=subject]:visible');
+  await expect(subject).toBeVisible();
+  const field = subject.getByRole('textbox', { name: /^Correction 1, image ordinateur/ });
+  await expect(field).toHaveValue('Visible sur la page agent.');
+  await subject.getByRole('button', { name: 'Retirer la correction 1' }).click();
+  await expect(field).toHaveCount(0);
+});
+
+test('Medium 8 & 9: keyboard reticle chooses the spot, no default center point, Ctrl+C/Ctrl+Enter/singleKeys respected', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await openWithResult(page);
+  const result = part(page, 'Résultat');
+  await decodedImg(result);
+
+  const shot = result.locator('.result-shot');
+  await shot.focus();
+
+  // Ctrl+C must not activate reticle or place a point.
+  await page.keyboard.press('Control+c');
+  await expect(result.locator('[data-part=aim]')).toHaveCount(0);
+  await expect(result.locator('[data-part=pin]')).toHaveCount(0);
+
+  // Enter alone does NOT blindly place a point at center: it shows the reticle.
+  await page.keyboard.press('Enter');
+  const aim = result.locator('[data-part=aim]');
+  await expect(aim).toBeVisible();
+  await expect(result.locator('[data-part=pin]')).toHaveCount(0);
+
+  // Move reticle with arrows, then press Enter to place at the moved coordinates (not 50%).
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Enter');
+  await expect(aim).toHaveCount(0);
+  const pin = result.locator('[data-part=pin]');
+  await expect(pin).toHaveCount(1);
+  await expect(pin).toHaveAttribute('aria-label', /60 %/);
+  const field = sheet(page).getByRole('textbox', { name: /^Correction 1/ });
+  await expect(field).toBeFocused();
+  await page.keyboard.type('Point choisi au clavier.');
+  await page.keyboard.press('Escape');
+
+  // Ctrl+Enter on the focused image must bubble to SendBack and send, never place a point.
+  await shot.focus();
+  await page.keyboard.press('Control+Enter');
+  await expect.poll(() => chat.direct.length).toBe(1);
+  await expect(result.locator('[data-part=pin]')).toHaveCount(1);
+});
+
+test('Medium 8: single-key C and B do nothing when single-key shortcuts are turned off', { tag: '@flow' }, async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('fleet:single-keys', 'off'));
+  await openWithResult(page);
+  const result = part(page, 'Résultat');
+  await decodedImg(result);
+
+  const shot = result.locator('.result-shot');
+  await shot.focus();
+  await page.keyboard.press('c');
+  await expect(result.locator('[data-part=aim]')).toHaveCount(0);
+  await page.keyboard.press('b');
+  await expect(result.getByRole('button', { name: 'Après' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('Medium 10 & 11: brief outage keeps images and enlarged modal, and Agrandir never displays smaller than the sheet', { tag: '@flow' }, async ({ page }) => {
+  const { state } = await openWithResult(page);
+  const result = part(page, 'Résultat');
+  const img = await decodedImg(result);
+  const sheetImgBox = (await img.boundingBox())!;
+
+  // Enlarge the image: modal image must never be smaller than the sheet's image.
+  await result.getByRole('button', { name: 'Agrandir l’image' }).click();
+  const modal = page.getByRole('dialog', { name: /Après/ });
+  const preview = modal.locator('[data-part=image-preview]');
+  await expect(preview).toBeVisible();
+  const modalImgBox = (await preview.boundingBox())!;
+  expect(modalImgBox.width).toBeGreaterThanOrEqual(sheetImgBox.width - 1);
+
+  // Brief outage: neither the sheet image nor the enlarged modal disappears or resets to loading.
+  state.offline = true;
+  await poll(page);
+  await expect(modal).toBeVisible();
+  await expect(preview).toBeVisible();
+  state.offline = false;
+  await poll(page);
+  await expect(modal).toBeVisible();
+  await expect(preview).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(result.locator('.result-shot img')).toBeVisible();
+});
+
+test('Medium 12 & 13: out-of-frame point stays out of Tab and margin, opens whole page, and Escape/Retirer keep focus', { tag: '@flow' }, async ({ page }) => {
+  await openWithResult(page);
+  const result = part(page, 'Résultat');
+  await decodedImg(result);
+
+  // Unframe to place point 1 inside the band (y ~ 22%) and point 2 outside the band (y ~ 82%).
+  await result.getByRole('button', { name: 'Cadré sur ce qui a changé. Voir toute la page' }).click();
+  const fullBox = (await result.locator('.result-shot').boundingBox())!;
+  await page.mouse.click(fullBox.x + fullBox.width * 0.3, fullBox.y + fullBox.height * 0.22);
+  await page.keyboard.type('Dans le cadre.');
+  await page.keyboard.press('Escape');
+
+  await page.mouse.click(fullBox.x + fullBox.width * 0.6, fullBox.y + fullBox.height * 0.82);
+  await page.keyboard.type('Hors du cadre.');
+  await page.keyboard.press('Escape');
+
+  // Re-frame: point 2 must NOT have a pin in .result-shot nor sit in the side margin.
+  await result.getByRole('button', { name: 'Recadrer sur ce qui a changé' }).click();
+  await expect(result.locator('[data-part=pin]')).toHaveCount(1);
+  await expect(sheet(page).locator('[data-part=levels] [data-part=remark]')).toHaveCount(1);
+  const outBox = result.locator('.result-remarks [data-part=remark]');
+  await expect(outBox).toHaveCount(1);
+  await expect(outBox).toContainText('Hors du cadre');
+
+  // Clicking « Voir toute la page » on the out-of-frame box unframes and shows both pins.
+  await outBox.getByRole('button', { name: 'Voir toute la page' }).click();
+  await expect(result.locator('[data-part=pin]')).toHaveCount(2);
+
+  // Medium 13: withdrawing point 2 moves focus to neighboring pin 1 (never body), then withdrawing point 1 moves focus to the image.
+  const card2 = sheet(page).locator('[data-part=remark]').filter({ has: page.getByRole('textbox', { name: /^Correction 2/ }) });
+  await card2.getByRole('button', { name: 'Retirer la correction 2' }).click();
+  await expect(result.locator('[data-part=pin]').first()).toBeFocused();
+
+  const card1 = sheet(page).locator('[data-part=remark]').filter({ has: page.getByRole('textbox', { name: /^Correction 1/ }) });
+  await card1.getByRole('button', { name: 'Retirer la correction 1' }).click();
+  await expect(result.locator('.result-shot')).toBeFocused();
+});
+
+test('Medium 14 & light: desktop reserves height before load, lazy-loads only displayed width, and reports refused demo URL', { tag: '@flow' }, async ({ page }) => {
+  let releaseDesk!: () => void;
+  const deskGate = new Promise<void>((resolve) => { releaseDesk = resolve; });
+  const mock = defaultMock();
+  mock.fetched = [];
+  mock.demo = 'http://insecure.example.org/demo';
+  mock.fileGate = () => deskGate;
+  await openWithResult(page, mock);
+  const result = part(page, 'Résultat');
+  await expect(result).toContainText('Adresse de démo refusée');
+
+  const deskPlaceholder = result.locator('.result-broken');
+  await expect(deskPlaceholder).toBeVisible();
+  const deskPlaceholderBox = (await deskPlaceholder.boundingBox())!;
+  expect(deskPlaceholderBox.height).toBeGreaterThanOrEqual(220);
+
+  // Only desktop images should have been requested (never phone images while viewing Ordinateur).
+  expect(mock.fetched.every((key) => key.startsWith('1:'))).toBe(true);
+  releaseDesk();
+  mock.fileGate = undefined;
+  await decodedImg(result);
+  expect(mock.fetched.some((key) => key.startsWith('2:'))).toBe(false);
+});
+
+test('Medium 14 & light: phone reserves height before load, lazy-loads only phone Après, and uses 1040 px pan for desktop', { tag: '@flow' }, async ({ page }) => {
+  let releasePhone!: () => void;
+  const phoneGate = new Promise<void>((resolve) => { releasePhone = resolve; });
+  const phoneMock = defaultMock();
+  phoneMock.fetched = [];
+  phoneMock.fileGate = () => phoneGate;
+  await openWithResult(page, phoneMock, ready(), { width: 390, height: 844 });
+  const phoneResult = part(page, 'Résultat');
+  const phonePlaceholder = phoneResult.locator('.result-broken');
+  await expect(phonePlaceholder).toBeVisible();
+  const phonePlaceholderBox = (await phonePlaceholder.boundingBox())!;
+  expect(phonePlaceholderBox.height).toBeGreaterThanOrEqual(300);
+  expect(phoneMock.fetched).toEqual(['2:after']);
+  releasePhone();
+  phoneMock.fileGate = undefined;
+  await decodedImg(phoneResult);
+
+  // Desktop capture on phone opens at 1040 px width inside the horizontal pan.
+  await phoneResult.getByRole('button', { name: 'Ordinateur' }).click();
+  await decodedImg(phoneResult);
+  const deskShotBox = (await phoneResult.locator('.result-shot').boundingBox())!;
+  expect(Math.round(deskShotBox.width)).toBe(1040);
+});
+
+test('Light: Handled uses image heading for point corrections and never marks another scenario as changed', { tag: '@flow' }, async ({ page }) => {
+  const mock = defaultMock();
+  const { chat, pull } = await openWithResult(page, mock);
+  const result = part(page, 'Résultat');
+  await decodedImg(result);
+
+  // Place and send point 1 on v1.
+  const shotBox = (await result.locator('.result-shot').boundingBox())!;
+  await page.mouse.click(shotBox.x + shotBox.width * 0.4, shotBox.y + shotBox.height * 0.5);
+  await page.keyboard.type('Couleur du bouton.');
+  await page.keyboard.press('Escape');
+  await agent(page).locator('.foot').getByRole('button', { name: 'Renvoyer 1 correction' }).click();
+  await expect.poll(() => chat.direct.length).toBe(1);
+
+  // v2 replaces scenario 'search-desk' with a DIFFERENT scenario 'other-desk'.
+  const v2 = second(ready());
+  const head2 = v2.pr!.head!;
+  mock.head = head2;
+  mock.files.set('9:before', deskBefore);
+  mock.files.set('9:after', deskV2After);
+  mock.current = [uiProof(9, head2, 'other-desk', 'Autre vue', deskBefore, deskV2After)];
+  pull.head = head2;
+  pull.files = [changed('src/auth/afterLogin.ts', {}, 'login v2')];
+  chat.factory.orders = [v2];
+  await poll(page);
+  await sheet(page).getByRole('button', { name: /Version 2 est là/ }).click();
+  await decodedImg(result);
+
+  const handled = agent(page).locator('[data-part=handled]');
+  await expect(handled).toBeVisible();
+  await expect(handled).toContainText('d’après son image');
+  await expect(handled).not.toContainText('d’après sa ligne');
+  await expect(handled).not.toContainText('image, changée');
 });

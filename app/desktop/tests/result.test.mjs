@@ -14,7 +14,7 @@ import {
   withdrawn,
   written,
 } from '../src/correction.ts';
-import { changedBand, clampShare, pointMoved, selectProofs, widthOf } from '../src/result.ts';
+import { changedBand, clampShare, livePictureFor, pointMoved, reanchorPoint, selectProofs, widthOf } from '../src/result.ts';
 
 const headA = '1'.repeat(40);
 const headB = '2'.repeat(40);
@@ -63,17 +63,22 @@ test('changedBand frames the vertical band that changed with padding, and return
   assert.equal(changedBand(before, wideChange), null);
 });
 
-test('widthOf infers desk or phone from decoded dimensions, falling back to scenario name', () => {
+test('widthOf decides from width and scenario name only, never height, and returns undefined when unsure', () => {
   const ui = (scenario, title) => ({ check: { scenario, title, kind: 'ui', result: 'passed', steps: '' } });
   assert.equal(widthOf(ui('search', 'Filtres'), { width: 960, height: 540 }), 'desk');
+  // Tall desktop capture (1440x2600) is still a computer: height decides nothing.
+  assert.equal(widthOf(ui('search', 'Filtres'), { width: 1440, height: 2600 }), 'desk');
   assert.equal(widthOf(ui('search', 'Filtres'), { width: 390, height: 844 }), 'phone');
   assert.equal(widthOf(ui('search', 'Filtres'), { width: 420, height: 300 }), 'phone');
+  // Ambiguous width or missing size without keywords asserts nothing.
+  assert.equal(widthOf(ui('search', 'Filtres'), { width: 600, height: 800 }), undefined);
+  assert.equal(widthOf(ui('search', 'Filtres de recherche')), undefined);
   assert.equal(widthOf(ui('search-phone', 'Vue téléphone')), 'phone');
   assert.equal(widthOf(ui('mobile', 'Navigation sur mobile')), 'phone');
-  assert.equal(widthOf(ui('search', 'Filtres de recherche')), 'desk');
+  assert.equal(widthOf(ui('search-desk', 'Vue ordinateur')), 'desk');
 });
 
-test('selectProofs pairs desktop and phone UI captures and separates non-image proofs', () => {
+test('selectProofs pairs desktop and phone UI captures, keeps an unsure one in plain, and separates non-image proofs', () => {
   const img = [{ digest: 'a'.repeat(64), bytes: 100 }, { digest: 'b'.repeat(64), bytes: 100 }];
   const current = [
     { id: 1, head: headA, role: 'verification', at: '2026-12-31T10:00:00Z', images: img, check: { scenario: 'desk', title: 'Recherche', kind: 'ui', result: 'passed', steps: '' } },
@@ -84,7 +89,16 @@ test('selectProofs pairs desktop and phone UI captures and separates non-image p
   const picked = selectProofs(current, sizes);
   assert.equal(picked.desk?.id, 1);
   assert.equal(picked.phone?.id, 2);
+  assert.equal(picked.plain, undefined);
   assert.deepEqual(picked.others.map((p) => p.id), [3]);
+
+  const ambiguous = selectProofs(
+    [{ id: 4, head: headA, role: 'verification', at: '2026-12-31T10:00:00Z', images: img, check: { scenario: 'tablet', title: 'Vue intermédiaire', kind: 'ui', result: 'passed', steps: '' } }],
+    new Map([[4, { width: 600, height: 800 }]]),
+  );
+  assert.equal(ambiguous.desk, undefined);
+  assert.equal(ambiguous.phone, undefined);
+  assert.equal(ambiguous.plain?.id, 4);
 });
 
 test('clampShare keeps coordinates in [0, 1] and finite', () => {
@@ -112,6 +126,7 @@ test('point corrections share numbering, persistence, message format, and undo w
   assert.equal(isPoint(point1), true);
   assert.equal(isPoint(line2), false);
   assert.equal(pointLabel(point1.point), 'image ordinateur, Filtres (25 %, 40 %)');
+  assert.equal(pointLabel({ scenario: 'view', title: 'Vue', at: [0.5, 0.5] }), 'image, Vue (50 %, 50 %)');
   assert.equal(nextNumber([point1], headA), 2);
   assert.equal(nextNumber([point1, line2], headA), 3);
 
@@ -157,15 +172,44 @@ test('point corrections share numbering, persistence, message format, and undo w
   assert.deepEqual(sent.items.map((i) => i.sent), [headA, headA]);
 });
 
-test('pointMoved flags a point when either the commit or the picture digest changes', () => {
+test('pointMoved compares commit, scenario, title, width, and digest, and flags absent live pictures', () => {
   const one = {
     id: 'p1',
     n: 1,
     head: headA,
-    point: { width: 'phone', scenario: 'search-phone', at: [0.5, 0.5], digest: 'aaa' },
+    point: { width: 'phone', scenario: 'search-phone', title: 'Filtres', at: [0.5, 0.5], digest: 'aaa' },
   };
-  assert.equal(pointMoved(one, headA, 'aaa'), false);
-  assert.equal(pointMoved(one, headB, 'aaa'), true);
-  assert.equal(pointMoved(one, headA, 'bbb'), true);
+  const same = { head: headA, scenario: 'search-phone', title: 'Filtres', width: 'phone', digest: 'aaa' };
+  assert.equal(pointMoved(one, headA, same), false);
+  assert.equal(pointMoved(one, headB, same), true);
+  assert.equal(pointMoved(one, headA, { ...same, head: headB }), true);
+  assert.equal(pointMoved(one, headA, { ...same, scenario: 'other-phone' }), true);
+  assert.equal(pointMoved(one, headA, { ...same, title: 'Autre titre' }), true);
+  assert.equal(pointMoved(one, headA, { ...same, width: 'desk' }), true);
+  assert.equal(pointMoved(one, headA, { ...same, digest: 'bbb' }), true);
+  assert.equal(pointMoved(one, headA, null), true);
   assert.equal(pointMoved(one, headA, undefined), false);
+
+  // livePictureFor checks head match and scenario match.
+  assert.equal(livePictureFor(one, headA, { head: headA, items: [same] }), same);
+  assert.equal(livePictureFor(one, headA, { head: headA, items: [{ ...same, scenario: 'other' }] }), null);
+  assert.equal(livePictureFor(one, headA, { head: headB, items: [same] }), undefined);
+
+  // reanchorPoint replaces head, scenario, title, width, and digest atomically, and refuses leaving or sent points.
+  const baseState = { items: [one], words: { p1: 'Fix' } };
+  const target = { head: headB, scenario: 'new-scen', title: 'Nouveau titre', width: 'desk', digest: 'bbb' };
+  const movedState = reanchorPoint(baseState, 'p1', target);
+  assert.deepEqual(movedState.items[0], {
+    id: 'p1',
+    n: 1,
+    head: headB,
+    point: { at: [0.5, 0.5], scenario: 'new-scen', title: 'Nouveau titre', width: 'desk', digest: 'bbb' },
+  });
+  const leavingState = {
+    ...baseState,
+    leaving: { operation: 'op1', to: 'claude', ids: ['p1'], told: '...', head: headA },
+  };
+  assert.equal(reanchorPoint(leavingState, 'p1', target), leavingState);
+  const sentState = { items: [{ ...one, sent: headA }], words: { p1: 'Fix' } };
+  assert.equal(reanchorPoint(sentState, 'p1', target), sentState);
 });

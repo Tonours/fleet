@@ -172,7 +172,7 @@ const hears: Record<Heard, string> = {
   never: 'sans réponse de la relecture',
 };
 
-/** The expectations list alone, for `Result` and `ResultSection`. */
+/** The expectations list alone, for `ResultSection`. */
 export function Expectations({ all, heard }: { all: Expectation[]; heard: Heard }) {
   return (
     <ul aria-label="Tes attentes" className="order-facts">
@@ -192,15 +192,6 @@ export function Expectations({ all, heard }: { all: Expectation[]; heard: Heard 
         );
       })}
     </ul>
-  );
-}
-
-/** What the owner wrote at the start, each with the word of the review once it ran. */
-export function Result({ all, heard }: { all: Expectation[]; heard: Heard }) {
-  return (
-    <Part step="result" name="Résultat" says={`tes attentes, ${hears[heard]}`}>
-      <Expectations all={all} heard={heard} />
-    </Part>
   );
 }
 

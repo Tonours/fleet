@@ -10,7 +10,7 @@ import { launches } from './dialogue';
 import { leadTo } from './lead';
 import { behindModal } from './modal';
 import { Figure, placeOf } from './Remark';
-import { pointMoved } from './result';
+import { livePictureFor, pointMoved } from './result';
 import { WaitingLine } from './waiting-line';
 import { limited } from './writing';
 
@@ -35,10 +35,13 @@ export function SendBack({ dialogue, name, act, word, held, off, staleVersion, o
   const flight = desk.flight.use();
   const failed = desk.failed.use();
   const behind = desk.behind.use();
-  const digests = desk.digests.use();
+  const pictures = desk.pictures.use();
   const count = desk.kept.useOf((state) => state.leaving?.ids.length ?? unsentOf(state).length);
   const moved = desk.kept.useOf(({ items, words }) =>
-    items.find((one): one is PointCorrection => isPoint(one) && !one.sent && !!words[one.id]?.trim() && pointMoved(one, head, digests[one.point.width])),
+    items.find(
+      (one): one is PointCorrection =>
+        isPoint(one) && !one.sent && !!words[one.id]?.trim() && pointMoved(one, head, livePictureFor(one, head, pictures)),
+    ),
   );
   const long = desk.kept.useOf(({ items, words }) =>
     items.find(({ id, sent }) => !sent && limited(words[id] ?? '', { characters: mostCharacters }).past),

@@ -107,6 +107,7 @@
   --card-line: 0 0 0 1px #dcdce1, 0 1px 2px rgb(20 20 30 / 0.05); /* around a card */
   /* The edge of a control is a hairline over what is behind it. Its depth is a pixel, never the shadow of a box. */
   --control-edge: #dedee3;
+  --picture-line: rgb(20 20 30 / 0.09); /* around a picture and its well */
   --off-edge: #e4e4e8; /* an act that cannot be done yet */
   --control-depth: 0 1px 1px -1px rgb(20 20 30 / 0.04);
   --main-depth: 0 1px 2px rgb(20 20 30 / 0.1); /* the filled button */
@@ -207,6 +208,7 @@
     --overlay: 0 0 0 1px rgb(255 255 255 / 0.1), 0 24px 60px -12px rgb(0 0 0 / 0.8);
     --card-line: 0 0 0 1px rgb(255 255 255 / 0.1), inset 0 1px rgb(255 255 255 / 0.04), 0 1px 2px rgb(0 0 0 / 0.4);
     --control-edge: rgb(255 255 255 / 0.1);
+    --picture-line: rgb(255 255 255 / 0.1);
     --off-edge: #2a2a2f;
     --control-depth: inset 0 1px rgb(255 255 255 / 0.04);
     --main-depth: 0 0 transparent;
@@ -1317,6 +1319,7 @@
       font-size: 0.78125rem;
       line-height: 1.125rem;
       color: var(--warning);
+      &[data-tone=muted] { color: var(--muted-foreground) }
     }
     /* Once it has left its lines break where they did, and what is said of it ends the last one when there is room. */
     &[data-sent] {
@@ -1967,9 +1970,12 @@
   }
   .result-tail {
     display: inline-flex;
-    flex: none;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.25rem;
+    min-width: 0;
+    max-width: 100%;
     margin-left: auto;
     @variant beside { order: 2 }
   }
@@ -1989,7 +1995,7 @@
       font: 400 0.78125rem/1 var(--font-sans);
       white-space: nowrap;
       cursor: pointer;
-      @media (pointer: coarse) { min-height: 2.5rem; padding: 0 0.75rem }
+      @media (pointer: coarse) { min-height: 2.75rem; padding: 0 0.75rem }
       @variant hover { color: var(--foreground) }
       &[aria-pressed="true"] {
         background: var(--switched);
@@ -2006,7 +2012,7 @@
     padding: 0.875rem;
     border-radius: var(--radius-card);
     background: var(--well);
-    box-shadow: inset 0 0 0 1px var(--control-edge);
+    box-shadow: inset 0 0 0 1px var(--picture-line);
     &[data-fold] { padding-bottom: 0 }
     &.result-framed::after {
       content: "";
@@ -2027,9 +2033,9 @@
         &[data-before], &[data-after] {
           mask: linear-gradient(to right, transparent, currentColor var(--before, 0px), currentColor calc(100% - var(--after, 0px)), transparent);
         }
-        &[data-before] { --before: 1.25rem }
-        &[data-after] { --after: 1.75rem }
-        .result-shot { width: 44rem; max-width: none }
+        &[data-before] { --before: 4rem }
+        &[data-after] { --after: 4rem }
+        .result-shot { width: 65rem; max-width: none }
       }
     }
   }
@@ -2038,7 +2044,7 @@
     overflow: hidden;
     border-radius: var(--radius-control);
     background: var(--background);
-    box-shadow: 0 0 0 1px var(--control-edge), var(--control-depth);
+    box-shadow: 0 0 0 1px var(--picture-line), var(--control-depth);
     &[data-corrects] { cursor: crosshair }
     &[data-width="phone"] {
       width: min(100%, 18.75rem);
@@ -2048,6 +2054,26 @@
     }
   }
   .result-canvas { position: relative; width: 100% }
+  [data-part=aim] {
+    position: absolute;
+    z-index: 3;
+    width: 1.5rem;
+    height: 1.5rem;
+    transform: translate(-50%, -50%);
+    border: 2px solid var(--primary);
+    border-radius: 9999px;
+    box-shadow: 0 0 0 2px var(--background);
+    pointer-events: none;
+    &::before, &::after {
+      content: "";
+      position: absolute;
+      inset: 50% auto auto 50%;
+      background: var(--primary);
+      transform: translate(-50%, -50%);
+    }
+    &::before { width: 0.625rem; height: 2px }
+    &::after { width: 2px; height: 0.625rem }
+  }
   [data-part=pin] {
     position: absolute;
     z-index: 2;
@@ -2095,7 +2121,22 @@
     color: var(--muted-foreground);
     font-size: 0.875rem;
     text-align: center;
-    &[data-width="phone"] { width: min(100%, 18.75rem); margin-inline: auto }
+    &[data-state="loading"] {
+      aspect-ratio: 16 / 9;
+      min-height: min(24rem, 56vw);
+      max-height: 26rem;
+    }
+    &[data-width="phone"] {
+      width: min(100%, 18.75rem);
+      margin-inline: auto;
+      @variant phone { width: min(100%, 15.5rem) }
+      &[data-state="loading"] {
+        aspect-ratio: 9 / 16;
+        min-height: 22rem;
+        max-height: 33rem;
+        @variant phone { max-height: 27.5rem }
+      }
+    }
   }
   .result-remarks {
     display: grid;

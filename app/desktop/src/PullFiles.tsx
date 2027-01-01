@@ -20,7 +20,7 @@ import { Button, firstClick } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
 import { codeParts } from './code';
-import { became, foundAt, isLine, isPoint, numberOf, type Correction, type LineCorrection } from './correction';
+import { became, foundAt, isLine, isPoint, numberOf, pointLabel, type Correction, type LineCorrection, type PointCorrection } from './correction';
 import type { Desk } from './corrections';
 import { composing } from './dialogue';
 import { filesRead, markRead, useFilesRead } from './filesRead';
@@ -863,6 +863,53 @@ export function Adrift({ items, files, all, desk }: {
             </li>
           );
         })}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * Point corrections whose picture does not show here (missing on this version, replaced by another scenario, or on the
+ * agent's page). Each stays visible with its words, withdrawal, and optional re-anchor when a live picture allows it.
+ */
+export function AdriftPoints({
+  items,
+  desk,
+  reason,
+  moved,
+  confirm,
+  className,
+}: {
+  items: readonly PointCorrection[];
+  desk: Desk;
+  /** Explains why each point has no picture here. */
+  reason: (one: PointCorrection) => string;
+  /** Optional warning shown inside the remark box when the point moved on a later version. */
+  moved?: (one: PointCorrection) => string | undefined;
+  /** Optional action to re-anchor a point onto the live After picture when possible. */
+  confirm?: (one: PointCorrection) => (() => void) | undefined;
+  className?: string;
+}) {
+  const heading = useId();
+  if (!items.length) return null;
+  const many = items.length > 1;
+  return (
+    <section aria-labelledby={heading} data-part="adrift-points" className={cn('@container', className)}>
+      <div className="flex flex-wrap items-baseline gap-x-3 pb-2">
+        <h4 id={heading} className="m-0 text-base font-semibold">
+          {many ? `${items.length} corrections sans leur image` : 'Une correction sans son image'}
+        </h4>
+      </div>
+      <ul className="m-0 grid list-none gap-3 p-0">
+        {items.map((one) => (
+          <li key={one.id} className="grid gap-1.5">
+            <p className="m-0 flex flex-wrap items-baseline gap-x-2 text-sm wrap-anywhere text-muted-foreground">
+              <span className="font-medium text-foreground">{pointLabel(one.point)}</span>
+              <span>{reason(one)}</span>
+            </p>
+            <Remark desk={desk} one={one} moved={!one.sent ? moved?.(one) : undefined} onConfirm={confirm?.(one)} />
+          </li>
+        ))}
       </ul>
     </section>
   );

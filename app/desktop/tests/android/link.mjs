@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import { Host, Pairing } from './host.mjs';
-import { APP, Page, adb, enroll, finger, front, keep, lock, see, shell, touch, unlock, until } from './phone.mjs';
+import { APP, Page, adb, enroll, finger, front, keep, lock, see, shell, shown, touch, unlock, until } from './phone.mjs';
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true', 'This takes the Fleet and the sshd of the machine: on a runner only');
 const [, , bin, apk, out] = process.argv;
@@ -433,14 +433,15 @@ async function playPredictiveBack() {
 
   // 5. Leaving at the root (0 entries) moves the app to background and relaunching brings back the same process.
   const { pid } = page;
+  const left = () => !front()?.includes(APP) && !shown();
   shell(`input swipe 2 ${y} ${Math.round(w * 0.45)} ${y} 350`);
-  const leftApp = await until('app moved to background', () => !front()?.includes(APP), 6_000).catch(() => false);
+  const leftApp = await until('app moved to background', left, 10_000).catch(() => false);
   if (!leftApp) {
     shell('input keyevent BACK');
-    await until('app moved to background by BACK', () => !front()?.includes(APP), 15_000);
+    await until('app moved to background by BACK', left, 15_000);
   }
-  shell(`am start -W -n ${APP}/.MainActivity`);
-  await until('app back in front', () => front()?.includes(APP), 20_000);
+  shell(`am start -n ${APP}/.MainActivity`);
+  await until('app back in front', () => front()?.includes(APP) && shown(), 20_000);
   assert.equal(shell(`pidof ${APP}`), pid, 'app resumes in the same process after moveTaskToBack');
   await onDay();
 }

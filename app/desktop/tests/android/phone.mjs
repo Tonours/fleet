@@ -61,6 +61,15 @@ export async function finger(which) {
 /** What Android has in front, if it is there yet. */
 export const front = () => /ResumedActivity.* u0 (\S+)/.exec(shell('dumpsys activity activities'))?.[1];
 
+/** Whether Fleet's own window is currently drawn on screen (not mid-transition or hidden behind another task). */
+export const shown = () =>
+  shell('dumpsys window windows')
+    .split(/\n  Window #\d+ /)
+    .some((window) => {
+      const head = window.split('\n', 1)[0];
+      return head.includes(`${APP}/`) && head.includes('MainActivity') && window.includes('isReadyForDisplay()=true');
+    });
+
 /** Through the settings, as Android gives no other way, up to their last screen: it would come over Fleet. */
 export async function enroll(which) {
   if (which === 1) shell(`locksettings set-pin ${PIN}`);
@@ -89,6 +98,8 @@ export async function enroll(which) {
     },
     150_000,
   );
+  shell('input keyevent HOME');
+  await until('the home screen', () => !front()?.includes('com.android.settings/'));
 }
 
 const locked = () => /deviceLocked=(1|true)/.test(shell('dumpsys trust'));

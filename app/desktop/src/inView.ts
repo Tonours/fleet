@@ -109,12 +109,11 @@ export function says(request: Element) {
 export const isRead = (request: Element) =>
   asks(request) || [...request.querySelectorAll<HTMLElement>('[data-part=request-acts] button')].some(inView);
 
-/** The room of what leaves once a request is back: the line over its button, on a phone, and the one over the message box. */
+/** The room that the line over the button gives back once its question is in view. */
 function lent(request: Element, button: Element) {
   const again = request.querySelector('[data-part=asked-again]');
   const over = again?.getClientRects().length ? button.getBoundingClientRect().top - again.getBoundingClientRect().top : 0;
-  const recall = document.querySelector('[data-part=recall]')?.closest<HTMLElement>('.foot-line');
-  return Math.max(0, over) + (recall?.offsetHeight ?? 0);
+  return Math.max(0, over);
 }
 
 /** Where a request stands: its first line, the end of what it asks first, and its button, or what this button stays under.

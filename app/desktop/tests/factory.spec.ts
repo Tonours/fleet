@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { blocks, cases, evidence, halts, only, order, plain, said, type factoryPeer } from './factory';
 import { enlarge, pocket, small, unfit } from './phone';
 import { here, offered, open, places, viewSays, visit } from './rig';
-import { act, look, other, part, sheet, step, steps, stepsAre, title, up } from './sheet';
+import { act, agent, look, other, part, sheet, step, steps, stepsAre, title, up } from './sheet';
 import type { FullOrder, Improvement, OrderPhase } from '../src/factory';
 import type { Member, Reading } from '../src/desktop';
 
@@ -13,6 +13,10 @@ const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: tr
 const list = (page: Page) => view(page).getByRole('list', { name: 'Ordres' });
 /** The lines of the orders. */
 const rows = (page: Page) => list(page).locator('[data-item]');
+async function exchange(page: Page) {
+  await agent(page).getByRole('button', { name: 'Échange', exact: true }).click();
+  return agent(page).getByRole('region', { name: /^Échange avec/ });
+}
 const enter = (page: Page) => visit(page, 'Usine');
 /** The place of an order in hand, along the top. */
 const inHand = (page: Page, name: string) => places(page).locator('[data-tab]').filter({ hasText: name });
@@ -98,14 +102,14 @@ test('What a review leaves without blocking is counted beside each merge, and re
   const left = act(page).getByRole('button', { name: '3 remarques à lire, dans Relecture' });
   const [said, button] = [(await left.boundingBox())!, (await act(page).getByRole('link', { name: 'Fusionner #7' }).boundingBox())!];
   expect(said.y + said.height, 'over its button on a phone').toBeLessThanOrEqual(button.y);
-  const journal = part(page, 'Parcours').getByRole('region', { name: 'Journal de l’ordre' });
-  await expect(journal).toContainText('Relecture de la logique rendue, tour 1 : rien de bloquant, 3 remarques');
-  await expect(journal.getByRole('listitem').filter({ hasText: 'sécurité' })).toHaveText(/ : rien de bloquant$/);
   await expect(step(page, 'Relecture')).toHaveAccessibleName('Relecture, 3 remarques, fait');
   await left.click();
   await expect(part(page, 'Relecture').getByRole('heading', { level: 2 })).toBeFocused();
   await expect(part(page, 'Relecture').getByRole('list', { name: 'Relectures' }).getByRole('listitem').first()).toHaveText('Logiquetour 1, rien de bloquant');
   await expect(review(page, 'Logique').getByRole('listitem')).toHaveText(['MoyenAn empty list writes no header.', 'MineurWho reads the last line?']);
+  const thread = await exchange(page);
+  await expect(thread).toContainText('Relecture de la logique, tour 1 : rien de bloquant, 3 remarques');
+  await expect(thread.locator('[data-part=happened] span').filter({ hasText: 'sécurité' })).toHaveText(/ : rien de bloquant$/);
 });
 
 test('A line offers to merge only what its owner can merge now', { tag: '@flow' }, async ({ page }) => {
@@ -941,7 +945,7 @@ test('What the agent of a contested order answers is shown as it is written', { 
   await expect(arbiter(page).locator('[data-part=invisible]')).toHaveText(['U+202E']);
   await expect(arbiter(page).locator('img, a, button, [role=link], h1, strong, code')).toHaveCount(0);
   await expect(page.locator('[data-part=factory]')).not.toContainText('Corrigé');
-  await expect(part(page, 'Parcours').getByRole('region', { name: 'Journal de l’ordre' })).not.toContainText('Corrigé');
+  await expect(await exchange(page)).not.toContainText('Corrigé');
   await expect(sheet(page).getByText('Corrigé'), 'in one place').toHaveCount(1);
 });
 
@@ -1263,12 +1267,12 @@ test('An order whose own reading fails says so while its line goes on', { tag: '
   const { chat } = await start(page, [merge]);
   await enter(page);
   await look(page, 'redirection');
-  const journal = part(page, 'Parcours').getByRole('region', { name: 'Journal de l’ordre' });
-  await expect(journal).toBeVisible();
+  const thread = await exchange(page);
+  await expect(thread).toContainText('Ordre reçu');
   chat.factory.lost = merge.id;
   await page.clock.runFor(41_000);
   await expect(sheet(page)).toContainText('Le journal et les remarques datent de');
-  await expect(journal).toBeVisible();
+  await expect(thread).toContainText('Ordre reçu');
 });
 
 test('Without an order the factory says how to start one', { tag: '@flow' }, async ({ page }) => {

@@ -622,7 +622,7 @@ test('An agent that ends while its owner writes to it leaves the focus to its wo
 
 test('A step leads to its part under the steps, and the part that is read names its step', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 600 });
-  await read(page, checking());
+  await read(page, checking({ pr: { ...pr, checks: [...passed('build', 'types', 'lint', 'docs', 'unit'), { name: 'tests', state: 'running' }] } }));
   await stepsAre(page).toEqual(['Résultat, à venir', 'Changement, 3 à lire, fait', 'Contrôles, en cours', 'Relecture, à venir', 'Fusion, à venir']);
   await expect(current(page)).toHaveText(/^Résultat/);
   await step(page, 'Contrôles').click();
@@ -861,7 +861,8 @@ test('The way back to the list is there for who came from it, and the others go 
 for (const [width, height] of [[1440, 640], [800, 640]])
   test(`A sheet comes back as its owner left it, at ${width} × ${height}: its lines, its files, its talk and half a sentence with its caret`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    const rig = await works(page, [ready(), reviewing({ id: 'menu', title: 'Garder le menu', threadId: undefined, pr: null })]);
+    const checks = passed(...Array.from({ length: 18 }, (_, i) => `Test ${i + 1}`));
+    const rig = await works(page, [ready({ pr: { ...pr, checks } }), reviewing({ id: 'menu', title: 'Garder le menu', threadId: undefined, pr: null })]);
     for (let n = 1; n < 12; n++) says(rig, worker.id, `Réponse ${n}. ` + 'Un lien partagé montre la même liste. '.repeat(8), now + n);
     for (const id of ['menu', 'redirection']) {
       await visit(page, 'Usine');
@@ -893,7 +894,7 @@ for (const [width, height] of [[1440, 640], [800, 640]])
     const files = () => rig.calls.filter(({ personal }) => personal?.files).length;
     const read = files();
     await scrolls(sheet(page), 280);
-    await keeps(file, async (to) => expect(await folded(), to).toBe(before));
+    await keeps(file, async (to) => expect.poll(folded, to).toBe(before));
 
     await agent(page).getByRole('button', { name: /[Éé]change/ }).first().click();
     const said = agent(page).getByRole('region', { name: 'Échange avec Claude' }).getByText('Réponse 5.');
@@ -904,7 +905,7 @@ for (const [width, height] of [[1440, 640], [800, 640]])
       await expect(said, to).toBeInViewport();
       await expect(field(page), to).toBeFocused();
       await expect(field(page), to).toHaveValue('Garde aussi le tri');
-      expect(await field(page).evaluate((el: HTMLTextAreaElement) => el.selectionStart), to).toBe(5);
+      await expect.poll(() => field(page).evaluate((el: HTMLTextAreaElement) => el.selectionStart), to).toBe(5);
     });
     expect(files(), 'they were not read again').toBe(read);
   });

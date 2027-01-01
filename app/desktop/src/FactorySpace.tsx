@@ -6,6 +6,7 @@ import { NativeSelect } from '#components/ui/native-select';
 import { cn } from '#lib/utils';
 import { useBack } from './back';
 import { dateLabel, dated } from './board';
+import { CallRow, Hearing } from './Call';
 import type { Member, Scope } from './desktop';
 import { providerLabel, type DiscussionAction } from './Conversation';
 import { improvementsOf, improvingOf, isHalted, isMine, ordersOf, outageOf, ranked, sinceOf, waitingIn, type OrderRow } from './factory';
@@ -99,7 +100,11 @@ function useSlide(ids: string, shown: boolean) {
 function Kept({ shows, children }: { shows: boolean; children: ReactNode }) {
   const [last, keep] = useState(children);
   if (shows && children !== last) keep(children);
-  return <Activity mode={shows ? 'visible' : 'hidden'}>{shows ? children : last}</Activity>;
+  return (
+    <Activity mode={shows ? 'visible' : 'hidden'}>
+      <Hearing hears={shows}>{shows ? children : last}</Hearing>
+    </Activity>
+  );
 }
 
 /** The factory: every order on one line, and each one on its sheet. The daemon alone moves an order, and this space follows it. */
@@ -541,6 +546,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
         </div>
         <div className={cn('pb-10', !listed && 'max-w-[44rem] pt-6')}>{body}</div>
       </section>
+      {whole && !row && <CallRow here="sheet" />}
       {sheets.map((id) => (
         <Kept key={id} shows={id === row?.id}>
           {row && id === row.id && (

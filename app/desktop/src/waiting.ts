@@ -147,12 +147,6 @@ export function countOf(waiting: Waiting[]) {
   return counted(decisions, waiting.length - decisions);
 }
 
-/** The same above the field, once the question has left the view: the one that waits alone has a name. */
-export function reminder(waiting: Waiting[]) {
-  const [{ name, question }] = waiting;
-  return waiting.length === 1 && question && name ? `${name} attend ta réponse.` : countOf(waiting);
-}
-
 /**
  * What became of an answer, as far as the daemon knows, in one sentence per state. Under the question
  * its agent needs no name. Away from it, `byName` says who.

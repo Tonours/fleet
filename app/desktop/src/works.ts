@@ -91,7 +91,7 @@ interface Read {
   past?: readonly OrderRow[];
 }
 
-/** What a group of « Mes PR » asks, once the daemon says that nobody else sees to it. */
+/** What a group of the GitHub PR overview asks, once the daemon says that nobody else sees to it. */
 const ofPull: Record<string, { gesture: Gesture; act: string; word: string }> = {
   merge: { gesture: 'merge', act: 'Lire et fusionner', word: 'Prêt à fusionner' },
   feedback: { gesture: 'read', act: 'Lire le retour', word: 'Un retour' },
@@ -304,7 +304,7 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
     const requests = take(member.id);
     const kind = kindOf(member, board);
     const works = member.pane?.state === 'working';
-    // It is done once its PR is approved. « Mes PR » knows what still holds the merge.
+    // It is done once its PR is approved. The GitHub PR overview knows what still holds the merge.
     const own = listed ? (listed.row.forYou && !works ? ofPull[listed.group] : undefined) : kind === 'done' ? ofPull.merge : undefined;
     const holds = kind === 'done' && listed && listed.group !== 'merge';
     // Its terminal says nothing any more: its thread tells why.

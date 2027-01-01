@@ -116,12 +116,11 @@ Fleet Desktop is an optional window on the same daemon. Its interface is in Fren
 
 | Space | Key | What you do there |
 | --- | --- | --- |
-| **Aujourd’hui** | `0` | See what waits for you, sorted by what you do of it, and what goes on without you. |
-| **Fleet** | `1` | Answer what waits for you, see what changed, talk to the chief. |
-| **Mes PR** | `2` | See which of your PRs can move and what blocks the others. |
-| **Reviews** | `3` | Handle the PRs that colleagues sent you. |
+| **Aujourd’hui** | `0` | See what waits for you (questions, pull requests, and reviews), sorted by what you do of it, and what goes on without you. |
+| **Le Chief** | `F` | See what the chief handles for you and talk to it alongside the day. |
+| **Reviews** | `R` | Handle the PRs that colleagues sent you. |
 
-**Aujourd’hui** comes first along the top, then each work that you open. The other spaces are under **Autres vues**. With [orders](docs/factory.md), **Usine** takes `2`: **Mes PR** has `3` and **Reviews** `4`.
+**Aujourd’hui** comes first along the top, then each work (or pull request sheet) that you open. The other spaces are under **Autres vues** (including **Usine** on `U` when [orders](docs/factory.md) are enabled).
 
 [Install it](#install-fleet-desktop) from the latest release. [Fleet Desktop](docs/desktop.md) is its guide, with a demo on synthetic data that runs without fleet installed.
 

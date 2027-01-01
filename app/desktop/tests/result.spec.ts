@@ -406,7 +406,7 @@ test('I3 · a different listed revision is identified on the first result read',
   await page.getByRole('button', { name: 'Voir le résultat' }).click();
   const dialog = page.getByRole('dialog');
   const notice = dialog.locator('[data-part=revision-difference]');
-  await expect(notice).toContainText('Mes PR indique une autre révision · ' + listed.slice(0, 11));
+  await expect(notice).toContainText('GitHub indique une autre révision · ' + listed.slice(0, 11));
   await expect(notice).toBeInViewport({ ratio: 1 });
   await expect(dialog.getByText('Révision ' + tested.slice(0, 11), { exact: true })).toBeVisible();
   listed = tested;

@@ -576,7 +576,7 @@ for (const late of [false, true])
     await page.getByRole('button', { name: 'Voir le résultat' }).click();
     const result = page.getByRole('dialog');
     await result.getByText('Tests et diff', { exact: true }).click();
-    await expect(result.getByText(/^Dernier relevé de Mes PR/)).toContainText(`${failed} · build`);
+    await expect(result.getByText(/^Dernier relevé GitHub/)).toContainText(`${failed} · build`);
   });
 
 /** All that a screen can name: agents in and out of a thread, a ticket of Linear, two that ask, each kind of check, a late source. */

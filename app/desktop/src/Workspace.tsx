@@ -835,15 +835,20 @@ export const Workspace = memo(function Workspace(props: Props) {
     const here = { space: to, tab: work };
     if (to === 'day') setTrail([]);
     else if (linked) {
-      const origin = from === 'chief' && pages.leads && behind.at(-1)?.space !== 'chief' ? [...behind, { space: 'chief' as const, tab: left }] : behind;
+      const origin =
+        from === 'chief' && pages.leads
+          ? [...behind.filter((one) => one.space !== 'chief'), { space: 'chief' as const, tab: left }]
+          : behind;
       const kept = origin.filter((one) => !(one.space === to && one.tab === work));
       const stayed = from === 'chief' || (from === 'factory' && left !== work);
       setTrail([...kept, stayed ? { ...here, linked: true } : here]);
     } else {
-      const met = behind.findIndex((one) => one.space === to);
+      const exact = behind.findIndex((one) => one.space === to && one.tab === work);
+      const met = exact >= 0 ? exact : behind.findIndex((one) => one.space === to);
       /** What opens from the page of a machine leads back to it, even where its owner had been before. */
       const route = from === 'machine' ? behind.filter((one) => one.space !== to) : met < 0 ? behind : behind.slice(0, met);
-      setTrail(to === from ? behind.map((one) => (one.space === to ? here : one)) : [...route, here]);
+      const same = from !== 'machine' && exact >= 0 ? behind[exact] : here;
+      setTrail(to === from ? [...behind.filter((one) => one.space !== to), here] : [...route, same]);
     }
     /** The columns come in the drawing of their space: the conversation has its place back at its own width. */
     announce(spaces[to]);
@@ -990,7 +995,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   function openWork(work: Work, searched = false) {
     const { leads } = work;
     const held = leads.to === 'request' ? undefined : same(inHand.tabs, work);
-    if (held && !(searched && (leads.to === 'pull' || leads.to === 'agent'))) openTab(held.id, { space });
+    if (held && !(searched && (leads.to === 'pull' || leads.to === 'agent'))) openTab(held.id, { space, tab });
     else if (leads.to === 'order') openOrder({ id: leads.id });
     else if (leads.to === 'agent') inspectAgent({ exactRef: leads.ref }, searched);
     else if (leads.to === 'pull') follow({ space: leads.space, target: leads.target }, work);
@@ -1083,7 +1088,10 @@ export const Workspace = memo(function Workspace(props: Props) {
     if (shows) {
       go('day');
       if (space === 'chief') pages.clear();
-    } else if (id === tab) leaveTab();
+    } else {
+      if (id === tab) leaveTab();
+      setTrail((all) => all.filter((one) => one.tab !== id));
+    }
     pages.drop(id);
     const work = same(inHand.works, closed.tab);
     undo.offer({
@@ -1116,8 +1124,13 @@ export const Workspace = memo(function Workspace(props: Props) {
   }
   function closePage(kind = pages.top) {
     const from = pages.close(kind);
-    if (from) go(from.space, false, true, from.tab);
-    else if (kind === 'subject') leaveTab();
+    if (from) {
+      const back =
+        from.space === 'day' || behind.some((one) => one.space === from.space && one.tab === from.tab)
+          ? from
+          : (behind.at(-1) ?? { space: 'day' as const });
+      go(back.space, false, true, back.tab);
+    } else if (kind === 'subject') leaveTab();
   }
   function stepBack() {
     if (space === 'chief' && pages.opened) closePage();

@@ -19,9 +19,10 @@ import { inOne, limited } from './writing';
 type Typed = { task: string; expected?: string; mustNotChange?: string; slug?: string; chosen?: string };
 
 const writtenAt = (scope: Scope) => draftAt<Typed>(`${cachePrefix(scope)}order:draft`);
-/** Starts the form with words that the search did not find. */
+/** Starts the form with words that the search did not find, when no request is already written. */
 export function seedNewWork(scope: Scope, task: string) {
   const draft = writtenAt(scope);
+  if (draft.get()?.task?.trim()) return;
   draft.set({ ...draft.get(), task });
 }
 /** A name that Fleet takes stays as it was written. */

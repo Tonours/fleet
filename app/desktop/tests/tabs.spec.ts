@@ -2802,4 +2802,94 @@ test.describe('move', () => {
     await expect(place(page, 'Thème sombre')).toContainText('Contrôles');
     expect(await running(page, 'nav [data-lit] svg[data-part=ring]')).toEqual([]);
   });
+
+  test('A board reading after scrolling the bar does not glide unchanged tabs', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.setViewportSize({ width: 900, height: 800 });
+    const many = Array.from({ length: 12 }, (_, i) => one('w' + i, 'building', 'Travail ' + i));
+    await kept(page, many.map(({ id, title }) => ({ id, name: title! })));
+    const { chat } = await start(page, many);
+    const list = page.locator('nav [data-part=tabs]');
+    await expect(list).toBeVisible();
+    await list.evaluate((el) => {
+      el.scrollLeft = 300;
+    });
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      (window as unknown as { __tabAnims?: string[] }).__tabAnims = seen;
+      const was = Element.prototype.animate;
+      Element.prototype.animate = function (k, o) {
+        if (this.matches('.tab')) seen.push(this.textContent + JSON.stringify(k));
+        return was.call(this, k, o);
+      };
+    });
+    chat.factory.orders = [one('w3', 'checking', 'Travail 3', { who: 'github', movedAt: now + 1 }), ...many.filter(({ id }) => id !== 'w3')];
+    await poll(page);
+    await expect(place(page, 'Travail 3')).toContainText('Contrôles');
+    expect(await page.evaluate(() => (window as unknown as { __tabAnims?: string[] }).__tabAnims)).toEqual([]);
+  });
+
+  test('Ghosts are inert, back-to-back closes keep data-moving, and foreign animations stay running', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await kept(page, several().map(({ id, title }) => ({ id, name: title! })));
+    await start(page, several());
+    await place(page, 'Thème sombre').click();
+    await expect(title(page)).toHaveText('Thème sombre');
+
+    const result = await page.evaluate(async () => {
+      const frame = () => new Promise(requestAnimationFrame);
+      const foreignTarget = [...document.querySelectorAll<HTMLElement>('nav [data-part=tabs] .tab')].find((el) =>
+        el.textContent?.includes('Exporter'),
+      )!;
+      const foreign = foreignTarget.animate([{ opacity: 1 }, { opacity: 0.99 }], { duration: 1500 });
+      const close = (n: string) => document.querySelector<HTMLElement>(`[aria-label*="Fermer l’onglet ${n}"]`)!.click();
+      close('Importer');
+      await frame();
+      const ghostButtons = [...document.querySelectorAll<HTMLElement>('[data-part=tab-ghosts] button')];
+      const ghostFocused = ghostButtons.some((b) => {
+        b.focus();
+        return document.activeElement === b;
+      });
+      const ghostInert = document.querySelector('[data-part=tab-ghosts]')?.hasAttribute('inert') ?? false;
+      close('Garder');
+      await frame();
+      await frame();
+      const glidingHasMoving = [...document.querySelectorAll<HTMLElement>('nav [data-part=tabs] .tab')]
+        .filter((el) => el.getAnimations().some((a) => !(a instanceof CSSTransition) && a !== foreign))
+        .every((el) => 'moving' in el.dataset);
+      const foreignState = foreign.playState;
+      foreign.cancel();
+      return { ghostCount: ghostButtons.length, ghostFocused, ghostInert, glidingHasMoving, foreignState };
+    });
+    expect(result).toEqual({
+      ghostCount: expect.any(Number),
+      ghostFocused: false,
+      ghostInert: true,
+      glidingHasMoving: true,
+      foreignState: 'running',
+    });
+    expect(result.ghostCount).toBeGreaterThan(0);
+  });
+
+  test.describe('wide phone mount', () => {
+    test.use({ viewport: { width: 740, height: 360 }, isMobile: true, hasTouch: true });
+    test('On a wide phone the bar does not animate on initial mount', { tag: '@flow' }, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await pocket(page);
+      await page.addInitScript(() => {
+        const seen: string[] = [];
+        (window as unknown as { __mountAnims?: string[] }).__mountAnims = seen;
+        const was = Element.prototype.animate;
+        Element.prototype.animate = function (k, o) {
+          if (this.matches('.tab')) seen.push((this.textContent ?? '') + JSON.stringify(k));
+          return was.call(this, k, o);
+        };
+      });
+      await kept(page, several().map(({ id, title }) => ({ id, name: title! })), 'atelier/local');
+      await start(page, several());
+      await expect(bar(page).locator('[data-tab]').first()).toBeVisible();
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect(await page.evaluate(() => (window as unknown as { __mountAnims?: string[] }).__mountAnims)).toEqual([]);
+    });
+  });
 });

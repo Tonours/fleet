@@ -147,6 +147,7 @@ function edges(list: HTMLElement) {
 interface Placed {
   el: HTMLElement;
   tab: boolean;
+  inList: boolean;
   left: number;
   top: number;
   width: number;
@@ -157,13 +158,24 @@ interface Placed {
  * What comes fades in at its place, what closes fades where it stood, and its neighbours glide to their new places.
  * Only while the page stays the same: when the page changes, the bar is at its new places in the first frame.
  */
-function useTabMoves(box: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLElement | null>, lit: Lit) {
+function useTabMoves(box: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLElement | null>, lit: Lit, ready = true) {
   const before = useRef<{ lit: Lit; width: number; items: Map<string, Placed> }>(undefined);
+  const own = useRef(new Map<HTMLElement, Animation>());
+  useLayoutEffect(() => () => {
+    for (const [el, anim] of own.current) {
+      anim.onfinish = anim.oncancel = null;
+      anim.cancel();
+      delete el.dataset.moving;
+    }
+    own.current.clear();
+  }, []);
   useLayoutEffect(() => {
     const root = box.current;
-    if (!root) return void (before.current = undefined);
+    if (!root || !ready || !root.clientWidth) return void (before.current = undefined);
     const was = before.current;
     const width = root.clientWidth;
+    const list = root.querySelector<HTMLElement>('[data-part=tabs]');
+    const scroll = list?.scrollLeft ?? 0;
     const items: [string, HTMLElement, boolean][] = [
       ...[...root.querySelectorAll<HTMLElement>('.tab')].flatMap((el) => {
         const id = el.querySelector<HTMLElement>('[data-tab]')?.dataset.tab;
@@ -175,20 +187,27 @@ function useTabMoves(box: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLE
     ];
     const live = new Map<HTMLElement, number>();
     for (const [, el] of items) {
+      const prev = own.current.get(el);
+      if (!prev) continue;
       const x = parseFloat(getComputedStyle(el).translate) || 0;
       if (x) live.set(el, x);
-      for (const anim of el.getAnimations()) anim.cancel();
+      prev.onfinish = prev.oncancel = null;
+      prev.cancel();
+      own.current.delete(el);
+      delete el.dataset.moving;
     }
     const origin = root.getBoundingClientRect();
     const now = new Map<string, Placed>(
       items.map(([key, el, tab]) => {
         const rect = el.getBoundingClientRect();
-        return [key, { el, tab, left: rect.left - origin.left, top: rect.top - origin.top, width: rect.width, height: rect.height }];
+        const inList = !!list?.contains(el);
+        return [key, { el, tab, inList, left: rect.left - origin.left + (inList ? scroll : 0), top: rect.top - origin.top, width: rect.width, height: rect.height }];
       }),
     );
     before.current = { lit, width, items: now };
     if (was && was.lit !== lit) ghosts.current?.replaceChildren();
-    const timed = was && was.lit === lit && was.width === width ? moving() : undefined;
+    const sameKeys = !!was && was.items.size === now.size && [...now.keys()].every((key) => was.items.has(key));
+    const timed = was && was.lit === lit && was.width === width && !sameKeys ? moving() : undefined;
     if (!was || !timed) return;
     for (const [key, { el, tab, left }] of now) {
       const from = was.items.get(key);
@@ -196,20 +215,26 @@ function useTabMoves(box: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLE
         const dx = from.left + (live.get(el) ?? 0) - left;
         if (Math.abs(dx) >= 1) {
           const glide = el.animate([{ translate: `${dx}px 0` }, { translate: '0 0' }], timed('settle', 'out'));
-          if (tab) {
-            el.dataset.moving = '';
-            glide.onfinish = glide.oncancel = () => delete el.dataset.moving;
-          }
+          own.current.set(el, glide);
+          if (tab) el.dataset.moving = '';
+          glide.onfinish = glide.oncancel = () => {
+            if (own.current.get(el) === glide) own.current.delete(el);
+            delete el.dataset.moving;
+          };
         }
       } else if (tab) {
-        el.animate([{ opacity: 0 }, { opacity: 1 }], timed('settle', 'out'));
+        const enters = el.animate([{ opacity: 0 }, { opacity: 1 }], timed('settle', 'out'));
+        own.current.set(el, enters);
+        enters.onfinish = enters.oncancel = () => {
+          if (own.current.get(el) === enters) own.current.delete(el);
+        };
       }
     }
-    const list = root.querySelector<HTMLElement>('[data-part=tabs]');
     const clip = list ? list.getBoundingClientRect().right - origin.left : width;
-    for (const [key, { el, tab, left, top, width: w, height: h }] of was.items) {
+    for (const [key, { el, tab, inList, left, top, width: w, height: h }] of was.items) {
       if (!tab || now.has(key) || !ghosts.current) continue;
-      if (left + w <= 0 || left >= clip) continue;
+      const at = inList ? left - scroll : left;
+      if (at + w <= 0 || at >= clip) continue;
       const ghost = el.cloneNode(true) as HTMLElement;
       delete ghost.dataset.moving;
       for (const node of [ghost, ...ghost.querySelectorAll<HTMLElement>('[data-tab], [data-lit], [id], [aria-current]')]) {
@@ -221,7 +246,7 @@ function useTabMoves(box: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLE
       }
       Object.assign(ghost.style, {
         position: 'absolute',
-        left: `${left}px`,
+        left: `${at}px`,
         top: `${top}px`,
         width: `${w}px`,
         height: `${h}px`,
@@ -283,7 +308,7 @@ export function Tabs({ day, hands, apart, lit, letters, open, close, leave, crea
         open={(pointer) => open('day', pointer)}
       />
       <div ref={handsBox} data-part="hands" className="relative" style={{ '--n': count, '--beside': rest || 0.001 } as CSSProperties}>
-        <span ref={ghosts} aria-hidden data-part="tab-ghosts" className="pointer-events-none absolute inset-0 overflow-hidden" />
+        <span ref={ghosts} aria-hidden inert data-part="tab-ghosts" className="pointer-events-none absolute inset-0 overflow-hidden" />
         {hands.length > 0 && (
           <div ref={list} data-part="tabs">
             {hands.map((hand, i) => {
@@ -385,7 +410,7 @@ export function ThumbTabs({ day, hands, apart, lit, open, close, leave, create, 
   const first = useRef<HTMLButtonElement>(null);
   const at = hands.findIndex(({ id }) => id === lit);
   if (at >= 0 && recent !== lit) keep(lit);
-  useTabMoves(bar, ghosts, lit);
+  useTabMoves(bar, ghosts, lit, width > 0);
   const large = scale > 1.3;
   const fit = (more: boolean) =>
     fitting({ width, scale, count: hands.length, at: at < 0 ? hands.findIndex(({ id }) => id === recent) : at, page: !!apart, more });
@@ -404,7 +429,7 @@ export function ThumbTabs({ day, hands, apart, lit, open, close, leave, create, 
   };
   return (
     <nav ref={bar} aria-label="Travaux ouverts" data-part="thumb" data-large={large || undefined} className="relative">
-      <span ref={ghosts} aria-hidden data-part="tab-ghosts" className="pointer-events-none absolute inset-0 overflow-hidden" />
+      <span ref={ghosts} aria-hidden inert data-part="tab-ghosts" className="pointer-events-none absolute inset-0 overflow-hidden" />
       <Letters part={letters} />
       <Place
         id="day"

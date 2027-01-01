@@ -11,6 +11,7 @@ import type { Tool } from '#components/tool-menu';
 import { observedAgents, type AgentExactRef } from './agents';
 import { present, type Question, type Target } from './board';
 import { keyOf, pullKey, spaces, spacesOf, type Reading, type Space } from './desktop';
+import { composing } from './dialogue';
 import { pullHeading, shortName, wholeName } from './names';
 import { host } from './phone';
 import { Ring } from './Ring';
@@ -334,7 +335,7 @@ export function Palette({
                 placeholder="Un travail, un projet, une vue ou un agent"
                 className="h-10 pl-9 text-base phone:h-11"
                 onKeyDown={(event) => {
-                  if (event.key !== 'Enter' || event.nativeEvent.isComposing || shown.length > 0 || !create || !query.trim()) return;
+                  if (event.key !== 'Enter' || composing(event.nativeEvent) || shown.length > 0 || !create || !query.trim()) return;
                   event.preventDefault();
                   create(query.trim());
                 }}

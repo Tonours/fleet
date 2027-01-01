@@ -668,7 +668,28 @@ test('The search begins with À toi, Sans toi, Finis, and Enter on nothing start
   await find(page, 'Réparer le filtre des factures');
   await expect(palette(page).getByRole('option')).toHaveCount(0);
   await expect(palette(page).getByRole('status')).toHaveText('Rien ne porte ce nom. Entrée en fait un nouveau travail.');
+  // WebKit IME leaves only keyCode 229 on Enter: composition never starts a new work.
+  await box(page).evaluate((el) => {
+    const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'keyCode', { value: 229 });
+    el.dispatchEvent(event);
+  });
+  await expect(palette(page)).toBeVisible();
   await page.keyboard.press('Enter');
   await expect(palette(page)).toHaveCount(0);
-  await expect(page.getByRole('form', { name: 'Nouveau travail' }).getByLabel('Demande')).toHaveValue('Réparer le filtre des factures');
+  const field = page.getByRole('form', { name: 'Nouveau travail' }).getByLabel('Demande');
+  await expect(field).toHaveValue('Réparer le filtre des factures');
+
+  // An existing non-blank draft is never replaced by Enter on an empty search.
+  await field.fill('Garder ce brouillon précis');
+  await page.keyboard.press('Control+k');
+  await box(page).fill('Un tout autre travail');
+  await expect(palette(page).getByRole('option')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(palette(page)).toHaveCount(0);
+  await expect(field).toHaveValue('Garder ce brouillon précis');
+  const stored = await page.evaluate(() =>
+    Object.entries(localStorage).find(([k]) => k.endsWith(':order:draft'))?.[1] ?? '',
+  );
+  expect(stored).toContain('Garder ce brouillon précis');
 });

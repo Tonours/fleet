@@ -238,3 +238,102 @@ test('a link to an order keeps the way back from an agent and from another order
   await goBack(page);
   await leaves(page, 'Aujourd’hui');
 });
+
+test('order and agent links never pile up trail entries, drop closed tabs, survive new work and agent detours, and keep search origin', { tag: '@flow' }, async ({ page }) => {
+  await pocket(page);
+  const dark = order('dark', 'building', now, { title: 'Thème sombre', threadId: 't-dark' });
+  const exporter = order('export', 'building', now, { title: 'Exporter', threadId: 't-export' });
+  await day(page, {
+    today: true,
+    asks: [],
+    subjects: [
+      { ...search, said: 'Regarde `dark` avant de fusionner.' },
+      { ...portal, id: 't-export', agent: 'Iris', slug: 'export', state: 'working', said: 'Dépend de `dark`.' },
+      { ...portal, id: 't-dark', agent: 'Zora', slug: 'dark', state: 'working', said: 'Voir `t2` et `export`.' },
+    ],
+    prepare(chat) {
+      Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: [dark, exporter] });
+    },
+  });
+
+  // H2: agent <-> order round trips never accumulate duplicate Chief entries.
+  await find(page, 'Nora');
+  await expect(name(page)).toHaveText('Nora');
+  for (let i = 0; i < 3; i++) {
+    await page.getByRole('link', { name: 'Ouvrir l’ordre Thème sombre' }).first().tap();
+    await expect(page.locator('nav [data-lit]')).toContainText('Thème sombre');
+    if (i === 2) break;
+    const talk = page.getByRole('button', { name: 'Échange', exact: true });
+    if (await talk.isVisible()) await talk.tap();
+    await page.getByRole('link', { name: /Nora|t2/ }).first().tap();
+    await expect(name(page)).toHaveText('Nora');
+  }
+  await expect.poll(() => page.evaluate(() => history.state?.entries ?? 0)).toBeLessThanOrEqual(3);
+  await goBack(page);
+  await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
+  await goBack(page);
+  await expect(name(page)).toHaveText('Nora');
+  await goBack(page);
+  await expect(here(page)).toHaveText(/^Aujourd’hui/);
+
+  // M1a: X -> link Y -> Nouveau travail -> Back leaves no dead press.
+  await page.locator('[data-work]').filter({ hasText: 'Exporter' }).getByRole('button').first().tap();
+  await expect(page.getByRole('heading', { level: 1, name: 'Exporter' })).toBeVisible();
+  await page.getByRole('button', { name: 'Échange', exact: true }).tap();
+  await page.getByRole('link', { name: 'Ouvrir l’ordre Thème sombre' }).first().tap();
+  await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
+  await page.locator('nav [data-part=new-work]').tap();
+  await expect(page.getByRole('form', { name: 'Nouveau travail' })).toBeVisible();
+  await goBack(page);
+  await expect(page.getByRole('list', { name: 'Ordres' })).toBeVisible();
+  await goBack(page);
+  await expect(here(page)).toHaveText(/^Aujourd’hui/);
+
+  const openTalk = async () => {
+    const talk = page.getByRole('button', { name: 'Échange', exact: true });
+    if (await talk.isVisible()) await talk.tap();
+  };
+
+  // M1b: X -> link Y -> agent -> close agent keeps X on the next Back.
+  await page.locator('[data-work]').filter({ hasText: 'Exporter' }).getByRole('button').first().tap();
+  await expect(page.locator('nav [data-lit]')).toContainText('Exporter');
+  await openTalk();
+  await page.getByRole('link', { name: 'Ouvrir l’ordre Thème sombre' }).first().tap();
+  await expect(page.locator('nav [data-lit]')).toContainText('Thème sombre');
+  await openTalk();
+  await page.getByRole('link', { name: /Nora|t2/ }).first().tap();
+  await expect(name(page)).toHaveText('Nora');
+  await goBack(page);
+  await expect(page.locator('nav [data-lit]')).toContainText('Thème sombre');
+  await goBack(page);
+  await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
+  await goBack(page);
+  await expect(page.locator('nav [data-lit]')).toContainText('Exporter');
+  await goBack(page);
+  await expect(page.getByRole('heading', { level: 1, name: 'Exporter' })).toBeVisible();
+  await goBack(page);
+  await expect(here(page)).toHaveText(/^Aujourd’hui/);
+
+  // M2: closing X from the bar drops X from the trail so Back does not reopen a closed order.
+  await page.locator('[data-work]').filter({ hasText: 'Exporter' }).getByRole('button').first().tap();
+  await expect(page.locator('nav [data-lit]')).toContainText('Exporter');
+  await openTalk();
+  await page.getByRole('link', { name: 'Ouvrir l’ordre Thème sombre' }).first().tap();
+  await expect(page.locator('nav [data-lit]')).toContainText('Thème sombre');
+  await page.locator('nav [data-tab=others]').tap();
+  await page.getByRole('dialog', { name: 'Travaux ouverts' }).getByRole('button', { name: /Fermer l’onglet Exporter/ }).tap();
+  await goBack(page);
+  await expect(page.locator('nav [data-lit]')).toContainText('Thème sombre');
+  await goBack(page);
+  await expect(here(page)).toHaveText(/^Aujourd’hui/);
+
+  // L5: opening an in-hand order via search from another order returns to that order on Back.
+  await page.locator('[data-work]').filter({ hasText: 'Exporter' }).getByRole('button').first().tap();
+  await expect(page.locator('nav [data-lit]')).toContainText('Exporter');
+  await find(page, 'Thème sombre');
+  await expect(page.locator('nav [data-lit]')).toContainText('Thème sombre');
+  await goBack(page);
+  await expect(page.locator('nav [data-lit]')).toContainText('Exporter');
+  await goBack(page);
+  await leaves(page, 'Aujourd’hui');
+});

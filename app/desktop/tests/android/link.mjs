@@ -169,19 +169,27 @@ async function closeKeyboard(release = false) {
 const message = '[data-part=composer] textarea';
 /** The IME still covers part of the window. A tap goes to the field where it is drawn now. */
 async function turnBack() {
-  let full = 0;
+  const field = () => page.evaluate(`(() => {
+    const field = document.querySelector('${message}');
+    return { height: innerHeight, clips: !!document.querySelector('[data-clips]'),
+      folded: !!field.closest('[data-compact]'), top: field.getBoundingClientRect().top, held: document.activeElement === field };
+  })()`);
+  let prior;
   let since = 0;
-  await until('a page that keeps its height', async () => {
-    const height = await page.evaluate('innerHeight');
-    if (height !== full) [full, since] = [height, Date.now()];
-    return Date.now() - since > 1000;
+  const before = await until('a page and field at rest', async () => {
+    const now = await field();
+    if (now.clips || now.folded) prior = undefined;
+    else if (!prior || now.height !== prior.height || Math.abs(now.top - prior.top) >= 1) [prior, since] = [now, Date.now()];
+    return prior && Date.now() - since > 1000 && now;
   });
+  const full = before.height;
   const top = () => page.evaluate(`document.querySelector('${message}').getBoundingClientRect().top`);
+  // The keyboard listener can fold the composer before the event reaches this observer.
   await page.evaluate(`window.beforeKeyboard = undefined, addEventListener('fleet:keyboard', ({ detail }) => {
     window.beforeKeyboard = { start: document.querySelector('${message}').getBoundingClientRect().top, time: detail.time, to: detail.to };
   }, { once: true })`);
   await page.touch('textbox', /^Message à Fleet$/);
-  const before = await until('the field on its way up with the page still whole', async () => {
+  const movingFrom = await until('the field on its way up with the page still whole', async () => {
     /** Read at once: the way goes on between two questions. */
     const now = await page.evaluate(`({
       ...window.beforeKeyboard, height: innerHeight, clips: !!document.querySelector('[data-clips]'),
@@ -195,12 +203,9 @@ async function turnBack() {
   const tapped = async () => {
     // At 20× animation duration, wait for the full viewport and the field in the same frame.
     await until('back where it started', async () => {
-      const now = await page.evaluate(`(() => {
-        const field = document.querySelector('${message}');
-        return { height: innerHeight, clips: !!document.querySelector('[data-clips]'), top: field.getBoundingClientRect().top, held: document.activeElement === field };
-      })()`);
-      if (now.height === full && !now.clips && Math.abs(now.top - before) < 2) return true;
-      throw new Error(JSON.stringify({ full, before, ...now }));
+      const now = await field();
+      if (now.height === full && !now.clips && !now.folded && Math.abs(now.top - before.top) < 2) return true;
+      throw new Error(JSON.stringify({ before, now }));
     }, 40_000);
     await openKeyboard();
     const up = await top();
@@ -211,9 +216,9 @@ async function turnBack() {
         return { height: innerHeight, clips: !!document.querySelector('[data-clips]'), top, x: left + width / 2, y: top + height - 3 };
       })()`);
       /** It goes down: near its end, and by its lower edge, the finger has the longest before the field has left it. */
-      if (now.height === full && now.clips && now.top >= up + (before - up) * 0.75) return { x: now.x, y: now.y };
-      if (now.height === full && !now.clips && Math.abs(now.top - before) < 2) return 'missed';
-      throw new Error(JSON.stringify({ full, up, before, ...now }));
+      if (now.height === full && now.clips && now.top >= up + (movingFrom - up) * 0.75) return { x: now.x, y: now.y };
+      if (now.height === full && !now.clips && Math.abs(now.top - before.top) < 2) return 'missed';
+      throw new Error(JSON.stringify({ full, up, movingFrom, ...now }));
     });
     if (point === 'missed') return point;
     await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });

@@ -280,6 +280,7 @@ The first work stands open. A question shows with its answers, as in [Fleet](#de
 - **Without Fleet**, the day keeps its last reading with its hour. It no longer says since when a work waits, nor that others go on.
 - **An order that you suspended** is not there, unless something of it still waits for you. **Usine** keeps it.
 - **À ton retour**, at the foot of the day or in search (`Ctrl K`), groups what waits by project. It then lists what moved since your last reading and what the Chief settled meanwhile. The conversation with the Chief stays beside it.
+- **Ce soir**, at the foot of the day or in search, says what stops tonight without you under **Avant de partir**, with **Relancer** when Fleet can retry an order. **Cette nuit** has what goes on alone, and **Fait** the orders closed today. Rows stay in place while you act on them.
 
 ## Fleet
 

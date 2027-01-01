@@ -85,6 +85,7 @@ import { useCorrectionCounts } from './corrections';
 import { Conversation } from './Conversation';
 import { Back } from './ReturnPage';
 import { ChiefPage } from './ChiefPage';
+import { Evening } from './Evening';
 import type { ChiefAttentionState, ChiefOps } from './Tracking';
 import { Stage, Today } from './Day';
 import { Machine } from './Machine';
@@ -522,6 +523,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     ...(checks ? [{ label: 'Accès par dépôt', detail: machines[props.target], open: () => acts.current.toMachine({ part: 'access' }, true), disabled: props.disabled }] : []),
     ...(d.dialogue ? [{ label: 'Ce qu’il fait pour toi', detail: 'Le Chief', open: () => acts.current.toChiefPage(true) }] : []),
     { label: spaces.back, detail: spaces.day, open: () => acts.current.toBack(true) },
+    { label: spaces.evening, detail: spaces.day, open: () => acts.current.toEvening(true) },
     ...tools.slice(2),
   ];
 
@@ -894,7 +896,7 @@ export const Workspace = memo(function Workspace(props: Props) {
           ? [...behind.filter((one) => one.space !== 'chief'), { space: 'chief' as const, tab: left }]
           : behind;
       const kept = origin.filter((one) => !(one.space === to && one.tab === work));
-      const stayed = from === 'chief' || from === 'settled' || from === 'back' || (from === 'factory' && left !== work) || wasExchange;
+      const stayed = from === 'chief' || from === 'settled' || from === 'back' || from === 'evening' || (from === 'factory' && left !== work) || wasExchange;
       setTrail([...kept, stayed ? { ...here, linked: true } : here]);
     } else {
       const exact = behind.findIndex((one) => one.space === to && one.tab === work);
@@ -938,6 +940,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const toMachine = (list?: Wanted, searched = false) => toSheet('machine', searched && unchecked, list);
   const toChiefPage = (searched = false) => toSheet('settled', searched && unchecked);
   const toBack = (searched = false) => toSheet('back', searched && unchecked);
+  const toEvening = (searched = false) => toSheet('evening', searched && unchecked);
 
   /** What waits shows from its first line, with its keys. On one page it comes after all that was said. */
   function toRequest(item?: Waiting, decision?: Held, quiet = false) {
@@ -1051,8 +1054,9 @@ export const Workspace = memo(function Workspace(props: Props) {
   function openWork(work: Work, searched = false) {
     const { leads } = work;
     const held = leads.to === 'request' ? undefined : same(inHand.tabs, work);
+    const subSheet = space === 'back' || space === 'evening';
     if (held && !(searched && (leads.to === 'pull' || leads.to === 'agent'))) openTab(held.id, { space, tab });
-    else if (leads.to === 'order') openOrder({ id: leads.id });
+    else if (leads.to === 'order') openOrder({ id: leads.id }, undefined, subSheet);
     else if (leads.to === 'agent') inspectAgent({ exactRef: leads.ref }, searched);
     else if (leads.to === 'pull') follow({ space: leads.space, target: leads.target }, work);
     else {
@@ -1121,7 +1125,11 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (agent) pages.open(agent, false, from, undefined, was?.focus);
       else pages.miss({ id, thread, name }, from);
     }
-    setTrail([...(from.space === 'day' ? [] : [from]), ...(page.to === 'agent' ? [] : [{ space: spaceOf(page), tab: id }])]);
+    const subSheet = from.space === 'back' || from.space === 'evening';
+    setTrail([
+      ...(from.space === 'day' ? [] : [from]),
+      ...(page.to === 'agent' ? [] : [{ space: spaceOf(page), tab: id, ...(subSheet && { linked: true }) }]),
+    ]);
   }
   function leaveTab() {
     if (shownTab.current === undefined) return;
@@ -1267,9 +1275,9 @@ export const Workspace = memo(function Workspace(props: Props) {
     } else if (d.dialogue) setRevealComposer(true);
   }
   /** A link and the menu keep the functions of an earlier drawing. */
-  const acts = useRef({ inspectAgent, openList, openOrder, openWork, reopen, toDay, toMachine, toChiefPage, toBack });
+  const acts = useRef({ inspectAgent, openList, openOrder, openWork, reopen, toDay, toMachine, toChiefPage, toBack, toEvening });
   useLayoutEffect(() => {
-    acts.current = { inspectAgent, openList, openOrder, openWork, reopen, toDay, toMachine, toChiefPage, toBack };
+    acts.current = { inspectAgent, openList, openOrder, openWork, reopen, toDay, toMachine, toChiefPage, toBack, toEvening };
   });
   /** An alert of the phone leads to the day of an app that is already open (`MainActivity.kt`). */
   useEffect(() => {
@@ -1455,8 +1463,10 @@ export const Workspace = memo(function Workspace(props: Props) {
         // The day and the Chief's page are drawn again each time: their rows are other elements.
         const row = sheet && left?.focus?.closest<HTMLElement>('[data-work]')?.dataset.work;
         const settledRow = sheet && !row && left?.focus?.closest<HTMLElement>('[data-decided]')?.dataset.decided;
+        const pick = left?.focus?.hasAttribute('data-act') ? '[data-act]' : left?.focus?.hasAttribute('data-title') ? '[data-title]' : 'button';
         const last = row
-          ? page.querySelector<HTMLElement>(`[data-work="${CSS.escape(row)}"] button`)
+          ? (page.querySelector<HTMLElement>(`[data-work="${CSS.escape(row)}"] ${pick}`) ??
+            page.querySelector<HTMLElement>(`[data-work="${CSS.escape(row)}"] button`))
           : settledRow
             ? page.querySelector<HTMLElement>(`[data-decided="${CSS.escape(settledRow)}"] button`)
             : left?.focus;
@@ -1483,7 +1493,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     came.current = space;
     if (from === space) return;
     const split = main.current?.closest('[data-part=split]');
-    const places: Space[] = [...all, 'machine', 'settled', 'back'];
+    const places: Space[] = [...all, 'machine', 'settled', 'back', 'evening'];
     arrive(sheet ? daySlot : space === 'factory' ? factorySlot : roomy ? split : split?.firstElementChild, places.indexOf(space) > places.indexOf(from));
   }, [space]);
   /** The keys of the answers act as soon as the app opens. */
@@ -1995,7 +2005,10 @@ export const Workspace = memo(function Workspace(props: Props) {
       }
       open={openWork}
       repair={() => openOrder({})}
-      links={[{ label: spaces.back, open: () => toBack() }]}
+      links={[
+        { label: spaces.back, open: () => toBack() },
+        { label: spaces.evening, open: () => toEvening() },
+      ]}
       create={order}
       write={d.dialogue ? writeToChief : undefined}
     />,
@@ -2097,6 +2110,36 @@ export const Workspace = memo(function Workspace(props: Props) {
       open={openWork}
       repair={() => openOrder({})}
       openChiefPage={d.dialogue ? () => toChiefPage() : undefined}
+      write={d.dialogue ? writeToChief : undefined}
+    />,
+    daySlot,
+  );
+  const eveningPage = space === 'evening' && daySlot && createPortal(
+    <Evening
+      scope={props}
+      day={works}
+      acts={ofOrders}
+      hasOrders={!!orders}
+      ordersLoaded={!!factory.page}
+      closed={factory.past.rows}
+      hasMoreClosed={!!factory.past.next}
+      skew={factory.skew}
+      offline={!connection}
+      reading={reading}
+      whole={greeting.complete && (!orders || (!!factory.page && !factory.failure))}
+      visit={visit.count}
+      unfolded={unfolded}
+      heading={dayTitle}
+      strip={strip}
+      notes={
+        <>
+          {leftOut && <p>{leftOut}</p>}
+          {lacking}
+        </>
+      }
+      open={openWork}
+      openOrder={(id) => openOrder({ id }, undefined, true)}
+      repair={() => openOrder({})}
       write={d.dialogue ? writeToChief : undefined}
     />,
     daySlot,
@@ -2262,6 +2305,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       {machine}
       {chiefPage}
       {backPage}
+      {eveningPage}
       {factorySlot && orders && (complete || space === 'factory') && createPortal(
         <Tab active={space === 'factory'} from={from}>
           <Factory

@@ -1327,6 +1327,10 @@ impl Orders {
                             return Err(refused(waited.unwrap_or_else(|| unpushed(head, &here))));
                         }
                     }
+                    // Both APIs met a limit since the words were due: the try was not made.
+                    if pending::asked_nothing() {
+                        return self.status(thread);
+                    }
                     let said = (&json!(fields), here.as_str());
                     if self.keep(&order, &facts, said, (&unread, limit), kept)? {
                         on_record(&order.id);

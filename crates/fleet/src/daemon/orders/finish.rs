@@ -63,6 +63,10 @@ impl Orders {
     /// waits for GitHub to show it.
     pub(super) async fn finish(&self, id: &str) -> CallResult<bool> {
         self.mend(id).await?;
+        // Nothing else is done to a PR that is open where it should not be.
+        if astray(&self.storage.order_facts(id)?).is_some() {
+            return Ok(false);
+        }
         let Some(order) = self.storage.order(id)? else {
             return Ok(false);
         };

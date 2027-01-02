@@ -1,3 +1,6 @@
+use crate::harness::run::{
+    READ_COMMAND_BYTES, ReadCommandOptions, read_command_or_partial, read_command_up_to,
+};
 use crate::time::{iso_string, now_ms, parse_ms};
 use std::cell::{Cell, RefCell};
 
@@ -9,6 +12,8 @@ const RESET_MARGIN_MS: i64 = 5_000;
 pub const HORIZON_MS: i64 = 30 * 24 * 3_600_000;
 /// The least that GitHub asks to wait for under a secondary limit, when it gives no time.
 pub const SECONDARY_MS: i64 = 60_000;
+/// What the headers that `gh api -i` prints can take, on top of the body.
+pub const HEADER_BYTES: usize = 64 * 1024;
 
 /// The two APIs, which each have a budget of their own.
 #[derive(Clone, Copy)]
@@ -243,6 +248,46 @@ pub fn checked_on(
     }
 }
 
+/// Runs `gh` for a reader that keeps no limit itself. A failure carries what it had printed.
+/// One call of `gh api` shows its headers, for the time that comes with an error. Any other
+/// command has none to show, and `--paginate` would put the ones of each page in the answer.
+pub async fn read(
+    gh: &str,
+    args: &[String],
+    timeout_ms: u64,
+    options: &ReadCommandOptions,
+    log: impl Fn(&str),
+) -> Result<String, (String, String)> {
+    let paged = args.iter().any(|arg| arg == "--paginate");
+    if args.first().is_none_or(|first| first != "api") || paged {
+        let read = read_command_or_partial(gh, args, timeout_ms, Some(options)).await;
+        return read.map_err(|(error, partial)| {
+            let _ = checked(Err(error.clone()), log);
+            (error, partial)
+        });
+    }
+    let api = if args.get(1).is_some_and(|path| path == "graphql") {
+        Api::Graph
+    } else {
+        Api::Rest
+    };
+    let mut args = args.to_vec();
+    args.push("-i".into());
+    let most = READ_COMMAND_BYTES + HEADER_BYTES;
+    let read = read_command_up_to(gh, &args, timeout_ms, most, Some(options)).await;
+    let partial = match &read {
+        Err((_, printed)) => headed(printed).1.to_string(),
+        Ok(_) => String::new(),
+    };
+    match checked_on(api, read, log) {
+        Ok(body) if body.len() > READ_COMMAND_BYTES => Err((
+            format!("{gh} printed over {READ_COMMAND_BYTES} bytes"),
+            partial,
+        )),
+        read => read.map_err(|error| (error, partial)),
+    }
+}
+
 fn keep(error: &str, met: Option<(Api, Limit)>) {
     KEEPER.with_borrow(|keeper| {
         if let Some(keeper) = keeper {
@@ -258,6 +303,11 @@ pub fn hold(api: Api, until: i64) {
     USED_UP_UNTIL.set(held);
 }
 
+/// Whether an error is of a server that is out, and no limit of the account.
+pub fn server_out(error: &str) -> bool {
+    said(error).contains("HTTP 5") && limited(error).is_none()
+}
+
 /// Pauses the background reads when `error` is a limit of the account, until the time
 /// that `limit`, read from its headers, gives. The hourly budget of
 /// `api`, when it is used up too, holds the reads of that one alone, and so does the time
@@ -265,7 +315,7 @@ pub fn hold(api: Api, until: i64) {
 /// most background reads are GraphQL. The one of GraphQL holds them all.
 pub fn pause(error: &str, api: Option<Api>, limit: Option<Limit>, log: impl Fn(&str)) {
     let out = said(error).contains("HTTP 5");
-    let server = out && limited(error).is_none();
+    let server = server_out(error);
     let rest =
         !out && matches!(api, Some(Api::Rest)) && limit.is_some_and(|limit| !limit.secondary);
     if (server || rest)

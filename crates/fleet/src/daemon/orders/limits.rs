@@ -20,10 +20,12 @@ impl Held {
     }
 }
 
-/// The last limit of each API, then the one on every call of the account.
-type Slots = [Option<Held>; 3];
+/// The last limit of each API, the one on every call of the account, then the hourly one of
+/// GraphQL, which holds all the background reads and no call of an order through REST.
+type Slots = [Option<Held>; 4];
 
 const EVERY: usize = 2;
+const BACKGROUND: usize = 3;
 
 pub(super) fn not_kept(error: &std::io::Error) -> String {
     format!("orders: the limit of GitHub is not kept: {error}")
@@ -47,7 +49,7 @@ impl Limits {
             file,
         };
         for api in [Api::Graph, Api::Rest] {
-            for at in [api as usize, EVERY] {
+            for at in [api as usize, EVERY, BACKGROUND] {
                 if let Some(held) = limits.told(at) {
                     gh::hold(api, held.until);
                 }
@@ -57,7 +59,8 @@ impl Limits {
     }
 
     /// Keeps the times that came with an error, when it is a limit, no later than the
-    /// horizon: the one for every call, and the one of `api` alone. Two calls can be on
+    /// horizon: the one for every call, and the one of `api` alone, which the background
+    /// reads all wait for when it is the hourly one of GraphQL. Two calls can be on
     /// their way at once: the later of their times holds.
     pub fn note(&self, api: Api, unread: &Unread) -> std::io::Result<()> {
         let Some(limit) = unread.wait else {
@@ -66,9 +69,18 @@ impl Limits {
         let now = now_ms();
         let times = if limit.secondary {
             let every = limit.back.unwrap_or(now + SECONDARY_MS);
-            [(EVERY, Some(every)), (api as usize, limit.own)]
+            [
+                (EVERY, Some(every)),
+                (api as usize, limit.own),
+                (BACKGROUND, None),
+            ]
         } else {
-            [(EVERY, None), (api as usize, limit.back)]
+            let all = matches!(api, Api::Graph) && !gh::server_out(&unread.why);
+            [
+                (EVERY, None),
+                (api as usize, limit.back),
+                (BACKGROUND, limit.back.filter(|_| all)),
+            ]
         };
         let mut moved = false;
         for (at, until) in times {
@@ -127,9 +139,11 @@ impl Limits {
         self.save()
     }
 
-    /// Whether GitHub wants no call at all now, whoever heard it.
-    pub fn no_call(&self) -> bool {
-        self.told(EVERY).is_some()
+    /// Whether neither API can be asked now.
+    pub fn all_held(&self) -> bool {
+        [Api::Graph, Api::Rest]
+            .into_iter()
+            .all(|api| self.held(api).is_some())
     }
 
     /// Why `api` is not asked now, if it is not.
@@ -248,7 +262,7 @@ mod tests {
         // The next daemon heard nothing itself.
         let next = std::thread::spawn(move || {
             let limits = Limits::open(file);
-            assert!(gh::no_call_until().is_none() && limits.no_call());
+            assert!(gh::no_call_until().is_none() && limits.all_held());
             assert!(gh::paused_on(Api::Graph) && gh::paused_on(Api::Rest));
             let back = |api| limits.held(api).and_then(|held| held.wait?.back);
             [back(Api::Graph), back(Api::Rest)]
@@ -264,7 +278,14 @@ mod tests {
             "HTTP/2.0 403 Forbidden\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {reset}\r\n\r\n{{}}"
         );
         let out = "HTTP/2.0 503 Service Unavailable\r\nRetry-After: 120\r\n\r\n{}";
+        // The hourly limit of GraphQL holds the background reads of both, and no order of REST.
         for (name, api, said, printed) in [
+            (
+                "graph",
+                Api::Graph,
+                "gh: API rate limit exceeded (HTTP 403)",
+                &*hourly,
+            ),
             (
                 "hourly",
                 Api::Rest,
@@ -279,7 +300,7 @@ mod tests {
             let holds = move |limits: &Limits| {
                 for one in [Api::Graph, Api::Rest] {
                     let same = one as usize == api as usize;
-                    assert_eq!(gh::paused_on(one), same, "{name}");
+                    assert_eq!(gh::paused_on(one), same || name == "graph", "{name}");
                     assert_eq!(limits.held(one).is_some(), same, "{name}");
                 }
             };
@@ -295,5 +316,21 @@ mod tests {
             let next = std::thread::spawn(move || holds(&Limits::open(next)));
             next.join().expect("held by the next daemon");
         }
+    }
+
+    #[test]
+    fn a_budget_used_up_under_a_secondary_limit_holds_no_other_read_of_the_next_daemon() {
+        let folder = tempfile::tempdir().expect("folder");
+        let file = folder.path().join("limits.json");
+        let mut unread = told(Some(now_ms() + 60_000), true);
+        unread.wait.as_mut().expect("a limit").own = Some(now_ms() + 600_000);
+        let noted = Limits::open(file.clone()).note(Api::Graph, &unread);
+        noted.expect("saved");
+        let next = std::thread::spawn(move || {
+            crate::time::skew_clock(61_000);
+            Limits::open(file);
+            [Api::Graph, Api::Rest].map(gh::paused_on)
+        });
+        assert_eq!(next.join().expect("read"), [true, false]);
     }
 }

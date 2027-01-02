@@ -9080,7 +9080,13 @@ fn what_rest_denies_or_shows_closed_is_refused_at_once() {
             ("/branches/main", gone, &same, Some("is gone")),
             ("/rules/", plan, &same, None),
             ("check-runs", LIMITED, &closed, Some("PR #7 is closed")),
-            ("/branches/main", LIMITED, &merged, Some("PR #7 is merged")),
+            // Its merge is read all the same, and closes the order.
+            (
+                "/branches/main",
+                LIMITED,
+                &merged,
+                Some("open the draft PR"),
+            ),
             ("check-runs", LIMITED, &same, None),
             ("check-runs", LIMITED, &fork, Some("open the draft PR")),
         ] {
@@ -9088,6 +9094,11 @@ fn what_rest_denies_or_shows_closed_is_refused_at_once() {
             line.hand_plan();
             let mut rest = line.rest();
             change(&mut rest);
+            let pull = &mut rest_of(&mut rest, "/pulls?")[0];
+            let merges = pull["merged_at"].is_string();
+            if merges {
+                pull["merge_commit_sha"] = json!(line.squash());
+            }
             let mut routes = vec![limited(&["api", "graphql"], now_ms() + 10 * MINUTE)];
             for (route, (path, _)) in rest_routes(&rest).into_iter().zip(&rest) {
                 routes.push(
@@ -9104,6 +9115,9 @@ fn what_rest_denies_or_shows_closed_is_refused_at_once() {
                     let error = told.expect_err(why);
                     assert!(error.message().contains(why), "{}", error.message());
                     assert!(line.facts("pending").is_empty(), "{why}");
+                    let order = line.env.storage.order(&line.id).expect("read");
+                    let order = order.expect("an order");
+                    assert_eq!(order.closed_at.is_some(), merges, "{why}");
                 }
                 None => {
                     let shown = told.expect("kept");
@@ -11200,5 +11214,201 @@ fn desktop_orders_passes_thread_terminal_and_paused_holds_through_page() {
             row_held(),
             json!({ "kind": "threadGone", "machine": "atelier" })
         );
+    });
+}
+
+/// Another reader of GitHub meets the hourly limit of `api`, which ends in ten minutes.
+fn another_reader_meets(api: Api) {
+    let limit = limited(&[], now_ms() + 10 * MINUTE);
+    let printed = limit["stdout"].as_str().expect("headers").to_string();
+    let read = Err((format!("gh failed: x\n{LIMITED}"), printed));
+    fleet::daemon::gh::checked_on(api, read, |_| {}).expect_err("a limit");
+}
+
+#[test]
+fn a_try_that_known_limits_keep_from_asking_anything_is_not_counted() {
+    run(async {
+        for what in ["before", "meanwhile", "graphql alone"] {
+            let line = Line::new(HANDED).await;
+            line.hand_plan();
+            let mut orders = line.orders();
+            line.keeps(&orders, "all pass").await;
+            for _ in 0..9 {
+                skew_clock(61 * MINUTE);
+                orders.sweep_soon().await.expect("sweep");
+            }
+            let tries = || line.facts("pending").last().expect("kept")["tries"].clone();
+            assert_eq!(tries(), 9, "one is left");
+            skew_clock(61 * MINUTE);
+            let both = || {
+                another_reader_meets(Api::Graph);
+                another_reader_meets(Api::Rest);
+            };
+            line.gh.forget_calls();
+            match what {
+                "before" => {
+                    both();
+                    orders.sweep_soon().await.expect("sweep");
+                }
+                "meanwhile" => {
+                    line.git_waits();
+                    orders = line.orders();
+                    let act = line.meanwhile(async { both() });
+                    let (swept, ()) = tokio::join!(orders.sweep_soon(), act);
+                    swept.expect("sweep");
+                }
+                // The API that is left is asked.
+                _ => {
+                    another_reader_meets(Api::Graph);
+                    line.only_rest(&line.rest(), now_ms() + 10 * MINUTE);
+                    orders.sweep_soon().await.expect("sweep");
+                    assert_eq!(line.facts("submit").len(), 1);
+                    skew_clock(16 * MINUTE);
+                    continue;
+                }
+            }
+            orders.sweep().await.expect("sweep");
+            assert!(line.gh.calls().is_empty(), "{what}");
+            assert!(line.facts("dropped").is_empty(), "{what}");
+            assert_eq!(tries(), 9, "{what}");
+
+            skew_clock(11 * MINUTE);
+            line.answer(&[line.pull(|_| {})]);
+            orders.sweep_soon().await.expect("sweep");
+            assert_eq!(line.facts("submit").len(), 1, "{what}");
+            skew_clock(16 * MINUTE);
+        }
+    });
+}
+
+impl Line {
+    /// Has git wait for [`Line::meanwhile`] before it names the repository.
+    fn git_waits(&self) {
+        let [taken, over] = self.barrier();
+        let script = format!(
+            "#!/bin/sh\ncase \"$*\" in *'remote get-url origin')\n: > '{}'\nwhile [ ! -e '{}' ]; do sleep 0.02; done;;\nesac\nexec '{}' \"$@\"\n",
+            taken.display(),
+            over.display(),
+            git_path()
+        );
+        let git = Path::new(&self.env.dir).join("git");
+        std::fs::write(&git, script).expect("script");
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&git, mode).expect("mode");
+    }
+}
+
+#[test]
+fn nothing_else_is_done_to_a_pr_that_is_not_back_in_draft() {
+    run(async {
+        for what in ["its base moved", "it is ready"] {
+            let line = Line::new(PROVEN).await;
+            line.hand_plan();
+            let orders = line.orders();
+            let [turns, back] = backs("other", false, &["ReadyForReviewEvent"]);
+            let mut no = back.clone();
+            no["stdout"] = json!(r#"{"data":null,"errors":[{"message":"no"}]}"#);
+            line.goes_astray(&orders, no.clone()).await;
+            let update = json!({"argv": ["api", "-X", "PUT"], "stdout": "{}"});
+            let moved = what == "its base moved";
+            if moved {
+                let seed = &line.made.seed;
+                git(seed, &["commit", "--quiet", "--allow-empty", "-m", "base"]);
+                git(seed, &["push", "--quiet", "origin", "HEAD:main"]);
+            }
+            let [id, opened] = opens(&line, 7, 0);
+            let routes = |back: Value| {
+                [
+                    id.clone(),
+                    opened.clone(),
+                    turns.clone(),
+                    back,
+                    update.clone(),
+                ]
+            };
+            github(&line, line.pull(|_| {}), &routes(no));
+            line.gh.forget_calls();
+            orders.sweep().await.expect("sweep");
+            assert_eq!(writes(&line), ["draft 7"], "{what}");
+            assert!(line.facts("mended").is_empty(), "{what}");
+            let shown = show(&orders, &line.id);
+            let missing: &[&str] = if moved { &["base.current"] } else { &[] };
+            for piece in shown["evidence"].as_array().expect("evidence") {
+                let name = piece["name"].as_str().expect("a name");
+                let given =
+                    ["given", "declared"].contains(&piece["state"].as_str().expect("state"));
+                assert_eq!(!given, missing.contains(&name), "{what}: {piece}");
+            }
+
+            // Once it is back, the order goes on.
+            github(&line, line.pull(|_| {}), &routes(back));
+            line.gh.forget_calls();
+            orders.sweep().await.expect("sweep");
+            let done = writes(&line);
+            assert_eq!(done.len(), 2, "{what}: {done:?}");
+            assert_eq!(done[0], "draft 7", "{what}");
+            let next = if moved { "update-branch" } else { "ready 7" };
+            assert!(done[1].contains(next), "{what}: {done:?}");
+        }
+    });
+}
+
+#[test]
+fn a_merge_that_rest_shows_closes_the_order_whatever_else_is_limited() {
+    run(async {
+        for (part, rules, state) in [
+            ("check-runs", true, "MERGED"),
+            ("/status?", true, "MERGED"),
+            ("/actions/runs", true, "MERGED"),
+            ("/branches/main", true, "MERGED"),
+            ("/rules/", true, "MERGED"),
+            ("check-suites", false, "MERGED"),
+            // Without the commit it landed on, no merge is proven.
+            ("no commit", true, ""),
+        ] {
+            let line = Line::new(PROVEN).await;
+            line.hand_plan();
+            let mut rest = line.rest();
+            if !rules {
+                *rest_of(&mut rest, "/rules/") = json!([]);
+            }
+            let merge = line.squash();
+            let pull = &mut rest_of(&mut rest, "/pulls?")[0];
+            pull["state"] = json!("closed");
+            pull["merged_at"] = json!("2999-01-02T00:00:00Z");
+            pull["merge_commit_sha"] = if state.is_empty() {
+                json!(null)
+            } else {
+                json!(merge)
+            };
+            let reset = now_ms() + 10 * MINUTE;
+            let mut routes = vec![limited(&["api", "graphql"], reset)];
+            for (route, (path, _)) in rest_routes(&rest).into_iter().zip(&rest) {
+                let limit = path.contains(part);
+                routes.push(if limit {
+                    limited(&["api", path], reset)
+                } else {
+                    route
+                });
+            }
+            line.gh.set(&json!({ "routes": routes }));
+            let orders = line.orders();
+            orders.sweep().await.expect("sweep");
+            let shown = show(&orders, &line.id);
+            if state.is_empty() {
+                assert_ne!(shown["phase"], "delivered", "{shown}");
+            } else {
+                assert_eq!(shown["phase"], "delivered", "{part}: {shown}");
+                assert_eq!(shown["pull"]["state"], state, "{part}");
+                let facts = shown["facts"].as_array().expect("facts");
+                let missing = &facts.last().expect("a fact")["body"]["missing"];
+                // What was read before the limit still counts, and nothing else passes.
+                assert_eq!(missing, &json!(["checks.required"]), "{part}");
+                let checks = shown["pull"]["checks"].as_array().expect("checks");
+                let passed = checks.iter().any(|check| check["state"] == "passed");
+                assert!(!passed, "{part}: {checks:?}");
+            }
+            skew_clock(16 * MINUTE);
+        }
     });
 }

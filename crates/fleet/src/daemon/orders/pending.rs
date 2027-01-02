@@ -9,6 +9,7 @@ use crate::daemon::socket::{CallError, CallResult};
 use crate::storage::db::{Order, OrderFact, Storage, StorageError};
 use crate::time::{iso_string, now_ms, parse_ms};
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::rc::Rc;
 
 const PENDING: &str = "pending";
@@ -18,6 +19,21 @@ const TRIES: u32 = 10;
 /// How long before it asks when GitHub does not say, doubled each time.
 const FIRST_MS: i64 = 60_000;
 const LONGEST_MS: i64 = 3_600_000;
+
+tokio::task_local! {
+    /// Whether the try that this task makes asked GitHub anything.
+    static ASKED: Cell<bool>;
+}
+
+/// Notes that GitHub is asked.
+pub(super) fn asks() {
+    let _ = ASKED.try_with(|asked| asked.set(true));
+}
+
+/// Whether this is a try that limits known before it kept from asking anything.
+pub(super) fn asked_nothing() -> bool {
+    ASKED.try_with(|asked| !asked.get()).unwrap_or(false)
+}
 
 /// Where the record says what became last of what the agent handed over.
 fn place(facts: &[OrderFact]) -> Option<usize> {
@@ -190,7 +206,7 @@ impl Orders {
             };
             let next = kept.body["next"].as_str().and_then(parse_ms);
             // A try that cannot be made is none: it would put the next one off.
-            if next.is_some_and(|next| next > now_ms()) || self.limits.no_call() {
+            if next.is_some_and(|next| next > now_ms()) || self.limits.all_held() {
                 continue;
             }
             // The one before took time: Fleet can have been paused or stopped.
@@ -200,10 +216,8 @@ impl Orders {
             let Some(thread) = self.storage.thread(&order.thread)? else {
                 continue;
             };
-            match self
-                .hand_over(&thread, Some(&kept.body["said"]), Some(kept))
-                .await
-            {
+            let again = self.hand_over(&thread, Some(&kept.body["said"]), Some(kept));
+            match ASKED.scope(Cell::new(false), again).await {
                 Ok(_) => {}
                 Err(CallError::Storage(error)) => return Err(CallError::Storage(error)),
                 Err(error) => self.give_back(&order.id, kept, error.message())?,

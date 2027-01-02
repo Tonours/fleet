@@ -5,9 +5,6 @@ use crate::daemon::{gh, threads::env_with_gh};
 use crate::harness::run::{READ_COMMAND_BYTES, ReadCommandOptions, read_command_up_to};
 use base64::prelude::*;
 
-/// What the headers that `gh api -i` prints can take, on top of the body.
-const HEADER_BYTES: usize = 64 * 1024;
-
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Remote {
     pub repository: Option<String>,
@@ -177,7 +174,7 @@ impl Proofs {
             gh_bin,
             &args,
             timeout_ms,
-            max_bytes + HEADER_BYTES,
+            max_bytes + gh::HEADER_BYTES,
             Some(&ReadCommandOptions {
                 health: self.db.health_recorder(),
                 cwd: None,

@@ -1268,6 +1268,7 @@ impl Orders {
         if let Some(held) = self.limits.held(api) {
             return Err(held);
         }
+        super::pending::asks();
         let mut args = vec!["api".to_string()];
         args.extend(asked);
         args.extend(["-i", "--hostname", "github.com"].map(String::from));
@@ -1470,13 +1471,16 @@ impl Orders {
         mut lists: Lists,
         pr: &Value,
     ) -> Result<Option<Told>, Unread> {
-        let merged = pr["state"] == "MERGED";
+        let (name, head) = (text(&pr["baseRefName"])?, text(&pr["headRefOid"])?);
+        if pr["state"] == "MERGED" {
+            let told = self.rest_merged(rest, lists, pr, (&name, &head)).await;
+            return told.map(Some);
+        }
         // An open PR may not be the one that speaks: another branch is not read.
-        if !merged && let Some(why) = lists.unread.take() {
+        if let Some(why) = lists.unread.take() {
             return Err(why);
         }
         let opened = lists.open();
-        let (name, head) = (text(&pr["baseRefName"])?, text(&pr["headRefOid"])?);
         let open = pr["state"] == "OPEN";
         let (commit, turns) = rest.commit(&head).await?;
         let base = rest.base(&name).await?;
@@ -1494,20 +1498,17 @@ impl Orders {
         }
         // The checks were asked by commit: only the PR says that it still is at it, and
         // only its base that nothing landed there meanwhile, and that it asks for the same.
-        // Another PR of the order can open or merge meanwhile, unless this one is merged.
-        let branch = text(&pr["headRefName"])?;
+        // Another PR of the order can open or merge meanwhile.
         let mut now = Lists::default();
         for one in &order.branches {
-            if !merged || *one == branch {
-                let prs = own(&rest.prs(one).await?, &order.created_at)?;
-                now.add(order, one, Ok(prs));
-            }
+            let prs = own(&rest.prs(one).await?, &order.created_at)?;
+            now.add(order, one, Ok(prs));
         }
         let spoken = speaks(&now.now, &now.earlier);
         let same = ["number", "state", "isDraft", "baseRefName", "headRefOid"]
             .iter()
             .all(|field| spoken.is_some_and(|now| now[field] == pr[field]))
-            && (merged || now.open() == opened)
+            && now.open() == opened
             && (!open || rest.base(&name).await? == base);
         Ok(same.then_some(Told {
             found,
@@ -1515,6 +1516,45 @@ impl Orders {
             running,
             rest: true,
         }))
+    }
+
+    /// The same for a PR that its list shows merged. That is final: what its checks and its
+    /// base say comes beside it, and holds back no delivery. What is not read is told as
+    /// unread, as when GraphQL gives it in part.
+    async fn rest_merged(
+        &self,
+        rest: &Rest<'_>,
+        mut lists: Lists,
+        pr: &Value,
+        (base, head): (&str, &str),
+    ) -> Result<Told, Unread> {
+        let (commit, turns) = match rest.commit(head).await {
+            Ok((commit, turns)) => (commit, Some(turns)),
+            Err(_) => {
+                let unread = serde_json::json!({ "contexts": null });
+                let commit = serde_json::json!({ "oid": head, "statusCheckRollup": unread });
+                (commit, None)
+            }
+        };
+        let base = rest.base(base).await.unwrap_or_default();
+        lists.fill(&pr["number"], base, commit);
+        let mut found = lists.read()?;
+        let mut running = false;
+        if let Some(Read { pull, commit, .. }) = &mut found
+            && pull.unruled.is_some()
+        {
+            let suites = match &turns {
+                Some(turns) => rest.suites(head, turns).await.ok(),
+                None => None,
+            };
+            running = count_all(pull, commit, suites.as_ref()).unwrap_or(false);
+        }
+        Ok(Told {
+            found,
+            base: None,
+            running,
+            rest: true,
+        })
     }
 
     /// The command that asks GitHub, and the repository of an order there.

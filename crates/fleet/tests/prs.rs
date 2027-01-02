@@ -3341,7 +3341,8 @@ fn a_clear_foreign_pr_gets_one_review_request_and_nothing_is_stored() {
                 "POST",
                 "repos/o/r/pulls/7/requested_reviewers",
                 "-f",
-                "reviewers[]=me"
+                "reviewers[]=me",
+                "-i"
             ])
         );
         for word in [
@@ -5900,4 +5901,60 @@ fn automatic_council_pins_one_run_and_reports_only_confirmed_approvals() {
     assert!(task.contains("CLEAN with an approval link means approved, and without one clean."));
     assert!(task.contains("fleet-review-result: "));
     assert!(task.contains("fleet thread done"));
+}
+
+const OUT: &str = "HTTP/2.0 503 Service Unavailable\r\nRetry-After: 120\r\n\r\n{}";
+
+#[test]
+fn a_server_that_is_out_holds_the_owner_pr_pass_for_the_time_it_gave() {
+    run(async {
+        let rig = rig(&["o/r"]);
+        rig.gh.set(&json!({ "routes": [{
+            "argv": ["api", "graphql"], "exit": 1, "stdout": OUT, "stderr": "gh: HTTP 503"
+        }] }));
+        rig.prs.pass().await.expect("pass");
+        assert!(gh::paused() && !gh::paused_on(gh::Api::Rest));
+        let asked = rig.gh.calls().len();
+        skew_clock(110_000);
+        rig.prs.pass().await.expect("pass");
+        assert_eq!(rig.gh.calls().len(), asked);
+        skew_clock(11_000);
+        assert!(!gh::paused());
+        rig.prs.pass().await.expect("pass");
+        assert!(rig.gh.calls().len() > asked);
+    });
+}
+
+#[test]
+fn only_one_call_of_gh_api_is_asked_for_its_headers() {
+    run(async {
+        let fake = fake_gh();
+        let told = "HTTP/2.0 200 OK\r\nA: b\r\n\r\n[1]";
+        fake.set(&json!({ "routes": [
+            {"argv": ["api", "many", "--paginate"], "stdout": "[2]"},
+            {"argv": ["api", "graphql"], "stdout": told, "stderr": "gh: no", "exit": 1},
+            {"argv": ["api", "big"], "stdout": "x".repeat(1024 * 1024 + 1)},
+            {"argv": ["api"], "stdout": told},
+            {"argv": ["pr"], "stdout": "done"},
+        ] }));
+        let binary = fake.binary.to_str().expect("path");
+        let options = fleet::harness::run::ReadCommandOptions::default();
+        let ask = async |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+            gh::read(binary, &args, 20_000, &options, |_| {}).await
+        };
+        assert_eq!(ask(&["api", "user", "--jq", ".x"]).await, Ok("[1]".into()));
+        assert_eq!(ask(&["api", "many", "--paginate"]).await, Ok("[2]".into()));
+        assert_eq!(ask(&["pr", "merge", "7"]).await, Ok("done".into()));
+        let (_, partial) = ask(&["api", "graphql"]).await.expect_err("an error");
+        assert_eq!(partial, "[1]", "what came with an error has no headers");
+        let (error, _) = ask(&["api", "big"]).await.expect_err("too long");
+        assert!(error.contains("printed over"), "{error}");
+        let calls = fake.calls();
+        let headed = calls.iter().map(|call| {
+            let args = call["argv"].as_array().expect("arguments");
+            args.contains(&json!("-i"))
+        });
+        assert_eq!(headed.collect::<Vec<_>>(), [true, false, false, true, true]);
+    });
 }

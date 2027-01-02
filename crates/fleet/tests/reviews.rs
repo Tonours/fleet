@@ -1709,3 +1709,25 @@ fn a_rate_limit_in_the_first_group_keeps_unread_heads_waiting() {
         t.reviews.stop().await;
     });
 }
+
+#[test]
+fn a_server_that_is_out_holds_the_poll_for_the_time_it_gave() {
+    run(async {
+        let t = setup(&[]);
+        let prs = [Pr::new(1, sha(1))];
+        let mut routes = vec![json!({
+            "argv": ["api", "graphql"],
+            "stdout": "HTTP/2.0 503 Service Unavailable\r\nRetry-After: 120\r\n\r\n{}",
+            "stderr": "gh: HTTP 503",
+            "exit": 1
+        })];
+        routes.extend(gh_routes(&prs));
+        t.gh.set(&json!({ "routes": routes }));
+        t.reviews.poll().await;
+        assert!(fleet::daemon::gh::paused());
+        let asked = t.gh.calls().len();
+        t.reviews.poll().await;
+        assert_eq!(t.gh.calls().len(), asked);
+        t.reviews.stop().await;
+    });
+}

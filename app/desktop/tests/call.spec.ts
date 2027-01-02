@@ -126,6 +126,75 @@ test('A work that takes an agent while it calls is the same one: it is not said 
   expect(await said()).toEqual(['Exporter les factures en CSV t’attend. Il ne manque que ta fusion.']);
 });
 
+test('A question that first appears in view on the day has one announcement of the count', { tag: '@flow' }, async ({ page }) => {
+  const asks: NonNullable<Setup['asks']> = [];
+  const { wait } = await busy(page, { asks });
+  await visit(page, 'Aujourd’hui');
+  const said = await heard(page);
+  asks.push(filters);
+  await wait();
+  await expect(request(page)).toBeInViewport({ ratio: 1 });
+  await expect(call(page)).toHaveCount(0);
+  await expect.poll(said).toEqual(['Une décision t’attend.']);
+  await place(page, 'Thème sombre').click();
+  await expect(lit(page)).toContainText('Thème sombre');
+  await expect(call(page)).toHaveCount(0);
+  await expect.poll(said).toEqual(['Une décision t’attend.']);
+});
+
+test('A question outside a low conversation calls in the row until it comes back into view on the day', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 460 });
+  const asks: NonNullable<Setup['asks']> = [];
+  const { wait } = await busy(page, { asks, prepare: (chat) => seedMessages(chat, 12) });
+  await visit(page, 'Aujourd’hui');
+  await page.locator('#main-pane [data-part=open-exchange]').click();
+  const day = page.locator('#day-pane');
+  await expect(day).toHaveAttribute('inert');
+  asks.push(filters);
+  await wait();
+  await expect(request(page)).toBeAttached();
+  await expect(request(page)).not.toBeVisible();
+  await expect(page.locator('.call-row').locator(call(page))).toHaveCount(1);
+  await opens(page).press('Enter');
+  await expect(day).not.toHaveAttribute('inert');
+  await expect(request(page)).toBeInViewport();
+  await expect(call(page)).toHaveCount(0);
+});
+
+for (const [width, height] of [[900, 650], [1440, 460], [390, 844]])
+  for (const keys of [true, false])
+    test(`The answer ${keys ? 'with' : 'without'} the keyboard stays above its act when a work begins to wait on the day, ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const text = 'La cause de la panne ? ' + 'Voici ce que chaque choix change pour les comptes invités. '.repeat(24);
+      const { wait } = await busy(page, { asks: [{ ...filters, text }] });
+      await visit(page, 'Aujourd’hui');
+      const held = request(page).getByRole('radio').first();
+      await held.check();
+      if (keys) await held.focus();
+      else await held.blur();
+      const room = (place = false) => held.evaluate(async (el, place) => {
+        const day = el.closest('[data-part=day]')!;
+        const act = day.querySelector('[data-part=request-acts]')!;
+        const row = el.closest('.choice-row')!;
+        const gap = () => act.getBoundingClientRect().top - row.getBoundingClientRect().bottom;
+        if (place) day.scrollTop += 8 - gap();
+        await new Promise(requestAnimationFrame);
+        return Math.round(gap());
+      }, place);
+      await expect
+        .poll(async () => {
+          await room(true);
+          return Math.abs((await room()) - 8);
+        })
+        .toBeLessThanOrEqual(1);
+      await wait('csv');
+      await expect(row(page, 'Exporter les factures en CSV')).toContainText('Il ne manque que ta fusion.');
+      await expect(call(page)).toHaveCount(0);
+      if (keys) await expect(held).toBeFocused();
+      else await expect(held).not.toBeFocused();
+      await expect.poll(() => room()).toBeGreaterThanOrEqual(0);
+    });
+
 test('After dismissal beside a machine, Enter leaves the composer at rest', { tag: '@flow' }, async ({ page }) => {
   const { wait } = await busy(page);
   await machine(page);

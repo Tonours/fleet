@@ -140,10 +140,11 @@ fn answer(state: &Mutex<Value>, call: &Call) -> Result<Reply, Reply> {
             return Err(refused(format!("no answer to {argv:?} in this test\n")));
         }
     }
+    // Longer than a test lets what it waits for take, and less than Fleet waits for `gh`.
     if let Some(file) = steered["awaits"].as_str() {
         let asked = Instant::now();
         while !Path::new(file).exists() {
-            if asked.elapsed() > Duration::from_secs(5) {
+            if asked.elapsed() > Duration::from_secs(20) {
                 return Err(refused(format!("{file} never came")));
             }
             std::thread::sleep(Duration::from_millis(20));

@@ -46,7 +46,20 @@ fn save(root: &Path, name: &str, data: &str) {
     fs::write(root.join(name), data).expect("write a file of the fixture");
 }
 
+/// Prints the headers before the body when they are asked for, as `gh api -i` does.
 pub fn answer(root: &Path, call: &Call) -> Reply {
+    let mut reply = body(root, call);
+    if reply.status == 0 && call.argv.iter().any(|arg| arg == "-i") {
+        let headers = "HTTP/2.0 200 OK\nContent-Type: application/json\r\n\r\n";
+        match &mut reply.raw_stdout {
+            Some(raw) => drop(raw.splice(0..0, headers.bytes())),
+            None => reply.stdout.insert_str(0, headers),
+        }
+    }
+    reply
+}
+
+fn body(root: &Path, call: &Call) -> Reply {
     let has = |name: &str| root.join(name).exists();
     let mut pull = parsed(root, "pull");
     let [command, path, ..] = call.argv.as_slice() else {
@@ -205,6 +218,14 @@ fn job_answer(root: &Path, call: &Call, rest: &str, mut pull: Value) -> Reply {
                 ..Reply::default()
             };
         }
+        if has("log_out") {
+            return Reply {
+                stdout: "HTTP/2.0 503 Service Unavailable\nRetry-After: 120\r\n\r\n{}".into(),
+                stderr: "gh: HTTP 503\n".into(),
+                status: 1,
+                ..Reply::default()
+            };
+        }
         if has("log_offline") || has("offline") {
             return Reply {
                 stderr: "gh: HTTP 503\n".into(),
@@ -288,6 +309,23 @@ fn job_answer(root: &Path, call: &Call, rest: &str, mut pull: Value) -> Reply {
     }
     if has("job_offline") || has("offline") {
         return failed();
+    }
+    if has(&format!("job_out_{rest}")) {
+        return Reply {
+            stdout: "HTTP/2.0 503 Service Unavailable\nRetry-After: 120\r\n\r\n{}".into(),
+            stderr: "gh: HTTP 503\n".into(),
+            status: 1,
+            ..Reply::default()
+        };
+    }
+    if has(&format!("job_held_{rest}")) {
+        // Less than Fleet waits for the call.
+        for _ in 0..500 {
+            if has("job_goes_on") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
     let job_path = root.join(format!("job_{rest}"));
     if job_path.exists() {

@@ -1143,19 +1143,15 @@ impl Prs {
 
     async fn gh(&self, args: &[&str]) -> Result<String, String> {
         let args: Vec<String> = args.iter().map(ToString::to_string).collect();
-        let read = read_command(
-            &self.deps.gh,
-            &args,
-            COMMAND_TIMEOUT_MS,
-            Some(&ReadCommandOptions {
-                health: self.deps.storage.health_recorder(),
-                cwd: None,
-                env: Some(env_with_gh()),
-                stdin: None,
-            }),
-        )
-        .await;
-        super::gh::checked(read, |line| self.log(line))
+        let options = ReadCommandOptions {
+            health: self.deps.storage.health_recorder(),
+            cwd: None,
+            env: Some(env_with_gh()),
+            stdin: None,
+        };
+        let log = |line: &str| self.log(line);
+        let read = super::gh::read(&self.deps.gh, &args, COMMAND_TIMEOUT_MS, &options, log);
+        read.await.map_err(|(error, _)| error)
     }
 
     async fn slug_of(&self, dir: &str, names: &RepoNames) -> Option<String> {
@@ -1956,6 +1952,8 @@ impl Prs {
                     }
                     match self.reviewer_email(&row.reviewer, &row.repo).await? {
                         Some(email) => email,
+                        // A limit says nothing of the email: it takes no try.
+                        None if super::gh::paused() => continue,
                         None => {
                             let tries = failed + 1;
                             if tries < EMAIL_TRIES {
@@ -2044,6 +2042,10 @@ impl Prs {
         let fresh = iso_string((self.now)() - REVIEWER_MISSING_MS);
         if let Some(found) = self.storage().reviewer_slack(login, &fresh)? {
             return Ok(Some(found.email));
+        }
+        // Another read of this pass can have met a limit.
+        if super::gh::paused() {
+            return Ok(None);
         }
         let org = repo.split('/').next().unwrap_or_default();
         let read = self

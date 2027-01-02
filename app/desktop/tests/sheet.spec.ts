@@ -359,6 +359,35 @@ for (const [width, height] of [[1440, 700], [390, 844]])
     await expect(change).not.toContainText('afterLogin.ts');
   });
 
+test('The other work on its files is told as of now, also beside a version that is kept', { tag: '@flow' }, async ({ page }) => {
+  const other = (number: number, title: string, file: string) => ({ kind: 'pr' as const, number, url: `https://github.com/atelier/portail/pull/${number}`, title, files: [file] });
+  const { chat, pull } = await read(page, ready({ overlaps: [other(8, 'Refaire la connexion', 'src/auth/afterLogin.ts')] }));
+  const change = part(page, 'Changement');
+  const others = change.getByRole('region', { name: 'Travaux voisins' }).getByRole('listitem');
+  await expect(others).toHaveText(['Refaire la connexion · PR #8 : src/auth/afterLogin.ts']);
+  await expect(change).toContainText('login.spec.ts');
+
+  pull.head = '2'.repeat(40);
+  pull.files = [changed('src/auth/returnTo.ts', {}, 'return')];
+  const came = second(ready({ overlaps: [other(9, 'Trier les routes', 'src/routes.ts')] }));
+  chat.factory.orders = [came];
+  await expect(next(page)).toBeVisible();
+  await expect(others).toHaveText(['Trier les routes · PR #9 : src/routes.ts']);
+  await poll(page);
+  await expect(version(page)).toContainText('Version 1');
+  await expect(change).toContainText('login.spec.ts');
+  await expect(change).not.toContainText('returnTo.ts');
+  await expect(act(page).getByRole('button', { name: 'Lire la version 2' })).toBeVisible();
+
+  chat.factory.orders = [{ ...came, overlaps: [] }];
+  await expect(others).toHaveCount(0);
+  await expect(version(page)).toContainText('Version 1');
+
+  await next(page).click();
+  await expect(version(page)).toHaveText(/^Version 2/);
+  await expect(change).toContainText('returnTo.ts');
+});
+
 for (const [how, one, then, reads, says] of [
   ['merges a version', ready(), second(ready()), 'Lire la version 2', 'Version 2 est là'],
   ['settles an objection to a version', contested(), second(contested()), 'Lire la version 2', 'Version 2 est là'],
@@ -1466,7 +1495,10 @@ test.describe('on a phone', () => {
     await pocket(page);
     await read(page, ready());
     const order = ['h1', '.order-who', '.order-steps', '.order-notes', '[data-step=result]', '.order-foot'];
-    await expect.poll(() => tops(page, order)).toEqual((await tops(page, order)).sort((a, b) => a - b));
+    await expect.poll(async () => {
+      const y = await tops(page, order);
+      return y.every((one, i) => i === 0 || y[i - 1] <= one);
+    }, 'one under the other').toBe(true);
     await expect.poll(() => sheet(page).locator('.order-foot').evaluate((el) => Math.round(document.querySelector('header:has(#bar)')!.getBoundingClientRect().top - el.getBoundingClientRect().bottom)), 'on the works in hand').toBe(0);
     await expect(part(page, 'Changement').getByText('more login'), 'its files are folded').toBeHidden();
 

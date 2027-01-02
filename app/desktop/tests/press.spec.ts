@@ -199,7 +199,13 @@ test('An answer is pressed like the rest, and what is off not at all', { tag: '@
 test('What is off says nothing under the pointer, whatever its kind', { tag: '@flow' }, async ({ page }) => {
   await factory(page);
   const kinds = new Set<string | null>();
-  for (const opens of [() => toProject(page), () => look(page, 'Exporter')]) {
+  const read = async () => {
+    await look(page, 'Exporter');
+    await expect(sheet(page).getByRole('button', { name: 'Relancer' })).toBeVisible();
+    /** It comes later and stands before that act, which would leave the places that are counted below. */
+    await expect(sheet(page).getByRole('button', { name: 'Échange' })).toBeVisible();
+  };
+  for (const opens of [() => toProject(page), read]) {
     await opens();
     for (const one of await page.locator('[data-variant]:visible').all()) {
       kinds.add(await one.getAttribute('data-variant'));
@@ -468,6 +474,7 @@ test('A list of choices looks pressed under the hand, and lets go when its menu 
   });
   await page.getByRole('button', { name: 'Nouveau travail' }).click();
   const pick = page.getByRole('combobox', { name: 'Projet' });
+  await expect(pick).toBeEnabled();
   const word = pick.locator('..');
   await press(page, pick);
   await expect(word).toHaveAttribute('data-press', '');
@@ -480,6 +487,7 @@ test('A list of choices looks pressed under the hand, and lets go when its menu 
   await list.locator('[data-reference]').first().click();
   await list.getByRole('radio', { name: /Refuser/ }).check();
   const reason = list.getByRole('combobox', { name: 'Raison' });
+  await expect(reason).toBeEnabled();
   await press(page, reason);
   await expect(reason).toHaveAttribute('data-press', '');
   await expect.poll(() => shade(reason)).toBe(over(shades.light.press));

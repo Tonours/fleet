@@ -925,11 +925,11 @@ test.describe('bar swipe on a phone (motion on)', () => {
     await setupPhone(page);
     await openWorksFromDay(page, ['Exporter les factures', 'Thème sombre']);
 
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -500, steps: 6, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { lockFirst: -12, dx: -380, steps: 6, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -500, steps: 6, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { lockFirst: -12, dx: -380, steps: 6, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 500, steps: 6, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { lockFirst: 12, dx: 380, steps: 6, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
   });
 });

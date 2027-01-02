@@ -170,8 +170,8 @@ const reply = '[data-part=message]';
 test('an owner who goes up slowly while a reply is written stays there, until they are back at its end', { tag: '@flow' }, async ({ page }) => {
   await full(page);
   const main = page.getByRole('main');
-  for (const rest of [700, 0]) {
-    expect(await climb(main, reply, [2, 1], { rest })).toEqual({ by: 12, left: 12 + 2 * 28 });
+  for (const [rest, busy] of [[700, 0], [0, 0], [0, 600], [700, 600]]) {
+    expect(await climb(main, reply, [2, 1], { rest, busy }), `a rest of ${rest} ms, busy for ${busy} ms`).toEqual({ by: 12, left: 12 + 2 * 28 });
     await roll(main, 60, 5);
   }
   expect(await climb(main, reply, [0])).toEqual({ by: -28, left: 0 });
@@ -1110,7 +1110,9 @@ for (const change of ['pause', 'offline', 'late', 'decision'] as const) {
     // The line above the field, or the one under the bar.
     const line = change === 'late' ? '[data-part=late] > *' : change === 'decision' ? '[data-part=ask-decision]' : '[data-part=stopped]';
     await page.addStyleTag({ content:
-      `body:has(${line}) #main-pane [data-part=opening]::after { content: ""; display: block; height: 150px }`,
+      `body:has(${line}) #main-pane [data-part=opening]::after { content: ""; display: block; height: 150px }
+      /* The line under the bar moves the whole page. Only what grows inside it is read here. */
+      [data-part=late][role=status] > * { display: none }`,
     });
     const height = (await priority.boundingBox())!.height;
     await afterWorkspaceResize(page);
@@ -1127,21 +1129,30 @@ for (const change of ['pause', 'offline', 'late', 'decision'] as const) {
   });
 }
 
-test('A line that comes over the page before its scroll is told moves nothing that is read', { tag: '@flow' }, async ({ page }) => {
+test('A line that comes over the page before it tells of its last scroll moves nothing that is read', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 640 });
-  const rig = await open(page, undefined, true, true);
-  seedMessages(rig.chat, 20);
-  await rig.refresh();
+  await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 20) });
   const row = page.locator('[data-part=message]').nth(7);
-  // In one task: the browser tells of the scroll in the next frame, before it tells of the sizes.
-  const y = await row.evaluate((el) => {
-    el.scrollIntoView({ block: 'start' });
-    const { top } = el.getBoundingClientRect();
-    document.querySelector<HTMLElement>('[data-part=late]')!.style.height = '41px';
-    return top;
-  });
+  await expect(row).toBeAttached();
   await afterWorkspaceResize(page);
-  expect(Math.abs((await row.boundingBox())!.y - y)).toBeLessThan(2);
+  const [over, was, is] = await row.evaluate(async (el) => {
+    const drawn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const top = () => el.getBoundingClientRect().top;
+    const main = el.closest('main')!;
+    await drawn();
+    const stood = main.getBoundingClientRect().top;
+    const line = document.createElement('p');
+    line.style.cssText = 'height: 41px; margin: 0';
+    document.addEventListener('scroll', () => document.querySelector('[data-part=late]')!.append(line), { capture: true, once: true });
+    el.scrollIntoView({ block: 'start' });
+    const was = top();
+    await drawn();
+    const over = main.getBoundingClientRect().top - stood;
+    await drawn();
+    return [over, was, top()];
+  });
+  expect(over, 'the page starts lower').toBe(41);
+  expect(Math.abs(is - was)).toBeLessThan(2);
 });
 
 test('A timezone change updates conversation dates on an otherwise identical poll', { tag: '@flow' }, async ({ page }) => {

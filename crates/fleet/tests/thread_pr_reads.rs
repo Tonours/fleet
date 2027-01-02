@@ -1760,3 +1760,17 @@ fn a_merged_pr_does_not_end_a_thread_whose_wake_waits_for_a_slot() {
         assert_eq!(t.env.thread("t2").state, ThreadState::Resolved);
     });
 }
+
+#[test]
+fn a_server_that_is_out_holds_the_reads_for_the_time_it_gave() {
+    run(async {
+        let t = setup_restarted().await;
+        let out = "HTTP/2.0 503 Service Unavailable\r\nRetry-After: 120\r\n\r\n{}";
+        let limit =
+            json!({"argv": ["api", "graphql"], "stdout": out, "stderr": "gh: HTTP 503", "exit": 1});
+        t.gh.set(&json!({ "prs": [], "routes": [limit] }));
+        t.sweep().await;
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql"]);
+    });
+}

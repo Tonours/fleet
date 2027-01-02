@@ -26,7 +26,7 @@ import { Opening } from '#components/chief';
 import { Notice } from '#components/notice';
 import { LostDecision } from '#components/lost-decision';
 import { Acts, Asked, prose } from '#components/request';
-import type { Tool } from '#components/tool-menu';
+import { forgetChosen, type Tool } from '#components/tool-menu';
 import { Find, mac } from '#components/spaces';
 import { StatusLabel } from '#components/status-label';
 import { Run, Stopped, type Stop } from '#components/stopped';
@@ -2207,7 +2207,8 @@ export const Workspace = memo(function Workspace(props: Props) {
       e.preventDefault();
       return;
     }
-    if (at.closest('input, select, [role=combobox], [role=listbox], [role=menu], [contenteditable=true]')) return;
+    /** A menu that leaves keeps the focus until it is gone, and takes no key any more. */
+    if (at.closest('input, select, [role=combobox], [role=listbox], [role=menu]:not([data-closed]), [contenteditable=true]')) return;
     if (space === 'agent' && (key === 'arrowup' || key === 'arrowdown') && !e.shiftKey) {
       if (steps.key(e)) e.preventDefault();
       return;
@@ -2256,8 +2257,13 @@ export const Workspace = memo(function Workspace(props: Props) {
     e.preventDefault();
   });
   useLayoutEffect(() => {
-    document.addEventListener('keydown', key);
-    return () => document.removeEventListener('keydown', key);
+    const listen = (e: KeyboardEvent) => {
+      const taken = e.defaultPrevented;
+      key(e);
+      if (!taken && e.defaultPrevented) forgetChosen();
+    };
+    document.addEventListener('keydown', listen);
+    return () => document.removeEventListener('keydown', listen);
   }, []);
 
   useLayoutEffect(() => {

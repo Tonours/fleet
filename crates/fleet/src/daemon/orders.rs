@@ -45,8 +45,11 @@ mod learning;
 mod replay;
 pub(crate) use learning::file_record;
 mod lessons;
+mod limits;
 mod look;
 mod page;
+pub(crate) mod pending;
+mod rest;
 mod review;
 mod signals;
 mod study;
@@ -70,6 +73,8 @@ const LOOKS_EACH: u64 = 3;
 /// An order whose checks run, or whose PR waits to be merged, is looked at each
 /// time: someone watches it.
 const SOON: Duration = Duration::from_secs(20);
+/// How many times a submission is judged again when what it was read on moved.
+const TURNS: usize = 3;
 /// How long a start waits for GitHub to say what its base requires.
 const FIRST_LOOK: Duration = Duration::from_secs(10);
 const MAX_RECIPE_BYTES: usize = 65_536;
@@ -396,6 +401,10 @@ fn installed_at(cli: &Path, data_dir: &Path) -> Option<Install> {
     None
 }
 
+fn unpushed(there: &str, here: &str) -> String {
+    format!("GitHub has {there} and this folder {here}: push, then run it again")
+}
+
 pub struct Orders {
     storage: Rc<Storage>,
     threads: Rc<Threads>,
@@ -416,6 +425,11 @@ pub struct Orders {
     looks: RefCell<HashMap<String, Result<(), String>>>,
     /// How many of these looks ended another way than the one before.
     turns: Cell<u64>,
+    /// When GitHub can be asked again.
+    limits: Rc<limits::Limits>,
+    /// How many submissions agents made, and the last one on record for each order.
+    said: Cell<u64>,
+    last_said: RefCell<HashMap<String, u64>>,
     /// For each order with no PR yet, the branch it starts from when it requires no check.
     bases: RefCell<HashMap<String, String>>,
     /// When this daemon started.
@@ -444,11 +458,21 @@ impl Orders {
         claude_home: &str,
         tools: OrderTools,
     ) -> Self {
+        let limits = Rc::new(limits::Limits::open(tools.data.join("github-limits.json")));
+        let (kept, log) = (Rc::downgrade(&limits), Rc::clone(&tools.log));
+        super::gh::kept_by(move |error, met| {
+            if let Some(Err(error)) = kept.upgrade().map(|limits| limits.hear(error, met)) {
+                log(&limits::not_kept(&error));
+            }
+        });
         Self {
             gh: tools.gh,
             git: tools.git,
             log: tools.log,
             stopping: tools.stopping,
+            limits,
+            said: Cell::default(),
+            last_said: RefCell::default(),
             // The reviewer and git run in other folders.
             data: std::path::absolute(&tools.data).unwrap_or(tools.data),
             lines: tools.lines,
@@ -604,7 +628,7 @@ impl Orders {
                 // What its base does not require is told now, not once the change is
                 // built. When GitHub does not answer, the next look tells it.
                 let look = tokio::time::timeout(FIRST_LOOK, self.look_at(&order));
-                if !super::gh::paused()
+                if !super::gh::secondary()
                     && let Ok(Ok(held)) = look.await
                 {
                     self.looked(&order.id, held);
@@ -692,7 +716,8 @@ impl Orders {
         if self.storage.paused()? {
             return Ok(());
         }
-        self.look_over(|_| true).await?;
+        self.hand_over_kept().await?;
+        self.look_over(|_| true, super::gh::secondary).await?;
         // A study that cannot start holds back nothing of the orders.
         if let Err(error) = self.study_due() {
             (self.log)(&format!("orders: study: {}", error.message()));
@@ -706,16 +731,26 @@ impl Orders {
         if self.storage.paused()? {
             return Ok(());
         }
-        self.look_over(|order| [OrderPhase::Checking, OrderPhase::Ready].contains(&order.phase))
+        self.hand_over_kept().await?;
+        // This one waits while either API is over its limit. REST takes several calls for
+        // each order: the full sweep, each minute, makes them while GraphQL is limited.
+        let waits =
+            |order: &Order| [OrderPhase::Checking, OrderPhase::Ready].contains(&order.phase);
+        self.look_over(waits, || super::gh::paused_on(super::gh::Api::Rest))
             .await?;
         self.tell()
     }
 
-    async fn look_over(self: &Rc<Self>, due: fn(&Order) -> bool) -> CallResult<()> {
+    /// Reads each order that is `due`, until GitHub is `limited`.
+    async fn look_over(
+        self: &Rc<Self>,
+        due: fn(&Order) -> bool,
+        limited: fn() -> bool,
+    ) -> CallResult<()> {
         for order in self.storage.open_orders()?.into_iter().filter(due) {
             // Before the read, which may close the order and its record.
             self.recover(&order).await?;
-            if super::gh::paused() {
+            if limited() {
                 break;
             }
             let order = self.known(&order.id)?;
@@ -723,6 +758,7 @@ impl Orders {
                 Ok(held) => {
                     self.looked(&order.id, held);
                     if held {
+                        self.drop_moved(&order.id).await?;
                         self.review_due(&order.id).await?;
                         if !self.finish(&order.id).await? {
                             self.drive(&order.id).await?;
@@ -770,10 +806,26 @@ impl Orders {
     async fn look_at(&self, order: &Order) -> Result<bool, Look> {
         let facts = self.storage.order_facts(&order.id)?;
         let asked = asked_with(&order.recipe, &facts).map_err(Look::Unread)?;
-        let pull = self
-            .look(order, &asked.floors)
-            .await
-            .map_err(Look::Unread)?;
+        let unread = |unread: look::Unread| Look::Unread(unread.why);
+        let (mut pull, rest) = self.look(order, &asked.floors).await.map_err(unread)?;
+        // What REST tells in several calls can have moved since the first: no order goes
+        // on from it alone, nor back to its checks. While it waits for these, one read each
+        // time is enough.
+        if let Some(read) = pull.take_if(|read| rest && read.state == "OPEN") {
+            let judgement = judge(&asked.owed(Some(&read)), &facts, Some(&read), false);
+            let kept = read.clone().kept(merges(judgement.phase, &judgement));
+            let same = judgement.phase == order.phase
+                && order.seen.as_deref() == Some(json!(kept).to_string().as_str());
+            let waits = [order.phase, judgement.phase] == [OrderPhase::Checking; 2];
+            pull = if same || waits {
+                Some(read)
+            } else {
+                match self.confirmed(order, read).await.map_err(unread)? {
+                    None => return Ok(false),
+                    confirmed => confirmed,
+                }
+            };
+        }
         self.settle(order, &asked, pull)
     }
 
@@ -878,6 +930,13 @@ impl Orders {
         let (who, action, hold_reason) = match self.looks.borrow().get(&order.id) {
             _ if judgement.suspended.is_some() && order.closed_at.is_none() => next()?,
             _ if starts => ("fleet", "starts its agent".to_string(), None),
+            _ if order.closed_at.is_none()
+                && judgement.hold.is_none()
+                && state.is_some()
+                && let Some(told) = pending::told(facts) =>
+            {
+                ("fleet", told, None)
+            }
             Some(Err(why)) if order.closed_at.is_none() && pull.is_some() => (
                 "fleet",
                 format!("reads the PR again; the last try failed: {why}"),
@@ -923,6 +982,11 @@ impl Orders {
             "next": { "who": who, "action": action },
         });
         let known = expected::current(facts, pull.as_ref(), order.phase, stale);
+        if order.closed_at.is_none()
+            && let Some(kept) = pending::shown(facts)
+        {
+            shown["submission"] = kept;
+        }
         let expectations = expected::shown(facts, known);
         if !expectations.is_empty() {
             shown["expectations"] = json!(expectations);
@@ -1112,19 +1176,45 @@ impl Orders {
                 "this folder has a change that is neither committed nor ignored: {file}"
             ));
         }
+        self.head(dir).await
+    }
+
+    /// The commit a folder is at.
+    async fn head(&self, dir: &str) -> Result<String, String> {
         let args = ["rev-parse", "--verify", "HEAD"];
         Ok(self.git(dir, &args).await?.trim().to_string())
     }
 
     /// Hands the pushed change of `thread`'s order over: its agent says it is
     /// done, checked and what was asked. Fleet binds that to the change it reads
-    /// itself, so it stops counting at the next one.
+    /// itself, so it stops counting at the next one. While GitHub limits the calls
+    /// that it takes, Fleet keeps what was said, and hands it over again by itself.
     pub async fn submit(
         self: &Rc<Self>,
         thread: &ThreadRecord,
         params: Option<&Value>,
     ) -> CallResult<Value> {
+        self.hand_over(thread, params, None).await
+    }
+
+    /// `kept` is the submission that this one takes up again, if it does.
+    async fn hand_over(
+        self: &Rc<Self>,
+        thread: &ThreadRecord,
+        params: Option<&Value>,
+        kept: Option<&OrderFact>,
+    ) -> CallResult<Value> {
         let refused = |why: String| CallError::refused(format!("order submit refused: {why}"));
+        // The words of the last call count, whichever is read first.
+        let turn = self.said.get() + 1;
+        if kept.is_none() {
+            self.said.set(turn);
+        }
+        let on_record = |order: &str| {
+            if kept.is_none() {
+                self.last_said.borrow_mut().insert(order.into(), turn);
+            }
+        };
         let fields = record(params)?;
         let known: Vec<&str> = SAID.into_iter().chain(["steps"]).collect();
         only(&fields, &known, "order-submit")?;
@@ -1157,29 +1247,134 @@ impl Orders {
                 "this project asks a Threat review of every change: leave `--no-threat` out".into(),
             ));
         }
-        for _ in 0..3 {
+        // What was said is of this commit, whatever is committed while GitHub answers.
+        let then = match kept.and_then(|kept| kept.body["head"].as_str()) {
+            Some(head) => head.to_string(),
+            None => self.head(&thread.dir).await.map_err(refused)?,
+        };
+        let moved = |now: &str| (now != then).then(|| pending::moved(now, &then));
+        for read in 1..=TURNS {
             // The order as it was before the read: a step taken meanwhile voids it.
             let order = self.carried(thread, "order submit")?;
             let facts = self.storage.order_facts(&order.id)?;
+            if let Some(kept) = kept {
+                // Its agent handed over another one meanwhile, or its owner put it aside.
+                if pending::kept(&facts) != Some(kept) || drive::suspended(&facts).is_some() {
+                    return self.status(thread);
+                }
+                if let Some(why) = pending::outdated(kept, &facts) {
+                    return Err(refused(why));
+                }
+            } else if self.last_said.borrow().get(&order.id) > Some(&turn) {
+                return Err(refused("a later submission took its place".into()));
+            }
             let asked = asked_with(&order.recipe, &facts).map_err(refused)?;
             if review::any(&facts) && body["findings"].is_null() {
                 return Err(refused(
                     "a review ended: say with `--findings` what became of each finding, or that there was none".into(),
                 ));
             }
-            let pull = self.look(&order, &asked.floors).await.map_err(|why| {
-                self.unread(&order.id, &why);
-                refused(format!("the PR is not read, run it again: {why}"))
-            })?;
+            let looked = self.look(&order, &asked.floors).await;
             // After the read, which left time for an edit.
-            let here = self.pushed(&thread.dir).await;
+            let mut here = self.pushed(&thread.dir).await;
+            let is_here = |pull: &Pull| here.as_ref().is_ok_and(|here| *here == pull.head);
+            // Whether one read of REST alone tells of an open PR.
+            let alone = |looked: &Result<Option<(Pull, bool)>, look::Unread>| matches!(looked, Ok(Some((pull, true))) if pull.state == "OPEN");
+            let mut unconfirmed = false;
+            let looked = match looked {
+                // The PR can have moved since the first of several calls, or while its
+                // words were kept.
+                Ok((Some(pull), rest))
+                    if (rest || kept.is_some()) && pull.state == "OPEN" && is_here(&pull) =>
+                {
+                    let again = self.again(&order, pull).await;
+                    // GitHub took its time: the folder can have moved too.
+                    here = self.pushed(&thread.dir).await;
+                    let is_here = |pull: &Pull| here.as_ref().is_ok_and(|here| *here == pull.head);
+                    let last = match again {
+                        // REST takes several calls. The folder is read on both sides of
+                        // the last ones: all was so at once in between.
+                        Ok(Some((pull, true))) if is_here(&pull) => {
+                            let last = self.confirmed(&order, pull).await;
+                            here = self.pushed(&thread.dir).await;
+                            last
+                        }
+                        again => {
+                            unconfirmed = alone(&again);
+                            again.map(|again| again.map(|(pull, _)| pull))
+                        }
+                    };
+                    match last {
+                        Ok(None) if read < TURNS => continue,
+                        // Nothing says that another try would find it moving still.
+                        Ok(None) => Err(look::Unread::later(
+                            "the PR or its base kept moving while it was read".into(),
+                        )),
+                        last => last,
+                    }
+                }
+                looked => {
+                    let looked = looked.map(|(pull, rest)| pull.map(|pull| (pull, rest)));
+                    unconfirmed = alone(&looked);
+                    looked.map(|looked| looked.map(|(pull, _)| pull))
+                }
+            };
+            let looked = match (looked, kept) {
+                (Ok(Some(pull)), Some(kept))
+                    if pull.state == "OPEN" && self.is_late(&order, kept, &pull.head).await =>
+                {
+                    let why = format!("GitHub still shows the PR at {}", pull.head);
+                    Err(look::Unread {
+                        head: Some(pull.head),
+                        ..look::Unread::later(why)
+                    })
+                }
+                (looked, _) => looked,
+            };
+            let pull = match looked {
+                Ok(pull) => pull,
+                Err(unread) => {
+                    self.unread(&order.id, &unread.why);
+                    let Some(limit) = unread.wait else {
+                        let why = unread.why;
+                        return Err(refused(format!("the PR is not read, run it again: {why}")));
+                    };
+                    let here = here.map_err(refused)?;
+                    if let Some(why) = moved(&here) {
+                        return Err(refused(why));
+                    }
+                    // No other answer makes these words be of the commit it is at.
+                    if let Some(head) = unread.head.as_ref().filter(|head| **head != here) {
+                        let late = match kept {
+                            Some(kept) => self.is_late(&order, kept, head).await,
+                            None => false,
+                        };
+                        if !late {
+                            let waited = kept.and_then(|_| moved(head));
+                            return Err(refused(waited.unwrap_or_else(|| unpushed(head, &here))));
+                        }
+                    }
+                    // Both APIs met a limit since the words were due: the try was not made.
+                    if pending::asked_nothing() {
+                        return self.status(thread);
+                    }
+                    let said = (&json!(fields), here.as_str());
+                    if self.keep(&order, &facts, said, (&unread, limit), kept)? {
+                        on_record(&order.id);
+                        return self.status(thread);
+                    }
+                    continue;
+                }
+            };
+            // A PR that is behind this folder asks for a push, unless Fleet waited.
+            let left = pull.as_ref().filter(|_| kept.is_some());
+            let left = left.and_then(|pull| moved(&pull.head));
+            let changed = here.as_ref().ok().and_then(|here| moved(here)).or(left);
             let ready = match (&pull, here) {
                 (_, Err(why)) => Err(why),
+                _ if changed.is_some() => Err(changed.unwrap_or_default()),
                 (Some(pull), Ok(here)) if pull.state == "OPEN" => match &pull.opened {
-                    _ if pull.head != here => Err(format!(
-                        "GitHub has {} and this folder {here}: push, then run it again",
-                        pull.head
-                    )),
+                    _ if pull.head != here => Err(unpushed(&pull.head, &here)),
                     Some(path) if !body["noThreat"].is_null() => Err(format!(
                         "it changes {path}, which gets a Threat review: leave `--no-threat` out"
                     )),
@@ -1190,11 +1385,14 @@ impl Orders {
             let pull = match ready {
                 Ok(pull) => pull,
                 Err(why) => {
-                    // What was read counts all the same: the PR can have moved.
-                    match self.settle(&order, &asked, pull) {
-                        Ok(held) => self.looked(&order.id, held),
-                        Err(Look::Storage(error)) => return Err(error),
-                        Err(Look::Unread(_)) => {}
+                    // What was read counts all the same: the PR can have moved. One read of
+                    // REST moves no order: the next look confirms it.
+                    if !unconfirmed {
+                        match self.settle(&order, &asked, pull) {
+                            Ok(held) => self.looked(&order.id, held),
+                            Err(Look::Storage(error)) => return Err(error),
+                            Err(Look::Unread(_)) => {}
+                        }
                     }
                     return Err(refused(why));
                 }
@@ -1208,6 +1406,7 @@ impl Orders {
             if !step {
                 continue;
             }
+            on_record(&order.id);
             let order = self.known(&order.id)?;
             return match self.settle(&order, &asked, Some(pull)) {
                 Ok(held) => {

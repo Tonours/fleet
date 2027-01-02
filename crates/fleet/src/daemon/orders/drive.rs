@@ -6,7 +6,7 @@ use super::judge::{
 };
 use super::look::{Check, CheckState, Pull};
 use super::review::cut;
-use super::{Order, Orders, WAKES, asked, asked_with};
+use super::{Order, Orders, WAKES, asked, asked_with, pending};
 use crate::daemon::socket::CallResult;
 use crate::harness::run::{ReadCommandOptions, read_command};
 use crate::storage::db::{OrderFact, Storage, StorageError};
@@ -367,6 +367,19 @@ impl Orders {
             return Ok(());
         };
         let (judgement, pull) = self.judged(&order)?;
+        // What it handed over waits for GitHub. Only a required check that failed on that
+        // very commit asks it for another one: GitHub can still show the one before a push.
+        let red = |pull: &Pull| {
+            let mut states = pull.checks.iter().map(|check| check.state);
+            judgement.asks(CHECKS) && states.any(|state| state == CheckState::Failed)
+        };
+        if let Some(kept) = pending::kept(&facts)
+            && !pull
+                .as_ref()
+                .is_some_and(|pull| kept.body["head"] == pull.head && red(pull))
+        {
+            return Ok(());
+        }
         let owed = owed(&judgement.evidence, pull.as_ref());
         if owed.is_empty() || judgement.hold.is_some() || judgement.suspended.is_some() {
             return Ok(());

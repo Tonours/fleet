@@ -1243,6 +1243,21 @@ exec {} "$@"
     }
 
     #[test]
+    fn a_time_that_rest_gave_holds_the_sources_which_are_read_through_it() {
+        run(async {
+            let fixture = Fixture::new();
+            let ahead = fixture.engine(|_| {}, corrected());
+            ahead.start().expect("start");
+            let now = fleet::time::now_ms();
+            fleet::daemon::gh::hold(fleet::daemon::gh::Api::Rest, now + 120_000);
+            assert!(!fleet::daemon::gh::paused());
+            ahead.poll().await;
+            assert!(fixture.gh_calls().is_empty());
+            ahead.stop().await;
+        });
+    }
+
+    #[test]
     fn mode_minimum_off_and_observe_never_execute_or_promote_an_old_receipt() {
         run(async {
             for (source_mode, rule_mode) in [

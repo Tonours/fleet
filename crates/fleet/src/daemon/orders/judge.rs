@@ -5,7 +5,7 @@ use super::drive::{self, lost, stalled, suspended};
 use super::look::{Check, CheckState, OpenPull, Pull};
 use super::review::{Axis, Stuck, Turn, attack_tests, runs, turn};
 use super::workflow::step_of;
-use super::{Evidence, WAY_OUT, last, plan_digest};
+use super::{Evidence, WAY_OUT, last, pending, plan_digest};
 use crate::storage::db::{OrderFact, OrderPhase};
 use crate::time::iso_string;
 use serde::Serialize;
@@ -20,6 +20,7 @@ pub const CHECKS: &str = "checks.required";
 pub const BASE: &str = "base.current";
 /// Only an order that touches one has it, whatever its recipe.
 pub const RESERVED: &str = "paths.reserved";
+const NO_PR: &str = "the branch has no PR";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -433,6 +434,14 @@ fn checks(pull: &Pull) -> (Standing, Option<String>) {
     (Standing::Given, None)
 }
 
+/// Where a piece stands that the agent handed over, and that waits for GitHub: it took
+/// the place of what was handed over before it.
+fn waits(facts: &[OrderFact]) -> Option<(Standing, Option<String>)> {
+    pending::kept(facts)?;
+    let why = "it was handed over, and waits for GitHub to say how the PR stands";
+    Some((Standing::Waiting, Some(why.into())))
+}
+
 /// What became of these checks, as each message says it.
 fn says(state: CheckState, held: &[&Check]) -> String {
     let says = match state {
@@ -451,9 +460,14 @@ fn names(held: &[&Check]) -> String {
 }
 
 /// Whether the agent handed over the very change of `pull`, and what it said at `said`.
-fn submitted(facts: &[OrderFact], pull: &Pull, said: &str) -> (Standing, Option<String>) {
-    let of_now = |fact: &&OrderFact| fact.body["change"] == pull.change.as_str();
-    if let Some(fact) = last(facts, "submit").filter(of_now) {
+fn submitted(facts: &[OrderFact], pull: Option<&Pull>, said: &str) -> (Standing, Option<String>) {
+    if let Some(waits) = waits(facts) {
+        return waits;
+    }
+    let change = pull.map(|pull| pull.change.as_str());
+    let of_now = |fact: &&OrderFact| change.is_some_and(|change| fact.body["change"] == change);
+    let taken = pending::taken(facts).map(|(_, fact)| fact);
+    if let Some(fact) = taken.filter(of_now) {
         let said = fact
             .body
             .pointer(said)
@@ -461,23 +475,24 @@ fn submitted(facts: &[OrderFact], pull: &Pull, said: &str) -> (Standing, Option<
             .map(str::to_string);
         return (Standing::Declared, said);
     }
-    (
-        Standing::Missing,
-        Some("this version was not handed over with `fleet order submit`".into()),
-    )
+    let why = match pull {
+        Some(_) => "this version was not handed over with `fleet order submit`",
+        None => NO_PR,
+    };
+    (Standing::Missing, Some(why.into()))
 }
 
 fn axis_of(name: &str) -> Option<Axis> {
     Axis::ALL.into_iter().find(|axis| axis.evidence() == name)
 }
 
-fn standing(turn: Turn, pull: &Pull) -> (Standing, Option<String>) {
+fn standing(turn: Turn, facts: &[OrderFact], pull: &Pull) -> (Standing, Option<String>) {
     match turn {
-        Turn::Read => (Standing::Given, None),
+        Turn::Agent(why) => waits(facts).unwrap_or((Standing::Missing, Some(why))),
+        // What waits can be of a commit that GitHub does not show yet.
+        Turn::Read => waits(facts).unwrap_or((Standing::Given, None)),
         Turn::Declared(said) => (Standing::Declared, Some(said)),
-        Turn::Agent(why) | Turn::Stuck(_, why) | Turn::Contested { why, .. } => {
-            (Standing::Missing, Some(why))
-        }
+        Turn::Stuck(_, why) | Turn::Contested { why, .. } => (Standing::Missing, Some(why)),
         Turn::Due { round, .. } => (
             Standing::Waiting,
             Some(if pull.unruled.is_some() {
@@ -497,7 +512,7 @@ fn archived(facts: &[OrderFact]) -> bool {
 }
 
 fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
-    let no_pr = || (Standing::Missing, Some("the branch has no PR".to_string()));
+    let no_pr = || (Standing::Missing, Some(NO_PR.to_string()));
     let mut contested = 0;
     let (state, why) = match asked.name.as_str() {
         PLAN if plan_digest(facts).is_some() => (Standing::Given, None),
@@ -506,8 +521,8 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
             Some("no READY plan was handed over with `fleet order plan`".into()),
         ),
         CHECKS => pull.map_or_else(no_pr, checks),
-        LOCAL => pull.map_or_else(no_pr, |pull| submitted(facts, pull, "/checks")),
-        SPEC if last(facts, "submit").is_some_and(|fact| {
+        LOCAL => submitted(facts, pull, "/checks"),
+        SPEC if pending::taken(facts).is_some_and(|(_, fact)| {
             // It answers one plan.
             fact.body["plan"].as_str() != plan_digest(facts)
         }) =>
@@ -520,22 +535,24 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
                 ),
             )
         }
-        SPEC => pull.map_or_else(no_pr, |pull| submitted(facts, pull, "/spec")),
-        TESTS => pull.map_or_else(no_pr, |pull| standing(attack_tests(facts, pull), pull)),
+        SPEC => submitted(facts, pull, "/spec"),
+        TESTS => pull.map_or_else(no_pr, |pull| {
+            standing(attack_tests(facts, pull), facts, pull)
+        }),
         name if axis_of(name).is_some() => match (axis_of(name), pull) {
             (Some(axis), Some(pull)) => {
                 let turn = turn(axis, asked.each, facts, pull);
                 if let Turn::Contested { blocking, .. } = turn {
                     contested = blocking;
                 }
-                standing(turn, pull)
+                standing(turn, facts, pull)
             }
             _ => no_pr(),
         },
-        name if step_of(name).is_some() => pull.map_or_else(no_pr, |pull| {
+        name if step_of(name).is_some() => {
             let said = format!("/steps/{}", step_of(name).unwrap_or_default());
             submitted(facts, pull, &said)
-        }),
+        }
         ARCHIVE if archived(facts) => (Standing::Given, None),
         ARCHIVE => (
             Standing::Missing,
@@ -829,6 +846,7 @@ mod tests {
             weakened: Vec::new(),
             awaited: None,
             conflicts: None,
+            tip: String::new(),
         }
     }
 

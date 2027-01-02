@@ -33,6 +33,7 @@ test('every sentence of the daemon about an order has its French words', () => {
     ...sentences(part('orders.rs', '    fn summary(', '    /// One order in full')),
     ...sentences(part('orders.rs', '\nfn next(', '\n}\n')),
     ...sentences(part('orders/judge.rs', '\nfn checks(', '\npub fn judge(')),
+    ...sentences(part('orders/pending.rs', '\npub fn told(', '\nfn reviews(')),
     ...sentences(part('orders/review.rs', '\npub fn turn(', '\n/// What the last review of each axis')),
     ...sentences(part('orders/drive.rs', '\npub fn lost(', '/// Whether a wake asked for')),
     ...sentences(part('orders/look.rs', '    pub fn told(', '\n    }\n')),
@@ -122,6 +123,12 @@ test('a log pasted in a line is read once', (t) => {
     '« get /api/contacts/7 200 » est écrit deux fois',
   ]);
   assert.ok(lower.mock.callCount() < 2 * log.length);
+});
+
+test('a submission that waits for GitHub is told with its time', () => {
+  const told = say('hands 1a2b3c over again by itself, not before 2026-12-31T19:35:05.000Z: gh: API rate limit exceeded');
+  assert.match(told, /^Reprend seul la remise de cette version, au plus tôt .*\d\d:\d\d : gh: API rate limit exceeded$/);
+  for (const kind of ['pending', 'dropped']) assert.notEqual(factText({ kind }), kind);
 });
 
 test('every trouble that the daemon counts has its French words', () => {

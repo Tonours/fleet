@@ -274,7 +274,7 @@ for (const [name, one] of Object.entries(places)) {
     let pressed = 0;
     for (const [i, [text, most]] of Object.entries(texts).entries()) {
       const field = place.getByLabel(text);
-      await field.press('End');
+      await caretAt(field, 'Un mot'.length);
       await field.press(message ? 'Shift+Enter' : 'Enter');
       await expect(field, text).toHaveValue('Un mot\n');
       const heights: number[] = [];

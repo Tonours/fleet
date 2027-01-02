@@ -2800,7 +2800,8 @@ test.describe('move', () => {
     expect(onRestore).toContainEqual(expect.objectContaining({ duration: 180, keys: expect.arrayContaining([expect.arrayContaining(['translate'])]) }));
 
     // Switching tabs changes the page: the bar is at its new places in the first frame.
-    await place(page, 'Importer les contacts').click();
+    /** By script: a pointer would miss the tab, which still glides to its place. */
+    await place(page, 'Importer les contacts').evaluate((tab: HTMLElement) => tab.click());
     expect(await running(page, 'nav[aria-label="Travaux ouverts"]')).toEqual([]);
 
     // Closing the open tab changes the page to the day: nothing in the bar moves.

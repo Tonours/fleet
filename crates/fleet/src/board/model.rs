@@ -791,8 +791,18 @@ fn clean_cut(text: &str, max_chars: usize) -> String {
     super::render::clean(text).chars().take(max_chars).collect()
 }
 
+/// The words of another machine without its absolute paths, which say nothing here.
+fn without_paths(text: &str) -> String {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static PATHS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(^|[\s"'`(\[<=:,])~?/[^\s/"'`)\]>,][^\s"'`)\]>,]*"#).expect("absolute paths")
+    });
+    PATHS.replace_all(text, "$1…").into_owned()
+}
+
 fn clean_cut_opt(text: Option<&str>, max_chars: usize) -> Option<String> {
-    let cleaned = clean_cut(text?, max_chars);
+    let cleaned = clean_cut(&without_paths(text?), max_chars);
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
@@ -1068,4 +1078,28 @@ fn a_placed_discussion_has_no_branch_to_read_a_draft_from() {
     };
     assert_eq!(placed("thread").as_deref(), Some("feat/far"));
     assert_eq!(placed("discussion"), None);
+}
+
+#[test]
+fn a_placed_thread_says_no_path_of_its_machine() {
+    let row: ThreadElsewhere = serde_json::from_value(serde_json::json!({
+        "thread": "t1", "project": "web", "slug": "far", "machine": "far", "state": "working",
+        "error": "cannot read /home/me/fleet.toml", "readAt": "2026-01-02T00:00:00.000Z", "stale": false,
+    }))
+    .unwrap();
+    let view = serde_json::json!({
+        "id": "t1", "state": "resolved",
+        "kept": "worktree kept: worktree left at /home/me/.fleet/aside/t1",
+        "error": "git failed in '/srv/work tree': see ~/logs/a.txt",
+        "note": "reads src/app/main.rs and/or https://example.test/a/b",
+    });
+    let seen = build_remote_thread(&row, Some(&view)).unwrap();
+    assert_eq!(
+        seen.kept.as_deref(),
+        Some("worktree kept: worktree left at …")
+    );
+    assert_eq!(seen.error.as_deref(), Some("git failed in '… tree': see …"));
+    assert_eq!(seen.note.as_deref(), view["note"].as_str());
+    let unread = build_remote_thread(&row, None).unwrap();
+    assert_eq!(unread.error.as_deref(), Some("cannot read …"));
 }

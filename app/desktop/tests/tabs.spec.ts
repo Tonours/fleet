@@ -1205,7 +1205,7 @@ test.describe('place', () => {
         await place(page, 'Aujourd’hui').click();
         await toProject(page, 'portail');
         await expect(lit(page)).toHaveText('portail');
-        await projectPage(page).getByRole('button', { name: 'Aujourd’hui' }).click();
+        await visit(page, 'Aujourd’hui');
       } else if (what === 'a new work') {
         await bar(page).getByRole('button', { name: 'Nouveau travail' }).click();
       } else {

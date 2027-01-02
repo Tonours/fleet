@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { order } from './factory';
 import { small } from './phone';
 import { entries } from './queue';
-import { find, open, poll, stopped, projectPage, toProject } from './rig';
+import { find, open, poll, stopped, projectPage, toProject, visit } from './rig';
 import { act, look, other, sheet, up } from './sheet';
 import type { FullOrder, Improvement, Study } from '../src/factory';
 
@@ -162,7 +162,7 @@ test('The word of a wait shows where it has room beside its mark, and nowhere el
   await expect(view(page).getByRole('alert')).toHaveText('Pas parti : Fleet ne répond pas. Rien n’a changé.');
   await expect(waits(page)).toHaveCount(0);
 
-  await projectPage(page).getByRole('button', { name: 'Aujourd’hui' }).click();
+  await visit(page, 'Aujourd’hui');
   await page.getByRole('button', { name: 'Nouveau travail' }).click();
   const form = view(page).getByRole('form', { name: 'Nouveau travail' });
   await form.getByLabel('Demande').fill('Réparer la redirection après la connexion');

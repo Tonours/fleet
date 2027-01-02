@@ -1067,7 +1067,7 @@ test('A line that changed elsewhere is never written over unseen, and a draft ou
   const { chat } = await factory(page, []);
   await edit(page);
   await editor(page).getByLabel('Fichiers et dossiers réservés').fill('migrations');
-  await editor(page).getByRole('button', { name: 'Aujourd’hui' }).click();
+  await visit(page, 'Aujourd’hui');
   await expect(editor(page)).toHaveCount(0);
   await edit(page);
   await expect(editor(page).getByLabel('Fichiers et dossiers réservés')).toHaveValue('migrations');
@@ -1108,7 +1108,7 @@ test('A line saved while its page was left shows there and stays open to write',
   await editor(page).getByRole('button', { name: 'Revoir le changement' }).click();
   await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
   await expect.poll(() => !!save).toBe(true);
-  await editor(page).getByRole('button', { name: 'Aujourd’hui' }).click();
+  await visit(page, 'Aujourd’hui');
   await toProject(page);
   await expect(editor(page).locator('[data-part=sends]').getByRole('button').first()).toBeDisabled();
   save!();
@@ -1490,7 +1490,7 @@ test('What the traces show is proposed with its proof, and starts only when the 
     last: { status: 'complete', orders: 3, startedAt: now, endedAt: now, reason: null, model: 'gpt-x', partial: 1 },
     improvements: [found('i1-1', 'web', 'Dire comment lancer les tests'), found('i1-2', 'etabli', 'Raccourcir la consigne')],
   };
-  await projectPage(page).getByRole('button', { name: 'Aujourd’hui' }).click();
+  await visit(page, 'Aujourd’hui');
   await page.clock.runFor(21_000);
   await expect(page.locator('[data-project-link=web]')).toContainText('1');
   await toProject(page);
@@ -1502,7 +1502,7 @@ test('What the traces show is proposed with its proof, and starts only when the 
   await expect(proposed.first().getByText('Écris la commande dans le README.')).toBeVisible();
 
   await expect(proposed).toHaveCount(1);
-  await projectPage(page).getByRole('button', { name: 'Aujourd’hui' }).click();
+  await visit(page, 'Aujourd’hui');
   await toProject(page, 'etabli');
   chat.factory.refusal = 'order study refused: no project holds etabli any more';
   await page.clock.runFor(300);
@@ -1511,7 +1511,7 @@ test('What the traces show is proposed with its proof, and starts only when the 
   chat.factory.refusal = undefined;
   await proposed.last().getByRole('button', { name: 'Écarter' }).click();
   await expect(proposed).toHaveCount(0);
-  await projectPage(page).getByRole('button', { name: 'Aujourd’hui' }).click();
+  await visit(page, 'Aujourd’hui');
   await toProject(page);
   await expect(proposed).toHaveCount(1);
   await page.clock.runFor(300);

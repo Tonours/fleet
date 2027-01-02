@@ -75,7 +75,7 @@ test('A project opens from Aujourd’hui, search, and an order sheet, and return
   await expect(webLink).toHaveAccessibleName('web 1 proposition');
   await webLink.click();
   await expect(projectPage(page)).toBeVisible();
-  await expect(projectPage(page).getByRole('button', { name: 'Aujourd’hui' })).toBeVisible();
+  await expect(projectPage(page).getByRole('button', { name: 'Aujourd’hui' }), 'its place along the top leads there').toHaveCount(0);
   await expect(projectPage(page).getByRole('button', { name: 'Usine' })).toHaveCount(0);
 
   // Opening an order from the project shows the project name in the back button, never Usine.
@@ -791,7 +791,7 @@ test('Project focus lands on title on fresh open and restores cleanly on project
     },
   });
 
-  // Finding 6: web -> search -> api -> ‹ web keeps focus inside web (not BODY).
+  // Finding 6: web -> search -> api -> Escape keeps focus inside web (not BODY).
   await toProject(page, 'web');
   await page.keyboard.press('Control+k');
   const search = page.getByRole('dialog', { name: 'Rechercher' });
@@ -799,7 +799,7 @@ test('Project focus lands on title on fresh open and restores cleanly on project
   await search.getByRole('group', { name: 'Projets' }).getByRole('option', { name: /api/ }).click();
   await expect(projectPage(page).getByRole('heading', { level: 1 })).toHaveText('api');
   await expect(projectPage(page).getByRole('heading', { level: 1 })).toBeFocused();
-  await projectPage(page).locator('header button').click();
+  await page.keyboard.press('Escape');
   await expect(projectPage(page).getByRole('heading', { level: 1 })).toHaveText('web');
   await expect(projectPage(page).getByRole('heading', { level: 1 })).toBeFocused();
 

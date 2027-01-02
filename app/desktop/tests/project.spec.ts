@@ -145,7 +145,7 @@ test('Dismissing a lesson never rebases a draft over unseen edits', { tag: '@flo
   const { chat, project } = await start(page);
   await project.getByLabel('Changer · Code').click();
   await project.getByLabel('Consignes pour l’agent').fill('Utilise npm.');
-  await project.getByRole('button', { name: 'Aujourd’hui' }).click();
+  await visit(page, 'Aujourd’hui');
   chat.factory.lines.web = { revision: 'r2', workflow: { ...plain, keep: ['db'] } };
   chat.factory.lessons = [
     {
@@ -186,7 +186,7 @@ test('What another window wrote in the other fields stays', { tag: '@flow' }, as
 test('A proposal that another window put aside says so in sight of who is under it', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 560 });
   const { chat, project } = await start(page);
-  await project.getByRole('button', { name: 'Aujourd’hui' }).click();
+  await visit(page, 'Aujourd’hui');
   chat.factory.lessons = [{ id: 'stall', kind: 'stall', value: null, orders: ['menu'], of: 6, add: { guidance: null, threatAlways: false, step: null, wakes: 2 } }];
   await toProject(page);
   const aside = project.getByRole('button', { name: 'Écarter' });

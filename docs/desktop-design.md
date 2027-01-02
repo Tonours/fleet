@@ -69,7 +69,7 @@ What the window becomes, and the rules that each page of it follows. [ADR 0069](
 | --- | --- | --- | --- |
 | Large screen | 1,800 px and more | Two halves: result, checks and review at the left, change at the right | 460 px |
 | Desk | 1,240 to 1,799 px | One column. On a version to merge, checks and review stand beside the result | 392 px |
-| Small laptop | 900 to 1,239 px | One column | 320 px, 316 under 1,100 |
+| Small laptop | 900 to 1,239 px | One column | 320 px. Under 1,040 px the Chief takes 300 to 320, so that the title of the day holds on one line |
 | Sideways, before the two around it | 640 to 999 px, at most 560 px high | One column. A question has its reasons at the left and its answers at the right | 300 to 330 px |
 | One column | Under 640 px, or under 900 px when it is higher than 560 px | One column, the works in hand under the thumb | Its head goes under the title, each remark under its line, its foot over the tabs |
 

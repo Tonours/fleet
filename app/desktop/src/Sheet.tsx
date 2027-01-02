@@ -321,6 +321,8 @@ interface Props {
   up?: () => void;
   /** Label of the linked page that `up` returns to. */
   upLabel?: string;
+  /** The project whose page `up` returns to, when it is one. */
+  upProject?: string;
   onward: Onward;
   /** The link that led to it, to one of its steps when it names one. */
   aim?: { step?: StepPhase; starts?: boolean };
@@ -334,7 +336,7 @@ interface Props {
 }
 
 /** One order on one page: at the left what it is worth, at the right who works on it and what is left to its owner. */
-export function Sheet({ scope, order, full, crossed, outcome, listing, state, member, by, now, skew, offline, late, lost, shown, recalled, answer, question, blocked, work, onProject, start, up, upLabel = 'Retour', onward, aim, arrived, talk, acted, onSent, children }: Props) {
+export function Sheet({ scope, order, full, crossed, outcome, listing, state, member, by, now, skew, offline, late, lost, shown, recalled, answer, question, blocked, work, onProject, start, up, upLabel = 'Retour', upProject, onward, aim, arrived, talk, acted, onSent, children }: Props) {
   const box = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -861,7 +863,7 @@ export function Sheet({ scope, order, full, crossed, outcome, listing, state, me
                   {upLabel}
                 </Button>
               )}
-              {onProject ? (
+              {up && upProject === order.project ? null : onProject ? (
                 <Button variant="ghost" className="px-1.5 text-fact font-normal" onClick={onProject}>
                   {order.project}
                 </Button>

@@ -56,6 +56,8 @@ interface Props {
   up?: () => void;
   /** Label of the linked page that `up` returns to. */
   upLabel?: string;
+  /** The project whose page `up` returns to, when it is one. */
+  upProject?: string;
   /** Where they go from the one that shows, once it is merged. */
   onward: Onward;
   /** The page of an order shows. */
@@ -111,6 +113,7 @@ export function OrderSheets({
   toNew,
   up,
   upLabel,
+  upProject,
   onward,
   arrived,
   loses,
@@ -279,6 +282,7 @@ export function OrderSheets({
                 start={toNew}
                 up={up}
                 upLabel={upLabel}
+                upProject={upProject}
                 onward={onward}
                 aim={starting ? undefined : came}
                 arrived={arrived}

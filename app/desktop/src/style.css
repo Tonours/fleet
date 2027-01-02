@@ -1657,6 +1657,16 @@
     &[data-popup-open] { background-color: var(--accent) }
     > [data-part=says] { grid-column: 2 }
   }
+  .done-row time { font: inherit }
+  /* The way back stands on the line over the title, and its words end at the edge of the page. */
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 1rem;
+    > div { display: contents; > :first-child { flex: 1 0 auto; max-width: 100% } > :not(:first-child) { order: 2; flex-basis: 100% } }
+    > button { position: relative; right: -0.75rem; order: 1; margin: -0.4375rem 0 -0.4375rem auto; &:focus-visible { outline-offset: -2px } @variant phone { margin-block: -0.8125rem } }
+  }
   /* A finger that stays on a work asks for its menu: its name is not selected under it. */
   @media (pointer: coarse) {
     [data-part=lead] > h2 { user-select: none }

@@ -33,7 +33,7 @@ function Works({ rows, by, member, offline, opens }: Pick<Props, 'by' | 'member'
         const { word, mark } = stateOf(row, by(row), member(row));
         return (
           <li key={row.id} data-work={row.id}>
-            <Button data-item variant="ghost" size="row" className="items-start" onClick={opens(row.id)}>
+            <Button data-item variant="ghost" size="row" className="items-start gap-3" onClick={opens(row.id)}>
               <Ring at={flowOf(row).at} tone={offline && mark === 'running' ? 'resting' : mark} className="h-lh" />
               <span className="min-w-0">
                 <span className="block truncate font-medium" title={row.title ?? undefined}>
@@ -87,7 +87,7 @@ export function Project({ open, closed, active = true, heading, strip, back, bac
     >
       {strip && <div data-part="strip">{strip}</div>}
       <div ref={over}>
-        <header className="flex items-start justify-between gap-4 pb-4">
+        <header className="page-head pb-4">
           <div>
             <p className="fact">{studyOnly ? 'Amélioration continue' : 'Projet'}</p>
             <h1 ref={heading} tabIndex={-1} className="mt-1 mb-0 text-title outline-none">
@@ -121,7 +121,7 @@ export function Project({ open, closed, active = true, heading, strip, back, bac
                   <p className="m-0 text-muted-foreground">Aucun travail fini dans cette liste</p>
                 )}
                 {more && (
-                  <Button variant="ghost" onClick={more}>
+                  <Button variant="ghost" className="-ml-3" onClick={more}>
                     Tous les travaux finis
                   </Button>
                 )}

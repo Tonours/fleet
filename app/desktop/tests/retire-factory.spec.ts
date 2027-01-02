@@ -83,6 +83,7 @@ test('A project opens from Aujourd’hui, search, and an order sheet, and return
   await expect(title(page)).toHaveText('Navigation au clavier');
   await expect(sheet(page).locator('[data-part=up]')).toHaveText('web');
   await expect(sheet(page).getByRole('button', { name: 'Usine' })).toHaveCount(0);
+  await expect(sheet(page).locator('[data-part=meta]').getByText('web', { exact: true }), 'its project is named once').toHaveCount(1);
   await sheet(page).locator('[data-part=up]').click();
   await expect(projectPage(page)).toBeVisible();
 

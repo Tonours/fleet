@@ -841,7 +841,10 @@ test('the works stay under the finger while less than half of an answer shows ov
   const rig = await start(page, one);
   const field = (await one.reach(page)).getByRole('textbox');
   await field.fill('Une ligne\n'.repeat(5));
+  /** The lower window brings the field back into view when it says so, which can come after the size is set. */
+  const resized = await page.evaluateHandle(() => ({ said: new Promise<void>((said) => addEventListener('resize', () => said(), { once: true })) }));
   await page.setViewportSize({ width: 1280, height: 420 });
+  await resized.evaluate(({ said }) => said);
   const day = page.locator('[data-part=day]');
   const over = () =>
     field.evaluate((el) => {

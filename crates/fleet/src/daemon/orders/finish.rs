@@ -14,7 +14,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 const ID: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id headRefOid isDraft}}}";
-const OPEN: &str = "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id isDraft}}}";
+const OPEN: &str = "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id headRefOid isDraft}}}";
+const DRAFT: &str =
+    "mutation($pull:ID!){convertPullRequestToDraft(input:{pullRequestId:$pull}){pullRequest{id}}}";
 /// How long GitHub may take to show the commit an update made.
 const SHOWN_IN: Duration = Duration::from_secs(600);
 
@@ -156,16 +158,32 @@ impl Orders {
         let id = id.ok_or("GitHub gave no id of the PR")?;
         // Each step of an order moves it: its agent can have handed over another version
         // while GitHub answered, taken or not, which the next sweep judges.
-        let now = self.storage.order(&order.id);
-        let now = now.map_err(|error| error.to_string())?;
-        let same = found["headRefOid"] == *pull.head && found["isDraft"] == true;
-        if now.as_ref() != Some(order) || !same {
-            return Err(Unread::later("the order moved meanwhile".into()));
+        let stands = || {
+            let now = self.storage.order(&order.id);
+            let now = now.map_err(|error| error.to_string())?;
+            Ok::<_, String>(now.as_ref() == Some(order))
+        };
+        let moved = || Unread::later("the order moved meanwhile".into());
+        if found["headRefOid"] != *pull.head || found["isDraft"] != true || !stands()? {
+            return Err(moved());
         }
         let told = self.ask(gh, OPEN, &["-f", &format!("id={id}")]).await?;
-        let pull = &told["data"]["markPullRequestReadyForReview"]["pullRequest"];
-        if pull["id"] != id || pull["isDraft"] != false {
+        let opened = &told["data"]["markPullRequestReadyForReview"]["pullRequest"];
+        if opened["id"] != id || opened["isDraft"] != false {
             return Err("GitHub did not say that the PR is out of draft".into());
+        }
+        // GitHub opens the PR at whatever commit it has by then, judged or not.
+        if opened["headRefOid"] != *pull.head || !stands()? {
+            self.ask(gh, DRAFT, &["-f", &format!("pull={id}")])
+                .await
+                .inspect_err(|unread| {
+                    let why = unread.said();
+                    (self.log)(&format!(
+                        "orders: {}: PR #{} moved as Fleet opened it, and is not back in draft: {why}",
+                        order.id, pull.number
+                    ));
+                })?;
+            return Err(moved());
         }
         Ok(())
     }

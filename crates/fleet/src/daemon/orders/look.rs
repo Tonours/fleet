@@ -1606,7 +1606,11 @@ impl Orders {
             Ok::<_, Unread>((commit, suites))
         };
         let (base, reported) = tokio::join!(rest.base(&pull.base), reported);
-        let (base, (commit, suites)) = (base?, reported?);
+        // What no other try would change is told before a limit that the other read met.
+        let (base, (commit, suites)) = match (base, reported) {
+            (Err(_), Err(refused)) if refused.stands() => return Err(refused),
+            (base, reported) => (base?, reported?),
+        };
         let mut lists = Lists::default();
         for branch in &order.branches {
             let prs = own(&rest.prs(branch).await?, &order.created_at)?;

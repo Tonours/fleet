@@ -882,8 +882,9 @@ impl Line {
 
     fn answer(&self, pulls: &[Value]) {
         let list = json!({"totalCount": pulls.len(), "nodes": pulls});
-        let id = pulls.first().map(|pull| &pull["id"]);
-        let opened = json!({"pullRequest": {"id": id, "isDraft": false}});
+        let of = |field: &str| pulls.first().map(|pull| &pull[field]);
+        let opened = json!({"pullRequest":
+            {"id": of("id"), "headRefOid": of("headRefOid"), "isDraft": false}});
         let answer = json!({"data": {"markPullRequestReadyForReview": opened, "repository":
             {"pullRequests": list, "pullRequest": pulls.first()}}});
         self.gh.set(&json!({"stdout": answer.to_string()}));
@@ -4714,15 +4715,18 @@ fn writes(line: &Line) -> Vec<String> {
         if let Some((_, id)) = call.split_once("graphql -f id=PR_") {
             return Some(format!("ready {}", id.split(' ').next()?));
         }
+        if let Some((_, id)) = call.split_once("graphql -f pull=PR_") {
+            return Some(format!("draft {}", id.split(' ').next()?));
+        }
         let reads = ["api graphql", "api repos/"];
         (!reads.iter().any(|read| call.starts_with(read))).then_some(call)
     })
     .collect()
 }
 
-/// What GitHub says of the PR `number` once it took the call.
-fn out_of_draft(number: i64, draft: bool) -> String {
-    let pull = json!({"id": format!("PR_{number}"), "isDraft": draft});
+/// What GitHub says of the PR `number`, at `head`, once it took the call.
+fn out_of_draft(number: i64, head: &str, draft: bool) -> String {
+    let pull = json!({"id": format!("PR_{number}"), "headRefOid": head, "isDraft": draft});
     json!({"data": {"markPullRequestReadyForReview": {"pullRequest": pull}}}).to_string()
 }
 
@@ -4732,7 +4736,7 @@ fn opens(line: &Line, number: i64, exit: u8) -> [Value; 2] {
     let id = json!({"data": {"repository": {"pullRequest": pull}}});
     [
         json!({"argv": ["api", "graphql", "-F", format!("number={number}")], "stdout": id.to_string()}),
-        json!({"argv": ["api", "graphql", "-f", format!("id=PR_{number}")], "stdout": out_of_draft(number, false), "exit": exit}),
+        json!({"argv": ["api", "graphql", "-f", format!("id=PR_{number}")], "stdout": out_of_draft(number, &line.head(), false), "exit": exit}),
     ]
 }
 
@@ -8984,9 +8988,10 @@ fn a_shorter_time_of_another_call_does_not_end_a_limit() {
         line.gh.forget_calls();
         let orders = line.orders();
         let hand = async |words: &str| {
-            let told = line.hand(&orders, words).await;
+            // Less than GitHub holds its answer.
+            let told = timeout(Duration::from_secs(15), line.hand(&orders, words)).await;
             std::fs::write(&over, "").expect("let GitHub answer");
-            told
+            told.expect("done while GitHub holds its answer")
         };
         let (_, second) = tokio::join!(hand("first"), hand("second"));
         second.expect("kept");
@@ -9754,6 +9759,42 @@ fn checks_that_keep_changing_leave_the_submission_for_later() {
 }
 
 #[test]
+fn a_login_denied_as_the_base_meets_a_limit_is_refused_at_once() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        let reset = now_ms() + 10 * MINUTE;
+        let graph = limited(&["api", "graphql"], reset);
+        let mut now = rest_routes(&line.rest());
+        let path = |part: &str| {
+            let of = |route: &Value| route["argv"][1].as_str().map(str::to_string);
+            let mut paths = now.iter().filter_map(of);
+            paths.find(|path| path.contains(part)).expect("a path")
+        };
+        let base = limited(&["api", &path("/branches/")], reset);
+        let denied = json!({"argv": ["api", path("check-runs")], "exit": 1,
+            "stderr": "gh: Bad credentials (HTTP 401)"});
+        // Each read starts with the repository: the third one confirms the two before.
+        let opens = now
+            .iter()
+            .position(|route| route["argv"][1] == "repos/acme/web");
+        let mut third = now.remove(opens.expect("the repository"));
+        let mut first = third.clone();
+        first["once"] = json!(true);
+        let mut later = vec![graph.clone(), base, denied];
+        later.extend(now.clone());
+        third["becomes"] = json!(later);
+        now.splice(0..0, [graph, first.clone(), first]);
+        now.push(third);
+        line.gh.set(&json!({ "routes": now }));
+        let error = line.hand(&line.orders(), "all pass").await;
+        let error = error.expect_err("denied");
+        assert!(error.message().contains("HTTP 401"), "{}", error.message());
+        assert!(line.facts("pending").is_empty());
+    });
+}
+
+#[test]
 fn a_login_denied_on_a_later_page_of_checks_is_refused_at_once() {
     run(async {
         for again in [false, true] {
@@ -9873,8 +9914,13 @@ fn a_pr_is_out_of_draft_only_once_github_says_so() {
         let orders = line.orders();
         let [id, opened] = opens(&line, 7, 0);
         let none = json!({"data": {"markPullRequestReadyForReview": null}}).to_string();
-        let other = out_of_draft(8, false);
-        for said in ["{}".into(), none, other, out_of_draft(7, true)] {
+        let other = out_of_draft(8, &line.head(), false);
+        for said in [
+            "{}".into(),
+            none,
+            other,
+            out_of_draft(7, &line.head(), true),
+        ] {
             let mut act = opened.clone();
             act["stdout"] = json!(said);
             github(&line, line.pull(|_| {}), &[id.clone(), act]);
@@ -10126,7 +10172,7 @@ impl Line {
     /// Has `git` run `does` first when it compares a commit with the one of the folder.
     fn git_compares(&self, does: &str) {
         let script = format!(
-            "#!/bin/sh\ncase \"$*\" in *merge-base*' {}')\n{does};;\nesac\nexec '{}' \"$@\"\n",
+            "#!/bin/sh\ncase \"$*\" in *'merge-base --is-ancestor '*' {}')\n{does};;\nesac\nexec '{}' \"$@\"\n",
             self.head(),
             git_path()
         );
@@ -10455,6 +10501,47 @@ fn fleet_opens_no_pr_that_moved_since_it_was_judged() {
             }
             assert_eq!(show(&orders, &line.id)["pull"]["head"], line.head());
             assert!(writes(&line).is_empty(), "{what}: {:?}", writes(&line));
+            assert!(line.facts("opened").is_empty(), "{what}");
+        }
+    });
+}
+
+#[test]
+fn a_pr_that_moves_as_fleet_opens_it_goes_back_to_draft() {
+    run(async {
+        for what in ["taken", "pushed"] {
+            let line = Line::new(PROVEN).await;
+            line.hand_plan();
+            let orders = line.orders();
+            let [id, mut opened] = opens(&line, 7, 0);
+            line.answer(&[line.pull(|_| {})]);
+            let read = line.gh.state()["stdout"].clone();
+            let old = json!({"argv": ["api", "graphql"], "stdout": read, "once": true});
+            if what == "taken" {
+                line.holds(&mut opened);
+                // Another version, whose required check still runs.
+                line.commit("second.txt");
+                let next = line.pull(|pull| set_runs(pull, runs(&[("test", 15, "")])));
+                line.answer(&[next]);
+            } else {
+                opened["stdout"] = json!(out_of_draft(7, "other", false));
+            }
+            let read = line.gh.state()["stdout"].clone();
+            let new = json!({"argv": ["api", "graphql"], "stdout": read});
+            let back = json!({"argv": ["api", "graphql", "-f", "pull=PR_7"], "stdout": "{}"});
+            line.gh
+                .set(&json!({"routes": [id, opened, back, old, new]}));
+            line.gh.forget_calls();
+            if what == "taken" {
+                let hand = line.meanwhile(line.hand(&orders, "second"));
+                let (swept, told) = tokio::join!(orders.sweep(), hand);
+                swept.expect("sweep");
+                told.expect("taken");
+                assert_eq!(show(&orders, &line.id)["phase"], "checking");
+            } else {
+                orders.sweep().await.expect("sweep");
+            }
+            assert_eq!(writes(&line), ["ready 7", "draft 7"], "{what}");
             assert!(line.facts("opened").is_empty(), "{what}");
         }
     });

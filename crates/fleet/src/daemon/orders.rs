@@ -458,8 +458,8 @@ impl Orders {
     ) -> Self {
         let limits = Rc::new(limits::Limits::open(tools.data.join("github-limits.json")));
         let (kept, log) = (Rc::downgrade(&limits), Rc::clone(&tools.log));
-        super::gh::kept_by(move || {
-            if let Some(Err(error)) = kept.upgrade().map(|limits| limits.hear()) {
+        super::gh::kept_by(move |error, met| {
+            if let Some(Err(error)) = kept.upgrade().map(|limits| limits.hear(error, met)) {
                 log(&limits::not_kept(&error));
             }
         });

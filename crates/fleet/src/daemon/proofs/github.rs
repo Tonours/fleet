@@ -5,6 +5,9 @@ use crate::daemon::{gh, threads::env_with_gh};
 use crate::harness::run::{READ_COMMAND_BYTES, ReadCommandOptions, read_command_up_to};
 use base64::prelude::*;
 
+/// What the headers that `gh api -i` prints can take, on top of the body.
+const HEADER_BYTES: usize = 64 * 1024;
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Remote {
     pub repository: Option<String>,
@@ -162,6 +165,7 @@ impl Proofs {
             return Err(None);
         }
         let mut args = vec!["api".into(), path.into(), "--method".into(), method.into()];
+        args.push("-i".into());
         if let Some(filter) = filter {
             args.extend(["--jq".into(), filter.into()]);
         }
@@ -173,7 +177,7 @@ impl Proofs {
             gh_bin,
             &args,
             timeout_ms,
-            max_bytes,
+            max_bytes + HEADER_BYTES,
             Some(&ReadCommandOptions {
                 health: self.db.health_recorder(),
                 cwd: None,
@@ -182,7 +186,10 @@ impl Proofs {
             }),
         )
         .await;
-        match gh::checked(data.map_err(|(err, _)| err), |_| {}) {
+        match gh::checked_on(api, data, |_| {}) {
+            Ok(output) if output.len() > max_bytes => {
+                Err(Some(format!("{gh_bin} printed over {max_bytes} bytes")))
+            }
             Ok(output) => serde_json::from_str(&output).map_err(|_| None),
             Err(err) => Err(Some(err)),
         }

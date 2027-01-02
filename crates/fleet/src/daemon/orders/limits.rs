@@ -37,14 +37,23 @@ pub(super) struct Limits {
 }
 
 impl Limits {
-    /// The limits that the last daemon left. A file that cannot be read holds none.
+    /// The limits that the last daemon left, which hold the background reads too. A file
+    /// that cannot be read holds none.
     pub fn open(file: PathBuf) -> Self {
         let kept = std::fs::read(&file).ok();
         let kept = kept.and_then(|kept| serde_json::from_slice(&kept).ok());
-        Self {
+        let limits = Self {
             slots: RefCell::new(kept.unwrap_or_default()),
             file,
+        };
+        for api in [Api::Graph, Api::Rest] {
+            for at in [api as usize, EVERY] {
+                if let Some(held) = limits.told(at) {
+                    gh::hold(api, held.until);
+                }
+            }
         }
+        limits
     }
 
     /// Keeps the times that came with an error, when it is a limit, no later than the
@@ -94,8 +103,16 @@ impl Limits {
             .filter(|held| held.holds(now))
     }
 
-    /// Keeps the time of a secondary limit that another reader of GitHub met.
-    pub fn hear(&self) -> std::io::Result<()> {
+    /// Keeps the limit that another reader of GitHub met: the one that came with its
+    /// headers, when it read them, or the time of a secondary one.
+    pub fn hear(&self, error: &str, met: Option<(Api, Limit)>) -> std::io::Result<()> {
+        if let Some((api, limit)) = met {
+            let unread = Unread {
+                wait: Some(limit),
+                ..error.to_string().into()
+            };
+            self.note(api, &unread)?;
+        }
         let Some(until) = gh::no_call_until() else {
             return Ok(());
         };
@@ -224,7 +241,7 @@ mod tests {
         let file = folder.path().join("orders/limits.json");
         let limits = Rc::new(Limits::open(file.clone()));
         let kept = Rc::clone(&limits);
-        gh::kept_by(move || kept.hear().expect("saved"));
+        gh::kept_by(move |error, met| kept.hear(error, met).expect("saved"));
         let words = "gh failed: x\ngh: You have exceeded a secondary rate limit";
         let _ = gh::checked(Err(words.into()), |_| {});
         let until = gh::no_call_until();
@@ -232,9 +249,51 @@ mod tests {
         let next = std::thread::spawn(move || {
             let limits = Limits::open(file);
             assert!(gh::no_call_until().is_none() && limits.no_call());
+            assert!(gh::paused_on(Api::Graph) && gh::paused_on(Api::Rest));
             let back = |api| limits.held(api).and_then(|held| held.wait?.back);
             [back(Api::Graph), back(Api::Rest)]
         });
         assert_eq!(next.join().expect("read"), [until, until]);
+    }
+
+    #[test]
+    fn a_limit_read_with_its_headers_holds_its_own_api_for_every_reader_of_the_next_daemon() {
+        let folder = tempfile::tempdir().expect("folder");
+        let reset = now_ms() / 1000 + 600;
+        let hourly = format!(
+            "HTTP/2.0 403 Forbidden\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {reset}\r\n\r\n{{}}"
+        );
+        let out = "HTTP/2.0 503 Service Unavailable\r\nRetry-After: 120\r\n\r\n{}";
+        for (name, api, said, printed) in [
+            (
+                "hourly",
+                Api::Rest,
+                "gh: API rate limit exceeded (HTTP 403)",
+                &*hourly,
+            ),
+            ("out", Api::Graph, "gh: HTTP 503", out),
+        ] {
+            let file = folder.path().join(name);
+            let [at, next] = [file.clone(), file];
+            // Each daemon knows what its own thread heard.
+            let holds = move |limits: &Limits| {
+                for one in [Api::Graph, Api::Rest] {
+                    let same = one as usize == api as usize;
+                    assert_eq!(gh::paused_on(one), same, "{name}");
+                    assert_eq!(limits.held(one).is_some(), same, "{name}");
+                }
+            };
+            let read = Err((format!("gh failed: x\n{said}"), printed.to_string()));
+            let heard = std::thread::spawn(move || {
+                let limits = Rc::new(Limits::open(at));
+                let kept = Rc::clone(&limits);
+                gh::kept_by(move |error, met| kept.hear(error, met).expect("saved"));
+                gh::checked_on(api, read, |_| {}).expect_err("a limit");
+                holds(&limits);
+            });
+            heard.join().expect("held");
+            let next = std::thread::spawn(move || holds(&Limits::open(next)));
+            next.join().expect("held by the next daemon");
+        }
     }
 }

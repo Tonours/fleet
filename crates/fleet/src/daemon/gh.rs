@@ -17,6 +17,10 @@ pub enum Api {
     Rest,
 }
 
+/// Told of each error of a reader that keeps no limit itself, with the limit behind it when
+/// its headers were read.
+type Keeper = Box<dyn Fn(&str, Option<(Api, Limit)>)>;
+
 thread_local! {
     static PAUSED_UNTIL: Cell<i64> = const { Cell::new(0) };
     static RESETS_AT: Cell<i64> = const { Cell::new(0) };
@@ -25,12 +29,12 @@ thread_local! {
     /// For each API, when it answers again, if that is not the time for both: its hourly
     /// budget was used up under a secondary limit, or its server was out.
     static USED_UP_UNTIL: Cell<[i64; 2]> = const { Cell::new([0; 2]) };
-    static KEEPER: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+    static KEEPER: RefCell<Option<Keeper>> = const { RefCell::new(None) };
 }
 
 /// Runs `keeper` each time a reader of GitHub that keeps no limit itself meets one, so that
 /// the time to wait outlives the daemon.
-pub fn kept_by(keeper: impl Fn() + 'static) {
+pub fn kept_by(keeper: impl Fn(&str, Option<(Api, Limit)>) + 'static) {
     KEEPER.set(Some(Box::new(keeper)));
 }
 
@@ -216,17 +220,39 @@ pub fn denied(error: &str) -> bool {
 pub fn checked(read: Result<String, String>, log: impl Fn(&str)) -> Result<String, String> {
     if let Err(error) = &read {
         pause(error, None, None, log);
-        KEEPER.with_borrow(|keeper| {
-            if let Some(keeper) = keeper {
-                keeper();
-            }
-        });
+        keep(error, None);
     }
     read
 }
 
+/// The same for a call of `api` with `-i`: the headers that came with an error say until
+/// when to wait. Gives the body alone.
+pub fn checked_on(
+    api: Api,
+    read: Result<String, (String, String)>,
+    log: impl Fn(&str),
+) -> Result<String, String> {
+    match read {
+        Ok(printed) => Ok(headed(&printed).1.to_string()),
+        Err((error, printed)) => {
+            let met = limit(&error, headed(&printed).0);
+            pause(&error, Some(api), met, log);
+            keep(&error, met.map(|met| (api, met)));
+            Err(error)
+        }
+    }
+}
+
+fn keep(error: &str, met: Option<(Api, Limit)>) {
+    KEEPER.with_borrow(|keeper| {
+        if let Some(keeper) = keeper {
+            keeper(error, met);
+        }
+    });
+}
+
 /// Holds the background reads of `api` alone until then, or for longer if they wait already.
-fn hold(api: Api, until: i64) {
+pub fn hold(api: Api, until: i64) {
     let mut held = USED_UP_UNTIL.get();
     held[api as usize] = until.min(now_ms() + HORIZON_MS).max(held[api as usize]);
     USED_UP_UNTIL.set(held);
@@ -235,18 +261,26 @@ fn hold(api: Api, until: i64) {
 /// Pauses the background reads when `error` is a limit of the account, until the time
 /// that `limit`, read from its headers, gives. The hourly budget of
 /// `api`, when it is used up too, holds the reads of that one alone, and so does the time
-/// that comes with a server error.
+/// that comes with a server error. So does the hourly limit of REST, when its end is known:
+/// most background reads are GraphQL. The one of GraphQL holds them all.
 pub fn pause(error: &str, api: Option<Api>, limit: Option<Limit>, log: impl Fn(&str)) {
     let out = said(error).contains("HTTP 5");
-    if out
-        && limited(error).is_none()
+    let server = out && limited(error).is_none();
+    let rest =
+        !out && matches!(api, Some(Api::Rest)) && limit.is_some_and(|limit| !limit.secondary);
+    if (server || rest)
         && let Some((api, back)) = api.zip(limit.and_then(|limit| limit.back))
     {
         let tripped = !paused_on(api);
         hold(api, back);
         if tripped {
+            let why = if server {
+                "GitHub is out"
+            } else {
+                "GitHub API rate limit reached"
+            };
             log(&format!(
-                "gh: GitHub is out; background reads of the API that was asked pause until {}",
+                "gh: {why}; background reads of the API that was asked pause until {}",
                 iso_string(USED_UP_UNTIL.get()[api as usize])
             ));
         }
@@ -304,6 +338,11 @@ mod tests {
             assert!(paused_on(Api::Rest) && !paused());
         }
         assert_eq!(PAUSED_UNTIL.get(), 0);
+        USED_UP_UNTIL.set([0; 2]);
+        // The hourly limit of REST leaves GraphQL alone.
+        pause(hourly, Some(Api::Rest), of(Some(minutes(5)), false), |_| {});
+        assert_eq!(USED_UP_UNTIL.get(), [0, minutes(5)]);
+        assert!(!paused());
         USED_UP_UNTIL.set([0; 2]);
         // The reset that another read gave can be the one of the hour before.
         resets_at(&iso_string(minutes(2)));

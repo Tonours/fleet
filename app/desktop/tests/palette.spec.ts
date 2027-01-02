@@ -259,11 +259,15 @@ test('An agent closed as soon as it opens leads back to its work, and the day re
   await find(page, 'iris');
   const agent = palette(page).getByRole('group', { name: 'Agents' }).getByRole('option').first();
   await expect(agent).toBeVisible();
-  await agent.evaluate(async (option: HTMLElement) => {
+  const opened = await agent.evaluate(async (option: HTMLElement) => {
     option.click();
-    for (let i = 0; i < 100 && !document.querySelector('#side-pane > aside:not([data-list])'); i++) await Promise.resolve();
+    const shows = () => !!document.querySelector('#side-pane > aside:not([data-list])');
+    for (let i = 0; i < 100 && !shows(); i++) await Promise.resolve();
+    const opened = shows();
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    return opened;
   });
+  expect(opened, 'its page was there when Escape came').toBe(true);
   await expect(here(page)).toHaveAccessibleName(/Affiner les droits/);
   await expect(page.getByRole('complementary', { name: /^Discussion · Iris/ })).toBeHidden();
   await page.waitForTimeout(300);

@@ -10648,6 +10648,64 @@ fn a_pr_is_back_in_draft_only_once_github_says_so() {
 }
 
 #[test]
+fn what_moves_while_the_turns_of_a_pr_are_read_is_judged_before_it_is_put_back() {
+    run(async {
+        for what in ["handed over", "paused", "aside"] {
+            // A version is ready only once its agent handed it over.
+            let line = Line::new(&HANDED.replace("plan.archived", "plan.ready")).await;
+            line.hand_plan();
+            let orders = line.orders();
+            line.answer(&[line.pull(|_| {})]);
+            line.hand(&orders, "first").await.expect("taken");
+            let [_, back] = backs("other", false, &[]);
+            let mut no = back.clone();
+            no["stdout"] = json!("{}");
+            line.goes_astray(&orders, no).await;
+            line.commit("second.txt");
+            let [turns, _] = backs(&line.head(), false, &["ReadyForReviewEvent"]);
+            let mut slow = turns.clone();
+            line.holds(&mut slow);
+            line.is_out(&[slow, back.clone()]);
+            let storage = &line.env.storage;
+            let act = line.meanwhile(async {
+                match what {
+                    "handed over" => {
+                        line.hand(&orders, "second").await.expect("taken");
+                        assert_eq!(show(&orders, &line.id)["phase"], "ready");
+                    }
+                    "paused" => storage.set_paused(true).expect("paused"),
+                    _ => {
+                        let aside = json!({"id": line.id, "reason": "later"});
+                        orders.suspend(Some(&aside)).expect("aside");
+                    }
+                }
+            });
+            let (swept, ()) = tokio::join!(orders.sweep(), act);
+            swept.expect("sweep");
+            assert!(writes(&line).is_empty(), "{what}: {:?}", writes(&line));
+            assert!(line.facts("mended").is_empty(), "{what}");
+
+            // The intent is kept, for the next look to judge.
+            line.is_out(&[turns, back]);
+            match what {
+                "paused" => storage.set_paused(false).expect("goes on"),
+                "aside" => {
+                    let id = json!({"id": line.id});
+                    orders.resume(Some(&id)).await.expect("taken up");
+                }
+                _ => {}
+            }
+            orders.sweep().await.expect("sweep");
+            let ready = what == "handed over";
+            let put: &[&str] = if ready { &[] } else { &["draft 7"] };
+            assert_eq!(writes(&line), put, "{what}");
+            assert_eq!(line.facts("opened").len(), usize::from(ready), "{what}");
+            assert_eq!(line.facts("mended").len(), 1, "{what}");
+        }
+    });
+}
+
+#[test]
 fn fleet_puts_back_no_pr_whose_state_was_chosen_since() {
     run(async {
         let ready = "ReadyForReviewEvent";

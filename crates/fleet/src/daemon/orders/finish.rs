@@ -242,6 +242,11 @@ impl Orders {
         ready: Option<&str>,
     ) -> Result<(), Unread> {
         let id = astray["pull"].as_str().ok_or("no id of the PR")?;
+        let known = || {
+            let known = self.storage.order(order);
+            known.map_err(|error| error.to_string())
+        };
+        let judged = known()?;
         let found = self.ask(gh, TURNS, &["-f", &format!("node={id}")]).await?;
         let now = &found["data"]["node"];
         let turns = now["timelineItems"]["nodes"].as_array();
@@ -254,6 +259,13 @@ impl Orders {
         ) else {
             return Err("GitHub did not say how the PR stands".into());
         };
+        // The order can have been handed over, put aside or closed while GitHub answered,
+        // and Fleet paused: `ready` is then of before, and the next sweep judges again.
+        // Nothing waits between here and the call.
+        let paused = self.storage.paused().map_err(|error| error.to_string())?;
+        if known()? != judged || paused || (self.stopping)() {
+            return Err(Unread::later("the order moved meanwhile".into()));
+        }
         let before = &astray["before"];
         let known = turns.iter().position(|turn| turn["id"] == *before);
         let since = known.map_or(&turns[..], |at| &turns[at + 1..]);
@@ -271,12 +283,6 @@ impl Orders {
         } else if lost || since.len() > 1 || since[0]["__typename"] != "ReadyForReviewEvent" {
             "its state was chosen since"
         } else {
-            // Its owner can have put the order aside while GitHub answered.
-            let facts = self.storage.order_facts(order);
-            let facts = facts.map_err(|error| error.to_string())?;
-            if drive::suspended(&facts).is_some() {
-                return Err(Unread::later("the order is put aside".into()));
-            }
             let told = self.ask(gh, DRAFT, &["-f", &format!("pull={id}")]).await?;
             let back = &told["data"]["convertPullRequestToDraft"]["pullRequest"];
             if back["id"] != id || back["isDraft"] != true {

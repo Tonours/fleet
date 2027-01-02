@@ -2830,6 +2830,15 @@ test.describe('move', () => {
     expect(onStep).toContainEqual(expect.objectContaining({ duration: 240, keys: expect.arrayContaining([expect.arrayContaining(['strokeDasharray'])]) }));
 
     // Merge: ring closes (240 ms) and check draws (180 ms, delayed 192 ms).
+    // Its moves are held where they start: a busy machine can look once they are over.
+    await page.evaluate(() => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (...how) {
+        const move = animate.apply(this, how);
+        if (this.closest('nav [data-lit] svg[data-part=ring]')) move.pause();
+        return move;
+      };
+    });
     chat.factory.orders = [one('dark', 'delivered', 'Thème sombre', { movedAt: now + 2 }), ...others];
     await expect(place(page, 'Thème sombre')).toContainText('Fusionné');
     const onMerge = await running(page, 'nav [data-lit] svg[data-part=ring]');

@@ -10528,21 +10528,161 @@ fn a_pr_that_moves_as_fleet_opens_it_goes_back_to_draft() {
             }
             let read = line.gh.state()["stdout"].clone();
             let new = json!({"argv": ["api", "graphql"], "stdout": read});
-            let back = json!({"argv": ["api", "graphql", "-f", "pull=PR_7"], "stdout": "{}"});
+            let [turns, back] = backs("other", false, &["ReadyForReviewEvent"]);
             line.gh
-                .set(&json!({"routes": [id, opened, back, old, new]}));
+                .set(&json!({"routes": [id, opened, turns, back, old, new]}));
             line.gh.forget_calls();
             if what == "taken" {
                 let hand = line.meanwhile(line.hand(&orders, "second"));
-                let (swept, told) = tokio::join!(orders.sweep(), hand);
+                let (swept, handed) = tokio::join!(orders.sweep(), hand);
                 swept.expect("sweep");
-                told.expect("taken");
+                handed.expect("taken");
                 assert_eq!(show(&orders, &line.id)["phase"], "checking");
             } else {
                 orders.sweep().await.expect("sweep");
             }
             assert_eq!(writes(&line), ["ready 7", "draft 7"], "{what}");
             assert!(line.facts("opened").is_empty(), "{what}");
+            assert_eq!(line.facts("mended").len(), 1, "{what}");
+            assert!(told(&line.env).is_empty(), "{what}");
+        }
+    });
+}
+
+/// What GitHub says of the PR 7 that Fleet opened, with each turn in or out of draft, then
+/// once it is asked to put it back.
+fn backs(head: &str, draft: bool, turns: &[&str]) -> [Value; 2] {
+    let turns = turns.iter().enumerate();
+    let turns: Vec<Value> = turns
+        .map(|(at, kind)| json!({"__typename": kind, "id": format!("T{at}")}))
+        .collect();
+    let now = json!({"data": {"node": {"id": "PR_7", "state": "OPEN", "isDraft": draft,
+        "headRefOid": head, "timelineItems": {"nodes": turns}}}});
+    let back = json!({"data": {"convertPullRequestToDraft":
+        {"pullRequest": {"id": "PR_7", "isDraft": true}}}});
+    [
+        json!({"argv": ["api", "graphql", "-f", "node=PR_7"], "stdout": now.to_string()}),
+        json!({"argv": ["api", "graphql", "-f", "pull=PR_7"], "stdout": back.to_string()}),
+    ]
+}
+
+impl Line {
+    /// Has Fleet open the PR as it moves, and GitHub answer `back` when it is put back.
+    async fn goes_astray(&self, orders: &Rc<Orders>, back: Value) {
+        let [id, mut opened] = opens(self, 7, 0);
+        opened["stdout"] = json!(out_of_draft(7, "other", false));
+        let [turns, _] = backs("other", false, &["ReadyForReviewEvent"]);
+        github(self, self.pull(|_| {}), &[id, opened, turns, back]);
+        self.gh.forget_calls();
+        orders.sweep().await.expect("sweep");
+        assert_eq!(self.facts("astray").len(), 1);
+    }
+
+    /// The PR is out of draft in what GitHub says from now on.
+    fn is_out(&self, writes: &[Value]) {
+        github(
+            self,
+            self.pull(|pull| pull["isDraft"] = json!(false)),
+            writes,
+        );
+        self.gh.forget_calls();
+    }
+}
+
+#[test]
+fn a_pr_is_back_in_draft_only_once_github_says_so() {
+    run(async {
+        let answer = |body: Value| {
+            let argv = ["api", "graphql", "-f", "pull=PR_7"];
+            json!({"argv": argv, "stdout": body.to_string()})
+        };
+        let of = |pull: Value| {
+            answer(json!({"data": {"convertPullRequestToDraft": {"pullRequest": pull}}}))
+        };
+        let errors = json!([{"type": "FORBIDDEN", "message": "no"}]);
+        for (what, back) in [
+            ("nothing", answer(json!({}))),
+            ("errors", answer(json!({"data": null, "errors": errors}))),
+            ("no PR", of(json!(null))),
+            ("another PR", of(json!({"id": "PR_8", "isDraft": true}))),
+            ("still open", of(json!({"id": "PR_7", "isDraft": false}))),
+            (
+                "a limit",
+                limited(
+                    &["api", "graphql", "-f", "pull=PR_7"],
+                    now_ms() + 10 * MINUTE,
+                ),
+            ),
+        ] {
+            let line = Line::new(PROVEN).await;
+            line.hand_plan();
+            line.goes_astray(&line.orders(), back).await;
+            assert_eq!(writes(&line), ["ready 7", "draft 7"], "{what}");
+            assert!(line.facts("mended").is_empty(), "{what}");
+            let said = told(&line.env);
+            assert_eq!(said.len(), 1, "{what}");
+            assert!(said[0].contains("PR #7 moved"), "{said:?}");
+
+            // The next daemon sees a PR that is open, and still knows.
+            let good = backs("other", false, &["ReadyForReviewEvent"]);
+            line.is_out(&good);
+            let orders = line.orders();
+            if what == "a limit" {
+                line.only_rest(&line.rest(), now_ms() + 10 * MINUTE);
+                orders.sweep().await.expect("sweep");
+                assert_eq!(line.asked().0, 0, "GitHub gave a time");
+                assert_eq!(told(&line.env), said);
+                skew_clock(11 * MINUTE);
+                line.is_out(&good);
+            }
+            orders.sweep().await.expect("sweep");
+            assert_eq!(writes(&line), ["draft 7"], "{what}");
+            assert_eq!(line.facts("mended").len(), 1, "{what}");
+            assert!(line.facts("opened").is_empty(), "{what}");
+            assert!(told(&line.env).is_empty(), "{what}");
+            line.gh.forget_calls();
+            orders.sweep().await.expect("sweep");
+            assert!(writes(&line).is_empty(), "{what}: once is enough");
+        }
+    });
+}
+
+#[test]
+fn fleet_puts_back_no_pr_whose_state_was_chosen_since() {
+    run(async {
+        let ready = "ReadyForReviewEvent";
+        let draft = "ConvertToDraftEvent";
+        for what in ["chosen", "draft", "closed", "ready", "late", "aside"] {
+            let line = Line::new(PROVEN).await;
+            line.hand_plan();
+            let orders = line.orders();
+            let [_, back] = backs("other", false, &[]);
+            let mut no = back.clone();
+            no["stdout"] = json!("{}");
+            line.goes_astray(&orders, no).await;
+            let head = line.head();
+            let [mut turns, _] = match what {
+                "chosen" => backs("other", false, &[draft, ready]),
+                "draft" => backs("other", true, &[ready, draft]),
+                "ready" => backs(&head, false, &[ready]),
+                "late" => backs("other", false, &[]),
+                _ => backs("other", false, &[ready]),
+            };
+            if what == "closed" {
+                let said = turns["stdout"].as_str().expect("an answer");
+                turns["stdout"] = json!(said.replace("OPEN", "CLOSED"));
+            }
+            if what == "aside" {
+                let aside = json!({"id": line.id, "reason": "later"});
+                orders.suspend(Some(&aside)).expect("aside");
+            }
+            line.is_out(&[turns, back]);
+            orders.sweep().await.expect("sweep");
+            assert!(writes(&line).is_empty(), "{what}: {:?}", writes(&line));
+            let waits = ["late", "aside"].contains(&what);
+            assert_eq!(line.facts("mended").len(), usize::from(!waits), "{what}");
+            assert_eq!(line.facts("opened").len(), usize::from(what == "ready"));
+            assert_eq!(told(&line.env).len(), usize::from(what == "late"), "{what}");
         }
     });
 }

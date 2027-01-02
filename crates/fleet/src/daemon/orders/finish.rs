@@ -6,17 +6,20 @@ use super::look::{Pull, Unread};
 use super::{Orders, drive, pending};
 use crate::daemon::socket::CallResult;
 use crate::storage::db::{
-    EventChanges, EventKind, NewEvent, ORDER_SUBJECT, Order, OrderPhase, StorageError,
+    EventChanges, EventKind, NewEvent, ORDER_SUBJECT, Order, OrderFact, OrderPhase, StorageError,
 };
 use crate::time::{iso_string, now_ms};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-const ID: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id headRefOid isDraft}}}";
+const ID: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id headRefOid isDraft timelineItems(last:1,itemTypes:[READY_FOR_REVIEW_EVENT,CONVERT_TO_DRAFT_EVENT]){nodes{... on Node{id}}}}}}";
 const OPEN: &str = "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id headRefOid isDraft}}}";
-const DRAFT: &str =
-    "mutation($pull:ID!){convertPullRequestToDraft(input:{pullRequestId:$pull}){pullRequest{id}}}";
+const DRAFT: &str = "mutation($pull:ID!){convertPullRequestToDraft(input:{pullRequestId:$pull}){pullRequest{id isDraft}}}";
+const TURNS: &str = "query($node:ID!){node(id:$node){... on PullRequest{id state isDraft headRefOid timelineItems(last:2,itemTypes:[READY_FOR_REVIEW_EVENT,CONVERT_TO_DRAFT_EVENT]){nodes{__typename ... on Node{id}}}}}}";
+/// A PR that moved as Fleet opened it, until it is known to be as it should again.
+const ASTRAY: &str = "astray";
+const MENDED: &str = "mended";
 /// How long GitHub may take to show the commit an update made.
 const SHOWN_IN: Duration = Duration::from_secs(600);
 
@@ -40,6 +43,13 @@ impl Asked {
     }
 }
 
+/// The PR that Fleet still has to put back in draft.
+fn astray(facts: &[OrderFact]) -> Option<&OrderFact> {
+    let mut known = facts.iter().rev();
+    let last = known.find(|fact| [ASTRAY, MENDED].contains(&fact.kind.as_str()))?;
+    (last.kind == ASTRAY).then_some(last)
+}
+
 impl Orders {
     /// Whether Fleet asked GitHub to bring the base of this very commit in, and
     /// nothing came of it: only the agent can merge it now.
@@ -52,6 +62,7 @@ impl Orders {
     /// Does what is left once the agent gave its part. Whether the order now
     /// waits for GitHub to show it.
     pub(super) async fn finish(&self, id: &str) -> CallResult<bool> {
+        self.mend(id).await?;
         let Some(order) = self.storage.order(id)? else {
             return Ok(false);
         };
@@ -174,17 +185,118 @@ impl Orders {
         }
         // GitHub opens the PR at whatever commit it has by then, judged or not.
         if opened["headRefOid"] != *pull.head || !stands()? {
-            self.ask(gh, DRAFT, &["-f", &format!("pull={id}")])
-                .await
-                .inspect_err(|unread| {
-                    let why = unread.said();
-                    (self.log)(&format!(
-                        "orders: {}: PR #{} moved as Fleet opened it, and is not back in draft: {why}",
-                        order.id, pull.number
-                    ));
-                })?;
+            let before = &found["timelineItems"]["nodes"][0]["id"];
+            let body = json!({ "number": pull.number, "pull": id, "before": before });
+            // Kept first: a limit can hold the next call for longer than this daemon lives.
+            self.note(&order.id, ASTRAY, &body)
+                .map_err(|error| error.message().to_string())?;
+            if let Err(unread) = self.put_back(&order.id, gh, &body, None).await {
+                (self.log)(&format!(
+                    "orders: {}: PR #{} moved as Fleet opened it, and is not back in draft yet: {}",
+                    order.id,
+                    pull.number,
+                    unread.said()
+                ));
+            }
             return Err(moved());
         }
+        Ok(())
+    }
+
+    /// Tries again to put back in draft the PR that moved as Fleet opened it. What fails
+    /// is tried at the next sweep.
+    async fn mend(&self, id: &str) -> CallResult<()> {
+        let facts = self.storage.order_facts(id)?;
+        let (Some(fact), Some(order)) = (astray(&facts), self.storage.order(id)?) else {
+            return Ok(());
+        };
+        let (judgement, pull) = self.judged_on(&order, &facts)?;
+        let aside = judgement.suspended.is_some() || order.closed_at.is_some();
+        let Some(gh) = self.gh.as_deref().filter(|_| !aside) else {
+            return Ok(());
+        };
+        if self.storage.paused()? || (self.stopping)() {
+            return Ok(());
+        }
+        // It can be ready at its new commit by now: it is right that it is open.
+        let ready = order.phase == OrderPhase::Ready
+            && judgement.missing().is_empty()
+            && judgement.hold.is_none()
+            && pending::kept(&facts).is_none();
+        let ready = pull.filter(|pull| ready && fact.body["number"] == pull.number);
+        let ready = ready.map(|pull| pull.head);
+        // The owner is told of it until then.
+        let _ = self.put_back(id, gh, &fact.body, ready.as_deref()).await;
+        Ok(())
+    }
+
+    /// Puts the PR of an `astray` fact back in draft, unless it is no longer what Fleet did
+    /// alone: its owner can have closed it, or chosen its state since. Both can share a
+    /// login, so only the turns of the PR since then tell. Nothing is over before GitHub
+    /// says that this very PR is a draft.
+    async fn put_back(
+        &self,
+        order: &str,
+        gh: &str,
+        astray: &Value,
+        ready: Option<&str>,
+    ) -> Result<(), Unread> {
+        let id = astray["pull"].as_str().ok_or("no id of the PR")?;
+        let found = self.ask(gh, TURNS, &["-f", &format!("node={id}")]).await?;
+        let now = &found["data"]["node"];
+        let turns = now["timelineItems"]["nodes"].as_array();
+        let (Some(state), Some(draft), Some(head), Some(turns), true) = (
+            now["state"].as_str(),
+            now["isDraft"].as_bool(),
+            now["headRefOid"].as_str(),
+            turns,
+            now["id"] == id,
+        ) else {
+            return Err("GitHub did not say how the PR stands".into());
+        };
+        let before = &astray["before"];
+        let known = turns.iter().position(|turn| turn["id"] == *before);
+        let since = known.map_or(&turns[..], |at| &turns[at + 1..]);
+        let lost = known.is_none() && !before.is_null();
+        let why = if state != "OPEN" {
+            "it is closed"
+        } else if draft {
+            "it is a draft"
+        } else if ready == Some(head) {
+            "it is ready at its new commit"
+        } else if since.is_empty() {
+            return Err(Unread::later(
+                "GitHub does not show yet that the PR left draft".into(),
+            ));
+        } else if lost || since.len() > 1 || since[0]["__typename"] != "ReadyForReviewEvent" {
+            "its state was chosen since"
+        } else {
+            // Its owner can have put the order aside while GitHub answered.
+            let facts = self.storage.order_facts(order);
+            let facts = facts.map_err(|error| error.to_string())?;
+            if drive::suspended(&facts).is_some() {
+                return Err(Unread::later("the order is put aside".into()));
+            }
+            let told = self.ask(gh, DRAFT, &["-f", &format!("pull={id}")]).await?;
+            let back = &told["data"]["convertPullRequestToDraft"]["pullRequest"];
+            if back["id"] != id || back["isDraft"] != true {
+                return Err("GitHub did not say that the PR is back in draft".into());
+            }
+            "Fleet put it back in draft"
+        };
+        let noted = |kind: &str, body: &Value| {
+            let noted = self.note(order, kind, body);
+            noted.map_err(|error| error.message().to_string())
+        };
+        if ready == Some(head) && state == "OPEN" && !draft {
+            let body = json!({ "number": astray["number"], "head": head });
+            noted("opened", &body)?;
+        }
+        noted(MENDED, &json!({ "number": astray["number"], "why": why }))?;
+        (self.log)(&format!(
+            "orders: {order}: PR #{} moved as Fleet opened it: {why}",
+            astray["number"]
+        ));
         Ok(())
     }
 
@@ -195,7 +307,16 @@ impl Orders {
         let mut unread = BTreeSet::new();
         for order in self.storage.open_orders()? {
             // Nothing of an order put aside waits for its owner, read again or not.
-            if drive::suspended(&self.storage.order_facts(&order.id)?).is_some() {
+            let facts = self.storage.order_facts(&order.id)?;
+            if drive::suspended(&facts).is_some() {
+                continue;
+            }
+            if let Some(fact) = astray(&facts) {
+                let why = format!(
+                    "PR #{} moved as Fleet took it out of draft, and is open at a commit that Fleet did not judge: Fleet puts it back in draft as soon as GitHub takes the call",
+                    fact.body["number"]
+                );
+                held.insert(format!("{ORDER_SUBJECT}{}", order.id), (order, why));
                 continue;
             }
             // What was told of a PR stands until the PR is read again.

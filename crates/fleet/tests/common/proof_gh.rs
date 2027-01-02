@@ -51,7 +51,10 @@ pub fn answer(root: &Path, call: &Call) -> Reply {
     let mut reply = body(root, call);
     if reply.status == 0 && call.argv.iter().any(|arg| arg == "-i") {
         let headers = "HTTP/2.0 200 OK\nContent-Type: application/json\r\n\r\n";
-        reply.stdout.insert_str(0, headers);
+        match &mut reply.raw_stdout {
+            Some(raw) => drop(raw.splice(0..0, headers.bytes())),
+            None => reply.stdout.insert_str(0, headers),
+        }
     }
     reply
 }
@@ -211,6 +214,14 @@ fn job_answer(root: &Path, call: &Call, rest: &str, mut pull: Value) -> Reply {
             return Reply {
                 stdout: json!({"message": "Gone"}).to_string(),
                 stderr: "gh: Gone (HTTP 410)\n".into(),
+                status: 1,
+                ..Reply::default()
+            };
+        }
+        if has("log_out") {
+            return Reply {
+                stdout: "HTTP/2.0 503 Service Unavailable\nRetry-After: 120\r\n\r\n{}".into(),
+                stderr: "gh: HTTP 503\n".into(),
                 status: 1,
                 ..Reply::default()
             };

@@ -1565,7 +1565,11 @@ impl Ahead {
             return;
         }
         let result = async {
-            if !self.deps.config.ahead.enabled || self.basic_guard().is_err() || super::gh::paused()
+            // Its sources are read through REST.
+            if !self.deps.config.ahead.enabled
+                || self.basic_guard().is_err()
+                || super::gh::paused()
+                || super::gh::paused_on(super::gh::Api::Rest)
             {
                 return Ok(());
             }

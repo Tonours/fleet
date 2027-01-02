@@ -1731,3 +1731,18 @@ fn a_server_that_is_out_holds_the_poll_for_the_time_it_gave() {
         t.reviews.stop().await;
     });
 }
+
+#[test]
+fn a_time_that_rest_gave_holds_the_poll_that_starts_with_it() {
+    run(async {
+        let t = setup(&[]);
+        let prs = [Pr::new(1, sha(1))];
+        t.gh.set(&json!({ "routes": gh_routes(&prs) }));
+        let now = fleet::time::now_ms();
+        fleet::daemon::gh::hold(fleet::daemon::gh::Api::Rest, now + 120_000);
+        assert!(!fleet::daemon::gh::paused());
+        t.reviews.poll().await;
+        assert!(t.gh.calls().is_empty(), "{:?}", t.gh.calls());
+        t.reviews.stop().await;
+    });
+}

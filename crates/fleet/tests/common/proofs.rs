@@ -2448,6 +2448,28 @@ fn check_log_asks_rest_nothing_before_the_time_github_gave() {
 }
 
 #[test]
+fn check_log_keeps_the_time_that_came_with_a_failed_download() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+        let mut pr = read(&f);
+        let checks = json!([actions_check(401, "tests", "FAILURE")]);
+        set_checks(&mut pr, checks, false);
+        write(&f, &pr);
+
+        fs::write(f.bin.join("log_out"), "").unwrap();
+        let out = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(out["state"], "unavailable", "{out}");
+        fs::remove_file(f.bin.join("log_out")).unwrap();
+        let again = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(again["state"], "unavailable", "{again}");
+        // The job and its log, once each: nothing since GitHub gave a time.
+        assert_eq!(calls(&f, "actions/jobs/401"), 1);
+        assert_eq!(calls(&f, "actions/jobs/401/logs"), 1);
+    });
+}
+
+#[test]
 fn check_log_retries_without_escape_flag_on_older_gh() {
     run(async {
         let (f, _l, _e, api) = setup().await;

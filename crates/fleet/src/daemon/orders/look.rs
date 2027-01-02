@@ -1434,18 +1434,31 @@ impl Orders {
     /// moved between the first and the last is read once more.
     async fn rest(&self, gh: &str, order: &Order, slug: &str) -> Result<Told, Unread> {
         let rest = Rest::open(self, gh, slug).await?;
+        let mut last = Value::Null;
         for _ in 0..2 {
-            if let Some(told) = self.rest_once(&rest, order).await? {
-                return Ok(told);
+            match self.rest_once(&rest, order).await? {
+                Ok(told) => return Ok(told),
+                Err(now) => last = now,
             }
         }
-        Err(Unread::later("the PR moved while it was read".into()))
+        let moved = Unread::later("the PR moved while it was read".into());
+        // Where it was last seen still says whether a submission can be of it. A merge ends
+        // the order: the next look reads it whole.
+        Err(if last.is_null() || last["state"] == "MERGED" {
+            moved
+        } else {
+            seen_pr(&last, moved)
+        })
     }
 
-    /// One read through REST, none when the PR moved meanwhile. The base and the checks
+    /// One read through REST, or the PR as last seen when it moved meanwhile. The base and the checks
     /// of a PR take several calls: they are read for the one that speaks for the order
     /// alone.
-    async fn rest_once(&self, rest: &Rest<'_>, order: &Order) -> Result<Option<Told>, Unread> {
+    async fn rest_once(
+        &self,
+        rest: &Rest<'_>,
+        order: &Order,
+    ) -> Result<Result<Told, Value>, Unread> {
         let mut lists = Lists::default();
         for branch in &order.branches {
             let prs = rest.prs(branch).await;
@@ -1455,7 +1468,7 @@ impl Orders {
             }
         }
         let Some(pr) = speaks(&lists.now, &lists.earlier).cloned() else {
-            return Ok(Some(Told {
+            return Ok(Ok(Told {
                 found: lists.read()?,
                 // No PR is an answer of its own: this one is only for the status.
                 base: rest.base(&rest.main).await.ok(),
@@ -1467,18 +1480,18 @@ impl Orders {
         read.map_err(|unread| seen_pr(&pr, unread.or_later()))
     }
 
-    /// The rest of what is needed of `pr`, none when it moved meanwhile.
+    /// The rest of what is needed of `pr`, or the PR that speaks now when it moved meanwhile.
     async fn rest_pr(
         &self,
         rest: &Rest<'_>,
         order: &Order,
         mut lists: Lists,
         pr: &Value,
-    ) -> Result<Option<Told>, Unread> {
+    ) -> Result<Result<Told, Value>, Unread> {
         let (name, head) = (text(&pr["baseRefName"])?, text(&pr["headRefOid"])?);
         if pr["state"] == "MERGED" {
             let told = self.rest_merged(rest, lists, pr, (&name, &head)).await;
-            return told.map(Some);
+            return told.map(Ok);
         }
         // An open PR may not be the one that speaks: another branch is not read.
         if let Some(why) = lists.unread.take() {
@@ -1514,7 +1527,10 @@ impl Orders {
             .all(|field| spoken.is_some_and(|now| now[field] == pr[field]))
             && now.open() == opened
             && (!open || rest.base(&name).await? == base);
-        Ok(same.then_some(Told {
+        if !same {
+            return Ok(Err(spoken.cloned().unwrap_or_default()));
+        }
+        Ok(Ok(Told {
             found,
             base: None,
             running,

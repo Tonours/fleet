@@ -1267,6 +1267,9 @@ impl Orders {
             // After the read, which left time for an edit.
             let mut here = self.pushed(&thread.dir).await;
             let is_here = |pull: &Pull| here.as_ref().is_ok_and(|here| *here == pull.head);
+            // Whether one read of REST alone tells of an open PR.
+            let alone = |looked: &Result<Option<(Pull, bool)>, look::Unread>| matches!(looked, Ok(Some((pull, true))) if pull.state == "OPEN");
+            let mut unconfirmed = false;
             let looked = match looked {
                 // The PR can have moved since the first of several calls, or while its
                 // words were kept.
@@ -1285,14 +1288,21 @@ impl Orders {
                             here = self.pushed(&thread.dir).await;
                             last
                         }
-                        again => again.map(|again| again.map(|(pull, _)| pull)),
+                        again => {
+                            unconfirmed = alone(&again);
+                            again.map(|again| again.map(|(pull, _)| pull))
+                        }
                     };
                     match last {
                         Ok(None) => continue,
                         last => last,
                     }
                 }
-                looked => looked.map(|(pull, _)| pull),
+                looked => {
+                    let looked = looked.map(|(pull, rest)| pull.map(|pull| (pull, rest)));
+                    unconfirmed = alone(&looked);
+                    looked.map(|looked| looked.map(|(pull, _)| pull))
+                }
             };
             let looked = match (looked, kept) {
                 (Ok(Some(pull)), Some(kept))
@@ -1360,11 +1370,14 @@ impl Orders {
             let pull = match ready {
                 Ok(pull) => pull,
                 Err(why) => {
-                    // What was read counts all the same: the PR can have moved.
-                    match self.settle(&order, &asked, pull) {
-                        Ok(held) => self.looked(&order.id, held),
-                        Err(Look::Storage(error)) => return Err(error),
-                        Err(Look::Unread(_)) => {}
+                    // What was read counts all the same: the PR can have moved. One read of
+                    // REST moves no order: the next look confirms it.
+                    if !unconfirmed {
+                        match self.settle(&order, &asked, pull) {
+                            Ok(held) => self.looked(&order.id, held),
+                            Err(Look::Storage(error)) => return Err(error),
+                            Err(Look::Unread(_)) => {}
+                        }
                     }
                     return Err(refused(why));
                 }

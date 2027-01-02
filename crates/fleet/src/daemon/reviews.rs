@@ -1230,7 +1230,8 @@ impl Reviews {
     }
 
     async fn poll_once(self: &Rc<Self>) -> Result<(), StorageError> {
-        if super::gh::paused() {
+        // `gh search` goes through REST, and all that follows it through GraphQL.
+        if super::gh::paused() || super::gh::paused_on(super::gh::Api::Rest) {
             return Ok(());
         }
         let now = (self.now)();

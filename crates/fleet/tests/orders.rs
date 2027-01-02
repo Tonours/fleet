@@ -9793,6 +9793,108 @@ fn a_ready_order_goes_back_to_its_checks_only_once_two_reads_of_rest_agree() {
 }
 
 #[test]
+fn a_refused_submission_moves_no_order_on_one_read_of_rest() {
+    run(async {
+        for merged in [false, true] {
+            let line = Line::new(PROVEN).await;
+            line.hand_plan();
+            assert_eq!(line.look(&[line.pull(|_| {})]).await["phase"], "ready");
+            let orders = line.orders();
+            orders.sweep().await.expect("sweep");
+            let before = show(&orders, &line.id)["pull"].clone();
+            let mut rest = line.rest();
+            let run = &mut rest_of(&mut rest, "check-runs")["check_runs"][0];
+            (run["status"], run["conclusion"]) = (json!("queued"), json!(null));
+            if merged {
+                let merge = line.squash();
+                let pull = &mut rest_of(&mut rest, "/pulls?")[0];
+                pull["state"] = json!("closed");
+                pull["merged_at"] = json!("2999-01-02T00:00:00Z");
+                pull["merge_commit_sha"] = json!(merge);
+            }
+            line.only_rest(&rest, now_ms() + 10 * MINUTE);
+            std::fs::write(Path::new(&line.dir).join("draft.txt"), "x").expect("write");
+            let refused = line.hand(&orders, "all pass").await.expect_err("refused");
+            assert!(refused.message().contains("neither committed"));
+            let shown = show(&orders, &line.id);
+            if merged {
+                assert_eq!(shown["phase"], "delivered", "{shown}");
+            } else {
+                assert_eq!(shown["phase"], "ready", "{shown}");
+                assert_eq!(shown["pull"], before);
+            }
+            skew_clock(16 * MINUTE);
+        }
+    });
+}
+
+#[test]
+fn a_pr_that_moves_at_each_read_of_rest_is_judged_where_it_was_last_seen() {
+    run(async {
+        for last in ["head", "number", "closed", "merged", "draft", "gone"] {
+            let line = Line::new(HANDED).await;
+            line.hand_plan();
+            let orders = line.orders();
+            let mut routes = rest_routes(&line.rest());
+            let asked = |route: &Value| {
+                route["argv"][1]
+                    .as_str()
+                    .expect("a path")
+                    .contains("/pulls?")
+            };
+            let at = routes.iter().position(asked).expect("the list");
+            routes.remove(at);
+            let list = |change: &dyn Fn(&mut Value)| {
+                let mut rest = line.rest();
+                change(rest_of(&mut rest, "/pulls?"));
+                let mut route = rest_routes(&rest).remove(at);
+                route["once"] = json!(true);
+                route
+            };
+            let other = line.made.commit("other");
+            let same = list(&|_| {});
+            let moved = list(&|pulls| pulls[0]["draft"] = json!(false));
+            let end = list(&|pulls| match last {
+                "head" => pulls[0]["head"]["sha"] = json!(other),
+                "number" => {
+                    pulls[0]["number"] = json!(8);
+                    pulls[0]["head"]["sha"] = json!(other);
+                }
+                "closed" => pulls[0]["state"] = json!("closed"),
+                "merged" => {
+                    pulls[0]["state"] = json!("closed");
+                    pulls[0]["merged_at"] = json!("2999-01-02T00:00:00Z");
+                }
+                "draft" => pulls[0]["draft"] = json!(false),
+                _ => *pulls = json!([]),
+            });
+            routes.extend([same.clone(), moved, same, end]);
+            routes.insert(0, limited(&["api", "graphql"], now_ms() + 10 * MINUTE));
+            line.gh.set(&json!({ "routes": routes }));
+            let told = line.hand(&orders, "all pass").await;
+            let why = match last {
+                "head" | "number" => "push, then run it again",
+                "closed" => "open the draft PR",
+                _ => {
+                    let shown = told.expect("kept");
+                    assert_eq!(shown["submission"]["state"], "pending", "{last}: {shown}");
+                    skew_clock(16 * MINUTE);
+                    continue;
+                }
+            };
+            let refused = told.expect_err(last);
+            assert!(
+                refused.message().contains(why),
+                "{last}: {}",
+                refused.message()
+            );
+            assert!(line.facts("pending").is_empty(), "{last}");
+            skew_clock(16 * MINUTE);
+        }
+    });
+}
+
+#[test]
 fn checks_that_keep_changing_leave_the_submission_for_later() {
     run(async {
         let line = Line::new(HANDED).await;
@@ -10587,11 +10689,12 @@ fn fleet_opens_no_pr_that_moved_since_it_was_judged() {
 #[test]
 fn a_pr_that_moves_as_fleet_opens_it_goes_back_to_draft() {
     run(async {
-        for what in ["taken", "pushed"] {
+        for what in ["taken", "ready", "pushed"] {
             let line = Line::new(PROVEN).await;
             line.hand_plan();
             let orders = line.orders();
             let [id, mut opened] = opens(&line, 7, 0);
+            let mut head = "other".to_string();
             line.answer(&[line.pull(|_| {})]);
             let read = line.gh.state()["stdout"].clone();
             let old = json!({"argv": ["api", "graphql"], "stdout": read, "once": true});
@@ -10601,29 +10704,92 @@ fn a_pr_that_moves_as_fleet_opens_it_goes_back_to_draft() {
                 line.commit("second.txt");
                 let next = line.pull(|pull| set_runs(pull, runs(&[("test", 15, "")])));
                 line.answer(&[next]);
+            } else if what == "ready" {
+                line.holds(&mut opened);
+                line.commit("second.txt");
+                head = line.head();
+                line.answer(&[line.pull(|_| {})]);
             } else {
                 opened["stdout"] = json!(out_of_draft(7, "other", false));
             }
             let read = line.gh.state()["stdout"].clone();
             let new = json!({"argv": ["api", "graphql"], "stdout": read});
-            let [turns, back] = backs("other", false, &["ReadyForReviewEvent"]);
+            let [turns, back] = backs(&head, false, &["ReadyForReviewEvent"]);
             line.gh
                 .set(&json!({"routes": [id, opened, turns, back, old, new]}));
             line.gh.forget_calls();
-            if what == "taken" {
+            let ready = what == "ready";
+            if what != "pushed" {
                 let hand = line.meanwhile(line.hand(&orders, "second"));
                 let (swept, handed) = tokio::join!(orders.sweep(), hand);
                 swept.expect("sweep");
                 handed.expect("taken");
-                assert_eq!(show(&orders, &line.id)["phase"], "checking");
+                let phase = if ready { "ready" } else { "checking" };
+                assert_eq!(show(&orders, &line.id)["phase"], phase);
             } else {
                 orders.sweep().await.expect("sweep");
             }
-            assert_eq!(writes(&line), ["ready 7", "draft 7"], "{what}");
-            assert!(line.facts("opened").is_empty(), "{what}");
+            let done: &[&str] = if ready {
+                &["ready 7"]
+            } else {
+                &["ready 7", "draft 7"]
+            };
+            assert_eq!(writes(&line), done, "{what}");
+            assert_eq!(line.facts("opened").len(), usize::from(ready), "{what}");
             assert_eq!(line.facts("mended").len(), 1, "{what}");
             assert!(told(&line.env).is_empty(), "{what}");
         }
+    });
+}
+
+#[test]
+fn a_draft_that_the_owner_chose_as_fleet_opened_the_pr_holds_for_its_commit() {
+    run(async {
+        let turned = ["ReadyForReviewEvent", "ConvertToDraftEvent"];
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let [id, mut opened] = opens(&line, 7, 0);
+        line.answer(&[line.pull(|_| {})]);
+        let read = line.gh.state()["stdout"].clone();
+        let old = json!({"argv": ["api", "graphql"], "stdout": read, "once": true});
+        // GitHub opens it at a later commit, where its owner wants a draft.
+        line.commit("second.txt");
+        opened["stdout"] = json!(out_of_draft(7, &line.head(), false));
+        let [turns, back] = backs(&line.head(), true, &turned);
+        let routes = [id, opened, turns, back, old];
+        github(&line, line.pull(|_| {}), &routes);
+        line.gh.forget_calls();
+        line.orders().sweep().await.expect("sweep");
+        assert_eq!(writes(&line), ["ready 7"]);
+        assert_eq!(line.facts("mended").len(), 1);
+
+        // The next daemon knows it too, and only of that commit.
+        let orders = line.orders();
+        for (again, done) in [(false, &[][..]), (true, &["ready 7"])] {
+            if again {
+                line.commit("third.txt");
+            }
+            github(&line, line.pull(|_| {}), &opens(&line, 7, 0));
+            line.gh.forget_calls();
+            orders.sweep().await.expect("sweep");
+            assert_eq!(show(&orders, &line.id)["phase"], "ready");
+            assert_eq!(writes(&line), done, "again {again}");
+        }
+
+        // GitHub did what Fleet asked, and its answer was lost: nobody chose that draft.
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let orders = line.orders();
+        let [_, mut lost] = backs("other", false, &[]);
+        lost["stdout"] = json!("{}");
+        line.goes_astray(&orders, lost).await;
+        let [id, opened] = opens(&line, 7, 0);
+        let [turns, _] = backs(&line.head(), true, &turned);
+        github(&line, line.pull(|_| {}), &[id, opened, turns]);
+        line.gh.forget_calls();
+        orders.sweep().await.expect("sweep");
+        assert_eq!(line.facts("mended").len(), 1);
+        assert_eq!(writes(&line), ["ready 7"]);
     });
 }
 
@@ -10821,7 +10987,9 @@ fn fleet_puts_back_no_pr_whose_state_was_chosen_since() {
     run(async {
         let ready = "ReadyForReviewEvent";
         let draft = "ConvertToDraftEvent";
-        for what in ["chosen", "draft", "closed", "ready", "late", "aside"] {
+        for what in [
+            "chosen", "draft", "closed", "ready", "late", "stale", "aside",
+        ] {
             let line = Line::new(PROVEN).await;
             line.hand_plan();
             let orders = line.orders();
@@ -10835,6 +11003,8 @@ fn fleet_puts_back_no_pr_whose_state_was_chosen_since() {
                 "draft" => backs("other", true, &[ready, draft]),
                 "ready" => backs(&head, false, &[ready]),
                 "late" => backs("other", false, &[]),
+                // A draft of before Fleet opened it.
+                "stale" => backs("other", true, &[]),
                 _ => backs("other", false, &[ready]),
             };
             if what == "closed" {
@@ -10848,10 +11018,11 @@ fn fleet_puts_back_no_pr_whose_state_was_chosen_since() {
             line.is_out(&[turns, back]);
             orders.sweep().await.expect("sweep");
             assert!(writes(&line).is_empty(), "{what}: {:?}", writes(&line));
-            let waits = ["late", "aside"].contains(&what);
+            let late = ["late", "stale"].contains(&what);
+            let waits = late || what == "aside";
             assert_eq!(line.facts("mended").len(), usize::from(!waits), "{what}");
             assert_eq!(line.facts("opened").len(), usize::from(what == "ready"));
-            assert_eq!(told(&line.env).len(), usize::from(what == "late"), "{what}");
+            assert_eq!(told(&line.env).len(), usize::from(late), "{what}");
         }
     });
 }

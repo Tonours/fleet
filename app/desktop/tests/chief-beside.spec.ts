@@ -330,12 +330,14 @@ test.describe('Phone', () => {
     ] as const) {
       await page.setViewportSize({ width, height });
       await expect(today(page)).toBeVisible();
-      const [dayBox, footBox] = await Promise.all([
-        page.locator('#day-pane').boundingBox(),
-        page.locator('#main-pane').boundingBox(),
-      ]);
       const isBeside = width >= 900 || (width >= 640 && height <= 560);
-      if (!isBeside) {
+      if (isBeside) continue;
+      /** The foot takes its height a moment after the window: the row is brought above the one that it has by then. */
+      await expect(async () => {
+        const [dayBox, footBox] = await Promise.all([
+          page.locator('#day-pane').boundingBox(),
+          page.locator('#main-pane').boundingBox(),
+        ]);
         expect(dayBox!.y + dayBox!.height, `${label} day above foot`).toBeLessThanOrEqual(footBox!.y + 1);
         const lastRow = today(page).locator('.work').last();
         if (await lastRow.count()) {
@@ -343,7 +345,7 @@ test.describe('Phone', () => {
           const rowBox = (await lastRow.boundingBox())!;
           expect(rowBox.y + rowBox.height, `${label} last row above foot`).toBeLessThanOrEqual(footBox!.y + 1);
         }
-      }
+      }).toPass({ timeout: 5000 });
     }
   });
 

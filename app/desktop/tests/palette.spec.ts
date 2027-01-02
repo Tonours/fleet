@@ -247,7 +247,7 @@ for (const from of ['inside Aujourd’hui', 'from another space'])
     await settled(page, calls);
   });
 
-test('Escape before the page of an agent is fully drawn goes back where it was opened, and checks no pending message', { tag: '@flow' }, async ({ page }) => {
+test('An agent closed as soon as it opens leads back to its work, and the day reads nothing meanwhile', { tag: '@flow' }, async ({ page }) => {
   const rig = await unsettled(page, (board) => {
     adjust(board);
     Object.assign(board.desktop.missions[2].members[0], {
@@ -259,16 +259,19 @@ test('Escape before the page of an agent is fully drawn goes back where it was o
   await find(page, 'iris');
   const agent = palette(page).getByRole('group', { name: 'Agents' }).getByRole('option').first();
   await expect(agent).toBeVisible();
-  /** In one task, React has no time for the drawing that it has put off. */
-  const opened = await agent.evaluate(async (el: HTMLElement) => {
-    el.click();
-    for (let i = 0; i < 10; i++) await Promise.resolve();
-    const shown = document.querySelector('nav [aria-current=page]')?.textContent;
+  const opened = await agent.evaluate(async (option: HTMLElement) => {
+    option.click();
+    const shows = () => !!document.querySelector('#side-pane > aside:not([data-list])');
+    for (let i = 0; i < 100 && !shows(); i++) await Promise.resolve();
+    const opened = shows();
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    return shown;
+    return opened;
   });
-  expect(opened).toContain('Synchroniser les tickets');
+  expect(opened, 'its page was there when Escape came').toBe(true);
   await expect(here(page)).toHaveAccessibleName(/Affiner les droits/);
+  await expect(page.getByRole('complementary', { name: /^Discussion · Iris/ })).toBeHidden();
+  await page.waitForTimeout(300);
+  expect(calls.filter((q) => q.conversation || q.operation)).toEqual([]);
   await find(page, 'aujourd');
   await page.keyboard.press('Enter');
   await expect(here(page)).toHaveAccessibleName(/^Aujourd’hui/);

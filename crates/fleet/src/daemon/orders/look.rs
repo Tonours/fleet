@@ -28,6 +28,7 @@ const ANSWER_BYTES: usize = 16 * 1024 * 1024;
 /// How much of an error of GitHub an order repeats.
 const SAID_CHARS: usize = 300;
 const SHOWN: usize = 5;
+const BATCH_CHECK: &str = "--batch-check=%(objectname) %(objecttype)";
 
 const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){defaultBranchRef{name rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository createdAt headRefName headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
 /// The checks of one PR past the first page.
@@ -1176,6 +1177,23 @@ impl Reach {
     }
 }
 
+/// Whether `repo` lacks the commit of a full id. Only the line that git has for that very
+/// id says it: `None` when git failed, or has something else there.
+pub(super) async fn lacks(git: &str, repo: &str, commit: &str) -> Option<bool> {
+    let args = ["-C", repo, "cat-file", BATCH_CHECK].map(str::to_string);
+    let options = ReadCommandOptions {
+        cwd: Some(PathBuf::from(repo)),
+        stdin: Some(format!("{commit}\n")),
+        ..ReadCommandOptions::default()
+    };
+    let told = read_command(git, &args, TIMEOUT_MS, Some(&options)).await;
+    match told.ok()?.strip_prefix(commit)? {
+        " missing\n" => Some(true),
+        " commit\n" => Some(false),
+        _ => None,
+    }
+}
+
 impl Orders {
     pub(super) async fn git(&self, repo: &str, args: &[&str]) -> Result<String, String> {
         let args: Vec<String> = ["-C", repo]
@@ -1198,24 +1216,9 @@ impl Orders {
         ancestor: &str,
         commit: &str,
     ) -> Option<bool> {
-        self.says(repo, &["merge-base", "--is-ancestor", ancestor, commit])
-            .await
-    }
-
-    /// Whether `repo` lacks the commit of a full id, for which `cat-file -e` ends with 1. It
-    /// ends with 128 on any other failure, `^{commit}` after the id included: `None` then.
-    pub(super) async fn lacks(&self, repo: &str, commit: &str) -> Option<bool> {
-        let has = self.says(repo, &["cat-file", "-e", commit]).await;
-        has.map(|has| !has)
-    }
-
-    /// The yes or no of a git command that ends with 0 or 1. Any other end says nothing.
-    async fn says(&self, repo: &str, args: &[&str]) -> Option<bool> {
-        let args: Vec<String> = ["-C", repo]
-            .iter()
-            .chain(args)
-            .map(ToString::to_string)
-            .collect();
+        let args: Vec<String> = ["-C", repo, "merge-base", "--is-ancestor", ancestor, commit]
+            .map(str::to_string)
+            .to_vec();
         let options = ExecOptions {
             timeout_ms: TIMEOUT_MS,
             max_buffer: READ_COMMAND_BYTES,
@@ -1605,9 +1608,10 @@ impl Orders {
     ) -> Result<Option<Pull>, Unread> {
         let (gh, slug) = self.place(order).await?;
         let head = pull.head.clone();
-        let of = |unread| Unread {
+        // As at the first read, a fact that REST did not give is no refusal.
+        let of = |unread: Unread| Unread {
             head: Some(head.clone()),
-            ..unread
+            ..unread.or_later()
         };
         let rest = Rest::open(self, gh, &slug).await.map_err(of)?;
         for _ in 0..CONFIRMS {
@@ -1766,10 +1770,59 @@ impl Orders {
 
 #[cfg(test)]
 mod tests {
-    use super::{Reach, print, weakened};
+    use super::{Reach, lacks, print, weakened};
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
 
     fn names(of: &[&str]) -> Vec<String> {
         of.iter().map(ToString::to_string).collect()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_commit_is_lacked_only_when_git_says_so_of_its_id() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let repo = dir.path().to_str().expect("a path");
+        let git = |args: &[&str]| {
+            let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+            let mut command = Command::new("git");
+            let out = command.current_dir(repo).args(who).args(args).output();
+            let out = out.expect("git runs");
+            assert!(out.status.success(), "{args:?}: {out:?}");
+            String::from_utf8(out.stdout)
+                .expect("text")
+                .trim()
+                .to_string()
+        };
+        git(&["init", "-q"]);
+        let tree = git(&["write-tree"]);
+        let commit = git(&["commit-tree", &tree, "-m", "x"]);
+        let absent = "1".repeat(40);
+        assert_eq!(lacks("git", repo, &absent).await, Some(true));
+        assert_eq!(lacks("git", repo, &commit).await, Some(false));
+        assert_eq!(lacks("git", repo, &tree).await, None, "no commit");
+        assert_eq!(lacks("git", repo, &commit[..8]).await, None, "a short id");
+        assert_eq!(lacks("/no/git", repo, &absent).await, None, "no git");
+        let none = tempfile::tempdir().expect("a folder");
+        let none = none.path().to_str().expect("a path");
+        assert_eq!(lacks("git", none, &absent).await, None, "no repository");
+
+        let fake = dir.path().join("fake");
+        let other = "2".repeat(40);
+        for (body, told) in [
+            (format!("echo '{absent} missing'"), Some(true)),
+            (format!("echo '{absent} missing'; exit 128"), None),
+            (format!("echo '{other} missing'"), None),
+            (format!("echo '{absent} missing'; echo more"), None),
+            (format!("echo '{absent} ambiguous'"), None),
+            (String::new(), None),
+        ] {
+            let script = format!("#!/bin/sh\ncat >/dev/null\n{body}\n");
+            std::fs::write(&fake, script).expect("script");
+            let mode = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(&fake, mode).expect("mode");
+            let fake = fake.to_str().expect("a path");
+            assert_eq!(lacks(fake, repo, &absent).await, told, "{body}");
+        }
     }
 
     #[test]

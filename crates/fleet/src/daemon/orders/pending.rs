@@ -2,7 +2,7 @@
 //! PR. The record keeps the words of the agent with the commit they are of, and Fleet
 //! hands them over again by itself, as if they had just been sent.
 
-use super::look::Unread;
+use super::look::{Unread, lacks};
 use super::{Orders, drive, plan_digest, seen};
 use crate::daemon::gh::{HORIZON_MS, Limit};
 use crate::daemon::socket::{CallError, CallResult};
@@ -183,7 +183,7 @@ impl Orders {
         match self.is_ancestor(&order.repo, there, said).await {
             Some(older) => older,
             // The commit before a push is here, as all that the pushed one comes from.
-            None => self.lacks(&order.repo, there).await != Some(true),
+            None => lacks(&self.git, &order.repo, there).await != Some(true),
         }
     }
 

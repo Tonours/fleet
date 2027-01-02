@@ -8681,6 +8681,35 @@ fn a_full_page_of_rest_is_a_fact_that_is_missing_and_not_a_refusal() {
 }
 
 #[test]
+fn a_page_of_rest_that_fills_up_before_the_last_read_keeps_the_submission() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        let rest = line.rest();
+        let mut full = rest.clone();
+        let list = rest_of(&mut full, "/pulls?");
+        let list = list.as_array_mut().expect("a list");
+        let mut old = list[0].clone();
+        (old["number"], old["state"]) = (json!(3), json!("closed"));
+        list.resize(100, old);
+        // Two reads take the list twice each: the next one confirms them.
+        let mut now = rest_then(&rest, &full);
+        turns_after(&mut now, "/pulls?", 4);
+        line.gh.set(&json!({ "routes": now }));
+        let orders = line.orders();
+        let shown = line.hand(&orders, "all pass").await.expect("kept");
+        assert_eq!(shown["submission"]["state"], "pending", "{shown}");
+        let why = shown["submission"]["why"].as_str().expect("why");
+        assert!(why.contains("no complete list of PRs"), "{why}");
+        assert!(line.facts("submit").is_empty());
+        line.only_rest(&rest, now_ms() + 60 * MINUTE);
+        skew_clock(16 * MINUTE);
+        orders.sweep_soon().await.expect("sweep");
+        assert_eq!(line.facts("submit").len(), 1);
+    });
+}
+
+#[test]
 fn no_call_is_made_during_a_secondary_limit_whoever_asks() {
     run(async {
         let graph = ["api", "graphql"];

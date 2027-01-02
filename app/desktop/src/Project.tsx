@@ -1,4 +1,3 @@
-import { ChevronLeft } from 'lucide-react';
 import { useRef, useState, type ReactNode, type Ref } from 'react';
 import { Button, useFalls } from '#components/ui/button';
 import { useHand, useMoves, useRows, useStill } from './Day';
@@ -18,7 +17,6 @@ interface Props extends Omit<StudyProps, 'study'> {
   heading?: Ref<HTMLHeadingElement>;
   strip?: ReactNode;
   back: () => void;
-  backLabel?: string;
   more?: () => void;
   by: (row: OrderRow) => string;
   member: (row: OrderRow) => Member | undefined;
@@ -49,7 +47,7 @@ function Works({ rows, by, member, offline, opens }: Pick<Props, 'by' | 'member'
   );
 }
 
-export function Project({ open, closed, active = true, heading, strip, back, backLabel = 'Aujourd’hui', more, by, member, children, study, ...props }: Props) {
+export function Project({ open, closed, active = true, heading, strip, back, more, by, member, children, study, ...props }: Props) {
   const { project, scope, offline, opens } = props;
   const page = useRef<HTMLElement>(null);
   const over = useRef<HTMLDivElement>(null);
@@ -87,17 +85,11 @@ export function Project({ open, closed, active = true, heading, strip, back, bac
     >
       {strip && <div data-part="strip">{strip}</div>}
       <div ref={over}>
-        <header className="page-head pb-4">
-          <div>
-            <p className="fact">{studyOnly ? 'Amélioration continue' : 'Projet'}</p>
-            <h1 ref={heading} tabIndex={-1} className="mt-1 mb-0 text-title outline-none">
-              {studyOnly ? 'Analyse des traces' : project}
-            </h1>
-          </div>
-          <Button variant="ghost" onClick={back}>
-            <ChevronLeft className="size-4" />
-            {backLabel}
-          </Button>
+        <header className="pb-4">
+          <p className="fact">{studyOnly ? 'Amélioration continue' : 'Projet'}</p>
+          <h1 ref={heading} tabIndex={-1} className="mt-1 mb-0 text-title outline-none">
+            {studyOnly ? 'Analyse des traces' : project}
+          </h1>
         </header>
         {children}
       </div>

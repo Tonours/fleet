@@ -1284,6 +1284,8 @@ test('A row that grew under a resting hand does not shrink when what was said un
   const before = (await below.boundingBox())!.y;
   await page.clock.runFor(16_000);
   await expect(row.locator('..').getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+  /** A row keeps the height that it was drawn with: on a slow machine what was said can leave before it is drawn. */
+  await afterWorkspaceResize(page);
   const grown = (await below.boundingBox())!.y;
   expect(grown).toBeGreaterThan(before);
   held.pass();

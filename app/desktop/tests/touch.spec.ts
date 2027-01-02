@@ -174,7 +174,7 @@ for (const [held, viewport] of [
       await page.locator('[data-project-link=web]').tap();
       await expect(projectPage(page)).toBeVisible();
       await fits(page, 'project');
-      await projectPage(page).getByRole('button', { name: 'Aujourd’hui' }).tap();
+      await visit(page, 'Aujourd’hui');
       await writes(page).tap();
       await expect(page.getByRole('form', { name: 'Nouveau travail' })).toBeVisible();
       await fits(page, 'new order');

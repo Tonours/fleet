@@ -2867,7 +2867,6 @@ export const Workspace = memo(function Workspace(props: Props) {
               heading={active ? dayTitle : undefined}
               strip={strip}
               back={stepBack}
-              backLabel={active ? labelOfStand(behind.at(-2)) : 'Aujourd’hui'}
               more={factory.past.next || factory.past.rows.some((one) => one.project === name) ? () => toFinished(false, name) : undefined}
               by={byOfOrder}
               member={memberOfOrder}
@@ -2916,8 +2915,6 @@ export const Workspace = memo(function Workspace(props: Props) {
       heading={dayTitle}
       strip={strip}
       notes={staleOrders}
-      back={stepBack}
-      backLabel={labelOfStand(behind.at(-2))}
       openOrder={(one) => openOrder({ id: one.id }, one.title || one.slug, true)}
       write={d.dialogue ? writeToChief : undefined}
     />,

@@ -1009,7 +1009,7 @@ test('In a study what waits is still there for who comes back, and is not asked 
   const act = { act: 'improve', id: 'i1-1' } as const;
   const { chat, holdRequest } = await factory(page, [], { every: 10, unread: 3, last: null, improvements: [found('i1-1', 'Dire comment lancer les tests'), found('i1-2', 'Raccourcir la consigne')] });
   const back = async () => {
-    await projectPage(page).getByRole('button', { name: 'Aujourd’hui' }).press('Enter');
+    await visit(page, 'Aujourd’hui');
     await expect(projectPage(page)).toHaveCount(0);
     await page.locator('[data-project-link=web]').press('Enter');
     await page.clock.runFor(50);

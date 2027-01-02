@@ -1,4 +1,3 @@
-import { ChevronLeft } from 'lucide-react';
 import type { ReactNode, Ref } from 'react';
 import { CopyButton } from '#components/copy-button';
 import { Button } from '#components/ui/button';
@@ -31,8 +30,6 @@ export function OutagePage({
   heading,
   strip,
   notes,
-  back,
-  backLabel = 'Aujourd’hui',
   openOrder,
   write,
 }: {
@@ -44,8 +41,6 @@ export function OutagePage({
   heading?: Ref<HTMLHeadingElement>;
   strip?: ReactNode;
   notes?: ReactNode;
-  back: () => void;
-  backLabel?: string;
   openOrder: (order: OrderRow) => void;
   write?: () => void;
 }) {
@@ -64,33 +59,27 @@ export function OutagePage({
     >
       {strip && <div data-part="strip">{strip}</div>}
       <article className="grid min-w-0 max-w-[44rem] grid-cols-[minmax(0,1fr)] gap-6 pb-10">
-        <header className="page-head">
-          <div>
-            <p className="fact">
-              {outage ? `${ordersOf(outage.held.length)} ${outage.held.length > 1 ? 'l’attendent' : 'l’attend'}` : 'La commande de Fleet'}
+        <header>
+          <p className="fact">
+            {outage ? `${ordersOf(outage.held.length)} ${outage.held.length > 1 ? 'l’attendent' : 'l’attend'}` : 'La commande de Fleet'}
+          </p>
+          <h1
+            ref={heading}
+            tabIndex={-1}
+            className="mt-1 mb-0 text-title text-balance text-foreground outline-none"
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || e.repeat || !write) return;
+              e.preventDefault();
+              write();
+            }}
+          >
+            {outage ? 'La commande de Fleet ne se lance plus' : recovered ? 'La commande de Fleet répond de nouveau' : 'La commande de Fleet'}
+          </h1>
+          {outage && (
+            <p className="mt-0.5 mb-0 text-sm text-muted-foreground">
+              <span className="font-medium text-foreground">En panne</span> {dated('depuis', outage.since, now)}
             </p>
-            <h1
-              ref={heading}
-              tabIndex={-1}
-              className="mt-1 mb-0 text-title text-balance text-foreground outline-none"
-              onKeyDown={(e) => {
-                if (e.key !== 'Enter' || e.repeat || !write) return;
-                e.preventDefault();
-                write();
-              }}
-            >
-              {outage ? 'La commande de Fleet ne se lance plus' : recovered ? 'La commande de Fleet répond de nouveau' : 'La commande de Fleet'}
-            </h1>
-            {outage && (
-              <p className="mt-0.5 mb-0 text-sm text-muted-foreground">
-                <span className="font-medium text-foreground">En panne</span> {dated('depuis', outage.since, now)}
-              </p>
-            )}
-          </div>
-          <Button variant="ghost" onClick={back}>
-            <ChevronLeft className="size-4" />
-            {backLabel}
-          </Button>
+          )}
         </header>
         {notes}
         {outage ? (

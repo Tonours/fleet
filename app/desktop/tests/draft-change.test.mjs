@@ -308,8 +308,8 @@ test('draftLineTotals, mergeDraftPage, labels, notices and problem messages cove
   for (const kind of ['refused', 'gone', 'unavailable', 'error']) {
     assert.ok(draftProblemMessage(kind).length > 10);
   }
-  assert.match(draftProblemMessage('unavailable'), /injoignable/i);
-  assert.match(draftProblemMessage('unavailable'), /Fleet est trop ancien/i);
+  assert.match(draftProblemMessage('unavailable'), /démarre peut-être encore/);
+  assert.match(draftProblemMessage('unavailable', { remote: true }), /injoignable.*Fleet est trop ancien/);
   assert.match(draftProblemMessage('error', { error: 'tooLarge' }), /trop volumineux/i);
 });
 

@@ -700,6 +700,8 @@ export function exactAgent(
     if (!next) return false;
     if (Boolean(next.remote) !== Boolean(ref.remote)) return false;
     const remote = Boolean(next.remote);
+    // Only a verified sleeping or finished state may drop or reacquire a session;
+    // a session-less working reading never bridges session s1 to a replacement session s2.
     const sameSession =
       (remote && !next.session && !ref.session) ||
       (next.session === ref.session &&

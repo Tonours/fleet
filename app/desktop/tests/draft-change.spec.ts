@@ -1691,7 +1691,7 @@ test('placed work opens from Tous les sujets, the day and search with its draft 
 
   await (await menu(page)).getByRole('menuitem', { name: 'Tous les sujets' }).click();
   await page.getByRole('button', { name: /Travail distant fini/ }).click();
-  await expect(subjectRegion).toContainText(remoteNotice);
+  await expect(subjectRegion).toContainText('Ce travail s’est terminé sur une autre machine');
   await expect(subjectRegion.getByRole('textbox')).toHaveCount(0);
   await expect(subjectRegion.getByRole('button', { name: /Demander une suite au Chief/ })).toHaveCount(0);
   await subjectRegion.getByRole('button', { name: 'Voir le brouillon' }).click();

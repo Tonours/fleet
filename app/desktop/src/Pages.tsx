@@ -268,7 +268,10 @@ export function usePages(
         return { ...open, subject: subject && { ...subject, from: undefined }, list: list && { ...list, from: undefined } };
       });
     },
-    /** Closes this one, or what was opened last, and gives the focus back. Returns where it was opened from. */
+    /**
+     * Closes this one, or what was opened last, and gives the focus back. Returns where it was opened from.
+     * `then` comes first: it can draw at once, and an agent view with nothing open leads to the day.
+     */
     close(kind = top, then?: (from?: Stand) => void) {
       const leaves = kind && open[kind];
       if (!leaves) return;
@@ -276,7 +279,6 @@ export function usePages(
       const before = document.activeElement;
       back?.();
       flushSync(() => {
-        /** Where it leads can first finish a drawing of its own: this page still has to be open in it. */
         then?.(leaves.from);
         leave(kind);
       });

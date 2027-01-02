@@ -223,8 +223,11 @@ export const Remark = memo(function Remark({ desk, one, level, moved, onConfirm,
         card.current!.querySelector('textarea')!.focus({ preventScroll: true });
       }}
       onFocus={() => desk.open.set(one)}
-      /** Behind another window it keeps the focus. */
-      onBlur={({ target }) => target !== document.activeElement && afterPress(left)}
+      /** Behind another window it keeps the focus. Hidden as it goes from the margin to its line, it is not left: it takes the caret back there. */
+      onBlur={({ target, relatedTarget }) => {
+        if (target === document.activeElement || (!relatedTarget && !target.getClientRects().length)) return;
+        afterPress(left);
+      }}
     >
       <Figure n={n} />
       <Field

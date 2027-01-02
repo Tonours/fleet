@@ -276,26 +276,38 @@ impl DraftChange {
         page: usize,
         sig: Rc<AbortSignal>,
     ) -> CallResult<Value> {
-        let Some(d) = self
+        let mut matched = self
             .storage
             .dispatches_by_ref(thread)?
             .into_iter()
-            .find(|d| {
-                d.thread.as_deref() == Some(thread)
-                    && d.state == DispatchState::Started
-                    && d.kind != ThreadKind::Discussion
-            })
-        else {
+            .filter(|d| d.thread.as_deref() == Some(thread) && d.state == DispatchState::Started);
+        let (Some(d), None) = (matched.next(), matched.next()) else {
             return Ok(state("refused"));
         };
+        if d.kind == ThreadKind::Discussion {
+            return Ok(state("refused"));
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let _permit = tokio::select! {
+            biased;
+            () = sig.wait_aborted() => return Err(CallError::other("agent change read cancelled")),
+            p = timeout_at(deadline, Arc::clone(&self.slots).acquire_owned()) => match p {
+                Ok(Ok(p)) => p,
+                _ => return Ok(state("unavailable")),
+            }
+        };
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(state("unavailable"));
+        }
         let req = json!({ "fleet": d.fleet, "dispatch": d.id, "method": METHOD, "params": { "epoch": d.fleet, "thread": thread, "page": page } });
         let ans = tokio::select! {
             biased;
             () = sig.wait_aborted() => return Err(CallError::other("agent change read cancelled")),
-            r = self.dispatcher.ask(&d.ssh, super::machine::CALL, req, Duration::from_secs(10)) => r,
+            r = self.dispatcher.ask(&d.ssh, super::machine::CALL, req, remaining) => r,
         };
         match ans {
-            Ok(v) => Ok(sanitize_remote_reply(v).unwrap_or_else(|| state("unavailable"))),
+            Ok(v) => Ok(sanitize_remote_reply(v, page).unwrap_or_else(|| state("unavailable"))),
             Err(LinkError::Answered { code, .. }) if code == "refused" || code == "forbidden" => {
                 Ok(state("refused"))
             }
@@ -630,6 +642,7 @@ impl PageCtx<'_> {
                         .is_some_and(|o| self.sb.contains(o)));
             let mode = if p_sec || prev_sec || blob_sec {
                 e.secret = true;
+                e.previous_path = None;
                 0u8
             } else if !sb_ok {
                 *top_partial = true;
@@ -707,6 +720,7 @@ impl PageCtx<'_> {
         {
             if blob_secrets.contains(&idx) {
                 e.secret = true;
+                e.previous_path = None;
             } else if !sb_ok {
                 *top_partial = true;
             } else {
@@ -858,7 +872,7 @@ fn clean_inline(s: &str, max: usize) -> bool {
 }
 
 /// Validates and rebuilds a remote machine's reply through typed structs.
-fn sanitize_remote_reply(v: Value) -> Option<Value> {
+fn sanitize_remote_reply(v: Value, page: usize) -> Option<Value> {
     let r: Reply = serde_json::from_value(v).ok()?;
     if r.version != 1 {
         return None;
@@ -887,20 +901,25 @@ fn sanitize_remote_reply(v: Value) -> Option<Value> {
         && r.uncommitted.is_some()
         && r.more.is_some()
         && r.partial.is_some()
-        && r.page.is_some_and(|p| (1..=MAX_PAGES).contains(&p))
+        && r.page == Some(page)
         && r.total.is_some_and(|t| t <= PAGE_SIZE * MAX_PAGES)
         && files.len() <= PAGE_SIZE
         && files.iter().all(|f| {
             let must_redact =
                 is_secret_path(&f.path) || f.previous_path.as_deref().is_some_and(is_secret_path);
-            clean_inline(&f.path, MAX_PATH_BYTES)
+            !f.path.is_empty()
+                && clean_inline(&f.path, MAX_PATH_BYTES)
                 && f.previous_path
                     .as_deref()
-                    .is_none_or(|p| clean_inline(p, MAX_PATH_BYTES))
+                    .is_none_or(|p| !p.is_empty() && clean_inline(p, MAX_PATH_BYTES))
                 && clean_inline(&f.status, 64)
                 && f.patch.as_deref().is_none_or(patch_ok)
-                && (!f.secret || f.patch.is_none())
-                && (!must_redact || (f.secret && f.patch.is_none()))
+                && (!f.secret
+                    || (f.patch.is_none()
+                        && f.additions.is_none()
+                        && f.deletions.is_none()
+                        && f.previous_path.is_none()))
+                && (!must_redact || f.secret)
         });
     ok.then(|| serde_json::to_value(r).ok()).flatten()
 }
@@ -1551,28 +1570,52 @@ mod tests {
                 "binary": false, "tooLarge": false, "secret": false
             }]
         });
-        assert!(sanitize_remote_reply(valid.clone()).is_some());
+        assert!(sanitize_remote_reply(valid.clone(), 1).is_some());
+        assert!(sanitize_remote_reply(valid.clone(), 2).is_none());
         for s in ["refused", "gone", "unavailable"] {
-            assert_eq!(sanitize_remote_reply(state(s)), Some(state(s)));
+            assert_eq!(sanitize_remote_reply(state(s), 1), Some(state(s)));
         }
         for mutator in [
+            |v: &mut Value| v["page"] = json!(2),
+            |v: &mut Value| v["files"][0]["path"] = json!(""),
+            |v: &mut Value| v["files"][0]["previousPath"] = json!(""),
             |v: &mut Value| v["files"][0]["path"] = json!("a/\u{202E}b.rs"),
             |v: &mut Value| v["files"][0]["patch"] = json!("@@ -1 +1 @@\n+\u{2066}x"),
             |v: &mut Value| v["files"][0]["patch"] = json!("x".repeat(4001)),
             |v: &mut Value| v["files"][0]["secret"] = json!(true),
+            |v: &mut Value| {
+                v["files"][0]["secret"] = json!(true);
+                v["files"][0]["patch"] = Value::Null;
+                v["files"][0]["additions"] = json!(1);
+                v["files"][0]["deletions"] = Value::Null;
+            },
+            |v: &mut Value| {
+                v["files"][0]["secret"] = json!(true);
+                v["files"][0]["patch"] = Value::Null;
+                v["files"][0]["additions"] = Value::Null;
+                v["files"][0]["deletions"] = json!(1);
+            },
+            |v: &mut Value| {
+                v["files"][0]["secret"] = json!(true);
+                v["files"][0]["patch"] = Value::Null;
+                v["files"][0]["additions"] = Value::Null;
+                v["files"][0]["deletions"] = Value::Null;
+                v["files"][0]["previousPath"] = json!(".env");
+            },
             |v: &mut Value| v["extra"] = json!(1),
             |v: &mut Value| v["files"][0]["extra"] = json!(1),
             |v: &mut Value| v["files"][0]["path"] = json!(".env"),
         ] {
             let mut bad = valid.clone();
             mutator(&mut bad);
-            assert!(sanitize_remote_reply(bad.clone()).is_none(), "{bad}");
+            assert!(sanitize_remote_reply(bad.clone(), 1).is_none(), "{bad}");
         }
         assert!(
-            sanitize_remote_reply(json!({"version": 1, "state": "refused", "files": []})).is_none()
+            sanitize_remote_reply(json!({"version": 1, "state": "refused", "files": []}), 1)
+                .is_none()
         );
         assert!(
-            sanitize_remote_reply(json!({"version": 1, "state": "gone", "extra": 1})).is_none()
+            sanitize_remote_reply(json!({"version": 1, "state": "gone", "extra": 1}), 1).is_none()
         );
     }
 

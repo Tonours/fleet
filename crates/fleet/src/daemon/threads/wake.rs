@@ -1,6 +1,16 @@
 use super::*;
-use crate::daemon::orders::{drive, pending};
+use crate::daemon::orders::{self, drive, pending};
+use crate::storage::db::Order;
 use futures_util::stream::{FuturesUnordered, StreamExt};
+
+/// What becomes of a wake that says what an order lacks.
+enum OrderWake {
+    Due,
+    /// Its agent waits for an answer of the owner.
+    Held,
+    /// The order no longer lacks it.
+    Over,
+}
 
 impl Threads {
     pub(super) fn wake_log(&self, id: &str, line: &str) {
@@ -87,6 +97,68 @@ impl Threads {
         }
         Ok(false)
     }
+
+    /// What becomes of a wake that says what an order lacks, or that its submission was given
+    /// back. None for any other.
+    fn order_wake(&self, wake: &WakeRecord) -> CallResult<Option<OrderWake>> {
+        if let Some((_, order)) = wake.key.split_once(":order-submit:")
+            && let Some((order, at)) = order.rsplit_once(':')
+        {
+            // It is no matter once the order closed or another submission followed it.
+            let open = self.storage.open_order_of(&wake.thread)?;
+            let facts = self.storage.order_facts(order)?;
+            let given_back = at.parse().is_ok_and(|at| pending::given_back(&facts, at));
+            let due = given_back && open.is_some_and(|open| open.id == order);
+            return Ok(Some(if due { OrderWake::Due } else { OrderWake::Over }));
+        }
+        let Some((order, at)) = wake
+            .key
+            .split_once(":order:")
+            .and_then(|(_, order)| order.rsplit_once(':'))
+        else {
+            return Ok(None);
+        };
+        // It is no matter once the order closed or its agent gave it.
+        let facts = self.storage.order_facts(order)?;
+        let at = at.parse().unwrap_or(0);
+        let due = |open: &Order| open.id == order && drive::still_due(open, &facts, at);
+        let Some(open) = self.storage.open_order_of(&wake.thread)?.filter(due) else {
+            return Ok(Some(OrderWake::Over));
+        };
+        // Its owner answers first, as `next` says.
+        let state = self
+            .storage
+            .thread(&wake.thread)?
+            .map(|thread| thread.state);
+        let asked = orders::question(&self.storage, &open, state)?.is_some();
+        Ok(Some(if asked {
+            OrderWake::Held
+        } else {
+            OrderWake::Due
+        }))
+    }
+
+    /// Whether these wakes, once due, are left to the next sweep: what they tell of can
+    /// change while a pane starts or a handoff is read. Those that are over are dropped,
+    /// so the text made for all of them is made again without them.
+    fn wakes_held(&self, id: &str, wakes: &[WakeRecord]) -> CallResult<bool> {
+        if self.mission_held(id)? || self.review_wake_held(wakes)? {
+            return Ok(true);
+        }
+        let mut held = false;
+        for wake in wakes {
+            match self.order_wake(wake)? {
+                Some(OrderWake::Over) => {
+                    self.storage.drop_wake(&wake.key)?;
+                    held = true;
+                }
+                Some(OrderWake::Held) => held = true,
+                Some(OrderWake::Due) | None => {}
+            }
+        }
+        Ok(held)
+    }
+
     async fn wake_step(self: &Rc<Self>, id: &str) -> CallResult<()> {
         if self.halted() || self.storage.paused()? || self.mission_held(id)? {
             return Ok(());
@@ -126,31 +198,13 @@ impl Threads {
                 }
                 continue;
             }
-            // What an order lacked is no matter once it closed or its agent gave it.
-            if let Some((_, order)) = wake.key.split_once(":order:")
-                && let Some((order, at)) = order.rsplit_once(':')
-            {
-                let open = self.storage.open_order_of(id)?;
-                let facts = self.storage.order_facts(order)?;
-                if open.is_none_or(|open| open.id != order)
-                    || !drive::still_due(&facts, at.parse().unwrap_or(0))
-                {
+            match self.order_wake(&wake)? {
+                Some(OrderWake::Over) => {
                     self.storage.drop_wake(&wake.key)?;
                     continue;
                 }
-            }
-            // Nor is a submission that was given back, once another one followed it.
-            if let Some((_, order)) = wake.key.split_once(":order-submit:")
-                && let Some((order, at)) = order.rsplit_once(':')
-            {
-                let open = self.storage.open_order_of(id)?;
-                let facts = self.storage.order_facts(order)?;
-                if open.is_none_or(|open| open.id != order)
-                    || !at.parse().is_ok_and(|at| pending::given_back(&facts, at))
-                {
-                    self.storage.drop_wake(&wake.key)?;
-                    continue;
-                }
+                Some(OrderWake::Held) => continue,
+                Some(OrderWake::Due) | None => {}
             }
             // Orders drive their own PR checks and reviews via `orders/drive.rs`:
             // PR review comments, passed checks, and failed checks (including optional
@@ -290,7 +344,7 @@ impl Threads {
         let session = match existing {
             Some(session) => session,
             None => {
-                if self.mission_held(id)? || self.review_wake_held(&wakes)? {
+                if self.wakes_held(id, &wakes)? {
                     return Ok(());
                 }
                 self.note_author(&thread)?;
@@ -405,7 +459,7 @@ impl Threads {
             lines.insert(0, "Fleet removed regenerable caches while this thread slept, and the project no longer has a setup to rebuild them. Reinstall the dependencies before using them.".into());
         }
         let text = self.wake_handoff(&thread, &project, &lines).await?;
-        if self.mission_held(id)? || self.review_wake_held(&wakes)? {
+        if self.wakes_held(id, &wakes)? {
             return Ok(());
         }
         // `prompt` looks again whether the order was put aside, `say` does not.

@@ -226,8 +226,8 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [], im
   function threadFrom(one: Waiting): string | undefined {
     const { thread, check } = one;
     if (thread) return thread;
-    const named = check ? [...members.values()].filter(({ id, slug, project, session, pane }) =>
-      check.kind === 'blocked' && check.id ? check.id === session : !!check.agent && [id, slug, `${project}/${slug}`, pane?.agent].includes(check.agent)) : [];
+    const named = check ? [...members.values()].filter(({ id, slug, project, session, pane, remote }) =>
+      !remote && (check.kind === 'blocked' && check.id ? check.id === session : !!check.agent && [id, slug, `${project}/${slug}`, pane?.agent].includes(check.agent))) : [];
     if (named.length) return named.length === 1 ? named[0].id : undefined;
     const from = check?.agent;
     const order = orders.find(
@@ -250,8 +250,8 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [], im
     if (decisions.length && decisions.every((id) => known.has(id) && !open.has(id)))
       for (const { id, base } of members) if (base === 'Answer question') read.add(id);
   /** An agent that waits for its owner, when the reading leaves out what it asks. */
-  const calling = ({ pane }: Member) =>
-    ({ ...ofState[pane?.state === 'blocked' ? 'Débloquer' : 'Répondre'], mark: 'attention', word: callsFor(pane?.state), asks: [] } as const);
+  const calling = ({ pane, remote }: Member) =>
+    ({ ...ofState[pane?.state === 'blocked' ? 'Débloquer' : 'Répondre'], mark: 'attention', word: remote && pane?.state === 'blocked' ? 'Bloqué ailleurs' : callsFor(pane?.state), asks: [] } as const);
   /** The reviews that colleagues ask of the owner, and tracked reviews with an alert. The agent or the order that has such a PR is one work with it, from its start to its end. */
   const assessedReviews = grouped(board).map(assess);
   const reviewAlerts = new Map(

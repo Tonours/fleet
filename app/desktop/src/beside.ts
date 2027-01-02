@@ -28,7 +28,7 @@ export interface Asking {
 export function threadOf(asker: string | undefined, missions: readonly { members: readonly Member[] }[]) {
   const found = missions
     .flatMap(({ members }) => members)
-    .filter(({ project, slug, state }) => state !== 'resolved' && `${project}/${slug}` === asker);
+    .filter(({ project, slug, state, remote }) => !remote && state !== 'resolved' && `${project}/${slug}` === asker);
   return found.length === 1 ? found[0].id : null;
 }
 

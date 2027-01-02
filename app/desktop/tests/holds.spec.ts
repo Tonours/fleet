@@ -350,6 +350,10 @@ for (const [name, one, cause, all] of [
   ],
   ['its agent waits in its terminal', held('its agent is blocked: look at the pane of web-1', {}, 'action'), 'Il attend dans son terminal', ['Lui répondre dans son terminal > Ouvrir son terminal', 'Laisser tomber > Abandonner…']],
   ['Fleet is paused', held('Fleet is paused: `fleet resume` starts its agent', {}, 'action'), 'Fleet est en pause', ['Reprendre Fleet > Copier, Vérifier']],
+  [
+    'GitHub takes long', held('a long wait on GitHub since 2026-12-15T05:00:00.000Z: its CI has not ended on the last commit of PR #241, and its agent has nothing to do. Look at its runs on GitHub. The order goes on by itself once they end'),
+    'GitHub n’a pas fini ses contrôles', ['Regarder ses contrôles > Ouvrir les contrôles'],
+  ],
 ] as const)
   test(`A work says what holds it when ${name}, and what its owner can do from there`, { tag: '@flow' }, async ({ page }) => {
     await read(page, one, hears);

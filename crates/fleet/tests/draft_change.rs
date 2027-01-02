@@ -1237,6 +1237,168 @@ FLEET_SOCKET='{}' exec '{}' machine serve
     });
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn hardens_remote_draft_reads_slots_ambiguity_page_path_and_secrets() {
+    run(async {
+        let root = temp_dir();
+        let hub_root = root.path().join("hub");
+        let running_dir = root.path().join("running");
+        fs::create_dir_all(&hub_root).unwrap();
+        fs::create_dir_all(&running_dir).unwrap();
+
+        let hub_wt = WorktreeRepo::new(&hub_root, "feat/hub");
+        let mode_file = root.path().join("ssh-mode");
+        let release_file = root.path().join("release");
+        let ssh_script = root.path().join("fake-ssh");
+        let ok_reply = r#"{"ok":true,"result":{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":1,"total":1,"more":false,"partial":false,"files":[{"path":"a.rs","previousPath":null,"status":"modified","additions":1,"deletions":0,"partial":false,"patch":"@@ -1 +1 @@\n+x","binary":false,"tooLarge":false,"secret":false}]}}"#;
+        fs::write(
+            &ssh_script,
+            format!(
+                r#"#!/bin/sh
+[ "$2" = -V ] && exit 0
+mode=$(cat '{mode}' 2>/dev/null || echo ok)
+echo ready
+read -r _req || exit 0
+case "$mode" in
+  gate)
+    touch '{running}'/$$
+    while [ ! -e '{release}' ]; do sleep 0.02; done
+    printf '%s\n' '{ok}'
+    ;;
+  bad-page)
+    printf '%s\n' '{{"ok":true,"result":{{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":2,"total":1,"more":false,"partial":false,"files":[{{"path":"a.rs","previousPath":null,"status":"modified","additions":1,"deletions":0,"partial":false,"patch":"@@ -1 +1 @@\n+x","binary":false,"tooLarge":false,"secret":false}}]}}}}'
+    ;;
+  empty-path)
+    printf '%s\n' '{{"ok":true,"result":{{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":1,"total":1,"more":false,"partial":false,"files":[{{"path":"","previousPath":null,"status":"modified","additions":1,"deletions":0,"partial":false,"patch":"@@ -1 +1 @@\n+x","binary":false,"tooLarge":false,"secret":false}}]}}}}'
+    ;;
+  empty-prev)
+    printf '%s\n' '{{"ok":true,"result":{{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":1,"total":1,"more":false,"partial":false,"files":[{{"path":"a.rs","previousPath":"","status":"renamed","additions":1,"deletions":0,"partial":false,"patch":"@@ -1 +1 @@\n+x","binary":false,"tooLarge":false,"secret":false}}]}}}}'
+    ;;
+  secret-add)
+    printf '%s\n' '{{"ok":true,"result":{{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":1,"total":1,"more":false,"partial":false,"files":[{{"path":".env","previousPath":null,"status":"modified","additions":1,"deletions":null,"partial":true,"patch":null,"binary":false,"tooLarge":false,"secret":true}}]}}}}'
+    ;;
+  secret-del)
+    printf '%s\n' '{{"ok":true,"result":{{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":1,"total":1,"more":false,"partial":false,"files":[{{"path":".env","previousPath":null,"status":"modified","additions":null,"deletions":2,"partial":true,"patch":null,"binary":false,"tooLarge":false,"secret":true}}]}}}}'
+    ;;
+  secret-prev)
+    printf '%s\n' '{{"ok":true,"result":{{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":1,"total":1,"more":false,"partial":false,"files":[{{"path":"plain.txt","previousPath":".env","status":"renamed","additions":null,"deletions":null,"partial":true,"patch":null,"binary":false,"tooLarge":false,"secret":true}}]}}}}'
+    ;;
+  *)
+    printf '%s\n' '{ok}'
+    ;;
+esac
+"#,
+                mode = mode_file.display(),
+                running = running_dir.display(),
+                release = release_file.display(),
+                ok = ok_reply,
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&ssh_script, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let hub_setup = daemon_setup(
+            &hub_root,
+            &hub_wt.repo,
+            "[balancer]\nenabled = true\n[[balancer.machines]]\nname = \"worker-a\"\nssh = \"worker-a\"\n[[balancer.machines]]\nname = \"worker-b\"\nssh = \"worker-b\"\n",
+        );
+        let mut hub_opts = hub_setup.options();
+        hub_opts.ssh = Some(ssh_script);
+        let hub = start_daemon(hub_opts).await.unwrap();
+        let hub_socket = hub.socket_path.clone();
+        let hub_db = Storage::open(hub_setup.data_dir().join("fleet.sqlite")).unwrap();
+        let hub_epoch = hub_db.journal_epoch().unwrap();
+
+        for (id, slug, thread, machine) in [
+            ("d-rem", "rem", "t-rem", "worker-a"),
+            ("d-dup-a", "dup-a", "t-dup", "worker-a"),
+            ("d-dup-b", "dup-b", "t-dup", "worker-b"),
+        ] {
+            hub_db
+                .record_dispatch(&fleet::storage::db::NewDispatch {
+                    id: id.into(),
+                    project: "p1".into(),
+                    slug: slug.into(),
+                    kind: ThreadKind::Thread,
+                    machine: machine.into(),
+                    ssh: machine.into(),
+                    fleet: format!("epoch-{machine}"),
+                    repo: "acme/web".into(),
+                    branch: Some(format!("feat/{slug}")),
+                })
+                .unwrap();
+            hub_db
+                .dispatch_started(id, thread, ThreadState::Working, None)
+                .unwrap();
+        }
+
+        let dup = call(
+            &hub_socket,
+            json!({"method": "desktop-agent-change", "params": {"epoch": hub_epoch, "thread": "t-dup"}}),
+        )
+        .await;
+        assert_eq!(
+            dup["result"],
+            json!({"version": 1, "state": "refused"}),
+            "two started dispatches sharing a thread id must be refused: {dup}"
+        );
+
+        for mode in [
+            "bad-page",
+            "empty-path",
+            "empty-prev",
+            "secret-add",
+            "secret-del",
+            "secret-prev",
+        ] {
+            fs::write(&mode_file, mode).unwrap();
+            let reply = call(
+                &hub_socket,
+                json!({"method": "desktop-agent-change", "params": {"epoch": hub_epoch, "thread": "t-rem", "page": 1}}),
+            )
+            .await;
+            assert_eq!(
+                reply["result"],
+                json!({"version": 1, "state": "unavailable"}),
+                "hub must reject {mode}: {reply}"
+            );
+        }
+
+        fs::write(&mode_file, "gate").unwrap();
+        let req = json!({"method": "desktop-agent-change", "params": {"epoch": hub_epoch, "thread": "t-rem", "page": 1}});
+        let mut tasks = Vec::new();
+        for _ in 0..5 {
+            let sock = hub_socket.clone();
+            let body = req.clone();
+            tasks.push(tokio::task::spawn_local(
+                async move { call(&sock, body).await },
+            ));
+        }
+        let running_count = || fs::read_dir(&running_dir).unwrap().count();
+        for _ in 0..100 {
+            if running_count() >= 4 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(running_count(), 4);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(
+            running_count(),
+            4,
+            "fifth concurrent remote read must wait for a concurrency slot"
+        );
+        fs::write(&release_file, "go").unwrap();
+        for task in tasks {
+            let reply = task.await.unwrap();
+            assert_eq!(reply["result"]["state"], "ok", "{reply}");
+        }
+
+        hub.stop().await.unwrap();
+    });
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct FileSnap {
     ino: u64,
@@ -1554,6 +1716,9 @@ fn blocks_dirlink_secret_renames_and_blob_secrets() {
                 .unwrap_or_else(|| panic!("missing {p} in {reply}"))
         };
         assert_eq!(find("renamed_plain.txt")["secret"], true);
+        assert!(find("renamed_plain.txt")["previousPath"].is_null());
+        assert!(find("renamed_plain.txt")["additions"].is_null());
+        assert!(find("renamed_plain.txt")["deletions"].is_null());
         assert_eq!(find("plain_un.txt")["secret"], true);
         assert_eq!(find("plain_st.txt")["secret"], true);
         assert_eq!(find(".env-prod")["secret"], true);

@@ -4,7 +4,7 @@
  */
 import type { Member } from './desktop';
 import type { StepPhase } from './flow';
-import { isContested, isGiven, knownHoldKind, objectionsOf, pieceName, say, type FullOrder, type OrderRow, type Piece } from './factory.ts';
+import { isContested, isGiven, knownHoldKind, objectionsOf, pieceName, say, slow, type FullOrder, type OrderRow, type Piece } from './factory.ts';
 import { capital } from './names.ts';
 import { inWords } from './waiting.ts';
 
@@ -12,7 +12,7 @@ import { inWords } from './waiting.ts';
 export const silentSince = (member?: Member) =>
   member?.activity?.stalled && member.state === 'working' && member.pane?.state !== 'blocked' ? member.activity.at : undefined;
 
-type Kind = 'stalled' | 'reserved' | 'unread' | 'moving' | 'closed' | 'several' | 'unchecked' | 'unruled' | 'lost' | 'terminal' | 'paused' | 'unknown';
+type Kind = 'stalled' | 'reserved' | 'unread' | 'moving' | 'closed' | 'several' | 'unchecked' | 'unruled' | 'lost' | 'terminal' | 'paused' | 'slow' | 'unknown';
 
 /** What every place says of it: its line, its tab and its page. A list tells as much of it as its own reading. */
 export interface Cause {
@@ -101,11 +101,12 @@ const causes: [RegExp, (order: OrderRow, ...values: string[]) => Cause][] = [
   [/^its thread failed: /, () => cause('lost', 'Agent perdu', 'Son agent s’est arrêté sur un échec', 'arrêté sur un échec')],
   [/^its agent is blocked: /, () => ({ kind: 'terminal', word: 'Au terminal', title: 'Il attend dans son terminal', head: 'Attend au terminal' })],
   [/^Fleet is paused: /, () => ({ kind: 'paused', word: 'En pause', title: 'Fleet est en pause', head: 'Fleet est en pause' })],
+  [slow, () => ({ kind: 'slow', word: 'Longue attente', title: 'GitHub n’a pas fini ses contrôles', head: 'Attend GitHub' })],
 ];
 /** What the daemon says of it. The same words are the same hold. */
 export const sentence = ({ hold, action }: OrderRow) => hold ?? action;
-/** Its agent waits elsewhere, or all of Fleet does: nothing of the work itself is held. */
-export const blocks = ({ kind }: Cause) => kind !== 'terminal' && kind !== 'paused';
+/** Its agent waits elsewhere, GitHub takes long, or all of Fleet is paused: nothing of the work itself is held. */
+export const blocks = ({ kind }: Cause) => kind !== 'terminal' && kind !== 'paused' && kind !== 'slow';
 export const waysOut = (n: number) => `${capital(n > 1 ? inWords(n) : 'une')} ${n > 1 ? 'façons' : 'façon'} de repartir`;
 
 /** What holds an order whose owner has the next move, when they have nothing to answer, settle or merge. An agent that starts is not held. */
@@ -538,6 +539,16 @@ export function holdOf(cause: Cause, order: OrderRow, full: FullOrder | undefine
         seen: { says: seen('Dit par Fleet') },
         ways: [typed('Reprendre Fleet', 'fleet resume')],
       };
+    case 'slow': {
+      const began = Date.parse(slow.exec(said)![1]);
+      return {
+        place: pr ? `PR #${pr.number}` : undefined,
+        why: tells('La CI n’a pas fini sur son dernier commit, et son agent l’attend aussi.', !Number.isNaN(began) && `L’attente a commencé ${at(began)}.`),
+        proofs: [],
+        seen: github(pr ? `${pr.url}/checks` : undefined),
+        ways: some(opens('Regarder ses contrôles', 'Sur GitHub. Le travail repart seul dès qu’ils finissent.', 'Ouvrir les contrôles', pr ? `${pr.url}/checks` : undefined)),
+      };
+    }
     default:
       return {
         why: tells('Voici ce qu’il en dit :'),

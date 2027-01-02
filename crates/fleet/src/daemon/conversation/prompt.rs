@@ -651,7 +651,8 @@ mod tests {
                     "Keep the old name"
                 );
             };
-            let snapshot = || snapshot_with_window(&rig.board, Some(window(None, true).unwrap()));
+            let snapshot =
+                || snapshot_with_window(&rig.board, Some(window(None, true).unwrap()), None);
 
             // Another read holds the board.
             let release = rig.held();

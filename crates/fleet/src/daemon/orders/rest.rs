@@ -88,6 +88,8 @@ fn pr(told: &Value, branch: &str) -> Option<Value> {
         "url": told["html_url"].as_str()?,
         "state": state,
         "isDraft": told["draft"].as_bool()?,
+        // A list of PRs leaves it out.
+        "mergeable": "UNKNOWN",
         // The repository of a fork can be gone.
         "isCrossRepository": head["repo"]["id"].as_i64() != Some(base["repo"]["id"].as_i64()?),
         "createdAt": told["created_at"].as_str()?,
@@ -331,7 +333,7 @@ impl<'a> Rest<'a> {
         Ok((json!({ "oid": head, "statusCheckRollup": rollup }), turns))
     }
 
-    /// The suites of a commit, asked only when its base requires no check.
+    /// The suites of a commit, asked only when they say more of its checks.
     pub async fn suites(&self, head: &str, turns: &Turns) -> Result<Vec<Value>, Unread> {
         let place = format!("/commits/{head}/check-suites?");
         let suites = self.all(&place, "check_suites").await?;

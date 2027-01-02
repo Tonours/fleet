@@ -4,7 +4,7 @@ import { beside, day, every, morning } from './beside';
 import { order } from './factory';
 import { pocket } from './phone';
 import { entries } from './queue';
-import { caretAt, deaf, find, ink, lines, machine, open, poll, precision, projectPage, result, scrolls, seedMessages, today, toProject, visit } from './rig';
+import { afterWorkspaceResize, caretAt, deaf, find, ink, lines, machine, open, poll, precision, projectPage, result, scrolls, seedMessages, today, toProject, visit } from './rig';
 import { act, agent, checking, look, other, read, ready } from './sheet';
 
 /** Somewhere the owner writes. */
@@ -841,10 +841,9 @@ test('the works stay under the finger while less than half of an answer shows ov
   const rig = await start(page, one);
   const field = (await one.reach(page)).getByRole('textbox');
   await field.fill('Une ligne\n'.repeat(5));
-  /** The lower window brings the field back into view when it says so, which can come after the size is set. */
-  const resized = await page.evaluateHandle(() => ({ said: new Promise<void>((said) => addEventListener('resize', () => said(), { once: true })) }));
   await page.setViewportSize({ width: 1280, height: 420 });
-  await resized.evaluate(({ said }) => said);
+  /** The field that has the keyboard is brought into view with the resize: later, it would undo the place taken below. */
+  await afterWorkspaceResize(page);
   const day = page.locator('[data-part=day]');
   const over = () =>
     field.evaluate((el) => {
@@ -1263,21 +1262,20 @@ const writing = (field: Locator) => field.evaluate((el: HTMLTextAreaElement) => 
   };
 });
 
-/**
- * The field that grows lowers the opening, which gives the conversation that room a frame later: where it is read
- * from moves with both. They have settled once each one is as high as the room it was given.
- */
-const roomy = (page: Page) =>
-  expect
-    .poll(() =>
-      page.evaluate(() =>
-        ['composer', 'opening'].map((part) => {
-          const el = [...document.querySelectorAll<HTMLElement>(`[data-part=split] [data-part=${part}]`)].find((el) => el.getClientRects().length)!;
-          return el.offsetHeight - parseFloat(el.closest<HTMLElement>('[data-part=split]')!.style.getPropertyValue(`--${part}`));
-        }),
-      ),
-    )
-    .toEqual([0, 0]);
+/** Where the page stands once it has for ten frames: words that come make it lower for one, and its end further. */
+const settled = (field: Locator) =>
+  field.evaluate((el) => new Promise<number>((told) => {
+    const page = el.closest('.scroller')!;
+    let at = page.scrollTop;
+    let frames = 0;
+    const look = () => {
+      frames = page.scrollTop === at ? frames + 1 : 0;
+      at = page.scrollTop;
+      if (frames < 10) requestAnimationFrame(look);
+      else told(at);
+    };
+    look();
+  }));
 
 const expand = (box: Locator) => box.getByRole('button', { name: 'Agrandir le champ' });
 const reduce = (box: Locator) => box.getByRole('button', { name: 'Réduire le champ' });
@@ -1330,13 +1328,12 @@ test('a large message covers the pinned question, keeps the reply and gives Esca
   const question = page.locator('[data-part=opening]').first();
   await expect(question).toBeVisible();
   await field.fill('La ligne\n'.repeat(40));
-  await roomy(page);
-  const { talk } = await writing(field);
-  expect(talk).toBeGreaterThan(0);
+  await expect.poll(async () => (await writing(field)).talk).toBeGreaterThan(0);
+  const talk = await settled(field);
   await expand(box).click();
   await expect(question).toBeHidden();
   await expect(box.locator('[data-part=answers]')).toContainText(/Le Chief.*Garder le tri \?/);
-  await expect.poll(() => writing(field)).toMatchObject({ talk });
+  expect(Math.abs((await settled(field)) - talk)).toBeLessThanOrEqual(1);
   await field.fill('');
   await expect(reduce(box)).toBeVisible();
   await field.press('/');

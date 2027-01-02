@@ -552,7 +552,8 @@ fn revision(one: &Value) -> i64 {
 fn upgrade_learning(env: &Env) {
     db(env)
         .execute_batch(
-            "DROP TABLE factory_learning;
+            "DROP TABLE order_wakes;
+             DROP TABLE factory_learning;
              DROP INDEX factory_orders_thread;
              DROP TRIGGER factory_session;
              DROP TRIGGER factory_orders_branch;

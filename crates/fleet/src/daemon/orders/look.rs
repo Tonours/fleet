@@ -30,14 +30,15 @@ const SAID_CHARS: usize = 300;
 const SHOWN: usize = 5;
 const BATCH_CHECK: &str = "--batch-check=%(objectname) %(objecttype)";
 
-const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){defaultBranchRef{name rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository createdAt headRefName headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
+const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){defaultBranchRef{name rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft mergeable isCrossRepository createdAt headRefName headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
 /// The checks of one PR past the first page.
 const MORE: &str = "query($owner:String!,$name:String!,$number:Int!,$after:String!){repository(owner:$owner,name:$name){pullRequest(number:$number){commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$after){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}";
 /// How many times the last facts of REST are read until two reads agree.
 const CONFIRMS: usize = 3;
 /// A PR with more pages of checks than this has none that is read.
 pub(super) const MORE_PAGES: usize = 9;
-/// What reports on a commit, asked only when its base requires no check.
+/// What reports on a commit, asked only when its base requires no check, or when one
+/// that it requires is absent and no listed one that runs can give it.
 const SUITES: &str = "query($owner:String!,$name:String!,$head:GitObjectID!){repository(owner:$owner,name:$name){object(oid:$head){... on Commit{checkSuites(first:100){totalCount nodes{databaseId status conclusion app{databaseId} workflowRun{runNumber event workflow{databaseId name}}}}}}}}";
 /// How long the checks that no rule asks for have to stay the same before Fleet
 /// takes them for all there is.
@@ -46,6 +47,8 @@ const QUIET_MS: i64 = 60_000;
 const YOUNG_MS: i64 = 180_000;
 /// How long before the owner is told that nothing reports on it.
 const SILENT_MS: i64 = 600_000;
+/// How long an order waits for required checks before its owner is told.
+const LONG_WAIT_MS: i64 = 2 * 3_600_000;
 
 /// Where a required check stands on the head commit. Only `Passed` is a pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +133,23 @@ pub struct Unruled {
     pub waits: bool,
 }
 
+/// The required checks that GitHub can still give on the head commit, whatever became
+/// of the others.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Awaited {
+    /// What still runs there, when a required check has no run of its own yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<String>,
+    /// The absent or unread checks that nothing left there can give.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lost: Vec<Check>,
+    /// When Fleet first saw this head wait, in milliseconds. GitHub dates a run from
+    /// its first try, which a new one can follow days later.
+    pub since: i64,
+    /// Whether it is time that the owner knows.
+    pub late: bool,
+}
+
 /// One open pull request coming from an order's branches.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenPull {
@@ -183,10 +203,12 @@ pub struct Pull {
     /// nothing wrong: it is what the reviewer and the owner look at first.
     #[serde(default = "unread_marks")]
     pub weakened: Vec<String>,
-    /// True only when a required check is missing while an optional upstream
-    /// check still runs, so `Checking` phase keeps waiting across `kept(false)`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub waits_optional: bool,
+    /// Set while a required check runs, or is absent and can still come.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub awaited: Option<Awaited>,
+    /// The tip of the base that GitHub says cannot be merged into the head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflicts: Option<String>,
     /// The tip of the base that an open PR was read against. An order does not keep it.
     #[serde(skip)]
     pub tip: String,
@@ -206,35 +228,21 @@ impl Pull {
                 bare,
             )
         };
-        let at = |pull: &Self| [&pull.state, &pull.base, &pull.head].map(String::clone);
+        // Where the change starts, and whether it is behind, were told of that tip alone.
+        let at = |pull: &Self| [&pull.state, &pull.base, &pull.head, &pull.tip].map(String::clone);
         of(self) == of(now) && at(self) == at(now)
     }
 
-    /// This PR with the checks that `now` has, and whether one of them still runs.
-    fn with(self, now: Self, order: &Order, running: bool) -> Self {
+    /// This PR with the checks that `now` has, and what can still come of them.
+    fn with(self, now: Self) -> Self {
         Self {
-            unruled: timed(order, &now, running),
+            unruled: now.unruled,
+            awaited: now.awaited,
+            conflicts: now.conflicts,
             checks: now.checks,
             optional: now.optional,
             ..self
         }
-    }
-
-    /// Whether the base is still where this PR was read against it: where the change
-    /// starts, and whether it is behind, were told of that tip alone.
-    fn on(&self, onto: &Onto) -> bool {
-        matches!(onto, Onto::Tip(tip) if *tip == self.tip)
-    }
-
-    /// Whether a required check is missing while an optional one, which it can come
-    /// after, still runs.
-    fn waits_for_optional(&self) -> bool {
-        self.unruled.is_none()
-            && self
-                .checks
-                .iter()
-                .any(|check| check.state == CheckState::Missing)
-            && (self.waits_optional || self.optional.as_ref().is_some_and(|opt| opt.running))
     }
 
     /// As its order keeps it. Where the owner `merges`, or merged, its optional
@@ -243,10 +251,8 @@ impl Pull {
     /// the base requires no check, none is optional: each one counts.
     pub fn kept(self, merges: bool) -> Self {
         let told = merges && self.unruled.is_none();
-        let waits_optional = self.waits_for_optional();
         Self {
             optional: told.then(|| self.optional.unwrap_or_default()),
-            waits_optional,
             ..self
         }
     }
@@ -379,8 +385,6 @@ struct Told {
     found: Option<Read>,
     /// Its default branch, which an order with no PR starts from, when it was read.
     base: Option<Value>,
-    /// Whether a check still runs, when the base requires none.
-    running: bool,
     /// Whether REST said it, whose calls each tell of their own moment.
     rest: bool,
 }
@@ -444,6 +448,46 @@ struct Read {
     commit: Value,
     /// The tip of the base, or the commit a merge landed on.
     onto: Onto,
+    /// Whether GitHub still works out if the base conflicts.
+    unsure: bool,
+    /// Whether a check still runs, when the base requires none.
+    running: bool,
+    /// What can still give required checks, when something can.
+    left: Option<Left>,
+}
+
+/// The names of what still runs, and the required checks that none of it can give.
+type Left = (Vec<String>, Vec<Check>);
+
+impl Read {
+    /// Reads what reported on the commit beside the required checks, or may still give one,
+    /// from its `suites` when they were asked.
+    fn count(&mut self, suites: Option<&Vec<Value>>) -> Result<(), String> {
+        if self.pull.unruled.is_some() {
+            self.running = count_all(&mut self.pull, &self.commit, suites)?;
+        } else {
+            self.left = left(&self.pull, &self.commit, suites);
+        }
+        Ok(())
+    }
+
+    /// Dates what the PR waits for from the one of `order` as last read.
+    fn dated(mut self, order: &Order) -> Self {
+        let (seen, now) = (super::seen(order), now_ms());
+        let pull = &mut self.pull;
+        if self.unsure {
+            // What GitHub said holds for these two commits alone.
+            let same = seen.as_ref().filter(|seen| seen.head == pull.head);
+            let known = same.and_then(|seen| seen.conflicts.clone());
+            pull.conflicts = known.filter(|known| *known == pull.tip);
+        }
+        let left = self.left.take();
+        pull.awaited = left.map(|left| awaited(seen.as_ref(), pull, left, now));
+        if pull.unruled.is_some() {
+            pull.unruled = Some(unruled(seen, pull, self.running, now));
+        }
+        self
+    }
 }
 
 enum Onto {
@@ -537,12 +581,20 @@ fn runs(commit: &Value) -> Option<&[Value]> {
     whole(&rollup["contexts"]).map(Vec::as_slice)
 }
 
+/// Where each check of `asked` stands on a commit. On a list cut short only a failure
+/// is known: no run left out can undo it.
 fn checks(asked: Vec<(String, Option<i64>)>, commit: &Value) -> Vec<Check> {
-    let runs = runs(commit);
+    let whole = runs(commit);
+    let listed = commit["statusCheckRollup"]["contexts"]["nodes"].as_array();
+    let listed = whole.or(listed.map(Vec::as_slice)).unwrap_or_default();
     asked
         .into_iter()
         .map(|(name, app)| Check {
-            state: runs.map_or(CheckState::Unread, |runs| state_of(&name, app, runs)),
+            state: match state_of(&name, app, listed) {
+                CheckState::Failed => CheckState::Failed,
+                state if whole.is_some() => state,
+                _ => CheckState::Unread,
+            },
             name,
             app,
         })
@@ -757,10 +809,105 @@ fn unruled(seen: Option<Pull>, pull: &Pull, running: bool, now: i64) -> Unruled 
     }
 }
 
-/// The same for the PR of `order`, none when its base requires a check.
-fn timed(order: &Order, pull: &Pull, running: bool) -> Option<Unruled> {
-    let bare = pull.unruled.is_some();
-    bare.then(|| unruled(super::seen(order), pull, running, now_ms()))
+/// Whether what comes from `app` can still give this check. GitHub does not always tell
+/// the app of a run, nor the one a rule asks for: only two known ones that differ rule
+/// it out.
+fn can_give(app: &Value, check: &Check) -> bool {
+    let from = app["databaseId"].as_i64();
+    from.is_none() || check.app.is_none() || from == check.app
+}
+
+/// The names in `runs` that have not ended, each once, the first ones alone. Those of
+/// required checks go before the others.
+fn unended<'a>(runs: impl Iterator<Item = &'a Value>, required: &[&str]) -> Vec<String> {
+    let names = runs.filter_map(Value::as_str);
+    let names: BTreeSet<(bool, &str)> = names
+        .map(|name| (!required.contains(&name), name))
+        .collect();
+    let names: Vec<&str> = names.into_iter().map(|(_, name)| name).collect();
+    let more = names.len().saturating_sub(SHOWN);
+    let mut names: Vec<String> = names.into_iter().take(SHOWN).map(String::from).collect();
+    if more > 0 {
+        names.push(format!("{more} more"));
+    }
+    names
+}
+
+/// The listed runs that go on and can give a required check of `pull` that is absent or
+/// unread, then the ones of these that none of them can give.
+fn listed<'a>(pull: &Pull, commit: &'a Value) -> (Vec<&'a Value>, Vec<Check>) {
+    let absent = |check: &&Check| matches!(check.state, CheckState::Missing | CheckState::Unread);
+    let mut lost: Vec<Check> = pull.checks.iter().filter(absent).cloned().collect();
+    // A list cut short still names some that run.
+    let runs = commit["statusCheckRollup"]["contexts"]["nodes"].as_array();
+    let runs = runs
+        .into_iter()
+        .flatten()
+        .filter(|run| ended(run) == CheckState::Running && gives(&run["checkSuite"]["app"], &lost));
+    let runs: Vec<&Value> = runs.collect();
+    lost.retain(|check| {
+        let mut apps = runs.iter().map(|run| &run["checkSuite"]["app"]);
+        !apps.any(|app| can_give(app, check))
+    });
+    (runs, lost)
+}
+
+fn gives(app: &Value, lost: &[Check]) -> bool {
+    lost.iter().any(|check| can_give(app, check))
+}
+
+/// Whether the suites of a commit say more of its checks: each one counts when the base
+/// requires none, and a job that needs another is listed in its turn, when only its
+/// workflow runs.
+fn asks_suites(pull: &Pull, commit: &Value) -> bool {
+    let missing = |check: &Check| check.state == CheckState::Missing;
+    pull.unruled.is_some() || (pull.state == "OPEN" && listed(pull, commit).1.iter().any(missing))
+}
+
+/// What can still give required checks of `pull`. None when nothing is left to wait for.
+/// Without `suites`, a check that no listed run can give is missing.
+fn left(pull: &Pull, commit: &Value, suites: Option<&Vec<Value>>) -> Option<Left> {
+    if pull.state != "OPEN" {
+        return None;
+    }
+    let (listed, mut lost) = listed(pull, commit);
+    // An app that runs nothing here leaves its suite open for ever.
+    let suites = suites.into_iter().flatten().filter(|suite| {
+        turn(suite).is_some() && suite["status"] != "COMPLETED" && gives(&suite["app"], &lost)
+    });
+    let suites: Vec<&Value> = suites.collect();
+    lost.retain(|check| !suites.iter().any(|suite| can_give(&suite["app"], check)));
+    let required: Vec<&str> = pull.checks.iter().map(|check| &*check.name).collect();
+    let names = listed
+        .iter()
+        .flat_map(|run| [&run["name"], &run["context"]]);
+    let flows = suites
+        .iter()
+        .map(|suite| &suite["workflowRun"]["workflow"]["name"]);
+    let names = unended(names.chain(flows), &required);
+    let mut states = pull.checks.iter().map(|check| check.state);
+    let running = states.any(|state| state == CheckState::Running);
+    (running || !names.is_empty()).then_some((names, lost))
+}
+
+/// The wait of `pull` for `runs`, which cannot give the checks that are `lost`. It goes
+/// on from the PR as last read.
+fn awaited(
+    seen: Option<&Pull>,
+    pull: &Pull,
+    (runs, lost): (Vec<String>, Vec<Check>),
+    now: i64,
+) -> Awaited {
+    let seen = seen.filter(|seen| seen.head == pull.head);
+    let known = seen.and_then(|seen| seen.awaited.as_ref());
+    // A clock that was set back starts the wait again.
+    let since = known.map_or(now, |known| known.since.min(now));
+    Awaited {
+        runs,
+        lost,
+        since,
+        late: now - since >= LONG_WAIT_MS,
+    }
 }
 
 /// The PRs of one branch opened since the order began, the newest first. A fork
@@ -815,6 +962,14 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
         Onto::Merge(text(&pr["mergeCommit"]["oid"])?)
     } else {
         Onto::Tip(text(&base["target"]["oid"])?)
+    };
+    let tip = match &onto {
+        Onto::Tip(tip) => tip.clone(),
+        Onto::Merge(_) => String::new(),
+    };
+    let conflicts = match &onto {
+        Onto::Tip(tip) if pr["mergeable"] == "CONFLICTING" => Some(tip.clone()),
+        _ => None,
     };
     let open_pulls: Vec<OpenPull> = now
         .iter()
@@ -872,11 +1027,15 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
             raised: None,
             opened: None,
             weakened: Vec::new(),
-            waits_optional: false,
-            tip: String::new(),
+            awaited: None,
+            conflicts,
+            tip,
         },
         commit: commit.clone(),
         onto,
+        unsure: pr["mergeable"] == "UNKNOWN",
+        running: false,
+        left: None,
     }))
 }
 
@@ -1364,20 +1523,28 @@ impl Orders {
         Ok(())
     }
 
-    /// Reads the checks of a head whose base requires none, whatever reported on it,
-    /// and says whether one still runs.
-    async fn read_unruled(
+    /// Reads the suites of the head that was `found`, when they say more of its checks.
+    async fn read_suites(
         &self,
         gh: &str,
         (owner, name): (&str, &str),
-        pull: &mut Pull,
-        commit: &Value,
-    ) -> Result<bool, Unread> {
-        let head = format!("head={}", pull.head);
+        found: &mut Read,
+    ) -> Result<(), Unread> {
+        if !asks_suites(&found.pull, &found.commit) {
+            return Ok(found.count(None)?);
+        }
+        let head = format!("head={}", found.pull.head);
         let fields = ["-f", &head, "-f", owner, "-f", name];
-        let answer = self.ask(gh, SUITES, &fields).await?;
+        let answer = match self.ask(gh, SUITES, &fields).await {
+            // It says nothing of what runs: a required check is then missing. REST can tell
+            // what a limit hides.
+            Err(why) if why.wait.is_none() && found.pull.unruled.is_none() => {
+                return Ok(found.count(None)?);
+            }
+            answer => answer?,
+        };
         let suites = whole(&answer["data"]["repository"]["object"]["checkSuites"]);
-        Ok(count_all(pull, commit, suites)?)
+        Ok(found.count(suites)?)
     }
 
     /// Keeps the name of the branch an order starts from when it requires no check.
@@ -1430,24 +1597,21 @@ impl Orders {
             Some(pr) => known_pr(pr, why),
             None => why,
         })?;
-        let mut running = false;
-        if let Some(Read { pull, commit, .. }) = &mut found
-            && pull.unruled.is_some()
-        {
-            running = match self.read_unruled(gh, (&owner, &name), pull, commit).await {
-                // A merge closes the order, whatever its checks said.
-                Err(why) if pull.state != "MERGED" => {
-                    let pr = serde_json::json!({"number": pull.number, "state": pull.state,
-                        "headRefOid": pull.head});
-                    return Err(known_pr(&pr, why));
-                }
-                read => read.unwrap_or(false),
-            };
+        if let Some(found) = &mut found {
+            let read = self.read_suites(gh, (&owner, &name), found).await;
+            // A merge closes the order, whatever its checks said.
+            if let Err(why) = read
+                && found.pull.state != "MERGED"
+            {
+                let pull = &found.pull;
+                let pr = serde_json::json!({"number": pull.number, "state": pull.state,
+                    "headRefOid": pull.head});
+                return Err(known_pr(&pr, why));
+            }
         }
         Ok(Told {
             found,
             base: Some(base),
-            running,
             rest: false,
         })
     }
@@ -1493,7 +1657,6 @@ impl Orders {
                 found: lists.read()?,
                 // No PR is an answer of its own: this one is only for the status.
                 base: rest.base(&rest.main).await.ok(),
-                running: false,
                 rest: true,
             }));
         };
@@ -1527,12 +1690,13 @@ impl Orders {
         }
         lists.fill(&pr["number"], base.clone(), commit);
         let mut found = lists.read()?;
-        let mut running = false;
-        if let Some(Read { pull, commit, .. }) = &mut found
-            && pull.unruled.is_some()
-        {
-            let suites = rest.suites(&head, &turns).await?;
-            running = count_all(pull, commit, Some(&suites))?;
+        if let Some(found) = &mut found {
+            let suites = if asks_suites(&found.pull, &found.commit) {
+                Some(rest.suites(&head, &turns).await?)
+            } else {
+                None
+            };
+            found.count(suites.as_ref())?;
         }
         // The checks were asked by commit: only the PR says that it still is at it, and
         // only its base that nothing landed there meanwhile, and that it asks for the same.
@@ -1554,7 +1718,6 @@ impl Orders {
         Ok(Ok(Told {
             found,
             base: None,
-            running,
             rest: true,
         }))
     }
@@ -1580,20 +1743,18 @@ impl Orders {
         let base = rest.base(base).await.unwrap_or_default();
         lists.fill(&pr["number"], base, commit);
         let mut found = lists.read()?;
-        let mut running = false;
-        if let Some(Read { pull, commit, .. }) = &mut found
-            && pull.unruled.is_some()
+        if let Some(found) = &mut found
+            && found.pull.unruled.is_some()
         {
             let suites = match &turns {
                 Some(turns) => rest.suites(head, turns).await.ok(),
                 None => None,
             };
-            running = count_all(pull, commit, suites.as_ref()).unwrap_or(false);
+            let _ = found.count(suites.as_ref());
         }
         Ok(Told {
             found,
             base: None,
-            running,
             rest: true,
         })
     }
@@ -1625,14 +1786,9 @@ impl Orders {
         order: &Order,
         pull: Pull,
     ) -> Result<Option<(Pull, bool)>, Unread> {
-        let Told {
-            found,
-            running,
-            rest,
-            ..
-        } = self.on_github(order).await?;
-        let found = found.filter(|now| pull.is(&now.pull) && pull.on(&now.onto));
-        Ok(found.map(|now| (pull.with(now.pull, order, running), rest)))
+        let Told { found, rest, .. } = self.on_github(order).await?;
+        let found = found.filter(|now| pull.is(&now.pull));
+        Ok(found.map(|now| (pull.with(now.dated(order).pull), rest)))
     }
 
     /// The open PR that REST gave, once two reads in a row agree on all that is judged:
@@ -1653,15 +1809,16 @@ impl Orders {
         let rest = Rest::open(self, gh, &slug).await.map_err(of)?;
         for _ in 0..CONFIRMS {
             let now = self.rest_now(&rest, order, &pull).await.map_err(of)?;
-            let Some((now, running)) = now else {
+            let Some(now) = now else {
                 return Ok(None);
             };
             let judged = |pull: &Pull| {
                 let waits = pull.unruled.as_ref().map(|unruled| unruled.waits);
-                (pull.checks.clone(), waits, pull.waits_for_optional())
+                let lost = pull.awaited.as_ref().map(|wait| wait.lost.clone());
+                (pull.checks.clone(), waits, lost)
             };
             let known = judged(&pull);
-            pull = pull.with(now, order, running);
+            pull = pull.with(now);
             if known == judged(&pull) {
                 return Ok(Some(pull));
             }
@@ -1670,7 +1827,7 @@ impl Orders {
         Err(of(Unread::later(why.into())))
     }
 
-    /// The checks of `pull` as they are now, and whether one still runs, asked at once
+    /// `pull` as it is now, with its checks and what can still come of them, asked at once
     /// with the base and what that asks for. The PRs of the order come last: another one
     /// can open while the checks are read. None when one of these moved.
     async fn rest_now(
@@ -1678,12 +1835,21 @@ impl Orders {
         rest: &Rest<'_>,
         order: &Order,
         pull: &Pull,
-    ) -> Result<Option<(Pull, bool)>, Unread> {
+    ) -> Result<Option<Pull>, Unread> {
         let reported = async {
             let (commit, turns) = rest.commit(&pull.head).await?;
-            let suites = match pull.unruled {
-                Some(_) => Some(rest.suites(&pull.head, &turns).await?),
-                None => None,
+            // What the base asks for now is read beside this: one that changed shows a check
+            // that the next read asks about.
+            let asked = pull.checks.iter();
+            let asked = asked.map(|check| (check.name.clone(), check.app)).collect();
+            let now = Pull {
+                checks: checks(asked, &commit),
+                ..pull.clone()
+            };
+            let suites = if asks_suites(&now, &commit) {
+                Some(rest.suites(&pull.head, &turns).await?)
+            } else {
+                None
             };
             Ok::<_, Unread>((commit, suites))
         };
@@ -1712,14 +1878,11 @@ impl Orders {
         let Some(mut now) = lists.read()? else {
             return Ok(None);
         };
-        if !pull.is(&now.pull) || !pull.on(&now.onto) {
+        if !pull.is(&now.pull) {
             return Ok(None);
         }
-        let mut running = false;
-        if suites.is_some() {
-            running = count_all(&mut now.pull, &now.commit, suites.as_ref())?;
-        }
-        Ok(Some((now.pull, running)))
+        now.count(suites.as_ref())?;
+        Ok(Some(now.dated(order).pull))
     }
 
     /// The order's PR as it stands, none when its branches have none, and whether it
@@ -1730,12 +1893,8 @@ impl Orders {
         floors: &Reach,
     ) -> Result<(Option<Pull>, bool), Unread> {
         let repo = &order.repo;
-        let Told {
-            found,
-            base,
-            running,
-            rest,
-        } = self.on_github(order).await?;
+        let Told { found, base, rest } = self.on_github(order).await?;
+        let found = found.map(|found| found.dated(order));
         let Some(Read { mut pull, onto, .. }) = found else {
             if let Some(base) = base {
                 self.starts_from(&order.id, &base);
@@ -1743,7 +1902,6 @@ impl Orders {
             return Ok((None, rest));
         };
         let seen = super::seen(order);
-        pull.unruled = timed(order, &pull, running);
         let (Onto::Tip(landed) | Onto::Merge(landed)) = &onto;
         if !self.holds(repo, landed).await || !self.holds(repo, &pull.head).await {
             // By commit: a merged branch may be gone.
@@ -1765,10 +1923,7 @@ impl Orders {
         let fork = self.git(repo, &args).await?;
         let fork = fork.trim();
         pull.behind = match &onto {
-            Onto::Tip(tip) => {
-                pull.tip.clone_from(tip);
-                fork != tip
-            }
+            Onto::Tip(tip) => fork != tip,
             // However GitHub merged it: the result is the tree that was checked,
             // or the base brought more.
             Onto::Merge(merge) => {

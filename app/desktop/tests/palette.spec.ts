@@ -272,7 +272,6 @@ test('An agent closed as soon as it opens leads back to its work, and the day re
   await expect(page.getByRole('complementary', { name: /^Discussion · Iris/ })).toBeHidden();
   await page.waitForTimeout(300);
   expect(calls.filter((q) => q.conversation || q.operation)).toEqual([]);
-  /** The day, once it is opened on purpose, still tells of the message that waits. */
   await find(page, 'aujourd');
   await page.keyboard.press('Enter');
   await expect(here(page)).toHaveAccessibleName(/^Aujourd’hui/);

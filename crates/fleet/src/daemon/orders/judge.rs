@@ -1,12 +1,13 @@
 //! How far an order is, from what is recorded and what was last read. Nothing
 //! here asks anyone: the same record always gives the same answer.
 
-use super::drive::{lost, stalled, suspended};
-use super::look::{CheckState, OpenPull, Pull};
-use super::review::{Axis, Stuck, Turn, attack_tests, turn};
+use super::drive::{self, lost, stalled, suspended};
+use super::look::{Check, CheckState, OpenPull, Pull};
+use super::review::{Axis, Stuck, Turn, attack_tests, runs, turn};
 use super::workflow::step_of;
 use super::{Evidence, WAY_OUT, last, pending, plan_digest};
 use crate::storage::db::{OrderFact, OrderPhase};
+use crate::time::iso_string;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -14,7 +15,7 @@ pub const PLAN: &str = "plan.ready";
 const LOCAL: &str = "checks.local";
 const SPEC: &str = "review.spec";
 const TESTS: &str = "review.attack_tests";
-const ARCHIVE: &str = "plan.archived";
+pub const ARCHIVE: &str = "plan.archived";
 pub const CHECKS: &str = "checks.required";
 pub const BASE: &str = "base.current";
 /// Only an order that touches one has it, whatever its recipe.
@@ -250,6 +251,8 @@ pub struct Judgement {
     pub hold: Option<String>,
     /// Structured reason matching `hold`, when the order is held.
     pub hold_reason: Option<HoldReason>,
+    /// Whether that is the wait for GitHub alone, which a question of its agent goes before.
+    pub waits_long: bool,
     /// The axes whose objections they arbitrate, while that is what stops it.
     pub contested: Vec<&'static str>,
     /// The axes currently in `Turn::Stuck`, whose review cap or failure count
@@ -258,6 +261,10 @@ pub struct Judgement {
     /// Why its owner put it aside. Nothing holds it then: it waits for nobody.
     pub suspended: Option<String>,
     pub evidence: Vec<Piece>,
+    /// The review that runs, even of an earlier version: its agent is not woken before it ends.
+    pub review: Option<String>,
+    /// The names of what its agent can give now, whatever checks run. None while a review runs.
+    pub owes: Vec<String>,
     /// Whether the change is worth a reviewer: an open PR the owner need not
     /// look at, whose required checks passed, of an order nobody put aside.
     pub reviewable: bool,
@@ -281,16 +288,29 @@ impl Judgement {
     }
 
     /// The piece to give first: the plan, then a check that did not pass, then
-    /// the others in the recipe's order, and last what the owner arbitrates.
+    /// the others in the recipe's order, and last what the owner arbitrates. What its
+    /// agent can give now goes before what something outside runs for. While the checks
+    /// run, all but the plan comes after them in any recipe.
     pub fn first_missing(&self) -> Option<&Piece> {
+        let run = |piece: &Piece| piece.name == CHECKS && piece.state == Standing::Waiting;
+        let run = self.evidence.iter().any(run);
         let rank = |piece: &&Piece| match piece.name.as_str() {
             PLAN => 0,
             CHECKS if piece.state == Standing::Missing => 1,
-            _ if piece.contested == 0 => 2,
+            CHECKS => 2,
+            _ if !run && piece.contested == 0 => 2,
             _ => 3,
         };
         let missing = self.evidence.iter().filter(|piece| !piece.state.is_given());
-        missing.min_by_key(rank)
+        let first = missing.min_by_key(rank)?;
+        let owed = || {
+            let mut all = self.evidence.iter();
+            all.find(|piece| self.owes.first() == Some(&piece.name))
+        };
+        match first.state {
+            Standing::Waiting => owed().or(Some(first)),
+            _ => Some(first),
+        }
     }
 
     /// The names of what is not given yet.
@@ -303,46 +323,91 @@ impl Judgement {
     }
 }
 
-fn checks(pull: &Pull) -> (Standing, Option<String>) {
-    let named = |state: CheckState| -> Vec<&str> {
-        // Nobody asked for one that was skipped when the base requires none.
-        if state == CheckState::Skipped && pull.unruled.is_some() {
-            return Vec::new();
-        }
-        let same = pull.checks.iter().filter(|check| check.state == state);
-        same.map(|check| check.name.as_str()).collect()
+/// The required checks in this state.
+fn in_state(pull: &Pull, state: CheckState) -> Vec<&Check> {
+    // Nobody asked for one that was skipped when the base requires none.
+    if state == CheckState::Skipped && pull.unruled.is_some() {
+        return Vec::new();
+    }
+    let all = pull.checks.iter();
+    all.filter(|check| check.state == state).collect()
+}
+
+/// The required checks that the agent can act on now, by state. One that failed or was
+/// skipped is its own at once, any other only when nothing that runs can give it.
+pub fn actionable(pull: &Pull) -> Vec<(CheckState, Vec<&Check>)> {
+    let runs = !in_state(pull, CheckState::Running).is_empty();
+    let own = |check: &&Check| match (check.state, &pull.awaited) {
+        (CheckState::Failed | CheckState::Skipped, _) => true,
+        (_, Some(wait)) => wait.lost.contains(check),
+        (_, None) => !runs,
     };
-    for (state, says) in [
-        (CheckState::Failed, "failed"),
-        (CheckState::Skipped, "was skipped, which is no pass"),
-        (CheckState::Unread, "is among too many checks to read"),
-        (CheckState::Running, "runs"),
-        (CheckState::Missing, "has not run on this commit"),
-    ] {
-        let names = named(state);
-        if !names.is_empty() {
-            if state == CheckState::Missing
-                && (pull.waits_optional
-                    || pull
-                        .optional
-                        .as_ref()
-                        .is_some_and(|optional| optional.running))
-            {
-                return (
-                    Standing::Waiting,
-                    Some(format!("{} waits for earlier checks", names.join(", "))),
-                );
+    let states = [
+        CheckState::Failed,
+        CheckState::Skipped,
+        CheckState::Unread,
+        CheckState::Missing,
+    ];
+    let all = states.into_iter().map(|state| {
+        let held = in_state(pull, state).into_iter();
+        (state, held.filter(own).collect::<Vec<_>>())
+    });
+    all.filter(|(_, held)| !held.is_empty()).collect()
+}
+
+/// The checks that the piece speaks of while the agent can act on none: those in the
+/// first state that holds one.
+fn waited(pull: &Pull) -> Option<(CheckState, Vec<&Check>)> {
+    // What the missing ones wait for is named then, before any other that runs.
+    let both = pull.awaited.as_ref().is_some_and(|wait| {
+        !wait.runs.is_empty() && !in_state(pull, CheckState::Missing).is_empty()
+    });
+    let states = [CheckState::Unread, CheckState::Running, CheckState::Missing];
+    let mut held = states
+        .into_iter()
+        .filter(|state| !(both && *state == CheckState::Running))
+        .map(|state| (state, in_state(pull, state)));
+    held.find(|(_, checks)| !checks.is_empty())
+}
+
+fn checks(pull: &Pull) -> (Standing, Option<String>) {
+    let own = actionable(pull);
+    if !own.is_empty() {
+        let each: Vec<String> = own.iter().map(|(state, held)| says(*state, held)).collect();
+        return (Standing::Missing, Some(each.join("; ")));
+    }
+    if let Some((state, held)) = waited(pull) {
+        let since = pull.awaited.as_ref().map(|wait| iso_string(wait.since));
+        let said = says(state, &held);
+        let (standing, why) = match (state, &pull.awaited, since) {
+            (CheckState::Missing, Some(wait), Some(since)) => (
+                Standing::Waiting,
+                format!(
+                    "{} waits for earlier checks on this commit: {}; awaited since {since}",
+                    names(&held),
+                    wait.runs.join(", ")
+                ),
+            ),
+            (CheckState::Unread, Some(wait), Some(since)) => (
+                Standing::Waiting,
+                format!(
+                    "{said}, and some still run: {}; awaited since {since}",
+                    wait.runs.join(", ")
+                ),
+            ),
+            (CheckState::Running, _, Some(since)) => {
+                (Standing::Waiting, format!("{said}; awaited since {since}"))
             }
-            let standing = if state == CheckState::Running {
-                Standing::Waiting
-            } else {
-                Standing::Missing
-            };
-            return (standing, Some(format!("{} {says}", names.join(", "))));
-        }
+            (CheckState::Running, ..) => (Standing::Waiting, said),
+            _ => (Standing::Missing, said),
+        };
+        return (standing, Some(why));
     }
     if let Some(unruled) = &pull.unruled {
-        let passed = named(CheckState::Passed).len();
+        let all = pull.checks.iter();
+        let passed = all
+            .filter(|check| check.state == CheckState::Passed)
+            .count();
         let (state, why) = match (passed, unruled.waits) {
             (0, true) => (Standing::Waiting, "no check has run yet".into()),
             (0, false) => (Standing::Missing, "no check ran on this commit".into()),
@@ -375,6 +440,23 @@ fn waits(facts: &[OrderFact]) -> Option<(Standing, Option<String>)> {
     pending::kept(facts)?;
     let why = "it was handed over, and waits for GitHub to say how the PR stands";
     Some((Standing::Waiting, Some(why.into())))
+}
+
+/// What became of these checks, as each message says it.
+fn says(state: CheckState, held: &[&Check]) -> String {
+    let says = match state {
+        CheckState::Failed => "failed",
+        CheckState::Skipped => "was skipped, which is no pass",
+        CheckState::Unread => "is among too many checks to read",
+        CheckState::Running => "runs",
+        CheckState::Missing | CheckState::Passed => "has not run on this commit",
+    };
+    format!("{} {says}", names(held))
+}
+
+fn names(held: &[&Check]) -> String {
+    let names: Vec<&str> = held.iter().map(|check| check.name.as_str()).collect();
+    names.join(", ")
 }
 
 /// Whether the agent handed over the very change of `pull`, and what it said at `said`.
@@ -585,6 +667,16 @@ fn hold(pull: &Pull) -> Option<(HoldReason, String)> {
     })
 }
 
+/// Why the owner hears of an order that waits for GitHub alone, once that lasts. It
+/// names no run: each one that ends would tell them again.
+fn long_wait(pull: &Pull) -> Option<String> {
+    let since = iso_string(pull.awaited.as_ref().filter(|wait| wait.late)?.since);
+    Some(format!(
+        "a long wait on GitHub since {since}: its CI has not ended on the last commit of PR #{}, and its agent has nothing to do. Look at its runs on GitHub. The order goes on by itself once they end",
+        pull.number
+    ))
+}
+
 /// `tried` says that Fleet could not bring the base in by itself.
 pub fn judge(
     asked: &[Evidence],
@@ -673,6 +765,10 @@ pub fn judge(
         .iter()
         .filter_map(|piece| axis_of(&piece.name).map(Axis::as_str))
         .collect();
+    let owes: Vec<String> = drive::owed(&evidence, pull)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
     let hold_pair = other
         .or_else(|| {
             (blocking > 0).then(|| {
@@ -688,6 +784,11 @@ pub fn judge(
         Some((reason, text)) => (Some(reason), Some(text)),
         None => (None, None),
     };
+    let review = runs(facts);
+    let alone = hold.is_none() && suspended.is_none() && owes.is_empty() && review.is_none();
+    let long = pull.filter(|_| alone).and_then(long_wait);
+    let waits_long = long.is_some();
+    let hold = hold.or(long);
     let phase = match pull.map(|pull| pull.state.as_str()) {
         None if plan_digest(facts).is_some() => OrderPhase::Building,
         None => OrderPhase::Planning,
@@ -701,11 +802,14 @@ pub fn judge(
     Judgement {
         phase,
         hold,
+        waits_long,
         hold_reason,
         contested,
         stuck,
         suspended,
         evidence,
+        owes: if review.is_some() { Vec::new() } else { owes },
+        review,
         reviewable,
     }
 }
@@ -740,7 +844,8 @@ mod tests {
             raised: None,
             opened: None,
             weakened: Vec::new(),
-            waits_optional: false,
+            awaited: None,
+            conflicts: None,
             tip: String::new(),
         }
     }

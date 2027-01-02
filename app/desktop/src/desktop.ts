@@ -106,6 +106,8 @@ export interface Member {
   branch?: string | null;
   /** Whether a resolved thread still holds its worktree. Absent on older daemons. */
   kept?: boolean;
+  /** Whether this thread was placed on another machine. Absent or false on local threads and older daemons. */
+  remote?: boolean;
   note: string | null;
   session: string | null;
   wake: string | null;

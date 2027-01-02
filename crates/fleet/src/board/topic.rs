@@ -344,7 +344,9 @@ fn thread_fact(thread: &BoardThread, pane: Option<&BoardPane>, clock: &Clock, no
                 None => "Sleeping".to_string(),
             },
             _ => match activity {
-                None if thread.open == Some(true) => "Working".to_string(),
+                None if thread.open == Some(true) || (thread.remote && thread.open.is_none()) => {
+                    "Working".to_string()
+                }
                 None | Some("gone" | "unreadable") => "No agent running".to_string(),
                 Some("idle" | "done") => match &thread.limited_until {
                     Some(until) => limited(until, clock, now),

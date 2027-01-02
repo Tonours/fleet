@@ -292,6 +292,17 @@ for (const [width, height] of forms) {
     await expect.poll(() => place(read)).toBe(was);
     await expect(newer(page), 'nothing came').toHaveCount(0);
   });
+
+  test(`A line begun before the page tells of its last scroll is followed too, at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await talks(page);
+    await field(page).focus();
+    await page.keyboard.type('Ligne 1');
+    await page.evaluate(() => document.addEventListener('scroll', () => document.execCommand('insertText', false, '\n'), { capture: true, once: true }));
+    await page.keyboard.press('Shift+Enter');
+    await expect(field(page), 'it came with that scroll').toHaveValue('Ligne 1\n\n');
+    await atEnd(page, 'both lines');
+  });
 }
 
 test.describe('on a phone', () => {

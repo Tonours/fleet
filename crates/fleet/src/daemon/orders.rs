@@ -14,8 +14,8 @@ use crate::harness::transcripts::Homes;
 use crate::json::sha256_hex;
 use crate::peer::caller::Caller;
 use crate::storage::db::{
-    FactoryWork, Launch, NewOrder, Order, OrderFact, OrderPhase, OwnerEvent, Storage, ThreadRecord,
-    ThreadState,
+    FactoryWork, Launch, NewOrder, Order, OrderFact, OrderPhase, OwnerEvent, QuestionRecord,
+    Storage, ThreadRecord, ThreadState,
 };
 use crate::time::now_ms;
 pub use judge::{Held, HoldKind, Install};
@@ -690,8 +690,16 @@ impl Orders {
         let tried = pull
             .as_ref()
             .is_some_and(|pull| self.tried_base(&order.id, pull));
-        let mut judgement = judge(&asked.owed(pull.as_ref()), facts, pull.as_ref(), tried);
+        let got = drive::reached(&self.storage, order, facts)?;
+        let mut judgement = judge(&asked.owed(pull.as_ref()), &got, pull.as_ref(), tried);
         judgement.hold = judgement.hold.map(|why| why.replace("<id>", &order.id));
+        if judgement.waits_long {
+            let thread = self.storage.thread(&order.thread)?;
+            let state = thread.map(|thread| thread.state);
+            if question(&self.storage, order, state)?.is_some() {
+                judgement.hold = None;
+            }
+        }
         if self.stale(order) {
             judgement.doubt();
         }
@@ -1669,8 +1677,22 @@ impl From<crate::storage::db::StorageError> for Look {
     }
 }
 
+/// The question that stops the agent of an order until its owner answers it.
+pub(super) fn question(
+    storage: &Storage,
+    order: &Order,
+    thread: Option<ThreadState>,
+) -> CallResult<Option<QuestionRecord>> {
+    if thread != Some(ThreadState::Blocked) {
+        return Ok(None);
+    }
+    let asked = storage.board_thread_question(&order.thread)?;
+    Ok(asked.filter(|asked| asked.escalated_at.is_some()))
+}
+
 /// Who acts next on an order, and on what. The evidence says it first; a thread
-/// matters only while the next piece is its agent's to give.
+/// matters only while the next piece is its agent's to give, or once its owner has a
+/// question of it to answer.
 fn next(
     storage: &Storage,
     order: &Order,
@@ -1724,6 +1746,13 @@ fn next(
             format!("merge {} on GitHub{look}{waivers}{others}", pull.url),
             None,
         ));
+    }
+    if let Some(asked) = question(storage, order, thread)? {
+        let answer = format!(
+            "answer its question: `fleet context --question {}`",
+            asked.id
+        );
+        return Ok(("owner", answer, None));
     }
     let work = match judgement.first_missing() {
         Some(piece) if piece.state == judge::Standing::Waiting => {
@@ -1781,13 +1810,6 @@ fn next(
                 format!("its agent is blocked: look at the pane of {}", order.thread),
                 Some(HoldReason::Terminal),
             ),
-            Some(asked) if asked.escalated_at.is_some() => (
-                format!(
-                    "answer its question: `fleet context --question {}`",
-                    asked.id
-                ),
-                None,
-            ),
             Some(_) if storage.paused()? => (
                 "Fleet is paused: `fleet resume` has its question answered".into(),
                 Some(HoldReason::Paused),
@@ -1803,6 +1825,10 @@ fn next(
                 ));
             }
         },
+        // Nothing wakes it for what it lacks before that review ends, paused or not.
+        Some(ThreadState::Sleeping | ThreadState::Working) if judgement.review.is_some() => {
+            return Ok(("fleet", judgement.review.clone().unwrap_or_default(), None));
+        }
         Some(ThreadState::Sleeping) if storage.paused()? => (
             format!("Fleet is paused: `fleet resume` wakes its agent for {work}"),
             Some(HoldReason::Paused),
@@ -1980,11 +2006,14 @@ mod tests {
         Judgement {
             phase: OrderPhase::Building,
             hold: None,
+            waits_long: false,
             hold_reason: None,
             contested: Vec::new(),
             stuck: Vec::new(),
             suspended: None,
             evidence: Vec::new(),
+            review: None,
+            owes: Vec::new(),
             reviewable: false,
         }
     }
@@ -2052,6 +2081,15 @@ mod tests {
                 next(&storage, &order, &[], Some(state), &judged, None).expect("paused");
             assert_eq!((who, reason), ("owner", Some(HoldReason::Paused)));
         }
+        // A review that runs goes before the pause: nothing wakes the agent meanwhile.
+        let reviewed = Judgement {
+            review: Some("review.logic: round 1 runs".into()),
+            ..empty_judgement()
+        };
+        let sleeps = Some(ThreadState::Sleeping);
+        let (who, _, reason) =
+            next(&storage, &order, &[], sleeps, &reviewed, None).expect("reviewed");
+        assert_eq!((who, reason), ("fleet", None));
         storage
             .record_question(&NewQuestion {
                 id: "q1".into(),

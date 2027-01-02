@@ -1264,28 +1264,28 @@ case "$mode" in
   gate)
     touch '{running}'/$$
     while [ ! -e '{release}' ]; do sleep 0.02; done
-    echo '{ok}'
+    printf '%s\n' '{ok}'
     ;;
   bad-page)
-    echo '{{"ok":true,"result":{{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":2,"total":1,"more":false,"partial":false,"files":[{{"path":"a.rs","previousPath":null,"status":"modified","additions":1,"deletions":0,"partial":false,"patch":"@@ -1 +1 @@\\n+x","binary":false,"tooLarge":false,"secret":false}}]}}}}'
+    printf '%s\n' '{{"ok":true,"result":{{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":2,"total":1,"more":false,"partial":false,"files":[{{"path":"a.rs","previousPath":null,"status":"modified","additions":1,"deletions":0,"partial":false,"patch":"@@ -1 +1 @@\n+x","binary":false,"tooLarge":false,"secret":false}}]}}}}'
     ;;
   empty-path)
-    echo '{{"ok":true,"result":{{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":1,"total":1,"more":false,"partial":false,"files":[{{"path":"","previousPath":null,"status":"modified","additions":1,"deletions":0,"partial":false,"patch":"@@ -1 +1 @@\\n+x","binary":false,"tooLarge":false,"secret":false}}]}}}}'
+    printf '%s\n' '{{"ok":true,"result":{{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":1,"total":1,"more":false,"partial":false,"files":[{{"path":"","previousPath":null,"status":"modified","additions":1,"deletions":0,"partial":false,"patch":"@@ -1 +1 @@\n+x","binary":false,"tooLarge":false,"secret":false}}]}}}}'
     ;;
   empty-prev)
-    echo '{{"ok":true,"result":{{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":1,"total":1,"more":false,"partial":false,"files":[{{"path":"a.rs","previousPath":"","status":"renamed","additions":1,"deletions":0,"partial":false,"patch":"@@ -1 +1 @@\\n+x","binary":false,"tooLarge":false,"secret":false}}]}}}}'
+    printf '%s\n' '{{"ok":true,"result":{{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":1,"total":1,"more":false,"partial":false,"files":[{{"path":"a.rs","previousPath":"","status":"renamed","additions":1,"deletions":0,"partial":false,"patch":"@@ -1 +1 @@\n+x","binary":false,"tooLarge":false,"secret":false}}]}}}}'
     ;;
   secret-add)
-    echo '{{"ok":true,"result":{{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":1,"total":1,"more":false,"partial":false,"files":[{{"path":".env","previousPath":null,"status":"modified","additions":1,"deletions":null,"partial":true,"patch":null,"binary":false,"tooLarge":false,"secret":true}}]}}}}'
+    printf '%s\n' '{{"ok":true,"result":{{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":1,"total":1,"more":false,"partial":false,"files":[{{"path":".env","previousPath":null,"status":"modified","additions":1,"deletions":null,"partial":true,"patch":null,"binary":false,"tooLarge":false,"secret":true}}]}}}}'
     ;;
   secret-del)
-    echo '{{"ok":true,"result":{{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":1,"total":1,"more":false,"partial":false,"files":[{{"path":".env","previousPath":null,"status":"modified","additions":null,"deletions":2,"partial":true,"patch":null,"binary":false,"tooLarge":false,"secret":true}}]}}}}'
+    printf '%s\n' '{{"ok":true,"result":{{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":1,"total":1,"more":false,"partial":false,"files":[{{"path":".env","previousPath":null,"status":"modified","additions":null,"deletions":2,"partial":true,"patch":null,"binary":false,"tooLarge":false,"secret":true}}]}}}}'
     ;;
   secret-prev)
-    echo '{{"ok":true,"result":{{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":1,"total":1,"more":false,"partial":false,"files":[{{"path":"plain.txt","previousPath":".env","status":"renamed","additions":null,"deletions":null,"partial":true,"patch":null,"binary":false,"tooLarge":false,"secret":true}}]}}}}'
+    printf '%s\n' '{{"ok":true,"result":{{"version":1,"state":"ok","at":"2027-01-01T00:00:00.000Z","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","uncommitted":false,"page":1,"total":1,"more":false,"partial":false,"files":[{{"path":"plain.txt","previousPath":".env","status":"renamed","additions":null,"deletions":null,"partial":true,"patch":null,"binary":false,"tooLarge":false,"secret":true}}]}}}}'
     ;;
   *)
-    echo '{ok}'
+    printf '%s\n' '{ok}'
     ;;
 esac
 "#,

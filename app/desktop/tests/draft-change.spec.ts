@@ -1600,6 +1600,16 @@ test('placed work opens from Tous les sujets, the day and search with its draft 
         remote: true,
       },
       {
+        id: 't-remote-blocked',
+        agent: 'Nora',
+        project: 'portail',
+        slug: 'terminal-distant',
+        branch: 'fleet/t-remote-blocked',
+        kept: false,
+        remote: true,
+        pane: { agent: null, state: 'blocked', harness: '' },
+      },
+      {
         id: 't-remote-asked',
         agent: 'Nora',
         project: 'portail',
@@ -1701,6 +1711,11 @@ test('placed work opens from Tous les sujets, the day and search with its draft 
   await page.getByRole('button', { name: /Question distante/ }).click();
   await expect(subjectRegion).toContainText(remoteNotice);
   await expect(subjectRegion.getByRole('button', { name: 'Y répondre' })).toHaveCount(0);
+
+  await (await menu(page)).getByRole('menuitem', { name: 'Tous les sujets' }).click();
+  await page.getByRole('button', { name: /Terminal distant/ }).click();
+  await expect(subjectRegion).toContainText('Son terminal attend une réponse sur une autre machine : elle ne peut pas partir d’ici.');
+  await expect(subjectRegion.getByRole('textbox')).toHaveCount(0);
 });
 
 test('placed work draft handles unavailable, refused, gone, tooLarge and multiple pages', { tag: '@flow' }, async ({ page }) => {

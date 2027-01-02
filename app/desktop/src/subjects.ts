@@ -39,7 +39,10 @@ export interface Group {
   rows: Row[];
 }
 
-/** `memberState` decides. An agent that goes on is at work, gives no sign without a terminal, or has stopped for now. */
+/**
+ * `memberState` decides. An agent that goes on is at work, gives no sign without a terminal, or has stopped for now.
+ * The terminal of a placed work may not be read yet: its machine says when no agent runs there.
+ */
 export function kindOf(member: Member, board: Reading): Kind {
   const terminal = member.pane?.state ?? '';
   switch (memberState(member, board).kind) {
@@ -54,6 +57,7 @@ export function kindOf(member: Member, board: Reading): Kind {
     case 'going':
       if (member.state === 'starting') return 'work';
       if (['blocked', 'sleeping'].includes(member.state) || ['idle', 'done'].includes(terminal)) return 'rest';
+      if (member.remote && !terminal) return member.base === 'No agent running' ? 'quiet' : 'work';
       return terminal === 'working' ? 'work' : 'quiet';
   }
 }

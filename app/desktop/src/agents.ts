@@ -268,6 +268,9 @@ function describeMemberStatus(
   if (member.state === 'starting') {
     return { statusLabel: 'Démarrage', terminalStateLabel, livePositive: false, tone: 'muted', sortRank: 3 };
   }
+  if (!paneState && member.remote && member.state === 'working' && member.base !== 'No agent running') {
+    return { statusLabel: 'Actif au relevé', terminalStateLabel, livePositive: false, tone: 'muted', sortRank: 2 };
+  }
   if (!paneState) {
     return { statusLabel: 'État inconnu', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 0 };
   }

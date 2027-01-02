@@ -49,6 +49,7 @@ import type { ChatReference } from './writing';
 
 const gone = 'Cette activité a changé ou ne figure plus dans le dernier relevé. Aucune autre session n’a été substituée.';
 const remoteNotice = 'Ce travail continue sur une autre machine : tu peux seulement le lire d’ici.';
+const remoteBlocked = 'Son terminal attend une réponse sur une autre machine : elle ne peut pas partir d’ici.';
 const remoteEnded = 'Ce travail s’est terminé sur une autre machine : tu peux seulement le lire d’ici.';
 
 interface Props extends Place {
@@ -600,7 +601,9 @@ export const Subject = memo(
         : remote
           ? finished
             ? remoteEnded
-            : remoteNotice
+            : member?.pane?.state === 'blocked'
+              ? remoteBlocked
+              : remoteNotice
           : target
             ? undefined
             : 'Discussion indisponible pour ce fil sur cet hôte.';

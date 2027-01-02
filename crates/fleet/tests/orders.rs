@@ -10648,6 +10648,39 @@ fn a_pr_is_back_in_draft_only_once_github_says_so() {
 }
 
 #[test]
+fn an_order_put_aside_as_fleet_opens_its_pr_keeps_it_as_it_is_until_it_is_taken_up() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let orders = line.orders();
+        let [id, mut opened] = opens(&line, 7, 0);
+        line.holds(&mut opened);
+        let [turns, back] = backs("other", false, &["ReadyForReviewEvent"]);
+        let routes = [id, opened, turns.clone(), back.clone()];
+        github(&line, line.pull(|_| {}), &routes);
+        line.gh.forget_calls();
+        let aside = line.meanwhile(async {
+            let aside = json!({"id": line.id, "reason": "later"});
+            orders.suspend(Some(&aside)).expect("aside");
+        });
+        let (swept, ()) = tokio::join!(orders.sweep(), aside);
+        swept.expect("sweep");
+        assert_eq!(writes(&line), ["ready 7"]);
+        line.is_out(&[turns, back]);
+        assert_eq!(line.facts("astray").len(), 1);
+        orders.sweep().await.expect("sweep");
+        assert!(writes(&line).is_empty(), "{:?}", writes(&line));
+        assert!(line.facts("mended").is_empty());
+
+        let id = json!({"id": line.id});
+        orders.resume(Some(&id)).await.expect("taken up");
+        orders.sweep().await.expect("sweep");
+        assert_eq!(writes(&line), ["draft 7"]);
+        assert_eq!(line.facts("mended").len(), 1);
+    });
+}
+
+#[test]
 fn what_moves_while_the_turns_of_a_pr_are_read_is_judged_before_it_is_put_back() {
     run(async {
         for what in ["handed over", "paused", "aside"] {

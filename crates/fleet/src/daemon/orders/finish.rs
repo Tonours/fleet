@@ -211,8 +211,7 @@ impl Orders {
             return Ok(());
         };
         let (judgement, pull) = self.judged_on(&order, &facts)?;
-        let aside = judgement.suspended.is_some() || order.closed_at.is_some();
-        let Some(gh) = self.gh.as_deref().filter(|_| !aside) else {
+        let Some(gh) = self.gh.as_deref() else {
             return Ok(());
         };
         if self.storage.paused()? || (self.stopping)() {
@@ -247,6 +246,14 @@ impl Orders {
             known.map_err(|error| error.to_string())
         };
         let judged = known()?;
+        // Put aside or closed, it is its owner's. What changes after this read moves the
+        // order, which is read again before the call.
+        let facts = self.storage.order_facts(order);
+        let facts = facts.map_err(|error| error.to_string())?;
+        let open = judged.as_ref().is_some_and(|now| now.closed_at.is_none());
+        if !open || drive::suspended(&facts).is_some() {
+            return Err(Unread::later("the order is closed or put aside".into()));
+        }
         let found = self.ask(gh, TURNS, &["-f", &format!("node={id}")]).await?;
         let now = &found["data"]["node"];
         let turns = now["timelineItems"]["nodes"].as_array();

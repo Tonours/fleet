@@ -120,12 +120,17 @@ fn rule(told: &Value) -> Option<Value> {
 }
 
 /// What the classic protection of a branch asks for: the rule itself for an
-/// administrator, and the names alone for anyone else, as GraphQL shows them.
+/// administrator, and the names alone for anyone else, as GraphQL shows them. GitHub may
+/// leave its checks out when it requires none.
 fn protection(told: &Value, admin: bool) -> Option<(Value, Value)> {
     if !told["enabled"].as_bool()? {
         return Some((Value::Null, Value::Null));
     }
-    let asked = &told["required_status_checks"];
+    let none = json!({ "contexts": [], "checks": [] });
+    let asked = match &told["required_status_checks"] {
+        Value::Null => &none,
+        asked => asked,
+    };
     let names = asked["contexts"].as_array()?;
     if !admin {
         let rule = json!({ "requiredStatusCheckContexts": names });
@@ -371,6 +376,34 @@ mod tests {
             let read = protection(&rest["protection"], false);
             assert_eq!(read, Some((Value::Null, names)));
         }
+    }
+
+    /// The schema of GitHub leaves the checks of a protection optional.
+    #[test]
+    fn a_protection_without_checks_requires_none_and_one_that_makes_no_sense_is_unread() {
+        let names = json!({"requiredStatusCheckContexts": []});
+        let rule = json!({"requiredStatusChecks": []});
+        for told in [
+            json!({"enabled": true}),
+            json!({"enabled": true, "required_status_checks": null}),
+        ] {
+            let read = protection(&told, false);
+            assert_eq!(read, Some((Value::Null, names.clone())));
+            let read = protection(&told, true);
+            assert_eq!(read, Some((rule.clone(), Value::Null)));
+        }
+        for asked in [
+            json!({}),
+            json!([]),
+            json!({"contexts": null}),
+            json!(false),
+        ] {
+            let told = json!({"enabled": true, "required_status_checks": asked});
+            for admin in [false, true] {
+                assert_eq!(protection(&told, admin), None, "{told}");
+            }
+        }
+        assert_eq!(protection(&json!({}), false), None);
     }
 
     /// `vercel/next.js` at `421ead18dfc9766c7f235262f57fbeb2cfa4ec8e`, the head of a PR to

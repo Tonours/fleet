@@ -370,7 +370,12 @@ fn checks(pull: &Pull) -> (Standing, Option<String>) {
 }
 
 /// Whether the agent handed over the very change of `pull`, and what it said at `said`.
+/// What waits for GitHub took the place of what was handed over before it.
 fn submitted(facts: &[OrderFact], pull: Option<&Pull>, said: &str) -> (Standing, Option<String>) {
+    if pending::kept(facts).is_some() {
+        let why = "it was handed over, and waits for GitHub to say how the PR stands";
+        return (Standing::Waiting, Some(why.into()));
+    }
     let change = pull.map(|pull| pull.change.as_str());
     let of_now = |fact: &&OrderFact| change.is_some_and(|change| fact.body["change"] == change);
     if let Some(fact) = last(facts, "submit").filter(of_now) {
@@ -380,10 +385,6 @@ fn submitted(facts: &[OrderFact], pull: Option<&Pull>, said: &str) -> (Standing,
             .and_then(Value::as_str)
             .map(str::to_string);
         return (Standing::Declared, said);
-    }
-    if pending::kept(facts).is_some() {
-        let why = "it was handed over, and waits for GitHub to say how the PR stands";
-        return (Standing::Waiting, Some(why.into()));
     }
     let why = match pull {
         Some(_) => "this version was not handed over with `fleet order submit`",
@@ -432,10 +433,11 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
         ),
         CHECKS => pull.map_or_else(no_pr, checks),
         LOCAL => submitted(facts, pull, "/checks"),
-        SPEC if last(facts, "submit").is_some_and(|fact| {
-            // It answers one plan.
-            fact.body["plan"].as_str() != plan_digest(facts)
-        }) =>
+        SPEC if pending::kept(facts).is_none()
+            && last(facts, "submit").is_some_and(|fact| {
+                // It answers one plan.
+                fact.body["plan"].as_str() != plan_digest(facts)
+            }) =>
         {
             (
                 Standing::Missing,

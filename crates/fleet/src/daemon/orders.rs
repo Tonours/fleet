@@ -619,7 +619,7 @@ impl Orders {
                 // What its base does not require is told now, not once the change is
                 // built. When GitHub does not answer, the next look tells it.
                 let look = tokio::time::timeout(FIRST_LOOK, self.look_at(&order));
-                if !super::gh::paused()
+                if !super::gh::secondary()
                     && let Ok(Ok(held)) = look.await
                 {
                     self.looked(&order.id, held);
@@ -700,7 +700,7 @@ impl Orders {
             return Ok(());
         }
         self.hand_over_kept().await?;
-        self.look_over(|_| true).await?;
+        self.look_over(|_| true, super::gh::secondary).await?;
         // A study that cannot start holds back nothing of the orders.
         if let Err(error) = self.study_due() {
             (self.log)(&format!("orders: study: {}", error.message()));
@@ -715,16 +715,24 @@ impl Orders {
             return Ok(());
         }
         self.hand_over_kept().await?;
-        self.look_over(|order| [OrderPhase::Checking, OrderPhase::Ready].contains(&order.phase))
-            .await?;
+        // REST takes several calls for each order: the sweep between two of these is enough
+        // while GraphQL is over its limit.
+        let waits =
+            |order: &Order| [OrderPhase::Checking, OrderPhase::Ready].contains(&order.phase);
+        self.look_over(waits, super::gh::paused).await?;
         self.tell()
     }
 
-    async fn look_over(self: &Rc<Self>, due: fn(&Order) -> bool) -> CallResult<()> {
+    /// Reads each order that is `due`, until GitHub is `limited`.
+    async fn look_over(
+        self: &Rc<Self>,
+        due: fn(&Order) -> bool,
+        limited: fn() -> bool,
+    ) -> CallResult<()> {
         for order in self.storage.open_orders()?.into_iter().filter(due) {
             // Before the read, which may close the order and its record.
             self.recover(&order).await?;
-            if super::gh::paused() {
+            if limited() {
                 break;
             }
             let order = self.known(&order.id)?;
@@ -732,6 +740,7 @@ impl Orders {
                 Ok(held) => {
                     self.looked(&order.id, held);
                     if held {
+                        self.drop_moved(&order.id).await?;
                         self.review_due(&order.id).await?;
                         if !self.finish(&order.id).await? {
                             self.drive(&order.id).await?;
@@ -1222,9 +1231,7 @@ impl Orders {
             Some(head) => head.to_string(),
             None => self.head(&thread.dir).await.map_err(refused)?,
         };
-        let moved = |now: &str| {
-            (now != then).then(|| format!("the change is at {now}: it changed since {then}"))
-        };
+        let moved = |now: &str| (now != then).then(|| pending::moved(now, &then));
         for _ in 0..3 {
             // The order as it was before the read: a step taken meanwhile voids it.
             let order = self.carried(thread, "order submit")?;

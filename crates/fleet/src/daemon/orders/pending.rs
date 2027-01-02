@@ -4,7 +4,7 @@
 
 use super::limits::HORIZON_MS;
 use super::look::Unread;
-use super::{Orders, drive, plan_digest};
+use super::{Orders, drive, plan_digest, seen};
 use crate::daemon::gh::Limit;
 use crate::daemon::socket::{CallError, CallResult};
 use crate::storage::db::{Order, OrderFact, Storage, StorageError};
@@ -69,6 +69,11 @@ fn reviews(facts: &[OrderFact]) -> usize {
         .iter()
         .filter(|fact| fact.kind == "review_end")
         .count()
+}
+
+/// Why words said of the commit `then` say nothing of a change that is at `now`.
+pub fn moved(now: &str, then: &str) -> String {
+    format!("the change is at {now}: it changed since {then}")
 }
 
 /// Why words kept at `kept` no longer answer what they were said of.
@@ -185,6 +190,26 @@ impl Orders {
             }
         }
         Ok(())
+    }
+
+    /// Drops the words kept of another commit than the one that the PR was just read at,
+    /// without waiting for their time. GitHub can show a push late: a PR that is still
+    /// behind that commit says nothing yet.
+    pub(super) async fn drop_moved(&self, id: &str) -> CallResult<()> {
+        let order = self.known(id)?;
+        let facts = self.storage.order_facts(id)?;
+        let pull = seen(&order).filter(|pull| pull.state == "OPEN");
+        let (Some(kept), Some(pull)) = (kept(&facts), pull) else {
+            return Ok(());
+        };
+        let Some(said) = kept.body["head"].as_str().filter(|head| *head != pull.head) else {
+            return Ok(());
+        };
+        let behind = ["merge-base", "--is-ancestor", &pull.head, said];
+        if self.git(&order.repo, &behind).await.is_ok() {
+            return Ok(());
+        }
+        self.give_back(id, kept, &moved(&pull.head, said))
     }
 
     /// Drops a submission that no longer holds, and wakes its agent for another.

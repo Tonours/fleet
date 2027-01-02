@@ -12,8 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 const ID: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id}}}";
-const OPEN: &str =
-    "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){clientMutationId}}";
+const OPEN: &str = "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id isDraft}}}";
 /// How long GitHub may take to show the commit an update made.
 const SHOWN_IN: Duration = Duration::from_secs(600);
 
@@ -141,8 +140,13 @@ impl Orders {
         let fields = ["-F", &number, "-f", &owner, "-f", &name];
         let found = self.ask(gh, ID, &fields).await?;
         let id = found["data"]["repository"]["pullRequest"]["id"].as_str();
-        let id = format!("id={}", id.ok_or("GitHub gave no id of the PR")?);
-        self.ask(gh, OPEN, &["-f", &id]).await.map(drop)
+        let id = id.ok_or("GitHub gave no id of the PR")?;
+        let told = self.ask(gh, OPEN, &["-f", &format!("id={id}")]).await?;
+        let pull = &told["data"]["markPullRequestReadyForReview"]["pullRequest"];
+        if pull["id"] != id || pull["isDraft"] != false {
+            return Err("GitHub did not say that the PR is out of draft".into());
+        }
+        Ok(())
     }
 
     /// Tells the owner of each order that waits for them, and takes it back

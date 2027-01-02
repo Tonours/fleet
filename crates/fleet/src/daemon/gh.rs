@@ -40,6 +40,12 @@ pub fn paused() -> bool {
     PAUSED_UNTIL.get() > now_ms()
 }
 
+/// Whether GitHub asked for no call at all, whoever heard it: unlike the end of an hourly
+/// budget, it holds for both APIs.
+pub fn secondary() -> bool {
+    SECONDARY_UNTIL.get() > now_ms()
+}
+
 pub use crate::config::in_orgs;
 
 /// A GitHub hiccup that one more try usually clears: a server error or a

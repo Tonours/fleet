@@ -71,6 +71,8 @@ export function createPlace() {
   /** What had the keyboard in the request, if it showed, and the room it showed in. */
   let held: HTMLElement | null = null;
   let size = '';
+  /** Where the page began in the window when it was put or read last: a line can come over it. */
+  let begins = 0;
   let frame = 0;
   /** The next look at a page that a key is about to move. */
   let waits = 0;
@@ -120,6 +122,7 @@ export function createPlace() {
   function settle() {
     put = main.scrollTop;
     size = measure();
+    begins = main.getBoundingClientRect().top;
     const focused = document.activeElement as HTMLElement | null;
     /** With columns its headings always show: one that has the keyboard says nothing of what is read under them. */
     const names = pinned && focused?.matches('h1, h2, h3');
@@ -333,7 +336,7 @@ export function createPlace() {
 
   function read() {
     if (hidden() || main.scrollTop === put || cut()) return;
-    if (size !== measure()) return hold();
+    if (size !== measure() || begins !== main.getBoundingClientRect().top) return hold();
     if (drifts()) return hold();
     moved();
     settle();

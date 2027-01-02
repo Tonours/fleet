@@ -640,12 +640,14 @@ sends nothing to any agent, and never polls.
 
 Pass `epoch`, exact `thread` id and optional `page` (`1` to `150`, default `1`). The thread must
 have been started and still be held by Fleet (live, or resolved with a kept worktree); a thread
-placed on another machine is forwarded through `machine-call`. Anything else returns `state:
-"refused"` without details. A held thread whose worktree was removed returns `state: "gone"`,
-except while the thread is still `starting`, where an uncreated folder returns `state:
+placed on another machine is forwarded through `machine-call` under the same concurrency slot
+limit, and refused when several started dispatches share that thread id. Anything else returns
+`state: "refused"` without details. A held thread whose worktree was removed returns `state:
+"gone"`, except while the thread is still `starting`, where an uncreated folder returns `state:
 "unavailable"`. A remote machine that does not answer, runs an older daemon without the method,
-returns a malformed reply, or a local read that exceeds its time or process budget returns `state:
-"unavailable"`.
+returns a malformed reply (including a mismatched `page`, an empty `path`, or a `secret: true`
+entry with `patch`, `additions`, `deletions` or `previousPath`), or a read that exceeds its time
+or process budget returns `state: "unavailable"`.
 
 When `state` is `"ok"`, the reply includes `version` (`1`), `at`, `base` (merge-base commit SHA
 with the thread's base branch), `head` (current `HEAD` commit SHA), `uncommitted` (boolean),
@@ -669,7 +671,7 @@ repository-configured hook, filter, external diff, textconv, pager, fsmonitor, p
 submodule command can run, and no objects or index updates are written into the repository (Git
 may still freshen the modification time of an existing object or packfile when expanding a sparse
 index).
-Secret redaction (`secret: true`, `patch: null`) is based on file names (`.env*`, `.dev.vars`,
+Secret redaction (`secret: true`, `patch: null`, `additions: null`, `deletions: null`, `previousPath: null`) is based on file names (`.env*`, `.dev.vars`,
 `*.tfvars`, `terraform.tfstate*`, `.gitconfig`, `secrets/*`, private keys, credential files,
 `.cargo/credentials*` — not `.cargo/config.toml`) and on files whose blob equals any secret path's
 blob at the base or head (streamed from `ls-tree`; if blob enumeration fails or hits its cap,
@@ -746,7 +748,7 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-watch` | `owner-terminal` | Epoch and change (start, stop or policy) | Recorded watches and silence policy | `internal` |
 | `desktop-feed` | `any` | Optional journal cursor and exclusive `before` or `after`, limit 1 to 100 | Ordered journal window with bounds and reset signal | `internal` |
 | `desktop-reviews` | `any` | Optional `before` key and limit 1 to 100 | Retained attempts, total and next key | `internal` |
-| `desktop-snapshot` | `any` | Optional journal cursor, thread ids and limit | [Desktop](desktop.md) v1 fields only, plus `daemon.pid` and `daemon.startedAt`, journal and review heads. Use `board` for the full snapshot. | `internal` |
+| `desktop-snapshot` | `any` | Optional journal cursor, thread ids and limit | [Desktop](desktop.md) v1 fields only, plus `daemon.pid` and `daemon.startedAt`, journal and review heads. For the owner alone, `desktop.missions[].members[]` includes placed threads (`remote: true`, `privateRoot: null`, `session: null`, no machine name, SSH alias, path or remote epoch), omitting ids shared with a local thread or across machines; sessions receive the local snapshot unchanged. Use `board` for the full snapshot. | `internal` |
 | `followup-add` | `any` | `text`, `at` or `on` (`checks`, `resolved`), optional `thread` | Follow-up record | `internal` |
 | `followup-cancel` | `any` | `id` | `id`, `outcome` | `internal` |
 | `followup-list` | `any` | None | Open `followups`, oldest first | `internal` |

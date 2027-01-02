@@ -1,5 +1,4 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { beside } from '../src/media';
 import {
   afterWorkspaceResize,
   confirm,
@@ -16,6 +15,7 @@ import {
   tinted,
   tour,
 } from './rig';
+import { beside } from '../src/media';
 
 // Rules that hold on every surface.
 
@@ -215,18 +215,13 @@ test('T2 · the read button keeps its word on one line', { tag: '@flow' }, async
     await page.setViewportSize({ width, height });
     await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
     await afterWorkspaceResize(page);
-    const exchange = page.locator('[data-part=open-exchange]');
     const sideBySide = await page.evaluate((query) => matchMedia(query).matches, beside);
-    if (sideBySide) {
-      await expect(exchange).toBeHidden();
-    } else {
-      await exchange.click();
-    }
+    const exchange = page.locator('[data-part=open-exchange]');
+    if (sideBySide) await expect(exchange).toHaveCount(0);
+    else await exchange.click();
+    await expect(button).toBeVisible();
     expect.soft(await lines(button), `${width} px · ${root} px`).toBe(1);
-    if (!sideBySide) {
-      await page.locator('[data-part=close-exchange]').click();
-      await expect(exchange).toBeVisible();
-    }
+    if (!sideBySide) await page.locator('[data-part=close-exchange]').click();
   }
 });
 

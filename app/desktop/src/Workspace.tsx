@@ -2449,7 +2449,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             <Button
               variant="ghost"
               data-part="close-exchange"
-              className={d.dialogue && !forSettled ? '-mr-2 px-2 py-1 font-normal phone:min-h-11' : 'ml-auto -mr-2 px-2 py-1 font-normal phone:min-h-11'}
+              className={d.dialogue && !forSettled ? '-mr-2 px-2 py-1 font-normal -outline-offset-2 phone:min-h-11' : 'ml-auto -mr-2 px-2 py-1 font-normal -outline-offset-2 phone:min-h-11'}
               onClick={closeExchange}
             >
               <X aria-hidden className="size-4" />

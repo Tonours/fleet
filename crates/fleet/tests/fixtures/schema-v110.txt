@@ -174,6 +174,7 @@ index|sqlite_autoindex_mission_operations_1|mission_operations|
 index|sqlite_autoindex_mission_plans_1|mission_plans|
 index|sqlite_autoindex_mission_prs_1|mission_prs|
 index|sqlite_autoindex_mission_threads_1|mission_threads|
+index|sqlite_autoindex_order_wakes_1|order_wakes|
 index|sqlite_autoindex_owner_events_1|owner_events|
 index|sqlite_autoindex_owner_prs_1|owner_prs|
 index|sqlite_autoindex_pr_autofix_1|pr_autofix|
@@ -537,11 +538,6 @@ table|factory_studies|factory_studies|CREATE TABLE factory_studies (
     ended_at TEXT,
     CHECK ((ended_at IS NULL) = (status = 'running'))
 )
-table|factory_told|factory_told|CREATE TABLE factory_told (
-    order_id TEXT NOT NULL REFERENCES factory_orders(id),
-    work TEXT NOT NULL,
-    PRIMARY KEY (order_id, work)
-) WITHOUT ROWID
 table|fixed_notices|fixed_notices|CREATE TABLE fixed_notices (repo TEXT NOT NULL, number INTEGER NOT NULL, reviewer TEXT NOT NULL, event TEXT NOT NULL, url TEXT NOT NULL, branch TEXT NOT NULL, thread TEXT, pushed_at INTEGER NOT NULL, state TEXT NOT NULL CHECK (state IN ('waiting','woken','due','sent','skipped')), email TEXT, detail TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (repo, number, reviewer, event))
 table|fleet_state|fleet_state|CREATE TABLE fleet_state (
 		id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -607,6 +603,10 @@ table|mission_prs|mission_prs|CREATE TABLE mission_prs (
 table|mission_threads|mission_threads|CREATE TABLE mission_threads (
     thread TEXT PRIMARY KEY, issue TEXT NOT NULL,
     grant_id TEXT NOT NULL, role TEXT NOT NULL
+)
+table|order_wakes|order_wakes|CREATE TABLE order_wakes (
+    key TEXT PRIMARY KEY,
+    started_at TEXT NOT NULL
 )
 table|owner_events|owner_events|CREATE TABLE "owner_events" (
         id TEXT PRIMARY KEY,

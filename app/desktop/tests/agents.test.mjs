@@ -693,3 +693,45 @@ test('Two names that read the same in two lists say which list they come from, u
   assert.deepEqual(names('t1'), ['Veille · Portail · Catalogue', 'Veille · Portail · Mission']);
   assert.deepEqual(names('t1', 't2'), ['Veille · Portail', 'Veille · Portail · activité 1 sur 2', 'Veille · Portail · activité 2 sur 2']);
 });
+
+test('A placed remote member opens its exact page without session or privateRoot and revalidates across states', () => {
+  const ctx = { offline: false, target: 'local', connection: '{"pid":4242}' };
+  const placed = (overrides = {}) =>
+    makeMember({
+      id: 't-rem',
+      slug: 'export-distant',
+      remote: true,
+      generation: 'remote:d1',
+      privateRoot: null,
+      session: null,
+      pane: { agent: null, harness: '', state: 'working' },
+      ...overrides,
+    });
+  const reading = (member, mission = 'm1') =>
+    makeBoard({ missions: [{ id: mission, name: 'Portail', members: [member] }] });
+  const opened = (member) => observedAgents(reading(member), { ...ctx, sleeping: true, finished: true }).items[0];
+  const holds = (ref, next, mission = 'm1') => revalidateAgentRef(reading(next, mission), ref, ctx)?.exactRef ?? null;
+
+  const working = opened(placed());
+  assert.equal(working.route, 'detail');
+  assert.equal(working.exactRef?.remote, true);
+  assert.equal(working.exactRef?.session, null);
+  assert.equal(working.exactRef?.privateRoot, null);
+
+  const asleep = placed({ state: 'sleeping', pane: null });
+  const finished = placed({ state: 'resolved', stage: 'done', pane: null });
+  assert.ok(holds(working.exactRef, placed()), 'stays valid while working');
+  const asleepRef = holds(working.exactRef, asleep);
+  assert.ok(asleepRef, 'stays valid when falling asleep');
+  assert.ok(holds(asleepRef, placed()), 'stays valid when waking without a session');
+  assert.ok(holds(working.exactRef, finished), 'stays valid when finished');
+
+  assert.equal(holds(working.exactRef, placed({ generation: 'remote:d2' })), null, 'rejects changed dispatch generation');
+  assert.equal(holds(working.exactRef, placed({ remote: false, session: 's1' })), null, 'never bridges remote to local');
+  assert.equal(opened(placed({ generation: null })).route, 'section');
+  assert.equal(opened(placed({ generation: null })).exactRef, null);
+
+  const find = threadLinks(reading(asleep), ctx);
+  assert.equal(find('export-distant')?.exactRef?.memberId, 't-rem');
+  assert.equal(find('t-rem')?.exactRef?.remote, true);
+});

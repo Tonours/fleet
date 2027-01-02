@@ -183,7 +183,30 @@ fn member(snapshot: &Snapshot, member: &Member) -> Value {
     let asks = (thread.next_actor.as_ref()).is_some_and(|next| next.actor == "owner")
         || (snapshot.needs_you.questions.items.iter())
             .any(|question| matches!(&question.from, QuestionFrom::Thread(id) if *id == thread.id));
-    json!({
+    let pane_json = pane
+        .map(|pane| {
+            json!({
+                "state": clean(&pane.state),
+                "agent": pane.agent.as_deref().map(clean),
+                "harness": clean(&pane.harness),
+            })
+        })
+        .or_else(|| {
+            if !thread.remote {
+                return None;
+            }
+            let state = thread
+                .pane
+                .as_deref()
+                .map(clean)
+                .or_else(|| (thread.open == Some(true)).then(|| "working".to_string()))?;
+            Some(json!({
+                "state": state,
+                "agent": Value::Null,
+                "harness": "",
+            }))
+        });
+    let mut out = json!({
         "id": thread.id,
         "project": clean(&thread.project),
         "slug": clean(&thread.slug),
@@ -211,11 +234,7 @@ fn member(snapshot: &Snapshot, member: &Member) -> Value {
         // A resolved thread whose worktree was kept can resolve again.
         "kept": thread.kept.is_some(),
         "session": pane.map(|pane| &pane.session),
-        "pane": pane.map(|pane| json!({
-            "state": clean(&pane.state),
-            "agent": pane.agent.as_deref().map(clean),
-            "harness": clean(&pane.harness),
-        })),
+        "pane": pane_json,
         "pr": thread.pr.as_ref().map(|pr| json!({
             "number": pr.number,
             "title": pr.title.as_deref().map(clean),
@@ -224,7 +243,12 @@ fn member(snapshot: &Snapshot, member: &Member) -> Value {
             "url": pr.url,
         })),
         "ticket": thread.ticket.as_ref().map(|ticket| ticket_link(&ticket.identifier, &ticket.title, ticket.url.as_deref())),
-    })
+    });
+    if thread.remote {
+        out["remote"] = json!(true);
+        out["kind"] = json!(clean(&thread.kind));
+    }
+    out
 }
 
 fn review_count(snapshot: &Snapshot) -> usize {

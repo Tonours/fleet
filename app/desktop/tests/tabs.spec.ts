@@ -2945,8 +2945,7 @@ test.describe('move', () => {
     await start(page, many);
     const list = page.locator('nav [data-part=tabs]');
     await expect(list).toBeVisible();
-    /** The letters change the width of the bar once they are there, and the bar notes its width as it is drawn: a close right after moves nothing. */
-    await page.evaluate(() => document.fonts.ready);
+    await page.evaluate(async () => { await document.fonts.ready; });
     await poll(page);
 
     const measure = (target: string) =>

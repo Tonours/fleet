@@ -3,7 +3,7 @@
  * The daemon says the phase and who acts next, this file says what that means for the change.
  */
 import type { Tone } from '#components/status-label';
-import { contestedIn, fails, isContested, isGiven, isHalted, knownHoldKind, line, lower, objectionsOf, pieceName, remarksOf, say, type Expectation, type HoldKind, type OrderPhase, type OrderRow, type Overlap, type Piece } from './factory.ts';
+import { contestedIn, fails, isContested, isGiven, isHalted, isSlow, knownHoldKind, line, lower, objectionsOf, pieceName, remarksOf, say, type Expectation, type HoldKind, type OrderPhase, type OrderRow, type Overlap, type Piece } from './factory.ts';
 import { capital } from './names.ts';
 import type { Member } from './desktop';
 import { causeOf, silentSince, type Cause } from './holds.ts';
@@ -189,7 +189,7 @@ export function flowOf(order: OrderRow): Flow {
   const at = back ? 1 : reached;
   const mark = ({ phase, pieces }: (typeof steps)[number], i: number): Mark => {
     if (i < at) return pieces.some(lacking) ? 'stopped' : 'done';
-    if (i === at) return !open || aside(order) || isHalted(order) ? 'stopped' : order.who === 'owner' ? 'mine' : 'now';
+    if (i === at) return !open || aside(order) || isHalted(order) || isSlow(order) ? 'stopped' : order.who === 'owner' ? 'mine' : 'now';
     if (phase === from) return 'bad';
     if (from === 'reviewing' && phase === 'checking') return 'again';
     return back && !from && pieces.length > 0 && pieces.every(isGiven) ? 'done' : 'next';
@@ -436,7 +436,7 @@ export function stateOf(order: OrderRow, by: string, member?: Member): State {
     }
     const cause = causeOf(order);
     if (!cause) return { word: 'Démarre', mark: 'running', now, then: more };
-    return { word: cause.word, ...(cause.kind === 'paused' ? { mark: 'resting' } : { mark: cause.kind === 'terminal' ? 'attention' : 'destructive', act: 'Débloquer' }), now: `${cause.title}.`, then: '', cause };
+    return { word: cause.word, ...(cause.kind === 'paused' ? { mark: 'resting' } : cause.kind === 'slow' ? { mark: 'warning' } : { mark: cause.kind === 'terminal' ? 'attention' : 'destructive', act: 'Débloquer' }), now: `${cause.title}.`, then: '', cause };
   }
 
   const flow = flowOf(order);

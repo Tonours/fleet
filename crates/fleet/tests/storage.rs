@@ -33,6 +33,7 @@ macro_rules! undo_desktop {
     ($rest:literal) => {
         concat!(
             "DROP TABLE factory_told; ",
+            "DROP TABLE order_wakes; ",
             "DROP TABLE factory_learning; ",
             "DROP TRIGGER factory_session; ",
             "ALTER TABLE sessions DROP COLUMN factory_order; ",
@@ -5213,13 +5214,13 @@ fn factory_learning_survives_a_restart_and_leaves_the_previous_database_restorab
 }
 
 #[test]
-fn what_an_order_was_told_comes_after_factory_learning_and_keeps_it() {
+fn order_wakes_upgrades_a_v109_database_and_leaves_it_restorable() {
     let dir = temp_dir();
     let path = db_path(&dir);
     let old = seed_at(&path, 109);
-    let released = fs::read_to_string(fixture("schema-v109.txt")).expect("released schema");
+    let previous = fs::read_to_string(fixture("schema-v109.txt")).expect("previous schema");
     let before = schema_dump(&old);
-    assert_eq!(tables_and_triggers(&before), tables_and_triggers(&released));
+    assert_eq!(tables_and_triggers(&before), tables_and_triggers(&previous));
     old.execute_batch(
         "INSERT INTO factory_studies(orders,status,started_at,ended_at) VALUES ('[]','complete','a','b');
          INSERT INTO factory_improvements(id,study,body) VALUES ('i1-1',1,'{}');
@@ -5235,13 +5236,57 @@ fn what_an_order_was_told_comes_after_factory_learning_and_keeps_it() {
         .unwrap()
     };
     let db = raw(&path);
-    let current = fs::read_to_string(fixture("schema-v110.txt")).expect("current schema");
+    assert_eq!(user_version(&db), SCHEMA_VERSION);
+    assert_eq!(count(&db, "factory_learning"), 1);
+    assert_eq!(count(&db, "order_wakes"), 0);
+    db.execute_batch("INSERT INTO order_wakes(key,started_at) VALUES ('k','d')")
+        .expect("keep a wake");
+    drop(db);
+    Storage::open(&path).unwrap().close().unwrap();
+    assert_eq!(count(&raw(&path), "order_wakes"), 1);
+    let backups = pre_migration_backups(&dir);
+    assert_eq!(backups.len(), 1);
+    let restore = dir.path().join("restore.sqlite");
+    fs::copy(&backups[0], &restore).unwrap();
+    let restored = raw(&restore);
+    assert_eq!(user_version(&restored), 109);
+    assert_eq!(schema_dump(&restored), before);
+    assert_eq!(count(&restored, "factory_learning"), 1);
+}
+
+#[test]
+fn what_an_order_was_told_comes_after_order_wakes_and_keeps_them() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let old = seed_at(&path, 110);
+    let released = fs::read_to_string(fixture("schema-v110.txt")).expect("released schema");
+    let before = schema_dump(&old);
+    assert_eq!(tables_and_triggers(&before), tables_and_triggers(&released));
+    old.execute_batch(
+        "INSERT INTO factory_studies(orders,status,started_at,ended_at) VALUES ('[]','complete','a','b');
+         INSERT INTO factory_improvements(id,study,body) VALUES ('i1-1',1,'{}');
+         INSERT INTO factory_learning(improvement,kind,body,recorded_at) VALUES ('i1-1','dismiss','{}','c');
+         INSERT INTO order_wakes(key,started_at) VALUES ('k','d');",
+    )
+    .unwrap();
+    drop(old);
+    Storage::open(&path).unwrap().close().unwrap();
+    let count = |db: &Connection, table: &str| {
+        db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    let db = raw(&path);
+    let current = fs::read_to_string(fixture("schema-v111.txt")).expect("current schema");
     assert_eq!(schema_dump(&db), current);
     assert_eq!(count(&db, "factory_learning"), 1);
+    assert_eq!(count(&db, "order_wakes"), 1);
     assert_eq!(count(&db, "factory_told"), 0);
     let backup = raw(&pre_migration_backups(&dir)[0]);
     assert_eq!(schema_dump(&backup), before);
     assert_eq!(count(&backup, "factory_learning"), 1);
+    assert_eq!(count(&backup, "order_wakes"), 1);
 }
 
 // it: (no TS counterpart) a fresh database has exactly the documented schema and read indexes
@@ -5250,7 +5295,7 @@ fn schema_parity() {
     let dir = temp_dir();
     let path = db_path(&dir);
     migrate(&path).close().expect("close");
-    let expected = fs::read_to_string(fixture("schema-v110.txt")).expect("schema fixture");
+    let expected = fs::read_to_string(fixture("schema-v111.txt")).expect("schema fixture");
     assert_eq!(schema_dump(&raw(&path)), expected);
     let prepared = dir.path().join("prepared.sqlite");
     open(&prepared).close().expect("close");
@@ -5277,7 +5322,7 @@ fn a_released_v99_database_upgrades_to_the_current_schema() {
     );
     drop(old);
     open(&path).close().expect("upgrade");
-    let current = fs::read_to_string(fixture("schema-v110.txt")).expect("current schema");
+    let current = fs::read_to_string(fixture("schema-v111.txt")).expect("current schema");
     assert_eq!(schema_dump(&raw(&path)), current);
 }
 

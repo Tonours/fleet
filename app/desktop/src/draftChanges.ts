@@ -378,7 +378,7 @@ export function draftFileNotice(file: DraftChangeFile): string | null {
 /** Helpful French message for non-ok daemon states and transport failures. */
 export function draftProblemMessage(
   kind: 'refused' | 'gone' | 'unavailable' | 'error',
-  options: { offline?: boolean; error?: unknown } = {},
+  options: { offline?: boolean; error?: unknown; remote?: boolean } = {},
 ): string {
   switch (kind) {
     case 'refused':
@@ -386,13 +386,18 @@ export function draftProblemMessage(
     case 'gone':
       return 'Le dossier de travail de cet agent n’existe plus.';
     case 'unavailable':
-      return 'Le brouillon est momentanément indisponible. L’agent démarre peut-être encore ou la machine n’a pas répondu à temps.';
+      return options.remote
+        ? 'Le brouillon est momentanément indisponible : la machine est injoignable ou son Fleet est trop ancien.'
+        : 'Le brouillon est momentanément indisponible. L’agent démarre peut-être encore ou la machine n’a pas répondu à temps.';
     case 'error':
       if (options.offline || options.error === 'offline') {
         return 'Fleet ne répond plus : impossible de lire le brouillon.';
       }
       if (options.error === 'timeout') {
         return 'La lecture du brouillon a expiré.';
+      }
+      if (options.error === 'tooLarge') {
+        return 'Ce brouillon est trop volumineux pour être lu ici.';
       }
       return 'La lecture du brouillon a échoué.';
   }

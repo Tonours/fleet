@@ -272,6 +272,10 @@ pub struct BoardThread {
     /// snapshot that predates them and from a thread without rows.
     #[serde(default)]
     pub progress: Option<ThreadProgress>,
+    /// Whether this thread runs on another machine. Only
+    /// `adopt_for_desktop` says it, never a read.
+    #[serde(skip)]
+    pub remote: bool,
 }
 
 /// A thread's recorded steps (`threads.items[].progress`).
@@ -546,6 +550,15 @@ pub struct ThreadElsewhere {
     pub read_at: String,
     /// Its machine has not answered for a while.
     pub stale: bool,
+    /// Hub dispatch id; present only for internal desktop projection.
+    #[serde(default)]
+    pub dispatch: Option<String>,
+    /// `thread` or `discussion`; present only for internal desktop projection.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Branch recorded on the hub dispatch; present only for internal desktop projection.
+    #[serde(default)]
+    pub branch: Option<String>,
     /// What the thread shows, given to the owner alone.
     #[serde(default)]
     pub view: Option<ElsewhereView>,
@@ -709,6 +722,244 @@ impl Snapshot {
             }
         }
     }
+
+    /// Adopts placed threads into the desktop snapshot for the owner alone,
+    /// without remote questions or proposals, dropping ids shared across
+    /// machines or with local threads, and validating every remote string.
+    pub(crate) fn adopt_for_desktop(&mut self) {
+        use std::collections::{HashMap, HashSet};
+
+        let local_ids: HashSet<String> = self
+            .threads
+            .items
+            .iter()
+            .chain(&self.needs_you.kept.items)
+            .chain(&self.recent.items)
+            .map(|thread| thread.id.clone())
+            .collect();
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for row in &self.elsewhere {
+            *counts.entry(row.thread.clone()).or_insert(0) += 1;
+        }
+        for row in &mut self.elsewhere {
+            if local_ids.contains(&row.thread)
+                || counts.get(&row.thread).copied().unwrap_or(0) != 1
+                || !valid_remote_id(&row.thread)
+            {
+                continue;
+            }
+            if row.view.as_ref().is_some_and(|view| view.is == "gone") {
+                continue;
+            }
+            let view = row
+                .view
+                .as_mut()
+                .filter(|view| view.is == "shown")
+                .and_then(|view| view.thread.take())
+                .filter(|view| view["id"].as_str() == Some(row.thread.as_str()));
+            let Some(thread) = build_remote_thread(row, view.as_ref()) else {
+                continue;
+            };
+            if thread.state == "resolved" && thread.kept.is_some() {
+                self.needs_you.kept.items.push(thread);
+            } else {
+                self.threads.items.push(thread);
+            }
+        }
+    }
+}
+
+fn valid_remote_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && !id.chars().any(char::is_whitespace)
+        && super::render::clean(id) == id
+}
+
+fn valid_remote_branch(branch: &str) -> Option<String> {
+    if branch.is_empty()
+        || branch.len() > 256
+        || branch.chars().any(char::is_whitespace)
+        || super::render::clean(branch) != branch
+    {
+        return None;
+    }
+    Some(branch.to_string())
+}
+
+fn clean_cut(text: &str, max_chars: usize) -> String {
+    super::render::clean(text).chars().take(max_chars).collect()
+}
+
+/// The words of another machine without its absolute paths, which say nothing here.
+fn without_paths(text: &str) -> String {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static PATHS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(^|[\s"'`(\[<=:,]|file://[^\s/]*)~?/[^\s/"'`)\]>,][^\s"'`)\]>,]*"#)
+            .expect("absolute paths")
+    });
+    PATHS.replace_all(text, "$1…").into_owned()
+}
+
+fn clean_cut_opt(text: Option<&str>, max_chars: usize) -> Option<String> {
+    let cleaned = clean_cut(&without_paths(text?), max_chars);
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+fn valid_remote_iso(value: Option<&str>) -> Option<String> {
+    let raw = value?;
+    if raw.is_empty()
+        || raw.len() > 64
+        || raw.chars().any(char::is_whitespace)
+        || super::render::clean(raw) != raw
+        || crate::time::parse_ms(raw).is_none()
+    {
+        return None;
+    }
+    Some(raw.to_string())
+}
+
+fn valid_remote_pr_url(url: &str, number: i64) -> Option<String> {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static PR_URL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\Ahttps://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/([1-9][0-9]*)/?\z")
+            .expect("GitHub PR URL")
+    });
+    if url.len() > 256 || super::render::clean(url) != url {
+        return None;
+    }
+    let caps = PR_URL.captures(url)?;
+    let parsed: i64 = caps.get(1)?.as_str().parse().ok()?;
+    (parsed == number).then(|| url.to_string())
+}
+
+fn remote_pr(value: &Value) -> Option<ThreadPr> {
+    let obj = value.as_object()?;
+    let number = obj.get("number")?.as_i64().filter(|n| *n > 0)?;
+    let state = match obj.get("state")?.as_str()? {
+        state @ ("OPEN" | "MERGED" | "CLOSED") => state.to_string(),
+        _ => return None,
+    };
+    let waiting = obj
+        .get("waiting")
+        .and_then(Value::as_str)
+        .filter(|waiting| {
+            matches!(
+                *waiting,
+                "checks running"
+                    | "checks failed"
+                    | "draft"
+                    | "awaiting review"
+                    | "changes requested"
+                    | "approved, waiting for a merge"
+            )
+        })
+        .map(str::to_string);
+    let url = obj
+        .get("url")
+        .and_then(Value::as_str)
+        .and_then(|url| valid_remote_pr_url(url, number));
+    let title = clean_cut_opt(obj.get("title").and_then(Value::as_str), 300);
+    Some(ThreadPr {
+        number,
+        title,
+        state,
+        waiting,
+        url,
+    })
+}
+
+fn valid_remote_state(state: &str) -> Option<String> {
+    matches!(
+        state,
+        "starting" | "working" | "sleeping" | "blocked" | "resolved" | "failed"
+    )
+    .then(|| state.to_string())
+}
+
+fn build_remote_thread(row: &ThreadElsewhere, view: Option<&Value>) -> Option<BoardThread> {
+    let state = view
+        .and_then(|v| v["state"].as_str())
+        .and_then(valid_remote_state)
+        .or_else(|| valid_remote_state(&row.state))?;
+    let kind = match row.kind.as_deref() {
+        Some("discussion") => "discussion",
+        _ => "thread",
+    }
+    .to_string();
+    let branch = view
+        .and_then(|v| v["branch"].as_str())
+        .and_then(valid_remote_branch)
+        .or_else(|| row.branch.as_deref().and_then(valid_remote_branch))
+        // A discussion has no worktree, so no draft to read.
+        .filter(|_| kind != "discussion");
+    let error = match view {
+        Some(v) => clean_cut_opt(v["error"].as_str(), 300),
+        None => clean_cut_opt(row.error.as_deref(), 300),
+    };
+    let open = view.and_then(|v| v["open"].as_bool());
+    let pane = view
+        .and_then(|v| v["pane"].as_str())
+        .filter(|s| {
+            matches!(
+                *s,
+                "working" | "idle" | "done" | "blocked" | "gone" | "unreadable"
+            )
+        })
+        .map(str::to_string);
+    let blocked = view.and_then(|v| valid_remote_iso(v["blocked"].as_str()));
+    let pr = view.and_then(|v| remote_pr(&v["pr"]));
+    let resolution = view
+        .and_then(|v| v["resolution"].as_str())
+        .filter(|s| matches!(*s, "merged" | "done" | "closed" | "owner"))
+        .map(str::to_string);
+    let kept = view.and_then(|v| clean_cut_opt(v["kept"].as_str(), 300));
+    let note = view.and_then(|v| clean_cut_opt(v["note"].as_str(), 200));
+    let note_at = note
+        .as_ref()
+        .and_then(|_| view.and_then(|v| valid_remote_iso(v["noteAt"].as_str())));
+    let wake = view.and_then(|v| clean_cut_opt(v["wake"].as_str(), 120));
+    let checks = view
+        .and_then(|v| v["checks"].as_str())
+        .filter(|s| matches!(*s, "running" | "failed"))
+        .map(str::to_string);
+    let review = view
+        .and_then(|v| v["review"].as_str())
+        .filter(|s| matches!(*s, "awaiting" | "changes-requested" | "approved"))
+        .map(str::to_string);
+    Some(BoardThread {
+        ci_history: Vec::new(),
+        next_actor: None,
+        id: row.thread.clone(),
+        project: clean_cut(&row.project, 128),
+        slug: clean_cut(&row.slug, 128),
+        kind,
+        state,
+        branch,
+        error,
+        session: None,
+        open,
+        pane,
+        blocked,
+        pr,
+        pr_ready: None,
+        resolution,
+        kept,
+        parent: None,
+        ticket: None,
+        limited_until: None,
+        activity: None,
+        wake,
+        checks,
+        review,
+        note,
+        note_at,
+        relay: None,
+        progress: None,
+        remote: true,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -813,4 +1064,46 @@ impl BoardItem {
             Self::Question { question } => &question.id,
         }
     }
+}
+
+#[test]
+fn a_placed_discussion_has_no_branch_to_read_a_draft_from() {
+    let placed = |kind: &str| {
+        let row: ThreadElsewhere = serde_json::from_value(serde_json::json!({
+            "thread": "t1", "project": "web", "slug": "far", "machine": "far", "state": "working",
+            "error": null, "readAt": "2026-01-02T00:00:00.000Z", "stale": false,
+            "kind": kind, "branch": "feat/far",
+        }))
+        .unwrap();
+        build_remote_thread(&row, None).unwrap().branch
+    };
+    assert_eq!(placed("thread").as_deref(), Some("feat/far"));
+    assert_eq!(placed("discussion"), None);
+}
+
+#[test]
+fn a_placed_thread_says_no_path_of_its_machine() {
+    let row: ThreadElsewhere = serde_json::from_value(serde_json::json!({
+        "thread": "t1", "project": "web", "slug": "far", "machine": "far", "state": "working",
+        "error": "cannot read /home/me/fleet.toml", "readAt": "2026-01-02T00:00:00.000Z", "stale": false,
+    }))
+    .unwrap();
+    let view = serde_json::json!({
+        "id": "t1", "state": "resolved",
+        "kept": "worktree kept: worktree left at /home/me/.fleet/aside/t1",
+        "error": "git failed in '/srv/work tree': see ~/logs/a.txt file:///srv/a.js:3",
+        "note": "reads src/app/main.rs and/or https://example.test/a/b",
+    });
+    let seen = build_remote_thread(&row, Some(&view)).unwrap();
+    assert_eq!(
+        seen.kept.as_deref(),
+        Some("worktree kept: worktree left at …")
+    );
+    assert_eq!(
+        seen.error.as_deref(),
+        Some("git failed in '… tree': see … file://…")
+    );
+    assert_eq!(seen.note.as_deref(), view["note"].as_str());
+    let unread = build_remote_thread(&row, None).unwrap();
+    assert_eq!(unread.error.as_deref(), Some("cannot read …"));
 }

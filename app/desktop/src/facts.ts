@@ -131,10 +131,11 @@ export function silence(activity: Member['activity'], at: string): string {
 }
 
 /** Whether a question of this agent waits for the owner. An older daemon only names the asker of each question. */
-const asksOwner = ({ base, state, project, slug }: Member, board: Snapshot) =>
-  base === 'Answer question' ||
-  // A new agent can take the name of one that has finished.
-  (state !== 'resolved' && board.needsYou.questions.items.some(({ asker }) => asker === `${project}/${slug}`));
+const asksOwner = ({ base, state, project, slug, remote }: Member, board: Snapshot) =>
+  !remote &&
+  (base === 'Answer question' ||
+    // A new agent can take the name of one that has finished.
+    (state !== 'resolved' && board.needsYou.questions.items.some(({ asker }) => asker === `${project}/${slug}`)));
 
 interface MemberState {
   /** `waiting` is for the owner alone: an agent whose question the Chief decides goes on. */

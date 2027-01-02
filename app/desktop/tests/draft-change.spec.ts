@@ -1708,7 +1708,7 @@ test('placed work opens from Tous les sujets, the day and search with its draft 
   await expect(subjectRegion.locator('[data-part=draft-change]')).toContainText('remoteDone = true');
 
   await (await menu(page)).getByRole('menuitem', { name: 'Tous les sujets' }).click();
-  await page.getByRole('button', { name: /Question distante/ }).click();
+  await page.locator('[data-subject]').filter({ hasText: 'Question distante' }).click();
   await expect(subjectRegion).toContainText(remoteNotice);
   await expect(subjectRegion.getByRole('button', { name: 'Y répondre' })).toHaveCount(0);
 

@@ -97,7 +97,7 @@ export function ProposalDetail({
           <span><Exactly text={proposal.project ?? 'Projet non précisé'} /></span>
           <span>Demandée {when(proposal.createdAt)}, expire {when(proposal.expiresAt)}</span>
         </div>
-        <h2 tabIndex={-1} data-part="exact" className="m-0 mt-1.5 text-2xl font-semibold text-foreground tracking-[-0.02em] text-balance">
+        <h2 tabIndex={-1} data-part="exact" className="m-0 mt-1.5 text-title text-foreground text-balance">
           Autoriser l’action <Exactly text={proposal.tool} /> ?
         </h2>
       </div>

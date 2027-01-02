@@ -1303,8 +1303,8 @@ for (const name of [...Object.keys(found), 'a message beside an order'])
     await expect.poll(() => field.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
     for (const at of [590, 90]) {
       await caretAt(field, at);
-      await scrolls(field, (at / 10 - 4) * 24);
-      await expect.poll(() => writing(field)).toMatchObject({ caret: at, scroll: (at / 10 - 4) * 24, focused: true });
+      await scrolls(field, (at / 10 - 4) * 22);
+      await expect.poll(() => writing(field)).toMatchObject({ caret: at, scroll: (at / 10 - 4) * 22, focused: true });
       const before = await writing(field);
       const high = await field.evaluate((el) => el.clientHeight);
       await expand(box).click();
@@ -1459,8 +1459,8 @@ for (const [name, find] of Object.entries(found)) {
     await expect(box).toBeVisible();
     const rest = await shape(box);
     const [left, top, right, bottom] = rest.box;
-    expect(rest, 'its words, one line and its act').toMatchObject({ words: [12, 12], text: '16px/24px', act: [8, 8, 32, 32], key: [46, 17, 14, 14] });
-    expect(bottom - top).toBe(80);
+    expect(rest, 'its words, one line and its act').toMatchObject({ words: [12, 12], text: '14px/22px', act: [8, 8, 32, 32], key: [46, 17, 14, 14] });
+    expect(bottom - top).toBe(78);
     if (fleet) {
       expect({ ...fleet, box: fleet.box.map((edge, i) => (i % 2 ? edge : rest.box[i])) }, 'one for all').toEqual(rest);
     }
@@ -1472,10 +1472,10 @@ for (const [name, find] of Object.entries(found)) {
     expect(await shape(box)).toEqual(rest);
     for (const more of [1, 2, 7]) {
       await field.fill('Une ligne\n'.repeat(more) + 'La derniere');
-      await expect.poll(() => shape(box), `${more + 1} lines`).toEqual({ ...rest, box: [left, top - more * 24, right, bottom] });
+      await expect.poll(() => shape(box), `${more + 1} lines`).toEqual({ ...rest, box: [left, top - more * 22, right, bottom] });
     }
     await field.fill('Une ligne\n'.repeat(20) + 'La derniere');
-    await expect.poll(() => shape(box), 'eight at most').toEqual({ ...rest, box: [left, top - 7 * 24, right, bottom] });
+    await expect.poll(() => shape(box), 'eight at most').toEqual({ ...rest, box: [left, top - 7 * 22, right, bottom] });
   });
 
   test(`${name} shows the key that sends it, how to start a line once it is no longer short, and moves nothing for that`, { tag: '@flow' }, async ({ page }) => {

@@ -10,7 +10,7 @@ import { marked, type Token, type Tokens } from 'marked';
 export type ThreadLink = (token: string) => (Way & { name?: string }) | null;
 export const ThreadLinks = createContext<ThreadLink | null>(null);
 
-const codeClass = 'rounded-xs bg-secondary px-1 py-0.5 font-mono text-sm text-foreground';
+const codeClass = 'rounded-xs bg-secondary px-1 py-0.5 font-mono text-fact/5 text-foreground';
 
 function InlineCode({ text }: { text: string }) {
   const way = useContext(ThreadLinks)?.(text);
@@ -48,7 +48,7 @@ function content(tokens: Token[] = [], context?: string, line = false): ReactNod
         return null;
       case 'heading':
         return (
-          <h4 key={i} className="mt-6 text-base font-semibold">
+          <h4 key={i} className="mt-6 text-sm font-semibold">
             {content(token.tokens, repo, true)}
           </h4>
         );
@@ -154,7 +154,7 @@ function content(tokens: Token[] = [], context?: string, line = false): ReactNod
 }
 
 const prose =
-  'reading-copy min-w-0 wrap-anywhere text-base text-foreground [&_code]:text-sm [&_h4]:text-foreground';
+  'reading-copy min-w-0 wrap-anywhere text-base text-foreground [&_code]:text-fact/5 [&_h4]:text-foreground';
 
 export const Markdown = memo(function Markdown({ body, className, repo }: { body: string; className?: string; repo?: string }) {
   try {

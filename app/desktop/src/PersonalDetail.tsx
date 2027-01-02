@@ -824,7 +824,7 @@ export const PersonalDetail = memo(
             )}
             {review.causes.length > 0 ? (
               <>
-                {review.trackingCount === 0 && <h3 className="m-0 text-base/6 font-semibold text-foreground">{review.headline}</h3>}
+                {review.trackingCount === 0 && <h3 className="m-0 text-sm font-semibold text-foreground">{review.headline}</h3>}
                 {review.advice && <p className="m-0 text-sm text-foreground">{review.advice}</p>}
                 <div className="flex flex-wrap gap-2">
                   {review.causes.map((cause) => (
@@ -983,7 +983,7 @@ export const PersonalDetail = memo(
                 )}
                 <div className="ml-auto flex items-center gap-1">
                   {canReadPull && (detail || visibleProblem || quietUnavailable || refused) && (
-                    <Button variant="ghost" className="px-2 py-1 text-[0.78125rem]/4.5 font-normal" disabled={busy || stale} during="Lecture…" onClick={refreshDetail}>
+                    <Button variant="ghost" className="px-2 py-1 text-fact font-normal" disabled={busy || stale} during="Lecture…" onClick={refreshDetail}>
                       <RefreshCw aria-hidden className="size-3.5" />
                       {detail ? 'Actualiser le détail' : 'Lire sur GitHub'}
                     </Button>

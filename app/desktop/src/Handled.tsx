@@ -36,14 +36,14 @@ function Row({ one, desk, pull, head, files, all }: Props & { one: Correction })
           <Button
             variant="link"
             data-part="says"
-            className="relative p-0 text-[0.78125rem]/5 font-normal"
+            className="relative p-0 text-fact/5 font-normal"
             aria-label={`${place}, ${pointLabel(one.point)}`}
             onClick={() => leadTo(one, pull)}
           >
             {place}
           </Button>
         ) : (
-          <span data-part="says" className="text-[0.78125rem]/5">
+          <span data-part="says" className="text-fact/5">
             {place}
           </span>
         )}
@@ -59,11 +59,11 @@ function Row({ one, desk, pull, head, files, all }: Props & { one: Correction })
         {words}
       </span>
       {'index' in is ? (
-        <Button variant="link" data-part="says" className="relative p-0 text-[0.78125rem]/5 font-normal" aria-label={`${place}, ${one.file}`} onClick={() => leadToLine(one.file, is.index, pull)}>
+        <Button variant="link" data-part="says" className="relative p-0 text-fact/5 font-normal" aria-label={`${place}, ${one.file}`} onClick={() => leadToLine(one.file, is.index, pull)}>
           {place}
         </Button>
       ) : (
-        <span data-part="says" className="text-[0.78125rem]/5">
+        <span data-part="says" className="text-fact/5">
           {place}
         </span>
       )}

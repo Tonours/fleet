@@ -83,7 +83,8 @@ Sizes are written in `rem`, so that the window still grows by one eighth from 2,
 | Typeface | Geist, and Geist Mono for code only | Both under the SIL Open Font License 1.1, bundled, no network call |
 | Title | 24 on 31 px, weight 550, −0.022em. 22 on 28 on a phone | The name of a page, a question on its own page |
 | Lead | 18 on 25 px, weight 520 or 550, −0.014em | The question that stands open on the day, the sentence of a new work, the title of a dialog |
-| Text | 14 on 20 px, weight 400. A name has 520, the heading of a section 560 | All that is read |
+| Text | 14 on 20 px, weight 400. A name has 520, the heading of a section 560 | A name, a label, a short sentence |
+| Reading | 14 on 22 px, 16 on 24 on a phone | What runs over several lines: a reply, a question, a message that one writes |
 | Fact | 12.5 on 18 px | A state, an hour, a key |
 | Code | 12.5 on 20 px, Geist Mono | A line, a command |
 | Field under a finger | 16 on 22 px | So that a phone does not zoom |

@@ -136,7 +136,7 @@ export function ProjectLearnt({
   return (
     <article aria-label="Analyse des traces" className="grid content-start gap-6" onClickCapture={(e) => falls(e) && e.stopPropagation()}>
       <header className="grid gap-1.5">
-        <h3 className="m-0 text-lg/6 font-semibold">Analyse des traces</h3>
+        <h3 className="m-0 text-sm font-semibold">Analyse des traces</h3>
         <p className="m-0 text-sm/5 text-muted-foreground">
           Tous les {every} ordres terminés, tous projets confondus, un modèle relit ce que les agents ont fait et propose trois améliorations au plus. Rien ne
           part sans toi.
@@ -184,7 +184,7 @@ export function ProjectLearnt({
                 <ul className="m-0 grid list-none gap-7 p-0">
                   {own.map((one) => (
                     <li key={one.id} className="grid min-w-0 gap-2 text-sm/5">
-                      <h5 className="m-0 text-base font-medium text-balance">{one.title}</h5>
+                      <h5 className="m-0 text-sm font-medium text-balance">{one.title}</h5>
                       <p className="m-0 max-w-[70ch] whitespace-pre-line text-foreground">{one.cause}</p>
                       <Comparison one={one} />
                       <Reason one={one} study={study} />

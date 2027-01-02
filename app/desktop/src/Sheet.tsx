@@ -84,7 +84,7 @@ export function PullLink({ pr: { number, url } }: { pr: Pick<NonNullable<OrderRo
   const { activate, failure } = useWebLink(url);
   return (
     <>
-      <Button variant="ghost" role="link" className="px-1.5 text-[0.78125rem]/4.5 font-normal" onClick={activate}>
+      <Button variant="ghost" role="link" className="px-1.5 text-fact font-normal" onClick={activate}>
         PR #{number}
         <span className="sr-only"> sur GitHub</span>
       </Button>
@@ -202,7 +202,7 @@ function Spent({ order, title, close }: { order: OrderRow; title: string; close:
       label="Temps et jetons"
       header={
         <>
-          <h1 className="m-0 text-base font-semibold">Temps et jetons</h1>
+          <h1 className="m-0 text-lead font-semibold">Temps et jetons</h1>
           <p className="m-0">{title}</p>
         </>
       }
@@ -856,13 +856,13 @@ export function Sheet({ scope, order, full, crossed, outcome, listing, state, me
           <header className="order-head">
             <div data-part="meta">
               {up && (
-                <Button variant="ghost" data-part="up" className="gap-1 px-1.5 text-[0.78125rem]/4.5 font-normal" onClick={up}>
+                <Button variant="ghost" data-part="up" className="gap-1 px-1.5 text-fact font-normal" onClick={up}>
                   <ChevronLeft aria-hidden className="-ml-1.5 size-4" />
                   {upLabel}
                 </Button>
               )}
               {onProject ? (
-                <Button variant="ghost" className="px-1.5 text-[0.78125rem]/4.5 font-normal" onClick={onProject}>
+                <Button variant="ghost" className="px-1.5 text-fact font-normal" onClick={onProject}>
                   {order.project}
                 </Button>
               ) : (
@@ -902,7 +902,7 @@ export function Sheet({ scope, order, full, crossed, outcome, listing, state, me
               <p>
                 {stands ? <b>{stands.word}</b> : tally.versions > 0 ? <b>Version {tally.versions}</b> : !started && !closed && <b>Lancé</b>}
                 {waits ? (
-                  <Button variant="link" className="arrive border-0 p-0 text-[0.78125rem]/4.5 text-foreground pointer-coarse:-my-3.25" onClick={toLatest}>
+                  <Button variant="link" className="arrive border-0 p-0 text-fact text-foreground pointer-coarse:-my-3.25" onClick={toLatest}>
                     {came}
                   </Button>
                 ) : stands ? (

@@ -139,7 +139,7 @@ export function AlertDialog({
           <Closes hand={hand} />
           <Grip close={close} />
           <div data-part="dialog-body" className="min-h-0 overflow-y-auto p-4 wrap-anywhere upright:px-5 upright:pt-1">
-            <Base.Title className="m-0 text-base font-semibold text-foreground">{title}</Base.Title>
+            <Base.Title className="m-0 text-lead font-semibold text-foreground">{title}</Base.Title>
             {/* What is on its way keeps its look, and takes no letter. Once nobody knows, its words can be copied. */}
             <Base.Description render={<div inert={goesOn?.since !== undefined} />} className="mt-3 text-sm">
               {children}

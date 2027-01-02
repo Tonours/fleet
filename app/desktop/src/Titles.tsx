@@ -8,7 +8,7 @@ export function PullTitle({ text, detail = false }: { text: string; detail?: boo
   const clean = stripBidi(text);
   const { subject, context } = pullHeading(clean);
   const heading = detail ? (
-    <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground">{subject}</h2>
+    <h2 className="m-0 text-title text-foreground">{subject}</h2>
   ) : (
     <strong>{subject}</strong>
   );

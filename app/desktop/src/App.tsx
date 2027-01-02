@@ -278,7 +278,7 @@ export default function App({ forgotten }: {
       {!host && pairs && (
         <Dialog
           label="Appairer un téléphone"
-          header={<h1 className="m-0 text-base font-semibold">Appairer un téléphone</h1>}
+          header={<h1 className="m-0 text-lead font-semibold">Appairer un téléphone</h1>}
           close={() => askToPair(false)}
           dismissible
         >

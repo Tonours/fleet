@@ -254,7 +254,7 @@ export function usePasted({
             className="w-[min(94vw,44rem)]"
             header={
               <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-                <h2 className="m-0 text-base font-semibold">Texte collé</h2>
+                <h2 className="m-0 text-lead font-semibold">Texte collé</h2>
                 <span className="text-xs text-muted-foreground">{pasteLabel(opened.text)}</span>
               </div>
             }

@@ -795,7 +795,7 @@ export function FileChanges({
         holder.said && createPortal(said, holder.said)
       ) : (
         <div className="flex flex-wrap items-baseline gap-x-3 px-(--inset) pb-2">
-          <h4 id={heading} className="m-0 text-base font-semibold">
+          <h4 id={heading} className="m-0 text-sm font-semibold">
             Changement
           </h4>
           {said}
@@ -909,7 +909,7 @@ export function Adrift({ items, files, all, delta = false, head, desk }: {
   return (
     <section aria-labelledby={heading} className="@container pb-6">
       <div className="flex flex-wrap items-baseline gap-x-3 px-(--inset) pb-2">
-        <h4 id={heading} className="m-0 text-base font-semibold">
+        <h4 id={heading} className="m-0 text-sm font-semibold">
           {many ? `${items.length} corrections sans leur ligne` : 'Une correction sans sa ligne'}
         </h4>
         {items.some(({ sent }) => !sent) && <p className="m-0">{many ? 'Elles partent quand même, avec leur code.' : 'Elle part quand même, avec son code.'}</p>}
@@ -989,7 +989,7 @@ export function AdriftPoints({
   return (
     <section aria-labelledby={heading} data-part="adrift-points" className={cn('@container', className)}>
       <div className="flex flex-wrap items-baseline gap-x-3 pb-2">
-        <h4 id={heading} className="m-0 text-base font-semibold">
+        <h4 id={heading} className="m-0 text-sm font-semibold">
           {many ? `${items.length} corrections sans leur image` : 'Une correction sans son image'}
         </h4>
       </div>

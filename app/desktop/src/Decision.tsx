@@ -61,7 +61,7 @@ import type { Scope } from './desktop';
 import type { Limit } from './writing';
 import { distinctNames, wholeName } from './names';
 
-const title = 'm-0 text-base/6 font-semibold whitespace-pre-wrap text-foreground';
+const title = 'm-0 text-sm font-semibold whitespace-pre-wrap text-foreground';
 const note = 'm-0 text-sm whitespace-pre-wrap text-muted-foreground';
 const limit = 'm-0 text-sm/5 whitespace-pre-wrap text-muted-foreground';
 const card = 'grid gap-1 rounded-lg border border-border p-3';

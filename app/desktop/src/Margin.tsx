@@ -198,7 +198,7 @@ export function Margin({ scope, title, order, full, state, lone, member, pull, s
           {opens && (
             <Button
               variant="ghost"
-              className="px-2 py-1 text-[0.78125rem]/4.5 font-normal"
+              className="px-2 py-1 text-fact font-normal"
               aria-keyshortcuts={letters ? 'T' : undefined}
               title={whole ? undefined : `Tout l’échange${letters ? ' (T)' : ''}`}
               onClick={() => talk(!whole)}
@@ -397,7 +397,7 @@ function Talk({ scope, target, member, pull, seenHead, staleVersion, onReadLates
             )
           ) : (
             last && (
-                <Clamped text={last.body} label="Tout lire" lines="under:max-h-40">
+                <Clamped text={last.body} label="Tout lire" lines="under:max-h-[9.625rem] phone:under:max-h-[10.5rem]">
                   <Markdown body={last.body} />
                 </Clamped>
               )
@@ -426,7 +426,7 @@ function Talk({ scope, target, member, pull, seenHead, staleVersion, onReadLates
               <button
                 type="button"
                 data-part="follow-latest"
-                className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-popover pr-3 pl-2.5 text-[0.78125rem]/4.5 font-medium text-foreground shadow-overlay hover:bg-surface-strong phone:pr-4 phone:pl-3"
+                className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-popover pr-3 pl-2.5 text-fact font-medium text-foreground shadow-overlay hover:bg-surface-strong phone:pr-4 phone:pl-3"
                 onClick={() => {
                   lead(newer.first);
                   if (live && !host) field.current?.focus({ preventScroll: true });
@@ -607,7 +607,7 @@ function Names<T extends string>({ all, go }: { all: readonly { says: string; to
       variant="link"
       data-tone={tone}
       aria-label={`${says}, dans ${parts[to] ?? to}`}
-      className={cn('justify-self-start border-0 p-0 text-left text-[0.78125rem]/4.5 text-pretty decoration-(--under) phone:min-h-11', tone ? 'text-foreground' : 'font-normal text-(--say)')}
+      className={cn('justify-self-start border-0 p-0 text-left text-fact text-pretty decoration-(--under) phone:min-h-11', tone ? 'text-foreground' : 'font-normal text-(--say)')}
       onClick={() => go(to)}
     >
       <span>{says}</span>
@@ -718,7 +718,7 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
       {shows && points}
       <WaitingLine wait={ownWait} problem={ownProblem}>{!shows && points}</WaitingLine>
       {merged && (
-        <Button variant="ghost" data-part="drop" className="max-w-none text-nowrap px-2 py-1 text-[0.78125rem]/4.5 font-normal phone:min-h-11" onClick={drop}>
+        <Button variant="ghost" data-part="drop" className="max-w-none text-nowrap px-2 py-1 text-fact font-normal phone:min-h-11" onClick={drop}>
           Fermer l’onglet
         </Button>
       )}

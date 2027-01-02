@@ -96,7 +96,7 @@ export function OrderOutcome(props: Props) {
   return (
     <section aria-label={title} className="mt-4 grid min-w-0 gap-2 border-t border-border pt-3 text-sm/5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="m-0 text-base font-medium">{title}</h3>
+        <h3 className="m-0 text-sm font-medium">{title}</h3>
         {!editing && (
           <Button variant="outline" disabled={offline} onClick={() => setEditing(true)}>
             {at == null ? 'Noter le résultat' : 'Corriger le résultat'}

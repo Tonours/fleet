@@ -480,14 +480,14 @@ export function Objection({
               ref={undoRef}
               variant="link"
               data-part="reopen"
-              className="ml-auto border-0 p-0 text-[0.78125rem]/4.5 font-normal phone:min-h-11"
+              className="ml-auto border-0 p-0 text-fact font-normal phone:min-h-11"
               onClick={undo}
             >
               Revenir dessus
             </Button>
           )}
           {settled === 'fix' && (
-            <p className="w-full text-[0.78125rem]/4.5 text-muted-foreground">
+            <p className="w-full text-fact text-muted-foreground">
               {fixSent === 'later'
                 ? `Reçu par Fleet. ${by} le prendra à la fin de son tour.`
                 : `Reçu par Fleet. ${by} le prend tout de suite.`}
@@ -534,7 +534,7 @@ export function Objection({
               onClick={firstClick((e) => choose('fix', e.currentTarget as HTMLElement))}
             >
               <b>Faire corriger</b> <span>dans une autre version</span>
-              {openChoice !== 'fix' && fixText.trim() && <em className="ml-auto not-italic text-[0.78125rem] text-muted-foreground">brouillon</em>}
+              {openChoice !== 'fix' && fixText.trim() && <em className="ml-auto not-italic text-fact text-muted-foreground">brouillon</em>}
             </button>
             {openChoice === 'fix' && (
               <div className="order-choice" {...guardChoice}>

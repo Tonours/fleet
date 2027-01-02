@@ -1146,18 +1146,16 @@ function marks(page: Page, asked: boolean) {
 }
 
 /**
- * What breaks the shapes of the app: texts of 14, 16 and 24 px, corners of 9 px for a card, 8 px for a control, 6 px
- * for what sits inside and 5 px for a key, a round mark, and a shadow under what floats over the page, nowhere else:
- * a hairline has one of 2 px at most. The facts of the day, those of a request or a call, the words of a place in the bar and its
- * name on a phone held sideways have a size, what stands open on the day has another, and so has a title on a phone. A
- * large screen has them all one eighth larger.
+ * What breaks the shapes of the app: texts of 12.5, 14, 18 and 24 px (ADR 0069), corners of 9 px for a card, 8 px for a
+ * control, 6 px for what sits inside and 5 px for a key, a round mark, and a shadow under what floats over the page,
+ * nowhere else: a hairline has one of 2 px at most. On a phone a title has 22 px, and what one writes or reads at length
+ * 16, so that it does not zoom. A large screen has them all one eighth larger.
  */
 export function shapes(page: Page) {
   return page.evaluate(() => {
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
-    const small = '[data-part=tab-word], [data-part=call] *' + (matchMedia('(height < 35rem)').matches ? ', [data-part=thumb] [data-part=tab-name]' : '');
-    const sizes = (el: Element) =>
-      [14, 16, 24, ...(el.closest('#day-pane, [data-part=project], [data-part=sheet]') ? [12.5, 18, 22] : el.closest('[data-part=priority]') ? [12.5, 22] : el.matches(small) ? [12.5] : [])].map((size) => size * root + 'px');
+    const phone = matchMedia('(width <= 32.5rem), (pointer: coarse)').matches;
+    const sizes = [12.5, 14, 18, ...(phone ? [16, 22] : [24])].map((size) => size * root + 'px');
     /** Words of its own, or the ones typed in it. The sign of Fleet is a drawing made of two letters. */
     const writes = (el: Element) =>
       el.matches('input, textarea, select') ||
@@ -1194,7 +1192,7 @@ export function shapes(page: Page) {
             return Math.abs(x) > (el.matches('.bleed') ? Math.min(12 * root, 0.035 * innerWidth) + 0.05 : 1) || Math.abs(y) > 1 || blur > 2 || spread > 1;
           });
         return [
-          ...(writes(el) && !sizes(el).includes(style.fontSize) ? [name + ' · texte ' + style.fontSize] : []),
+          ...(writes(el) && !sizes.includes(style.fontSize) ? [name + ' · texte ' + style.fontSize] : []),
           ...(corner ? [name + ' · coin ' + corner] : []),
           ...(cast && !el.matches(floating) ? [name + ' · ombre'] : []),
         ];

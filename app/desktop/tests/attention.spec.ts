@@ -140,12 +140,12 @@ test(
     );
     expect(mutations).toBe(0);
 
-    // Preserve typography (16px messages, 24px question) and bottom follow button.
+    // Preserve typography (14px messages) and bottom follow button.
     const msgSize = await page
       .locator('[data-part=message] .reading-copy p')
       .last()
       .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
-    expect(msgSize).toBe(16);
+    expect(msgSize).toBe(14);
     await expect(page.getByRole('button', { name: 'Dernier message' })).toBeVisible();
 
     // What waits is counted on the day, from every space.

@@ -807,7 +807,7 @@ export function ResultDialog({
       close={close}
       header={
         <>
-          <h1 ref={title} tabIndex={-1} className="m-0 text-base font-semibold outline-none">
+          <h1 ref={title} tabIndex={-1} className="m-0 text-lead font-semibold outline-none">
             {preview
               ? preview.proof
                 ? 'Partager les captures'

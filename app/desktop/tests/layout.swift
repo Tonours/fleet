@@ -101,12 +101,14 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
           if (sections.length !== 3) throw Error('expected 3 spaces, got ' + sections.length);
           const wide = \(Int(w));
           const root = wide >= 2200 ? 18 : 16;
-          const inset = Math.min(3 * root, Math.max(1.5 * root, wide * 0.032));
+          const inset = (wide >= 1240 ? 2 : 1.625) * root;
           // Media-query rems use the browser's initial font size, unlike declaration values.
           const beside = wide >= 900;
-          const chiefWidth = wide >= 1200
-            ? Math.min(34 * root, Math.max(24 * root, wide * 0.26))
-            : Math.min(24 * root, Math.max(18.75 * root, 7 * root + wide * 0.2));
+          const chiefWidth = wide >= 1800
+            ? 28.75 * root
+            : wide >= 1240
+              ? 24.5 * root
+              : Math.min(20 * root, Math.max(18.75 * root, 7 * root + wide * 0.2));
           const near = (name, value, expected) => {
             if (Math.abs(value - expected) > 1) throw Error('\(label) ' + name + ' ' + value + ', expected ' + expected);
           };
@@ -175,7 +177,7 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
             near('Chief column', box(pane).width, beside ? chiefWidth : wide);
             if (beside) near('Chief starts beside day', box(pane).left, box(dayPane).right);
             else near('Chief strip starts below day', box(pane).top, box(dayPane).bottom);
-            const chiefInset = beside ? (wide >= 1200 ? 1.5 : 1.25) * root : inset;
+            const chiefInset = beside ? 1.25 * root : inset;
             readsChief(chiefInset, beside);
 
             open(0, false);

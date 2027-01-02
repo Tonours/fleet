@@ -63,7 +63,7 @@ export function OutagePage({
       className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none]"
     >
       {strip && <div data-part="strip">{strip}</div>}
-      <article className="grid min-w-0 max-w-[44rem] grid-cols-[minmax(0,1fr)] gap-6 pt-6 pb-10">
+      <article className="grid min-w-0 max-w-[44rem] grid-cols-[minmax(0,1fr)] gap-6 pb-10">
         <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
           <div className="min-w-0">
             <p className="fact">

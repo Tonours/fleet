@@ -773,7 +773,10 @@ test('N2 · answering a scrolled decision never slides under mouse, typing, phon
   const field = day.getByRole('textbox').first();
   await field.fill('Une réponse');
   await field.focus();
+  /** The lower window brings the field back into view when it says so, which can come after the size is set. */
+  const resized = await page.evaluateHandle(() => ({ said: new Promise<void>((said) => addEventListener('resize', () => said(), { once: true })) }));
   await page.setViewportSize({ width: 390, height: 430 });
+  await resized.evaluate(({ said }) => said);
   /** The page brings the field back over the keyboard, which can come after the window has its new size. */
   await expect.poll(async () => (await field.boundingBox())!.y).toBeLessThan(215);
   const beforeY = (await field.boundingBox())!.y;

@@ -72,23 +72,45 @@ test('N pressed while the space before is still being drawn has the sentence rea
   await expect(request(page)).toBeFocused();
 });
 
-test('N pressed while a menu leaves has the sentence ready all the same', { tag: '@flow' }, async ({ page }) => {
-  await start(page);
-  /** It is closed, still drawn, and still has the focus. In an object, the promise is not waited for: the watch is on before Escape. */
-  const armed = await (await menu(page)).evaluateHandle((menu) => ({ pressed: new Promise<boolean>((done) => {
+/** A key pressed once the menu is closed: it is still drawn, and still has the focus. In an object, the promise is not waited for: the watch is on before the key. */
+const armed = async (page: Page, key: string) =>
+  (await menu(page)).evaluateHandle((menu, key) => ({ pressed: new Promise<boolean>((done) => {
     new MutationObserver((_, watch) => {
       if (!menu.matches('[data-closed]')) return;
       watch.disconnect();
       const held = menu.contains(document.activeElement);
-      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true, cancelable: true }));
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
       done(held);
     }).observe(menu, { attributes: true });
-  }) }));
+  }) }), key);
+
+test('N pressed while a menu leaves has the sentence ready all the same', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  const watch = await armed(page, 'n');
   await page.keyboard.press('Escape');
-  expect(await armed.evaluate(({ pressed }) => pressed), 'the menu had the focus').toBe(true);
+  expect(await watch.evaluate(({ pressed }) => pressed), 'the menu had the focus').toBe(true);
   await expect(page.getByRole('menu')).toHaveCount(0);
   await expect(request(page)).toBeFocused();
 });
+
+for (const [key, does] of [['n', 'goes before what was chosen'], ['x', 'leaves what was chosen to open']] as const)
+  test(`${key.toUpperCase()} pressed while a menu leaves on a choice ${does}`, { tag: '@flow' }, async ({ page }) => {
+    await start(page);
+    const watch = await armed(page, key);
+    await page.getByRole('menuitem', { name: 'Ce poste' }).press('Enter');
+    expect(await watch.evaluate(({ pressed }) => pressed), 'the menu had the focus').toBe(true);
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    const machine = page.getByRole('heading', { name: 'Ce poste', level: 1 });
+    if (key === 'n') {
+      await expect(request(page)).toBeFocused();
+      await page.keyboard.type('Trier la liste');
+      await expect(request(page)).toHaveValue('Trier la liste');
+      await expect(machine).toHaveCount(0);
+    } else {
+      await expect(machine).toBeVisible();
+      await expect(form(page)).toHaveCount(0);
+    }
+  });
 
 test('N brings the sentence back in sight, from the end of a list and from the end of its page', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 420 });

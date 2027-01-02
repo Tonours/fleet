@@ -1163,8 +1163,10 @@ for (const [how, what] of [
     await expect(question.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
     await question.getByRole('button', { name: 'Suspendre' }).click();
     const resume = act(page).getByRole('button', { name: 'Reprendre' });
-    // Wait until the list enables Resume and the closing dialog uncovers it.
+    /** The list enables Resume and the closing dialog uncovers it. */
     await resume.click({ trial: true });
+    /** A question that leaves by itself takes what is pressed for 300 ms. */
+    await page.waitForTimeout(300);
     await resume.press('Enter');
     await expect(resume).toHaveCount(0);
     await (await other(page, 'Suspendre…')).click();

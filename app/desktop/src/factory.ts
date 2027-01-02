@@ -1,3 +1,4 @@
+import { dayAndHour } from './board.ts';
 import { isFinished, listedPull, memberPull, type Member, type Reading } from './desktop.ts';
 import { awaitsReview, mayLinkWork, type Diagnostics, type Metric, type OutcomeRecord, type Progress, type remedies } from './learning.ts';
 
@@ -441,6 +442,10 @@ const said: [RegExp, (...values: string[]) => string][] = [
   ],
   [/^takes \S+ out of draft$/, () => 'Sort la PR du brouillon'],
   [/^reads the PR again; the last try failed: (.+)$/s, (why) => `Relit la PR, le dernier essai a échoué : ${why}`],
+  [
+    /^hands \S+ over again by itself, not before (\S+): (.+)$/s,
+    (at, why) => `Reprend seul la remise de cette version, au plus tôt ${dayAndHour(at)} : ${why}`,
+  ],
   [/^reads the PR again after its start$/, () => 'Relit la PR après son démarrage'],
   [/^starts its agent$/, () => 'Son agent démarre'],
   [/^suspended, `fleet order resume \S+` takes it up again: .+$/s, () => 'Suspendu'],
@@ -460,6 +465,7 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [/^no READY plan was handed over with `.+`$/, () => 'Aucun plan prêt n’est remis'],
   [/^the branch has no PR$/, () => 'Pas encore de PR'],
   [/^this version was not handed over with `.+`$/, () => 'L’agent n’a pas encore remis cette version'],
+  [/^it was handed over, and waits for GitHub to say .+$/, () => 'Remise, en attente d’une réponse de GitHub'],
   [/^the plan changed: say how .+$/, () => 'Le plan a changé, l’agent doit dire comment la PR y répond'],
   [/^the plan is not archived with `.+`$/, () => 'L’agent n’a pas encore archivé le plan'],
   [/^(.+) moved: merge it into the branch$/, (base) => `${base} a avancé, la branche doit la reprendre`],
@@ -522,6 +528,8 @@ export function say(text: string): string {
 const kinds: Record<string, string> = {
   plan: 'Plan remis',
   submit: 'Version remise',
+  pending: 'Remise en attente de GitHub',
+  dropped: 'Remise annulée, à refaire par l’agent',
   archive: 'Plan archivé',
   retry: 'Relancé par toi',
   suspend: 'Suspendu par toi',

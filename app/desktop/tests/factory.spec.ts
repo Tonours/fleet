@@ -2398,6 +2398,8 @@ test('Factory learning follows activation and lets the owner correct an evidence
   const save = item.getByRole('button', { name: 'Enregistrer le bilan' });
   await expect(save).toBeDisabled();
   const witness = item.getByRole('button', { name: /ouvrir-le-menu.*web/ });
+  /** The study takes no press for 300 ms once its lists have changed by themselves. */
+  await page.clock.runFor(300);
   await witness.click();
   await expect(witness).toHaveAttribute('aria-pressed', 'true');
   const note = item.getByLabel('Ton constat');

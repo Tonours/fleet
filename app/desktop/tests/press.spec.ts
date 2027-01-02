@@ -474,6 +474,7 @@ test('A list of choices looks pressed under the hand, and lets go when its menu 
   });
   await page.getByRole('button', { name: 'Nouveau travail' }).click();
   const pick = page.getByRole('combobox', { name: 'Projet' });
+  await expect(pick).toBeEnabled();
   const word = pick.locator('..');
   await press(page, pick);
   await expect(word).toHaveAttribute('data-press', '');
@@ -486,6 +487,7 @@ test('A list of choices looks pressed under the hand, and lets go when its menu 
   await list.locator('[data-reference]').first().click();
   await list.getByRole('radio', { name: /Refuser/ }).check();
   const reason = list.getByRole('combobox', { name: 'Raison' });
+  await expect(reason).toBeEnabled();
   await press(page, reason);
   await expect(reason).toHaveAttribute('data-press', '');
   await expect.poll(() => shade(reason)).toBe(over(shades.light.press));

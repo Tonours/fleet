@@ -61,8 +61,7 @@ use crate::harness::kinds::{
     only_permissions, pi_named_provider, with_effort, with_model, with_pi_guard,
 };
 use crate::harness::run::{
-    READ_COMMAND_BYTES, ReadCommandOptions, read_command, read_command_or_partial,
-    read_command_up_to,
+    READ_COMMAND_BYTES, ReadCommandOptions, read_command, read_command_up_to,
 };
 use crate::harness::transcripts::{ContextSize, Failed, Turn};
 use crate::ids::{random_bytes, ulid};
@@ -2988,12 +2987,7 @@ impl Threads {
             env: Some(env_with_gh()),
             stdin: None,
         };
-        let read = read_command_or_partial(gh, &args, GH_TIMEOUT_MS, Some(&options)).await;
-        let (read, partial) = match read {
-            Ok(output) => (Ok(output), String::new()),
-            Err((error, partial)) => (Err(error), partial),
-        };
-        super::gh::checked(read, |line| self.log(line)).map_err(|error| (error, partial))
+        super::gh::read(gh, &args, GH_TIMEOUT_MS, &options, |line| self.log(line)).await
     }
 
     fn fail(&self, id: &str, error: &str) -> ThreadError {

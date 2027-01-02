@@ -2,7 +2,7 @@
 //! commits it read, and reads the report: no agent hands one in.
 
 use super::look::Pull;
-use super::{Orders, answers, asked, expected, last, seen};
+use super::{Orders, answers, asked, expected, last, pending, seen};
 use crate::daemon::git_turns;
 use crate::daemon::socket::CallResult;
 use crate::harness::run::{ReadCommandOptions, read_command};
@@ -454,7 +454,8 @@ fn settled(answer: &str) -> Vec<(usize, &str, &str)> {
 /// What the agent last wrote of the findings for the change of `pull`, and where
 /// in the record.
 pub fn answer<'a>(facts: &'a [OrderFact], pull: &Pull) -> Option<(usize, &'a str)> {
-    let mut all = facts.iter().enumerate().rev();
+    let (last, _) = pending::taken(facts)?;
+    let mut all = facts[..=last].iter().enumerate().rev();
     all.find_map(|(at, fact)| {
         let of_now = fact.kind == "submit" && fact.body["change"] == pull.change.as_str();
         let said = fact.body["findings"].as_str()?.trim();
@@ -557,10 +558,10 @@ pub fn runs(facts: &[OrderFact]) -> Option<String> {
     })
 }
 
-/// What the agent handed over for the change of `pull`, and where in the record.
+/// What the agent handed over for the change of `pull`, and where in the record, when
+/// nothing took its place.
 fn handed<'a>(facts: &'a [OrderFact], pull: &Pull) -> Option<Ended<'a>> {
-    let mut all = facts.iter().enumerate();
-    let (at, fact) = all.rfind(|(_, fact)| fact.kind == "submit")?;
+    let (at, fact) = pending::taken(facts)?;
     (fact.body["change"] == pull.change.as_str()).then_some(Ended {
         at,
         body: &fact.body,

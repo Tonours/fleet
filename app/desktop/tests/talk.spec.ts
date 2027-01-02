@@ -1110,7 +1110,9 @@ for (const change of ['pause', 'offline', 'late', 'decision'] as const) {
     // The line above the field, or the one under the bar.
     const line = change === 'late' ? '[data-part=late] > *' : change === 'decision' ? '[data-part=ask-decision]' : '[data-part=stopped]';
     await page.addStyleTag({ content:
-      `body:has(${line}) #main-pane [data-part=opening]::after { content: ""; display: block; height: 150px }`,
+      `body:has(${line}) #main-pane [data-part=opening]::after { content: ""; display: block; height: 150px }
+      /* The line under the bar moves the whole page. Only what grows inside it is read here. */
+      [data-part=late][role=status] > * { display: none }`,
     });
     const height = (await priority.boundingBox())!.height;
     await afterWorkspaceResize(page);

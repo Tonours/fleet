@@ -1,5 +1,5 @@
 use super::*;
-use crate::daemon::orders::{self, drive};
+use crate::daemon::orders::{self, drive, pending};
 use crate::storage::db::Order;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 
@@ -112,8 +112,19 @@ impl Threads {
         Ok(false)
     }
 
-    /// What becomes of a wake that says what an order lacks. None for any other.
+    /// What becomes of a wake that says what an order lacks, or that its submission was given
+    /// back. None for any other.
     fn order_wake(&self, wake: &WakeRecord) -> CallResult<Option<OrderWake>> {
+        if let Some((_, order)) = wake.key.split_once(":order-submit:")
+            && let Some((order, at)) = order.rsplit_once(':')
+        {
+            // It is no matter once the order closed or another submission followed it.
+            let open = self.storage.open_order_of(&wake.thread)?;
+            let facts = self.storage.order_facts(order)?;
+            let given_back = at.parse().is_ok_and(|at| pending::given_back(&facts, at));
+            let due = given_back && open.is_some_and(|open| open.id == order);
+            return Ok(Some(if due { OrderWake::Due } else { OrderWake::Over }));
+        }
         let Some((order, at)) = wake
             .key
             .split_once(":order:")

@@ -17,6 +17,7 @@ export type DraftBehavior =
   | 'offline'
   | 'invalid'
   | 'refused'
+  | 'tooLarge'
   | ((query: { epoch: string; thread: string; page?: number }) => DraftChangeReply | string);
 
 const defaultBase = 'a'.repeat(40);

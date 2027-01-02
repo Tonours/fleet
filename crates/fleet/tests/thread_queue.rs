@@ -386,7 +386,9 @@ impl Place {
     }
 
     /// Waits until `count` starts are in the fetch of `main`, the one that runs
-    /// it included.
+    /// it included. Each has then chosen its fetch: `run` polls all of them and
+    /// this on one thread, and `fetch` awaits nothing between the clone that
+    /// `wanting` counts and its first poll of `last`.
     async fn until_wanting(&self, count: usize) {
         soon(async {
             while git_turns::wanting(&self.paths[0], "main") < count {

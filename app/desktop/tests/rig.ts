@@ -13,6 +13,13 @@ import type { Reading } from '../src/desktop';
 
 type Rpc = (name: string, query: Query) => unknown;
 
+/** The same window on another computer. */
+export const on = (page: Page, system: 'Macintosh' | 'X11; Linux x86_64') =>
+  page.addInitScript((system) => {
+    const { userAgent } = navigator;
+    Object.defineProperty(navigator, 'userAgent', { get: () => userAgent.replace(/\([^)]*\)/, `(${system})`) });
+  }, system);
+
 export const talk = (page: Page) => page.getByRole('region', { name: 'Le Chief' });
 
 /** The button at the end of the bar: the machine, and in its name how fresh its reading is. */
@@ -48,7 +55,7 @@ export async function pressTool(page: Page, name: string | RegExp) {
 export const choose = async (page: Page, name: string) =>
   (await menu(page)).getByRole('menuitem', { name }).click();
 
-/** The page of a machine, from the menu. */
+/** The page of a machine, from the menu. The menu closes before it acts, and keeps the keys until then. */
 export async function machine(page: Page, name = 'Ce poste') {
   await choose(page, name);
   const region = page.getByRole('region', { name, exact: true });
@@ -218,29 +225,48 @@ export const roll = (box: Locator, from: number, steps: number, busy = false) =>
 
 /**
  * A mouse whose wheel is turned slowly up while a reply is written: a line comes at its end with the last notch of
- * each of these `turns`, before the browser tells of the scroll, or after a `rest`. How far down that reply went in the
- * window, and how far its end is then.
+ * each of these `turns`, before the browser tells of the scroll, or after a `rest`. When `busy`, the window does
+ * something else for as long after that notch, and tells of it late. How far down that reply went in the window, and
+ * how far its end is then. The page counts only the time that is asked for here, and 16 ms a frame: a slow runner can
+ * take far longer to tell of a scroll, and the page rightly takes that for another one.
  */
-export const climb = (box: Locator, reply: string, turns: number[], { rest = 0, line = 28 } = {}) =>
-  box.evaluate(async (el, [reply, turns, rest, line]) => {
-    const drawn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+export const climb = (box: Locator, reply: string, turns: number[], { rest = 0, busy = 0, line = 28 } = {}) =>
+  box.evaluate(async (el, [reply, turns, rest, busy, line]) => {
+    const real = Object.getOwnPropertyDescriptor(performance, 'now');
+    let now = performance.now();
+    Object.defineProperty(performance, 'now', { configurable: true, value: () => now });
+    const frame = () => new Promise<void>((done) => requestAnimationFrame(() => ((now += 16), done())));
+    const drawn = async () => {
+      await frame();
+      await frame();
+    };
     const last = [...el.querySelectorAll<HTMLElement>(reply)].at(-1)!;
     const { top } = last.getBoundingClientRect();
     for (const notches of turns) {
       for (let n = 0; n < notches; n++) {
         if (n) await drawn();
-        el.dispatchEvent(new WheelEvent('wheel', { deltaY: -4, bubbles: true }));
+        const wheel = new WheelEvent('wheel', { deltaY: -4, bubbles: true });
+        Object.defineProperty(wheel, 'timeStamp', { value: now });
+        el.dispatchEvent(wheel);
         el.scrollTop -= 4;
       }
-      if (rest) await new Promise((done) => setTimeout(done, rest));
+      /** Without a pause for the browser, whatever that takes: it tells of the scroll once the line has come. */
+      now += busy;
+      if (rest) {
+        await drawn();
+        await new Promise((done) => setTimeout(done, rest));
+        now += rest;
+      }
       last.style.paddingBottom = `${parseFloat(getComputedStyle(last).paddingBottom) + line}px`;
       await drawn();
     }
+    if (real) Object.defineProperty(performance, 'now', real);
+    else Reflect.deleteProperty(performance, 'now');
     return {
       by: Math.round(last.getBoundingClientRect().top - top),
       left: Math.round(el.scrollHeight - el.clientHeight - el.scrollTop),
     };
-  }, [reply, turns, rest, line] as const);
+  }, [reply, turns, rest, busy, line] as const);
 
 /**
  * A key that leads up, pressed while a reply is written. A Mac takes the page up by these `steps`, from a moment later,
@@ -788,7 +814,7 @@ export async function tour(page: Page, visit: Visit) {
 }
 
 /** What opens, or goes off after a moment, is measured once it is there. A mark that turns has no end. */
-const settled = (page: Page) =>
+export const settled = (page: Page) =>
   page.evaluate(async () => {
     const ending = document.getAnimations().filter((one) => one.effect?.getComputedTiming().endTime !== Infinity);
     await Promise.allSettled(ending.map((one) => one.finished));

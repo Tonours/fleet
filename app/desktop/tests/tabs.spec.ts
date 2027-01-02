@@ -3,7 +3,7 @@ import type { FullOrder, OrderPhase } from '../src/factory';
 import { beside, day, every, guests, list as third, name, night, now, portal, search, subjects } from './beside';
 import { blocks, evidence, order } from './factory';
 import { bars, enlarge, goBack, pocket, small, unfit } from './phone';
-import { choose, find, here as lit, otherViews, places as bar, poll, projectPage, shapes, source, toProject, visit } from './rig';
+import { choose, find, here as lit, on, otherViews, places as bar, poll, projectPage, shapes, source, toProject, visit } from './rig';
 import { act, agent, look, other, part, pr, sheet, step, steps, title, worker, works } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -2244,12 +2244,6 @@ test.describe('undo', () => {
 test.describe('keys', () => {
   const field = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 
-  /** The same window on another computer. */
-  const on = (page: Page, system: 'Macintosh' | 'X11; Linux x86_64') =>
-    page.addInitScript((system) => {
-      const { userAgent } = navigator;
-      Object.defineProperty(navigator, 'userAgent', { get: () => userAgent.replace(/\([^)]*\)/, `(${system})`) });
-    }, system);
   /** A key with `Alt`, as the keyboard of its owner tells it. True when what has the focus keeps it. */
   const press = (page: Page, key: Pick<KeyboardEventInit, 'code' | 'key' | 'ctrlKey' | 'shiftKey'>) =>
     page.evaluate((key) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { ...key, altKey: true, bubbles: true, cancelable: true })), key);
@@ -2831,6 +2825,15 @@ test.describe('move', () => {
     expect(onStep).toContainEqual(expect.objectContaining({ duration: 240, keys: expect.arrayContaining([expect.arrayContaining(['strokeDasharray'])]) }));
 
     // Merge: ring closes (240 ms) and check draws (180 ms, delayed 192 ms).
+    // Its moves are held where they start: a busy machine can look once they are over.
+    await page.evaluate(() => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (...how) {
+        const move = animate.apply(this, how);
+        if (this.closest('nav [data-lit] svg[data-part=ring]')) move.pause();
+        return move;
+      };
+    });
     chat.factory.orders = [one('dark', 'delivered', 'Thème sombre', { movedAt: now + 2 }), ...others];
     await expect(place(page, 'Thème sombre')).toContainText('Fusionné');
     const onMerge = await running(page, 'nav [data-lit] svg[data-part=ring]');
@@ -2952,6 +2955,8 @@ test.describe('move', () => {
     await start(page, many);
     const list = page.locator('nav [data-part=tabs]');
     await expect(list).toBeVisible();
+    await page.evaluate(async () => { await document.fonts.ready; });
+    await poll(page);
 
     const measure = (target: string) =>
       page.evaluate((name) => {

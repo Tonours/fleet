@@ -159,6 +159,8 @@ export function OrderSheets({
   const asideMap = asideOf(scope).use();
   const listing = its ?? (older && read ? withAside(read.order, asideMap) : undefined);
   const row = listing && detailed(listing, read?.order);
+  /** The other work is read again without a move of the order: the later of the two readings tells it. */
+  const crossed = read && page && Date.parse(read.at) > Date.parse(page.at) ? read.order : row;
   /** The hour of its line, once the reading that gives it is not the last one or GitHub is silent on its PR. */
   const late = older
     ? recalled
@@ -254,6 +256,7 @@ export function OrderSheets({
                 scope={scope}
                 order={row}
                 full={read?.order}
+                crossed={crossed ?? row}
                 outcome={acts && page?.learning && row.closedAt !== null && read?.order.learning && (
                   <OrderOutcome scope={scope} order={row} record={read.order.learning} offline={offline || recalled || !!lost} acted={orders.act} />
                 )}

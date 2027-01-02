@@ -153,10 +153,16 @@ impl Proofs {
         timeout_ms: u64,
         max_bytes: usize,
     ) -> Result<Value, Option<String>> {
-        if gh::paused() || self.threads.halted() || timeout_ms == 0 {
+        let api = if path == "graphql" {
+            gh::Api::Graph
+        } else {
+            gh::Api::Rest
+        };
+        if gh::paused_on(api) || self.threads.halted() || timeout_ms == 0 {
             return Err(None);
         }
         let mut args = vec!["api".into(), path.into(), "--method".into(), method.into()];
+        args.push("-i".into());
         if let Some(filter) = filter {
             args.extend(["--jq".into(), filter.into()]);
         }
@@ -168,7 +174,7 @@ impl Proofs {
             gh_bin,
             &args,
             timeout_ms,
-            max_bytes,
+            max_bytes + gh::HEADER_BYTES,
             Some(&ReadCommandOptions {
                 health: self.db.health_recorder(),
                 cwd: None,
@@ -177,7 +183,10 @@ impl Proofs {
             }),
         )
         .await;
-        match gh::checked(data.map_err(|(err, _)| err), |_| {}) {
+        match gh::checked_on(api, data, |_| {}) {
+            Ok(output) if output.len() > max_bytes => {
+                Err(Some(format!("{gh_bin} printed over {max_bytes} bytes")))
+            }
             Ok(output) => serde_json::from_str(&output).map_err(|_| None),
             Err(err) => Err(Some(err)),
         }

@@ -37,6 +37,14 @@ export const sheet = {
   edge: 'upright:fixed! upright:inset-[auto_0_0]! upright:w-full! upright:transform-none!',
 };
 
+/** What was chosen in a menu that leaves, and that still has to open. */
+let leaving: { current?: Tool } | undefined;
+
+/** A key of the app that did something in between goes first: what was chosen before it no longer opens. */
+export const forgetChosen = () => {
+  if (leaving) leaving.current = undefined;
+};
+
 const Choose = createContext<(tool: Tool) => void>(() => {});
 
 export function ToolLine({ tool }: { tool: Tool }) {
@@ -156,7 +164,14 @@ export function ToolMenu({
             <Back close={() => root.current?.close()} gesture={{ kind: hung ? 'menu' : 'sheet', el: () => popup.current }} />
             {!hung && <Grip close={() => root.current?.close()} />}
             <Lines open={open}>
-              <Choose value={(tool) => (chosen.current = tool)}>{children}</Choose>
+              <Choose
+                value={(tool) => {
+                  chosen.current = tool;
+                  leaving = chosen;
+                }}
+              >
+                {children}
+              </Choose>
             </Lines>
           </Menu.Popup>
         </Menu.Positioner>

@@ -33,18 +33,21 @@ test('every sentence of the daemon about an order has its French words', () => {
     ...sentences(part('orders.rs', '    fn summary(', '    /// One order in full')),
     ...sentences(part('orders.rs', '\nfn next(', '\n}\n')),
     ...sentences(part('orders/judge.rs', '\nfn checks(', '\npub fn judge(')),
+    ...sentences(part('orders/pending.rs', '\npub fn told(', '\nfn reviews(')),
     ...sentences(part('orders/review.rs', '\npub fn turn(', '\n/// What the last review of each axis')),
     ...sentences(part('orders/drive.rs', '\npub fn lost(', '/// Whether a wake asked for')),
     ...sentences(part('orders/look.rs', '    pub fn told(', '\n    }\n')),
   ];
   // They only join others, or stand inside one.
-  const pieces = [', ', '{woken} times', '{}: {}', '{}: {why}', '{action}; its PR was not read: {why}', 'no reason given', '; look first at {}', ' and {} more', '{} {says}', '`fleet order abandon {} --reason <text>`, then start it again', '{why}. Mend it, then `fleet order retry <id>`', ', which gives for each a test that failed on the commit reviewed and passes now, or what was tried'];
+  const pieces = [', ', '; ', '{woken} times', '{}: {}', '{}: {why}', '{action}; its PR was not read: {why}', 'no reason given', '; look first at {}', ' and {} more', '{} {says}', '`fleet order abandon {} --reason <text>`, then start it again', '{why}. Mend it, then `fleet order retry <id>`', ', which gives for each a test that failed on the commit reviewed and passes now, or what was tried'];
   // What stands in the place of each value.
   const filled = (text) =>
     text
       .replace('merge {} on GitHub{look}{waivers}{others}', 'merge https://github.com/acme/web/pull/7 on GitHub')
       .replace(/^(; .*?)(: )?$/, (_, tail, names) => `merge x on GitHub${tail}${names ? ': lint' : ''}`)
       .replace('woken {times}', 'woken 3 times')
+      .replace('{said}, and some still run', '3 is among too many checks to read, and some still run')
+      .replace('{said}; awaited since', '3 runs; awaited since')
       .replace('blocking {objections}', 'blocking objections')
       .replace('takes {}', 'takes https://github.com/acme/web/pull/7')
       .replace(/the (?:\{\}) (?=review)|(?<=\{\} |last )\{\}(?= review)/g, (found) => (found.startsWith('the') ? 'the logic ' : 'logic'))
@@ -122,6 +125,12 @@ test('a log pasted in a line is read once', (t) => {
   assert.ok(lower.mock.callCount() < 2 * log.length);
 });
 
+test('a submission that waits for GitHub is told with its time', () => {
+  const told = say('hands 1a2b3c over again by itself, not before 2026-12-31T19:35:05.000Z: gh: API rate limit exceeded');
+  assert.match(told, /^Reprend seul la remise de cette version, au plus tôt .*\d\d:\d\d : gh: API rate limit exceeded$/);
+  for (const kind of ['pending', 'dropped']) assert.notEqual(factText({ kind }), kind);
+});
+
 test('every trouble that the daemon counts has its French words', () => {
   const kinds = [...part('orders/lessons.rs', '    fn kind(&self)', '    fn value(').matchAll(/=> "(\w+)"/g)].map(([, kind]) => kind);
   assert.ok(kinds.length >= 5);
@@ -149,6 +158,24 @@ test('a sentence inside another one is said in French too', () => {
   assert.match(refused('/a.b/app/fleet is gone'), /^La commande de Fleet ne se lance plus\. .+ Remets ce fichier en place, l’ordre repartira seul : \/a\.b\/app\/fleet$/);
   assert.match(refused('fleet timed out after 10000 ms'), /^La commande de Fleet ne se lance plus\. .+ L’ordre repartira seul dès qu’elle marchera : fleet timed out after 10000 ms$/);
   assert.match(say(`${english('/a/fleet is gone')}; its PR was not read: gh: HTTP 502`), /seul : \/a\/fleet\. Sa PR n’a pas pu être lue : gh: HTTP 502$/);
+  assert.equal(
+    say('checks.required: macos failed; lint, test was skipped, which is no pass; docs has not run on this commit'),
+    'Contrôles de GitHub : macos en échec ; lint, test a été sauté, ce qui ne prouve rien ; docs n’a pas tourné sur ce commit',
+  );
+  const since = '2026-12-31T16:07:49.981Z';
+  assert.match(
+    say(`checks.required: macos waits for earlier checks on this commit: test (1), lint, 2 more; awaited since ${since}`),
+    /^Contrôles de GitHub : macos attend la fin des contrôles précédents : test \(1\), lint et 2 de plus\. Attente depuis le \S+ \S+/,
+  );
+  assert.match(
+    say(`checks.required: macos is among too many checks to read, and some still run: lint, 2 more; awaited since ${since}`),
+    /^Contrôles de GitHub : macos se perd parmi trop de contrôles, dont certains tournent encore : lint et 2 de plus\. Attente depuis le /,
+  );
+  assert.match(say(`checks.required: test runs; awaited since ${since}`), /^Contrôles de GitHub : test en cours\. Attente depuis le /);
+  assert.match(
+    say(`a long wait on GitHub since ${since}: its CI has not ended on the last commit of PR #7, and its agent has nothing to do. Look at its runs on GitHub. The order goes on by itself once they end`),
+    /^Longue attente de GitHub depuis le .+ PR #7, .+ L’ordre repart seul/,
+  );
   assert.equal(say('something new'), 'something new');
 });
 
@@ -207,6 +234,7 @@ test('an order that waits for Fleet’s own command is stopped where its agent i
 test('a piece that failed is told from one that is only to come', () => {
   const piece = (why, state = 'missing') => ({ name: 'checks.required', state, why });
   assert.ok(fails(piece('build failed')));
+  assert.ok(fails(piece('build failed; lint has not run on this commit')));
   assert.ok(fails(piece('round 1 of the logic review has 2 blocking: fix')));
   assert.ok(!fails(piece('the branch has no PR')));
   assert.ok(!fails(piece('build failed', 'waiting')));
@@ -578,6 +606,21 @@ test('of what waits for the owner the oldest comes first, and the others stay in
     row('its agent', 'agent', 9), row('new', 'owner', 1, 8), row('its reviewer', 'fleet', 5), row('old', 'owner', 9, 2), row('of an older daemon', 'owner', 4),
   ];
   assert.deepEqual(ranked(orders).map(({ id }) => id), ['old', 'of an older daemon', 'new', 'its agent', 'its reviewer']);
+});
+
+test('a long wait on GitHub is not counted for its owner, nor put before what goes on', async () => {
+  const { dayOf } = await import('../src/works.ts');
+  const said = 'a long wait on GitHub since 2026-12-15T05:00:00.000Z: its CI has not ended on the last commit of PR #7, and its agent has nothing to do. Look at its runs on GitHub. The order goes on by itself once they end';
+  const goes = { ...order('building'), id: 'goes on' };
+  const long = { ...order('checking', { who: 'owner', action: said, hold: said, waitsSince: 1 }), id: 'long' };
+  const merge = { ...order('ready', { who: 'owner', action: 'merge x on GitHub', waitsSince: 8 }), id: 'merge' };
+  const asks = { ...order('building', { who: 'owner', action: 'answer its question: `fleet context --question q1`', waitsSince: 9 }), id: 'asks' };
+  const open = [long, goes, asks, merge];
+  assert.deepEqual(ranked(open).map(({ id }) => id), ['merge', 'asks', 'goes on', 'long']);
+  const board = { sources: [], needsYou: { questions: { items: [], more: 0 } }, desktop: { agents: [], missions: [], history: { items: [] } }, prs: null };
+  const day = dayOf({ board, agents: [], waits: [], orders: open.map((one) => ({ ...one, project: 'web', slug: one.id })) });
+  assert.deepEqual(day.waits.map(({ order }) => order).sort(), ['asks', 'merge']);
+  assert.deepEqual(day.going.map(({ order }) => order).sort(), ['goes on', 'long']);
 });
 
 test('the checks that nothing requires are told beside the merge, and nowhere else', () => {

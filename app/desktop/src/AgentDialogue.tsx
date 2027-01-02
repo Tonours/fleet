@@ -58,8 +58,8 @@ function targetAt(scope: Scope, key: string): AgentTarget | undefined {
 }
 
 /** Where the owner writes to this agent, if this host lets them. */
-export const targetOf = ({ board }: Scope, ref?: Pick<AgentExactRef, 'memberId' | 'generation' | 'privateRoot'> | null): AgentTarget | null =>
-  ref?.privateRoot && board.desktop.agentDialogue
+export const targetOf = ({ board }: Scope, ref?: Pick<AgentExactRef, 'memberId' | 'generation' | 'privateRoot' | 'remote'> | null): AgentTarget | null =>
+  ref?.privateRoot && !ref.remote && board.desktop.agentDialogue
     ? { thread: ref.memberId, generation: ref.generation, root: ref.privateRoot }
     : null;
 

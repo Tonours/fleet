@@ -475,19 +475,26 @@ test('300 ms arrival guard drops a pointer click on silence right after a watch 
   });
   await openFromHeader(page);
   const silence = section(page, 'Te prévient').getByRole('checkbox');
+  /** The mouse alone: `click` first waits for the button to keep still, and the clock no longer runs. */
+  const press = async () => {
+    const { x, y, width, height } = (await silence.boundingBox())!;
+    await page.mouse.click(x + width / 2, y + height / 2);
+  };
   await page.mouse.move(0, 0);
+  // A busy machine can take more than 300 ms to make the first press.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
   chat.watches.length = 0;
   await poll(page);
   await expect(section(page, 'Surveillé').locator('[data-part=chief-watch]')).toHaveCount(0);
 
   // Immediate pointer click (< 300 ms) is dropped.
-  await silence.click();
+  await press();
   await expect(silence).not.toBeChecked();
   expect(watchChanges()).toEqual([]);
 
   // After 300 ms, a pointer click toggles silence normally.
-  await page.clock.fastForward(350);
-  await silence.click();
+  await page.clock.runFor(350);
+  await press();
   await expect(silence).toBeChecked();
   expect(watchChanges()).toEqual([{ kind: 'policy', quiet: true }]);
 });

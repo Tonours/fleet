@@ -24,7 +24,7 @@ const stall = 'its agent was woken 3 times and brought nothing new: look at its 
 const missing = (...pieces) => evidence(Object.fromEntries(pieces.map((name) => [name, { state: 'missing', why: 'missing' }])));
 
 test('whatever holds an order has one cause, its source with an hour, and a way out from where its owner is', () => {
-  const held = cases.filter(({ act, word }) => act === 'Débloquer' || word === 'En pause');
+  const held = cases.filter(({ act, word }) => act === 'Débloquer' || ['En pause', 'Longue attente'].includes(word));
   assert.ok(held.length >= 18, String(held.length));
   for (const { own, phases, now: says, word } of held)
     for (const phase of phases) {
@@ -53,6 +53,19 @@ test('whatever holds an order has one cause, its source with an hour, and a way 
         }
       }
     }
+});
+
+test('a long wait says since when, and leads to the checks without an act on the order', () => {
+  const since = now - 130 * minute;
+  const said = `a long wait on GitHub since ${new Date(since).toISOString()}: its CI has not ended on the last commit of PR #7, and its agent has nothing to do. Look at its runs on GitHub. The order goes on by itself once they end`;
+  const order = mine(said);
+  const state = stateOf(order, 'Claude');
+  assert.deepEqual([state.word, state.mark, state.act, state.cause.head], ['Longue attente', 'warning', undefined, 'Attend GitHub']);
+  assert.equal(flowOf(order).steps.find(({ phase }) => phase === 'checking').mark, 'stopped');
+  const hold = page(order);
+  assert.equal(hold.place, 'PR #7');
+  assert.ok(hold.why.endsWith(`L’attente a commencé ${at(since)}.`), hold.why);
+  assert.deepEqual(hold.ways.map(({ name, does }) => [name, does.act, does.url]), [['Regarder ses contrôles', 'open', `${url}/checks`]]);
 });
 
 test('a sentence that this window does not know is quoted under words that say so', () => {

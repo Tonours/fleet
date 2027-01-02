@@ -1709,3 +1709,82 @@ fn a_rate_limit_in_the_first_group_keeps_unread_heads_waiting() {
         t.reviews.stop().await;
     });
 }
+
+#[test]
+fn a_server_that_is_out_holds_the_poll_for_the_time_it_gave() {
+    run(async {
+        let t = setup(&[]);
+        let prs = [Pr::new(1, sha(1))];
+        let mut routes = vec![json!({
+            "argv": ["api", "graphql"],
+            "stdout": "HTTP/2.0 503 Service Unavailable\r\nRetry-After: 120\r\n\r\n{}",
+            "stderr": "gh: HTTP 503",
+            "exit": 1
+        })];
+        routes.extend(gh_routes(&prs));
+        t.gh.set(&json!({ "routes": routes }));
+        t.reviews.poll().await;
+        assert!(fleet::daemon::gh::paused());
+        let asked = t.gh.calls().len();
+        t.reviews.poll().await;
+        assert_eq!(t.gh.calls().len(), asked);
+        t.reviews.stop().await;
+    });
+}
+
+#[test]
+fn a_time_that_rest_gave_holds_the_poll_that_starts_with_it() {
+    run(async {
+        let t = setup(&[]);
+        let prs = [Pr::new(1, sha(1))];
+        t.gh.set(&json!({ "routes": gh_routes(&prs) }));
+        let now = fleet::time::now_ms();
+        fleet::daemon::gh::hold(fleet::daemon::gh::Api::Rest, now + 120_000);
+        assert!(!fleet::daemon::gh::paused());
+        t.reviews.poll().await;
+        assert!(t.gh.calls().is_empty(), "{:?}", t.gh.calls());
+        t.reviews.stop().await;
+    });
+}
+
+#[test]
+fn a_limit_that_one_pr_meets_stops_the_pages_of_the_ones_read_with_it() {
+    run(async {
+        let t = setup(&[]);
+        let prs = [Pr::new(1, sha(1)), Pr::new(2, sha(2))];
+        t.gh.set(&gh_state(&prs));
+        t.reviews.poll().await;
+        let before = t.rows();
+        assert_eq!(before.len(), 2);
+        let asks = |number: i64| {
+            let number = format!("number={number}");
+            json!([
+                "api", "graphql", "-f", "owner=o", "-f", "name=r", "-F", number
+            ])
+        };
+        let older = json!({"data": {"viewer": {"id": VIEWER_ID}, "repository": {"pullRequest": {
+            "headRefOid": sha(2),
+            "reviewRequests": {"nodes": []},
+            "timelineItems": {
+                "pageInfo": {"hasPreviousPage": true, "startCursor": "c1"},
+                "nodes": [],
+            },
+        }}}});
+        let mut routes = vec![
+            json!({"argv": asks(1), "exit": 1,
+                "stderr": "gh: API rate limit already exceeded for user ID 1."}),
+            // It answers once the other one met its limit.
+            json!({"argv": asks(2), "delayMs": 1_500, "stdout": older.to_string()}),
+        ];
+        routes.extend(gh_routes(&prs));
+        t.gh.set(&json!({ "routes": routes }));
+        t.gh.forget_calls();
+        t.reviews.poll().await;
+        assert!(fleet::daemon::gh::paused());
+        let calls = t.gh.calls();
+        let pages = calls.iter().filter(|call| call["argv"][0] == "api");
+        assert_eq!(pages.count(), 2, "{calls:?}");
+        assert_eq!(t.rows(), before, "a head that is not read is not gone");
+        t.reviews.stop().await;
+    });
+}

@@ -8,7 +8,7 @@ import type { Member, Scope } from './desktop';
 import { canReadCheckName, orderCheckTarget } from './checkLogs';
 import { FailedCheckRow, type CheckLogNewer } from './CheckLog';
 import { age, axes, contestedIn, expectationNames, factText, fails, isContested, isGiven, isStarting, pieceName, say, severity, sinceOf, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
-import { objections, owedOf, sameVersion, waived, type Flow, type Heard, type Mark, type Place, type Step, type StepPhase } from './flow';
+import { crossingsOf, objections, owedOf, sameVersion, waived, type Flow, type Heard, type Mark, type Place, type Step, type StepPhase } from './flow';
 import { Exactly } from './ProposalDetail';
 import { ToFiles } from './PullSection';
 import { shortRevision } from './Revision';
@@ -114,7 +114,7 @@ const checkSays: Record<Required['state'], string> = {
 };
 /** A review that only its agent answered is for its owner to settle, as long as the order waits for them. */
 const toneOf = (piece: Piece, mark: Mark): Look =>
-  fails(piece) ? 'destructive' : isGiven(piece) ? 'success' : piece.state === 'unread' ? 'muted' : mark === 'mine' && isContested(piece) ? 'warning' : / runs$/.test(piece.why ?? '') ? 'running' : 'next';
+  fails(piece) ? 'destructive' : isGiven(piece) ? 'success' : piece.state === 'unread' ? 'muted' : mark === 'mine' && isContested(piece) ? 'warning' : / runs(?:; awaited since \S+)?$/.test(piece.why ?? '') ? 'running' : 'next';
 
 /** One line of a part: its sign, its name, what is said of it at the right, and under them what is longer. */
 export function Fact({ tone, name, says, children }: { tone: Look; name: ReactNode; says?: ReactNode; children?: ReactNode }) {
@@ -293,16 +293,40 @@ export function Plan({ step, look, order, by, skew, offline }: Shown & { look: L
   );
 }
 
+/** The other live work on the files of an order. */
+function Crossings({ works, more, unknown }: NonNullable<ReturnType<typeof crossingsOf>>) {
+  return (
+    <section aria-label="Travaux voisins" className="max-w-(--line) text-pretty text-muted-foreground">
+      {works.length > 0 && (
+        <>
+          <p className="m-0 text-foreground">D’autres travaux changent les mêmes fichiers. Cela ne retient rien.</p>
+          <ul className="m-0 mt-1 grid list-none gap-1 p-0">
+            {works.map(({ name, files }) => (
+              <li key={name} className="break-words">
+                <span className="font-medium text-foreground">{name}</span> : {files}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {more && <p className="mt-1 mb-0">{more}</p>}
+      {unknown && <p className="mt-1 mb-0">{unknown}</p>}
+    </section>
+  );
+}
+
 /** The files of the version, as `children`, which count themselves in the `slot`, and the commit that they are of. What it still owes comes over them. */
-export function Change({ step, order, head, slot, draft, children }: Shown & { head?: string; slot: Ref<HTMLDivElement>; draft?: ReactNode; children?: ReactNode }) {
+export function Change({ step, order, crossed, head, slot, draft, children }: Shown & { crossed: OrderRow; head?: string; slot: Ref<HTMLDivElement>; draft?: ReactNode; children?: ReactNode }) {
   const { pr } = order;
   const owed = step.pieces.filter((piece) => !isGiven(piece));
+  const crossings = crossingsOf(crossed);
   /** Its agent pushed since, or Fleet did not see it yet. While a version is being written, that goes without saying. */
   const apart = step.mark === 'done' && head && pr?.head && head !== pr.head;
   return (
     <Part step="building" name={pr || order.tally.versions > 0 ? 'Changement' : step.name} says={children || (pr && step.mark === 'done') ? undefined : said(step)} slot={slot}>
       {pr && <Proofs pieces={owed} mark={step.mark} />}
       {apart && <p className="m-0">Ces fichiers sont ceux de {shortRevision(head, [pr.head])}. Les contrôles et la relecture portent sur {shortRevision(pr.head!, [head])}.</p>}
+      {crossings && <Crossings {...crossings} />}
       {children ?? (pr && <ToFiles pull={pr} />)}
       {draft}
     </Part>

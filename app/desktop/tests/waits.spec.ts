@@ -691,6 +691,19 @@ for (const [when, leaves] of [
     await expect(view(page)).toBeVisible();
   });
 
+test('An order suspended from its menu gives the focus back to the menu, before its list is read again', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await onSheet(page);
+  const sends = await asks(page, 'Suspendre', 'Demain');
+  const reads = holdRequest('orders');
+  await sends.press('Enter');
+  await expect(ask(page)).toHaveCount(0);
+  await expect(button(page, 'Abandonner…')).toBeDisabled();
+  await expect(button(page, 'Autres actions')).toBeFocused();
+  reads.pass();
+  await expect(button(page, 'Reprendre')).toBeEnabled();
+  await expect(button(page, 'Autres actions')).toBeFocused();
+});
+
 test('A confirmation that answers at once covers the page for 300 ms so a double click does not reach it', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   const rig = await open(page, (board) => void ((board.needsYou.questions.items = []), (board.desktop.chiefFresh = true)), true, true, { now });

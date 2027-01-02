@@ -165,6 +165,22 @@ test('A page that turns round while one writes keeps the box, the words and the 
   await expect(field(page, 1)).toHaveValue('Garde le bon jour.');
 });
 
+test('A field that the turn of the page hides before its line has it again keeps the caret', { tag: '@flow' }, async ({ page }) => {
+  await start(page, ready(), { width: 844, height: 390 });
+  await corrects(page, 9, 'Garde le jour.');
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft');
+  const margin = boxes(page).and(page.locator('[data-level]'));
+  await margin.evaluate((card: HTMLElement) => void (card.style.display = 'none'));
+  await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  /** What the field does as it loses the focus waits for a timer: this one comes after it. */
+  await page.evaluate(() => new Promise((over) => setTimeout(over)));
+  await page.setViewportSize({ width: 390, height: 480 });
+  await expect(margin).toHaveCount(0);
+  await expect(field(page, 1)).toBeFocused();
+  await page.keyboard.type('bon ');
+  await expect(field(page, 1)).toHaveValue('Garde le bon jour.');
+});
+
 test('The day also withholds merge until the corrections leave', { tag: '@flow' }, async ({ page }) => {
   await start(page);
   await corrects(page, 9, 'Garde le jour.');

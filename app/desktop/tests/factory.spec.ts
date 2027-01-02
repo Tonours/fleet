@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { blocks, cases, evidence, halts, only, order, plain, said, factoryPeer } from './factory';
 import { enlarge, pocket, small, unfit } from './phone';
-import { here, open, otherViews, places, projectPage, toProject, visit } from './rig';
+import { here, on, open, otherViews, places, projectPage, toProject, visit } from './rig';
 import { act, agent, lineOf, look, other, part, sheet, step, steps, stepsAre, title, up } from './sheet';
 import { learningStudy, outcome, after as observed } from './factory-learning';
 import type { FullOrder, Improvement, OrderPage, OrderPhase } from '../src/factory';
@@ -152,16 +152,24 @@ const lives: [string, OrderPhase[]][] = [
   ['when ready to merge', ['ready']],
   ['once it is over', ['delivered', 'abandoned']],
 ];
-for (const [when, phases] of lives) {
-  test(`The page of an order and its steps say one thing ${when}`, { tag: '@flow' }, async ({ page }) => {
+/** Each order that is read keeps its place along the top and slows the next one: a page reads no more than these. */
+const most = 14;
+const parts = lives.flatMap(([when, phases]) => {
+  const all = [...cases.entries()].filter(([i]) => phases.includes(every[i].phase));
+  const count = Math.ceil(all.length / most);
+  return Array.from({ length: count }, (_, n) => ({
+    name: count > 1 ? `${when}, ${n + 1} of ${count}` : when, some: all.slice(n * most, (n + 1) * most),
+  }));
+});
+for (const { name, some } of parts) {
+  test(`The page of an order and its steps say one thing ${name}`, { tag: '@flow' }, async ({ page }) => {
     test.slow();
     await start(page, every);
     await toProject(page);
-    for (const [i, { word, now, then, own, act: acts }] of cases.entries()) {
-      if (!phases.includes(every[i].phase)) continue;
+    for (const [i, { word, now, then, own, act: acts }] of some) {
       await projectPage(page).locator(`[data-work=cas-${i}] [data-item]`).click();
       const says = now.replace('Claude', 'Son agent');
-      if (acts === 'Débloquer' || word === 'En pause') {
+      if (acts === 'Débloquer' || word === 'En pause' || word === 'Longue attente') {
         await expect(part(page, says.slice(0, -1)).getByRole('heading', { level: 2 })).toHaveText(says.slice(0, -1));
         const ways = sheet(page).getByRole('list', { name: 'Façons de repartir' });
         await expect(ways.getByRole('listitem').first()).toBeVisible();
@@ -389,8 +397,9 @@ test('While a contested version is checked, no part of its page announces anothe
 });
 
 test('While a version is checked, the step of the review announces what its page does', { tag: '@flow' }, async ({ page }) => {
+  const why = 'Tests runs; awaited since 2026-12-15T05:00:00.000Z';
   const checked = (reviews: Parameters<typeof evidence>[0]): Partial<FullOrder> => ({
-    phase: 'checking', who: 'github', hold: null, action: 'checks.required: Tests runs', evidence: evidence({ 'checks.required': { state: 'waiting', why: 'Tests runs' }, ...reviews }),
+    phase: 'checking', who: 'github', hold: null, action: `checks.required: ${why}`, evidence: evidence({ 'checks.required': { state: 'waiting', why }, ...reviews }),
   });
   const due = { state: 'waiting' as const, why: 'round 2 starts once the required checks pass' };
   await start(page, [
@@ -407,6 +416,9 @@ test('While a version is checked, the step of the review announces what its page
     await expect(review(page, 'Logique')).toContainText('A refund of half a cent is rounded up.');
     await expect(part(page, 'Relecture')).not.toContainText('La relecture s’est arrêtée');
   }
+  const runs = part(page, 'Contrôles').getByRole('list', { name: 'Preuves' });
+  await expect(runs).toContainText('Tests en cours. Attente depuis le');
+  await expect(runs.locator('[data-part=turning]')).toHaveCount(1);
 });
 
 test('A review that is missing since its order was read keeps the other one from being told as the last', { tag: '@flow' }, async ({ page }) => {
@@ -524,6 +536,57 @@ test('An order whose base requires no check says so from its start', { tag: '@fl
   await expect(checks.getByRole('listitem')).toHaveText(['Testsréussi', 'Deploysauté']);
   await expect(checks.locator('.text-destructive')).toHaveCount(0);
   await expect(part(page, 'Contrôles')).toContainText('1 contrôle passé, un autre peut encore arriver');
+});
+
+test('An order names the other work on its files, and says when it could not read it all', { tag: '@flow' }, async ({ page }) => {
+  await start(page, [
+    order('crossed', 'building', now, {
+      title: 'Arrondir la TVA', action: 'its agent builds the change', overlapsOmitted: 2, overlaps: [
+        { kind: 'thread', slug: 'web/tax', number: 8, url: 'https://github.com/acme/web/pull/8', title: 'Refaire la TVA', files: ['src/tax.ts', 'src/total.ts'], moreFiles: 3 },
+        { kind: 'thread', slug: 'web/rates', number: 10, url: 'https://github.com/acme/web/pull/10', title: 'Revoir les taux', files: ['src/rates.ts', 'src/tax.ts'], prFiles: ['src/tax.ts'] },
+        { kind: 'pr', number: 9, url: 'https://github.com/acme/web/pull/9', title: '<b>Totaux</b>', files: ['src/total.ts'] },
+      ],
+    }),
+    order('unknown', 'building', now, { title: 'Exporter en CSV', action: 'its agent builds the change', overlaps: null, overlapsUnknown: ['the open PRs of the repository'] }),
+    order('alone', 'building', now, { title: 'Garder le menu ouvert', action: 'its agent builds the change', overlaps: [] }),
+  ]);
+  const others = part(page, 'Changement').getByRole('region', { name: 'Travaux voisins' });
+  await look(page, 'Arrondir la TVA');
+  await expect(others.getByRole('listitem')).toHaveText([
+    'Refaire la TVA · web/tax · PR #8 : src/tax.ts, src/total.ts et 3 de plus',
+    'Revoir les taux · web/rates : src/rates.ts, src/tax.ts, dont src/tax.ts dans la PR #10',
+    '<b>Totaux</b> · PR #9 : src/total.ts',
+  ]);
+  await expect(others).toContainText('Et 2 de plus.');
+
+  await look(page, 'Exporter en CSV');
+  await expect(others).toHaveText('Fleet n’a pas pu lire tous les autres travaux du dépôt.');
+
+  await look(page, 'Garder le menu ouvert');
+  await expect(act(page)).toContainText('Son agent écrit le code.');
+  await expect(others).toHaveCount(0);
+});
+
+test('Other work that is over leaves an order that cannot be read again', { tag: '@flow' }, async ({ page }) => {
+  const crossed = order('crossed', 'building', now, {
+    title: 'Arrondir la TVA', action: 'its agent builds the change',
+    overlaps: [{ kind: 'pr', number: 8, url: 'https://github.com/acme/web/pull/8', title: 'Refaire la TVA', files: ['src/tax.ts'] }],
+  });
+  await page.clock.install({ time: now });
+  const { chat } = await factory(page, [crossed]);
+  await look(page, 'Arrondir la TVA');
+  const others = part(page, 'Changement').getByRole('region', { name: 'Travaux voisins' });
+  await expect(others.getByRole('listitem')).toHaveText(['Refaire la TVA · PR #8 : src/tax.ts']);
+
+  chat.factory.lost = crossed.id;
+  chat.factory.orders = [{ ...crossed, overlaps: [] }];
+  await page.clock.runFor(41_000);
+  await expect(sheet(page)).toContainText('Le journal et les remarques datent de');
+  await expect(others).toHaveCount(0);
+
+  chat.factory.orders = [{ ...crossed, overlaps: null, overlapsUnknown: ['the open PRs of the repository'] }];
+  await page.clock.runFor(21_000);
+  await expect(others).toHaveText('Fleet n’a pas pu lire tous les autres travaux du dépôt.');
 });
 
 test('A review that refuses a change sends it back to the code', { tag: '@flow' }, async ({ page }) => {
@@ -673,13 +736,15 @@ test('An order to arbitrate names the optional checks that failed before what it
   await factory(page, [{ ...contested, action, pr: { ...contested.pr!, optional } }]);
   await look(page, 'Arrondir la TVA');
   await expect(act(page).getByRole('button', { name: 'Contrôle facultatif en échec : compare, dans Contrôles' })).toHaveAttribute('data-tone', 'attention');
+  const said = act(page).getByText(/(?:Contrôle facultatif en échec : compare|Compare en échec)/);
+  const way = act(page).getByRole('button', { name: 'Aller à l’objection' });
   for (const width of [350, 390, 1280, 1512]) {
     await page.setViewportSize({ width, height: 900 });
-    /** A wider window replaces the short words: what is measured is what this width shows. */
-    const said = act(page).getByText(width < 900 ? /Compare en échec/ : /Contrôle facultatif en échec : compare/);
-    await expect(said).toBeVisible();
-    const [own, sent] = await Promise.all([said, act(page).getByRole('button', { name: 'Aller à l’objection' })].map(async (one) => (await one.boundingBox())!));
-    expect(own.y + own.height <= sent.y || own.x + own.width <= sent.x, `apart from its buttons at ${width} px`).toBe(true);
+    for (const one of [said, way]) await expect(one).toBeVisible();
+    await expect(async () => {
+      const [own, sent] = await Promise.all([said, way].map(async (one) => (await one.boundingBox())!));
+      expect(own.y + own.height <= sent.y || own.x + own.width <= sent.x, `apart from its buttons at ${width} px`).toBe(true);
+    }).toPass();
   }
 });
 
@@ -2333,6 +2398,8 @@ test('Factory learning follows activation and lets the owner correct an evidence
   const save = item.getByRole('button', { name: 'Enregistrer le bilan' });
   await expect(save).toBeDisabled();
   const witness = item.getByRole('button', { name: /ouvrir-le-menu.*web/ });
+  /** The study takes no press for 300 ms once its lists have changed by themselves. */
+  await page.clock.runFor(300);
   await witness.click();
   await expect(witness).toHaveAttribute('aria-pressed', 'true');
   const note = item.getByLabel('Ton constat');
@@ -2807,11 +2874,8 @@ test('Factory learning sends the edited launch once while waiting for the daemon
 });
 
 test('Returning to a started order while focus is in the Chief field does not close it', { tag: '@flow' }, async ({ page }) => {
-  /** On a Mac a field keeps what Option writes: the key leads nowhere from there. */
-  await page.addInitScript(() => {
-    const { userAgent } = navigator;
-    Object.defineProperty(navigator, 'userAgent', { get: () => userAgent.replace(/\([^)]*\)/, '(X11; Linux x86_64)') });
-  });
+  // On a Mac a field keeps Alt and a figure, which write signs there.
+  await on(page, 'X11; Linux x86_64');
   await page.setViewportSize({ width: 1440, height: 900 });
   const { chat, holdRequest } = await factory(page, []);
   await page.getByRole('button', { name: 'Nouveau travail' }).click();

@@ -166,6 +166,11 @@ for (const [what, goes, does] of [
   ['a wheel that turns back by one notch, after a key that led up another box', false, ({ key, wait, turn }) => (key('ArrowUp', 'main'), wait(150), turn(4))],
   ['a key that stays in it', false, ({ key }) => key('Home', 'textarea')],
   ['a key that leads down', false, ({ turn, key }) => (turn(60), key('End', 'textarea'))],
+  ['a wheel that a busy window tells late', true, ({ step, busy, one }) => (step(-60), busy(700), one.went(60))],
+  ...[100, 600].flatMap((ms) => [
+    [`a wheel told after the End key, pressed ${ms} ms later`, false, ({ step, busy, key, one }) => (step(-8), busy(ms), key('End', 'main'), one.went(8))],
+    [`a wheel told after a press, ${ms} ms later`, false, ({ step, busy, press, one }) => (step(-8), busy(ms), press('main'), one.went(8))],
+  ]),
   ['a page that moves by itself', false, ({ one }) => one.went(60)],
 ])
   test(`the owner ${goes ? 'goes' : 'does not go'} up: ${what}`, (t) => {

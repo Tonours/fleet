@@ -651,24 +651,30 @@ test.describe('a phone', () => {
       await lines.scrollIntoViewIfNeeded();
       await expect(lines, 'they fade where they go on').toHaveAttribute('data-after');
       const number = lines.locator('[data-part=number]').last();
-      const { x, y } = (await number.boundingBox())!;
-      const finger = await page.context().newCDPSession(page);
-      const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', left?: number) =>
-        finger.send('Input.dispatchTouchEvent', { type, touchPoints: left ? [{ x: left, y: y + 10 }] : [] });
-      await touch('touchStart', 300);
-      for (const left of [280, 240, 200, 160]) await touch('touchMove', left);
-      await touch('touchEnd');
+      const hand = await finger(page);
       const slid = () => lines.evaluate((el) => el.scrollLeft);
-      await expect.poll(slid).toBeGreaterThan(80);
-      const now = (await number.boundingBox())!;
-      expect([now.x, now.y], 'its number stays').toEqual([x, y]);
+      /** The fold that was just opened can still move its lines: the finger goes again to where they are. */
+      await expect(async () => {
+        await lines.evaluate((el) => (el.scrollLeft = 0));
+        const { x, y } = (await number.boundingBox())!;
+        /** On its own clock: on a busy machine, uneven times throw the lines back to their start once it lifts. */
+        await hand.down({ x: 300, y: y + 10 });
+        await hand.by(0, 4, -140);
+        await hand.up();
+        await expect.poll(slid, { timeout: 1000 }).toBeGreaterThan(80);
+        const now = (await number.boundingBox())!;
+        expect([now.x, now.y], 'its number stays').toEqual([x, y]);
+      }).toPass({ timeout: 10_000 });
       const wide = await page.evaluate(() =>
         [...document.querySelectorAll('html, body, body *')].filter((el) => !el.closest('pre') && el.scrollLeft).map((el) => el.outerHTML.slice(0, 80)),
       );
       expect(wide, 'nothing else slides').toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
-      await lines.evaluate((el) => (el.scrollLeft = el.scrollWidth));
-      await expect(lines, 'their end is there').not.toHaveAttribute('data-after');
+      /** What the finger threw can still slide, and take the place that is given here. */
+      await expect(async () => {
+        await lines.evaluate((el) => (el.scrollLeft = el.scrollWidth));
+        await expect(lines, 'their end is there').not.toHaveAttribute('data-after', { timeout: 500 });
+      }).toPass({ timeout: 10_000 });
     });
 
   test('back on its network, a phone reads again without waiting for a lost answer', { tag: '@flow' }, async ({ page }) => {
@@ -914,12 +920,17 @@ test.describe('two vibrations', () => {
     await expect(list.getByText('Proposition refusée.')).toBeVisible();
     await expect.poll(() => vibrations).toEqual(['confirm', 'confirm']);
 
-    // Expired proposal on p2: stays quiet.
+    // Proposal on p2 that expires once its approval is on its way: stays quiet.
     await list.locator('[data-reference]').first().tap();
-    rig.chat.queue.proposals!.p2.status = 'expired';
-    await list.getByRole('radio', { name: /Approuver/ }).check();
+    const approve = list.getByRole('radio', { name: /Approuver/ });
+    await expect(approve).toBeVisible();
+    await approve.check();
+    const expiry = rig.holdRequest('proposal');
     await list.getByRole('button', { name: 'Approuver…' }).tap();
     await confirm(page, 'Approuver');
+    await expect.poll(expiry.waiting).toBe(true);
+    rig.chat.queue.proposals!.p2.status = 'expired';
+    expiry.pass();
     await expect(list.getByText('Cette proposition a expiré. Rien n’a été décidé.')).toBeVisible();
     expect(vibrations).toEqual(['confirm', 'confirm']);
   });

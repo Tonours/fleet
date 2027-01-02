@@ -235,6 +235,7 @@ export function useActs({ scope, order, listed, offline, recalled, shown = true,
     at: `${cachePrefix(scope)}order:${order.id}:${act}:draft`,
     open: asked?.act === act,
     toggled: () => put((was) => (was?.act === 'over' ? was : undefined)),
+    /** Off until the order is read again, it would lose the focus: what had it before takes it back. */
     back: () => (stopping.current?.disabled ? null : stopping.current),
     off,
     async confirm(reason: string) {

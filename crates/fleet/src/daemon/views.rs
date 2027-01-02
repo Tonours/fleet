@@ -227,16 +227,29 @@ impl Views {
                     && watch.thread.as_deref() == row["thread"].as_str()
             })
             .and_then(|watch| watch.seen.as_ref());
-        let Some((at, seen)) = seen else {
-            return json!({ "is": "unread" });
-        };
-        let (is, thread) = match seen {
-            Seen::Thread(view) => ("shown", Some(view)),
-            Seen::Nothing => ("gone", None),
-            Seen::Cut => ("cut", None),
-        };
-        json!({ "is": is, "at": iso_string(*at), "stale": stale(*at, now), "thread": thread })
+        seen_json(seen, now)
     }
+
+    /// Snapshot of all cached thread views by dispatch id for `desktop-snapshot`.
+    fn by_dispatch(&self, now: i64) -> BTreeMap<String, Value> {
+        self.threads
+            .borrow()
+            .iter()
+            .map(|(id, watch)| (id.clone(), seen_json(watch.seen.as_ref(), now)))
+            .collect()
+    }
+}
+
+fn seen_json(seen: Option<&(i64, Seen)>, now: i64) -> Value {
+    let Some((at, seen)) = seen else {
+        return json!({ "is": "unread" });
+    };
+    let (is, thread) = match seen {
+        Seen::Thread(view) => ("shown", Some(view)),
+        Seen::Nothing => ("gone", None),
+        Seen::Cut => ("cut", None),
+    };
+    json!({ "is": is, "at": iso_string(*at), "stale": stale(*at, now), "thread": thread })
 }
 
 impl Dispatcher {
@@ -344,6 +357,11 @@ impl Dispatcher {
         Ok(held.pop())
     }
 
+    /// Cached remote thread views by dispatch id, owned so they can cross to the board worker.
+    pub fn elsewhere_views(&self, now: i64) -> BTreeMap<String, Value> {
+        self.views.by_dispatch(now)
+    }
+
     /// Adds to `board` what the threads on other machines show, for the owner
     /// alone: an agent would read their notes and questions.
     pub fn show(&self, caller: &Caller, board: &mut Value, now: i64) {
@@ -393,6 +411,7 @@ mod tests {
             thread_state: Some(ThreadState::Working),
             error: None,
             read_at: None,
+            branch: None,
             created_at: String::new(),
             updated_at: String::new(),
         }

@@ -365,7 +365,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
           }
         }, on);
 
-      const dx = -Math.round(vp.width * 0.46);
+      const dx = -Math.round(vp.width * 0.6);
       for (const destIndex of [0, 1]) {
         if (destIndex === 1) {
           // Put the agent tab first so swiping left from Aujourd'hui goes directly to the agent.

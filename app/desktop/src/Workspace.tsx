@@ -1122,8 +1122,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     flushSync(() => {
       uncover();
       setDialog(undefined);
-      setProjectName(name);
       go('project', searched && unchecked, true, undefined, linked, name);
+      setProjectName(name);
     });
     dayPage('project')?.scrollTo(0, 0);
   }
@@ -1433,9 +1433,10 @@ export const Workspace = memo(function Workspace(props: Props) {
       const prev = behind.at(-2) ?? { space: 'day' as const };
       const { space: to, tab: next, project: prevProject, finished: prevFinished } = prev;
       const kept = to === 'agent' && pages.leads;
+      go(to, false, true, next, kept, prevProject);
+      /** After the move, which can draw at once what is still on its way: drawn there, it would come before the move is known, and nothing would take the focus. */
       if (to === 'project' && prevProject !== undefined) setProjectName(prevProject);
       if (to === 'finished' && prevFinished !== undefined) setFinishedProject(prevFinished);
-      go(to, false, true, next, kept, prevProject);
       if (leaving?.exchange && isSheet(to)) setExchange(true);
       if (to === 'order') setLed((was) => (was?.starts && was !== begun && was.id === inHand.find(next)?.order ? was : undefined));
       setTrail(kept ? behind.slice(0, -2) : behind.slice(0, -1));

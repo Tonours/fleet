@@ -810,6 +810,31 @@ test('Project focus lands on title on fresh open and restores cleanly on project
   await expect(projectPage(page).getByRole('heading', { level: 1 })).toBeFocused();
 });
 
+test('Escape pressed as a project has just opened gives the focus to the title of the one before', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (b) => {
+    b.needsYou.questions = { items: [], more: 0 };
+  }, true, true, {
+    now,
+    prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, projects: ['web', 'api'], orders: [] }),
+  });
+  await toProject(page, 'web');
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('dialog', { name: 'Rechercher' });
+  await search.getByRole('searchbox').fill('api');
+  /** In the task where its title takes the focus: a key sent from here would come once the page is drawn whole. */
+  await page.evaluate(() =>
+    addEventListener('focusin', function early({ target }) {
+      if (!(target instanceof HTMLElement && target.matches('[data-part=project] h1'))) return;
+      removeEventListener('focusin', early);
+      queueMicrotask(() => target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+    }),
+  );
+  await search.getByRole('group', { name: 'Projets' }).getByRole('option', { name: /api/ }).click();
+  const title = projectPage(page).getByRole('heading', { level: 1 });
+  await expect(title).toHaveText('web');
+  await expect(title).toBeFocused();
+});
+
 test('Trail keeps the project name across agent pages and search hops', { tag: '@flow' }, async ({ page }) => {
   const member: Member = {
     id: 'timp',

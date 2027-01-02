@@ -917,10 +917,10 @@ test.describe('two vibrations', () => {
     await expect(list.getByText('Proposition refusée.')).toBeVisible();
     await expect.poll(() => vibrations).toEqual(['confirm', 'confirm']);
 
-    // Expired proposal on p2: stays quiet.
+    // Expired proposal on p2, once it is open: stays quiet.
     await list.locator('[data-reference]').first().tap();
-    rig.chat.queue.proposals!.p2.status = 'expired';
     await list.getByRole('radio', { name: /Approuver/ }).check();
+    rig.chat.queue.proposals!.p2.status = 'expired';
     await list.getByRole('button', { name: 'Approuver…' }).tap();
     await confirm(page, 'Approuver');
     await expect(list.getByText('Cette proposition a expiré. Rien n’a été décidé.')).toBeVisible();

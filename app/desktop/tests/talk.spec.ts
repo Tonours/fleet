@@ -1127,6 +1127,23 @@ for (const change of ['pause', 'offline', 'late', 'decision'] as const) {
   });
 }
 
+test('A line that comes over the page before its scroll is told moves nothing that is read', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  const rig = await open(page, undefined, true, true);
+  seedMessages(rig.chat, 20);
+  await rig.refresh();
+  const row = page.locator('[data-part=message]').nth(7);
+  // In one task: the browser tells of the scroll in the next frame, before it tells of the sizes.
+  const y = await row.evaluate((el) => {
+    el.scrollIntoView({ block: 'start' });
+    const { top } = el.getBoundingClientRect();
+    document.querySelector<HTMLElement>('[data-part=late]')!.style.height = '41px';
+    return top;
+  });
+  await afterWorkspaceResize(page);
+  expect(Math.abs((await row.boundingBox())!.y - y)).toBeLessThan(2);
+});
+
 test('A timezone change updates conversation dates on an otherwise identical poll', { tag: '@flow' }, async ({ page }) => {
   const session = await page.context().newCDPSession(page);
   await session.send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Paris' });

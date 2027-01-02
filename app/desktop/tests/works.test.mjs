@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { observedAgents } from '../src/agents.ts';
 import { present } from '../src/board.ts';
 import { waitingList } from '../src/waiting.ts';
-import { aloneOf, dayOf, gestures, haltOf, holding, onMachine, sheetQuestionsOf, titleOf, worksIn } from '../src/works.ts';
+import { aloneOf, dayOf, gestures, haltOf, holding, inTerminal, onMachine, sheetQuestionsOf, titleOf, worksIn } from '../src/works.ts';
 import { cases, halts, order as made } from './factory.ts';
 
 const at = '2026-12-24T10:00:00Z';
@@ -345,6 +345,22 @@ test('an agent that nobody frees waits for its owner, one that rests does not', 
     ['running', 'resting', 'resting'],
   ]);
   assert.deepEqual(day.waits.map(({ since }) => since), [ago(20), ago(14), undefined, undefined, undefined]);
+});
+
+test('a placed work takes no request of this machine, and none of its terminals', () => {
+  const placed = (edit) => agent('relecteur', { remote: true, session: null, pane: null, base: 'Working', ...edit });
+  const day = read({
+    members: [placed()],
+    needs: {
+      proposals: [{ id: 'p', agent: 'relecteur', summary: 'Publier' }],
+      questions: [ask('ancienne', 'portail/relecteur')],
+    },
+  });
+  assert.deepEqual(day.going.map(({ key }) => key), ['relecteur']);
+  const [blocked] = read({ members: [placed({ pane: pane('blocked'), fact: 'Pane blocked', base: 'Pane blocked' })] }).waits;
+  assert.equal(blocked.word, 'Bloqué ailleurs');
+  assert.equal(inTerminal(blocked), false);
+  assert.deepEqual(read({ members: [placed({ base: 'Answer question' })] }).waits, []);
 });
 
 test('what is over is not in the day', () => {

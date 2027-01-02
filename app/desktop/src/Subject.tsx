@@ -48,6 +48,9 @@ import { Withdrawn } from './Withdrawn';
 import type { ChatReference } from './writing';
 
 const gone = 'Cette activité a changé ou ne figure plus dans le dernier relevé. Aucune autre session n’a été substituée.';
+const remoteNotice = 'Ce travail continue sur une autre machine : tu peux seulement le lire d’ici.';
+const remoteBlocked = 'Son terminal attend une réponse sur une autre machine : elle ne peut pas partir d’ici.';
+const remoteEnded = 'Ce travail s’est terminé sur une autre machine : tu peux seulement le lire d’ici.';
 
 interface Props extends Place {
   scope: Scope;
@@ -589,14 +592,21 @@ export const Subject = memo(
     const member = board.desktop.missions
       .find(({ id }) => id === agent?.missionId)
       ?.members.find(({ id, generation }) => id === agent?.memberId && generation === agent.generation);
-    const target = targetOf(scope, agent);
+    const remote = !!(member?.remote ?? agent?.remote);
+    const target = remote ? null : targetOf(scope, agent);
     const finished = !!item?.finished;
     const stopped =
       agent && !item
         ? gone
-        : target
-          ? undefined
-          : 'Discussion indisponible pour ce fil sur cet hôte.';
+        : remote
+          ? finished
+            ? remoteEnded
+            : member?.pane?.state === 'blocked'
+              ? remoteBlocked
+              : remoteNotice
+          : target
+            ? undefined
+            : 'Discussion indisponible pour ce fil sur cet hôte.';
     /** Through an outage or a pause one goes on writing: only the sending waits. */
     const writable = !!target && stopped !== gone && !finished;
     const live = writable;
@@ -626,14 +636,14 @@ export const Subject = memo(
         });
     }, [live]);
 
-    const own = waits?.question && !watchdog(waits.question.text) ? waits.question : null;
+    const own = !remote && waits?.question && !watchdog(waits.question.text) ? waits.question : null;
     const asked = own ? { id: own.id ?? waits!.key, text: own.text, at: own.createdAt } : null;
     const pull = member && seenPull(member, board);
 
     /** What became of the last « Ouvrir son terminal ». */
     const [told, tell] = useState('');
     if (told && !shows) tell('');
-    const session = item?.exactRef?.session;
+    const session = remote ? null : item?.exactRef?.session;
     const jump = async (session: string) => {
       tell('');
       try {
@@ -643,7 +653,7 @@ export const Subject = memo(
         tell(reason === 'rejected' ? 'Cet agent n’a pas de terminal ouvert.' : 'Son terminal n’a pas pu être affiché.');
       }
     };
-    const act = respond ?? (finished ? talk : writable ? enter : undefined);
+    const act = remote ? undefined : (respond ?? (finished ? talk : writable ? enter : undefined));
 
     return (
       <Page
@@ -684,14 +694,14 @@ export const Subject = memo(
           className="column scroller min-h-0 flex-1 overscroll-contain [overflow-anchor:none]"
         >
           <div className="flex min-h-full flex-col">
-            {item && !finished && !asked && (
+            {item && !finished && !asked && !remote && (
               <Silent scope={scope} member={member} offline={roster.stale} onSent={onSent} />
             )}
             <Exchange
               key={JSON.stringify(target)}
               scope={scope}
               target={target}
-              pull={pull}
+              pull={remote ? undefined : pull}
               name={name}
               moved={member ? movement(member) : ''}
               shown={shows}
@@ -699,8 +709,8 @@ export const Subject = memo(
               often={!finished}
               asked={asked}
               brought={false}
-              respond={respond}
-              talk={talk}
+              respond={remote ? undefined : respond}
+              talk={remote ? undefined : talk}
               reference={reference}
               onReferenced={onReferenced}
               stopped={stopped}
@@ -728,6 +738,7 @@ export const Subject = memo(
                   opens={ultra ? Infinity : wide ? 1 : 0}
                   active={shows && (!walked || stayed)}
                   corrects={writable && !!board.desktop.agentSend && !!item?.hears}
+                  noCorrections={remote}
                   title={title}
                 />
               )}

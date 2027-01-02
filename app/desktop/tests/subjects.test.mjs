@@ -85,6 +85,14 @@ test('an agent that two missions share has one row, which opens neither', () => 
   assert.deepEqual(groups[0].rows.map(({ id, agent }) => [id, agent?.memberId]), [['export', undefined], ['photo', 'photo']]);
 });
 
+test('a placed work whose terminal is not read goes on, unless no agent runs there', () => {
+  const placed = (edit) => agent('loin', { remote: true, session: null, pane: null, base: 'Working', ...edit });
+  assert.deepEqual(stands(placed()), ['Au travail', 'Actif au relevé']);
+  assert.deepEqual(stands(placed({ state: 'sleeping', fact: 'Sleeping', base: 'Sleeping' })), ['En pause', 'En veille']);
+  assert.equal(stands(placed({ fact: 'No agent running', base: 'No agent running' }))[0], 'Sans activité');
+  assert.equal(stands(placed({ remote: false }))[0], 'Sans activité');
+});
+
 test('the groups keep their order, and an empty one has no title', () => {
   const missions = alone(
     agent('rest', { state: 'sleeping', pane: null, fact: 'Sleeping' }),

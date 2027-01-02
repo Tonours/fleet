@@ -104,7 +104,7 @@ export function OutagePage({
               </h2>
               <p className="m-0 text-sm text-pretty text-foreground">
                 {!outage.file && 'L’erreur\u00a0: '}
-                <code>{outage.file ?? outage.failure}</code>
+                <code className="text-fact/5">{outage.file ?? outage.failure}</code>
                 {outage.file && ' n’est plus là'}. Les agents se servent de cette commande à chaque étape. Sans elle, tout ce qu’ils veulent lancer est refusé, et Fleet ne les réveille
                 plus.
               </p>

@@ -34,6 +34,8 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
   const follows = useRef<boolean>(undefined);
   /** It was asked for, and the view is still to get there: a hidden box does once it shows. */
   const sent = useRef(false);
+  /** Where its end was when the view was last placed: a scroll can read what grew before the view follows it. */
+  const placed = useRef(0);
   const [owner] = useState(hand);
   /** Keeps it as long as it was while it changes. */
   const support = useRef<ReturnType<typeof strut>>(undefined);
@@ -123,7 +125,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     /** They came back to the end, as it was or as it is, and that event is still to come. */
     if (follows.current === false && up < 0 && (left() < 48 || Math.abs(ended - el.scrollTop) < 48)) follows.current = true;
     /** Nothing came, and the owner has just gone up a little: that first step is theirs, and takes them no further. */
-    const same = !sent.current && !owner.holds && comes.current === undefined && from <= top && end() === ended;
+    const same = !sent.current && !owner.holds && comes.current === undefined && from <= top && end() === placed.current;
     if (follows.current && !same) {
       const to = goal();
       sent.current = false;
@@ -157,6 +159,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     if (comes.current !== undefined) asked.current = undefined;
     comes.current = undefined;
     read();
+    placed.current = end();
   };
 
   useLayoutEffect(() => hold());

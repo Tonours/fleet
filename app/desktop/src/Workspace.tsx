@@ -2820,6 +2820,7 @@ export const Workspace = memo(function Workspace(props: Props) {
           : stand.space === 'order'
             ? (inHand.find(stand.tab)?.name ?? spaces.order)
             : spaces[stand.space];
+  const projectOfStand = (stand?: Stand & { project?: string }) => (stand?.space === 'project' ? stand.project : undefined);
   const members = d.missions.flatMap((mission) => mission.members);
   const memberOfOrder = (one: OrderRow): Member | undefined => {
     const id = one.threadId ?? threadOf(`${one.project}/${one.slug}`, d.missions) ?? undefined;
@@ -3128,6 +3129,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               toNew={ownProjects ? () => toNewWork(true) : undefined}
               up={behind.at(-1)?.linked ? stepBack : undefined}
               upLabel={labelOfStand(behind.at(-2))}
+              upProject={projectOfStand(behind.at(-2))}
               onward={{
                 next: upNext && {
                   key: upNext.key,

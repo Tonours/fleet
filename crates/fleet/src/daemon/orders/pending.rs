@@ -205,32 +205,33 @@ impl Orders {
         let Some(said) = kept.body["head"].as_str().filter(|head| *head != pull.head) else {
             return Ok(());
         };
-        let behind = ["merge-base", "--is-ancestor", &pull.head, said];
-        if self.git(&order.repo, &behind).await.is_ok() {
+        // A git that cannot tell says nothing either: the words wait for their time.
+        if self.is_ancestor(&order.repo, &pull.head, said).await == Some(false) {
+            self.drop_seen(&order, &facts, kept, &moved(&pull.head, said))?;
+        }
+        Ok(())
+    }
+
+    /// Drops `kept`, which no longer holds for `order` as it was read with `facts`, and wakes
+    /// its agent for another. What moved since leaves it as it is.
+    fn drop_seen(
+        &self,
+        order: &Order,
+        facts: &[OrderFact],
+        kept: &OrderFact,
+        why: &str,
+    ) -> CallResult<()> {
+        if !drop_kept(&self.storage, order, facts, kept, why)? {
             return Ok(());
         }
-        // Git took its time: the PR can have been seen at that commit again. The order as it
-        // was before is what the drop is written against.
-        if !drop_kept(
-            &self.storage,
-            &order,
-            &facts,
-            kept,
-            &moved(&pull.head, said),
-        )? {
-            return Ok(());
-        }
-        self.tell_dropped(&order, &self.storage.order_facts(id)?)
+        self.tell_dropped(order, &self.storage.order_facts(&order.id)?)
     }
 
     /// Drops a submission that no longer holds, and wakes its agent for another.
     fn give_back(&self, id: &str, dropped: &OrderFact, why: &str) -> CallResult<()> {
         let order = self.known(id)?;
         let facts = self.storage.order_facts(id)?;
-        if !drop_kept(&self.storage, &order, &facts, dropped, why)? {
-            return Ok(());
-        }
-        self.tell_dropped(&order, &self.storage.order_facts(id)?)
+        self.drop_seen(&order, &facts, dropped, why)
     }
 
     /// Wakes the agent of a submission that was dropped, once. The record of the drop is

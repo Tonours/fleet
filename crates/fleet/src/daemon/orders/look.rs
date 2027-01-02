@@ -7,7 +7,10 @@ use super::rest::Rest;
 use crate::daemon::gh::{self, Limit};
 use crate::daemon::reviews::ORIGIN;
 use crate::daemon::threads::env_with_gh;
-use crate::harness::run::{ReadCommandOptions, read_command, read_command_up_to};
+use crate::exec::{ExecError, ExecOptions, exec_file};
+use crate::harness::run::{
+    READ_COMMAND_BYTES, ReadCommandOptions, read_command, read_command_up_to,
+};
 use crate::json::sha256_hex;
 use crate::storage::db::Order;
 use crate::time::{now_ms, parse_ms};
@@ -1146,6 +1149,28 @@ impl Orders {
             ..ReadCommandOptions::default()
         };
         read_command(&self.git, &args, TIMEOUT_MS, Some(&options)).await
+    }
+
+    /// Whether `commit` descends from `ancestor`, or is it. `None` when git did not say: it
+    /// timed out, did not start, or does not have one of them.
+    pub(super) async fn is_ancestor(
+        &self,
+        repo: &str,
+        ancestor: &str,
+        commit: &str,
+    ) -> Option<bool> {
+        let args = ["-C", repo, "merge-base", "--is-ancestor", ancestor, commit];
+        let options = ExecOptions {
+            timeout_ms: TIMEOUT_MS,
+            max_buffer: READ_COMMAND_BYTES,
+            cwd: Some(PathBuf::from(repo)),
+            ..ExecOptions::default()
+        };
+        match exec_file(&self.git, &args.map(String::from), &options).await {
+            Ok(_) => Some(true),
+            Err(ExecError::Exited { code: Some(1), .. }) => Some(false),
+            Err(_) => None,
+        }
     }
 
     async fn holds(&self, repo: &str, commit: &str) -> bool {

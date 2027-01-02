@@ -9974,6 +9974,52 @@ fn a_sweep_that_sees_the_pr_at_another_commit_drops_the_kept_words_before_their_
     });
 }
 
+impl Line {
+    /// Has `git` run `does` first when it compares a commit with the one of the folder.
+    fn git_compares(&self, does: &str) {
+        let script = format!(
+            "#!/bin/sh\ncase \"$*\" in *merge-base*' {}')\n{does};;\nesac\nexec '{}' \"$@\"\n",
+            self.head(),
+            git_path()
+        );
+        let git = Path::new(&self.env.dir).join("git");
+        std::fs::write(&git, script).expect("script");
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&git, mode).expect("mode");
+    }
+}
+
+#[test]
+fn a_git_that_cannot_tell_is_no_proof_that_the_pr_moved() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        line.keeps(&line.orders(), "all pass").await;
+        let asked = Path::new(&line.env.dir).join("compared");
+        let at = line.made.commit("other");
+        let mut pull = line.pull(|_| {});
+        pull["headRefOid"] = json!(at);
+        pull["commits"]["nodes"][0]["commit"]["oid"] = json!(at);
+        for fails in ["exit 128", "kill -9 $$"] {
+            line.git_compares(&format!(": > '{}'\n{fails}", asked.display()));
+            line.answer(&[pull.clone()]);
+            let orders = line.orders();
+            orders.sweep().await.expect("sweep");
+            std::fs::remove_file(&asked).expect("git was asked");
+            assert!(line.facts("dropped").is_empty(), "{fails}");
+            assert!(line.dropped().is_empty(), "{fails}");
+            let status = orders.status(&line.thread()).expect("status");
+            assert_eq!(status["submission"]["state"], "pending", "{fails}");
+        }
+        // The next look asks again, and git says that it moved.
+        std::fs::remove_file(Path::new(&line.env.dir).join("git")).expect("git is back");
+        line.answer(&[pull]);
+        line.orders().sweep().await.expect("sweep");
+        assert_eq!(line.facts("dropped").len(), 1);
+        assert_eq!(line.dropped().len(), 1);
+    });
+}
+
 #[test]
 fn a_pr_seen_back_at_the_kept_commit_while_git_answers_drops_nothing() {
     run(async {
@@ -9982,16 +10028,11 @@ fn a_pr_seen_back_at_the_kept_commit_while_git_answers_drops_nothing() {
         let other = line.orders();
         line.keeps(&other, "all pass").await;
         let [taken, over] = line.barrier();
-        let script = format!(
-            "#!/bin/sh\ncase \"$*\" in *--is-ancestor*)\n: > '{}'\nn=0\nwhile [ ! -e '{}' ] && [ $n -lt 1000 ]; do sleep 0.02; n=$((n+1)); done;;\nesac\nexec '{}' \"$@\"\n",
+        line.git_compares(&format!(
+            ": > '{}'\nn=0\nwhile [ ! -e '{}' ] && [ $n -lt 1000 ]; do sleep 0.02; n=$((n+1)); done",
             taken.display(),
-            over.display(),
-            git_path()
-        );
-        let slow = Path::new(&line.env.dir).join("git");
-        std::fs::write(&slow, script).expect("script");
-        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-        std::fs::set_permissions(&slow, mode).expect("mode");
+            over.display()
+        ));
         let orders = line.orders();
 
         let at = line.made.commit("other");

@@ -279,7 +279,8 @@ for (const what of ['a field', 'an answer'])
       else [...main.querySelectorAll<HTMLElement>('[data-part=message]')].at(-1)!.style.paddingBottom = '60px';
       return main.scrollHeight - before;
     }, what === 'a field');
-    expect(grown).toBeGreaterThanOrEqual(48);
+    /** Two more lines of the field, 22 px each. */
+    expect(grown).toBeGreaterThanOrEqual(44);
     await expect.poll(() => fromEnd(page)).toBeLessThan(2);
   });
 

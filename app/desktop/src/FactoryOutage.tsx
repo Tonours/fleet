@@ -72,7 +72,7 @@ export function OutagePage({
             <h1
               ref={heading}
               tabIndex={-1}
-              className="mt-1 mb-0 text-2xl font-semibold tracking-tight text-balance text-foreground outline-none phone:text-[1.375rem]"
+              className="mt-1 mb-0 text-title text-balance text-foreground outline-none"
               onKeyDown={(e) => {
                 if (e.key !== 'Enter' || e.repeat || !write) return;
                 e.preventDefault();
@@ -82,7 +82,7 @@ export function OutagePage({
               {outage ? 'La commande de Fleet ne se lance plus' : recovered ? 'La commande de Fleet répond de nouveau' : 'La commande de Fleet'}
             </h1>
             {outage && (
-              <p className="mt-0.5 mb-0 text-base text-muted-foreground">
+              <p className="mt-0.5 mb-0 text-sm text-muted-foreground">
                 <span className="font-medium text-foreground">En panne</span> {dated('depuis', outage.since, now)}
               </p>
             )}
@@ -99,10 +99,10 @@ export function OutagePage({
               La commande de Fleet ne se lance plus.
             </p>
             <section aria-labelledby="outage-cause" className="grid min-w-0 gap-2">
-              <h2 id="outage-cause" className="m-0 text-base font-semibold text-foreground">
+              <h2 id="outage-cause" className="m-0 text-sm font-semibold text-foreground">
                 {outage.file ? 'Son fichier a disparu' : 'Elle échoue'}
               </h2>
-              <p className="m-0 text-base text-pretty text-foreground">
+              <p className="m-0 text-sm text-pretty text-foreground">
                 {!outage.file && 'L’erreur\u00a0: '}
                 <code>{outage.file ?? outage.failure}</code>
                 {outage.file && ' n’est plus là'}. Les agents se servent de cette commande à chaque étape. Sans elle, tout ce qu’ils veulent lancer est refusé, et Fleet ne les réveille
@@ -110,10 +110,10 @@ export function OutagePage({
               </p>
             </section>
             <section aria-labelledby="outage-ways" className="grid min-w-0 gap-3">
-              <h2 id="outage-ways" className="m-0 text-base font-semibold text-foreground">
+              <h2 id="outage-ways" className="m-0 text-sm font-semibold text-foreground">
                 {outage.file ? 'Remets-le en place' : 'Répare-la'}
               </h2>
-              <p className="m-0 text-base text-pretty text-foreground">
+              <p className="m-0 text-sm text-pretty text-foreground">
                 {outage.file && 'Si un antivirus l’a retiré, autorise d’abord ce fichier, sinon il l’enlèvera encore. '}
                 {known ? `Lance sur ${where}\u00a0:` : `Lance sur ${where} la commande de ton installation\u00a0:`}
               </p>
@@ -125,16 +125,16 @@ export function OutagePage({
                       {location && `, ${location}`}
                     </span>
                     <span className="flex max-w-full items-center gap-1">
-                      <code className="min-w-0 overflow-x-auto rounded-md bg-secondary px-3 py-2 text-sm select-all">{command}</code>
+                      <code className="min-w-0 overflow-x-auto rounded-md bg-secondary px-3 py-2 text-fact/5 select-all">{command}</code>
                       {copies && <CopyButton compact value={command} label={`Copier la commande\u00a0: ${name.toLowerCase()}`} />}
                     </span>
                   </li>
                 ))}
               </ul>
-              <p className="m-0 text-base text-muted-foreground">Fleet réessaie tout seul, et reprend ces ordres dès que la commande répond.</p>
+              <p className="m-0 text-sm text-muted-foreground">Fleet réessaie tout seul, et reprend ces ordres dès que la commande répond.</p>
             </section>
             <section aria-labelledby="outage-held" className="grid min-w-0 gap-2 border-t border-border pt-4">
-              <h2 id="outage-held" className="m-0 text-base font-semibold text-foreground">
+              <h2 id="outage-held" className="m-0 text-sm font-semibold text-foreground">
                 Ceux qui l’attendent
               </h2>
               <ul className="m-0 grid min-w-0 list-none gap-1 p-0">
@@ -156,7 +156,7 @@ export function OutagePage({
             </section>
           </>
         ) : (
-          <p className="m-0 text-base text-muted-foreground">
+          <p className="m-0 text-sm text-muted-foreground">
             {recovered ? 'Elle se lance de nouveau. Chaque travail qui l’attendait repart tout seul.' : 'Plus aucun travail ne l’attend.'}
           </p>
         )}

@@ -1041,6 +1041,8 @@ test('The way back lasts as long as its line, which stops while one is on it', {
   const line = undo(page).locator('i');
   const is = () => line.evaluate((one) => one.getAnimations()[0].playState);
   await withdraws(page, 1);
+  /** The line opens where the act was pressed: the pointer leaves it. */
+  await page.mouse.move(0, 0);
   await expect.poll(is).toBe('running');
   await undo(page).hover();
   await expect.poll(is).toBe('paused');

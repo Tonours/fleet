@@ -78,7 +78,7 @@ export function Lead({ name, whole, open, subject, says, facts, asked, over, ent
     tabIndex: -1,
     'data-enter': enters ? '' : undefined,
     className:
-      'm-0 mt-1.5 max-w-(--answers) min-w-0 text-2xl font-semibold tracking-[-0.02em] text-balance wrap-anywhere text-foreground first:mt-0',
+      'm-0 mt-1.5 max-w-(--answers) min-w-0 text-title text-balance wrap-anywhere text-foreground first:mt-0',
   };
   const sentence = (
     <>

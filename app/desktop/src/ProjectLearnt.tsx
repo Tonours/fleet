@@ -184,7 +184,7 @@ export function ProjectLearnt({
                 <ul className="m-0 grid list-none gap-7 p-0">
                   {own.map((one) => (
                     <li key={one.id} className="grid min-w-0 gap-2 text-sm/5">
-                      <h5 className="m-0 text-base font-medium text-balance">{one.title}</h5>
+                      <h5 className="m-0 text-sm font-medium text-balance">{one.title}</h5>
                       <p className="m-0 max-w-[70ch] whitespace-pre-line text-foreground">{one.cause}</p>
                       <Comparison one={one} />
                       <Reason one={one} study={study} />

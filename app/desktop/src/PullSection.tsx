@@ -876,7 +876,7 @@ export function PullSection({
     >
       {!holder && (
         <div className="flex items-center gap-3 px-(--inset) pt-4">
-          <h3 id={heading} className="m-0 shrink-0 text-base font-semibold">
+          <h3 id={heading} className="m-0 shrink-0 text-sm font-semibold">
             PR {pull.number}
           </h3>
           <p className="m-0 flex min-w-0 items-center gap-2 text-sm">

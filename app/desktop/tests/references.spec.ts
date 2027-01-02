@@ -367,8 +367,8 @@ test('Readable transcript and motion preferences on a wide window', { tag: '@com
   rig.chat.turns[0].reply = 'Une réponse.\n\nUn autre paragraphe avec PRD-101.';
   await rig.refresh();
   const text = page.locator('[data-part=message] .reading-copy p').last();
-  await expect(text).toHaveCSS('font-size', '16px');
-  await expect(text).toHaveCSS('line-height', '24px');
+  await expect(text).toHaveCSS('font-size', '14px');
+  await expect(text).toHaveCSS('line-height', '22px');
   await expect(text.getByRole('link')).toHaveCSS('transition-duration', '0s');
   await page.setViewportSize({ width: 2560, height: 1440 });
   const list = await every(page);

@@ -77,7 +77,7 @@ export function PullsDialog({
   const { at: now } = usePoll();
   const title = pulls.length === 1 ? 'PR qui a bougé' : 'PR qui ont bougé';
   return (
-    <Dialog label={title} header={<h1 className="m-0 text-base font-semibold">{title}</h1>} close={close} dismissible>
+    <Dialog label={title} header={<h1 className="m-0 text-lead font-semibold">{title}</h1>} close={close} dismissible>
       <ul className="-mx-(--inset) -mt-3 mb-0 list-none p-0 [--inset:min(1rem,5vw)]">
         {pulls.map((pull) => {
           const open = openPull?.(pull);

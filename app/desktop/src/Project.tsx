@@ -90,7 +90,7 @@ export function Project({ open, closed, active = true, heading, strip, back, bac
         <header className="flex items-start justify-between gap-4 pb-4">
           <div>
             <p className="fact">{studyOnly ? 'Amélioration continue' : 'Projet'}</p>
-            <h1 ref={heading} tabIndex={-1} className="mt-1 mb-0 text-2xl font-semibold tracking-tight outline-none phone:text-[1.375rem]">
+            <h1 ref={heading} tabIndex={-1} className="mt-1 mb-0 text-title outline-none">
               {studyOnly ? 'Analyse des traces' : project}
             </h1>
           </div>

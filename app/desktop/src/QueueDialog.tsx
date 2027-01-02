@@ -109,7 +109,7 @@ function Exact({ scope, selection }: { scope: Scope; selection: QueueSelection }
   const known = ids.filter((id) => !id.startsWith('group:'));
   return (
     <section aria-label="Détail exact" className="grid gap-4">
-      <h2 tabIndex={-1} data-part="exact" className="m-0 text-base/6 font-semibold">
+      <h2 tabIndex={-1} data-part="exact" className="m-0 text-sm font-semibold">
         {kinds[row.kind].title}
       </h2>
       <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm/5">
@@ -127,7 +127,7 @@ function Exact({ scope, selection }: { scope: Scope; selection: QueueSelection }
             : `L’éditeur de décision n’est pas disponible ici. Ouvre Fleet sur ${host}.`}
         </p>
         {known.map((id) => (
-          <code key={id} className="rounded-md bg-secondary px-3 py-2 text-sm select-all">
+          <code key={id} className="rounded-md bg-secondary px-3 py-2 text-fact/5 select-all">
             {`fleet context ${option} ${id}`}
           </code>
         ))}

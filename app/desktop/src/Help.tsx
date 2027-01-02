@@ -68,7 +68,7 @@ export function Help({ dialogue = true, orders = false, close }: { dialogue?: bo
   return (
     <Dialog
       label="Raccourcis"
-      header={<h1 className="m-0 text-base font-semibold">Raccourcis</h1>}
+      header={<h1 className="m-0 text-lead font-semibold">Raccourcis</h1>}
       close={close}
       className="w-[min(94vw,40rem)]"
     >

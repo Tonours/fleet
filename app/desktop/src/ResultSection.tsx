@@ -112,7 +112,7 @@ function DemoLink({ url }: { url: string }) {
   const { item, activate, failure } = useWebLink(url);
   if (!item) {
     return (
-      <span role="status" className="px-2 py-1 text-[0.78125rem]/4.5 text-muted-foreground">
+      <span role="status" className="px-2 py-1 text-fact text-muted-foreground">
         Adresse de démo refusée
       </span>
     );
@@ -123,7 +123,7 @@ function DemoLink({ url }: { url: string }) {
         variant="ghost"
         role="link"
         title={item.url}
-        className="max-w-full min-w-0 px-2 py-1 text-[0.78125rem]/4.5 font-normal phone:min-h-11"
+        className="max-w-full min-w-0 px-2 py-1 text-fact font-normal phone:min-h-11"
         onClick={activate}
       >
         <span className="shrink-0">Essayer la démo</span>
@@ -891,7 +891,7 @@ export function ResultSection({
                 {!scope.disabled && (
                   <Button
                     variant="link"
-                    className="border-0 p-0 text-[0.78125rem]/4.5 text-foreground"
+                    className="border-0 p-0 text-fact text-foreground"
                     onClick={() => setReloadSeq((n) => n + 1)}
                   >
                     Réessayer
@@ -1041,7 +1041,7 @@ export function ResultSection({
                 {!scope.disabled && (
                   <Button
                     variant="link"
-                    className="border-0 p-0 text-[0.78125rem]/4.5 text-foreground"
+                    className="border-0 p-0 text-fact text-foreground"
                     onClick={() => setReloadSeq((n) => n + 1)}
                   >
                     Réessayer

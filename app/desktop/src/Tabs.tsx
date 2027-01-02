@@ -522,7 +522,7 @@ export function ThumbTabs({ day, hands, apart, lit, open, close, leave, create, 
           label="Travaux ouverts"
           header={
             <>
-              <h1 className={cn('m-0 text-base font-semibold', undo.told && 'sr-only')}>Travaux ouverts</h1>
+              <h1 className={cn('m-0 text-lead font-semibold', undo.told && 'sr-only')}>Travaux ouverts</h1>
               <UndoHere undo={undo} says="Onglet fermé" />
             </>
           }

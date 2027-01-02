@@ -487,7 +487,7 @@ export function DraftChange({
           className="draft-change draft-standalone"
         >
           <div className="draft-offer">
-            <h3 id={headingId} className="m-0 text-base font-semibold text-foreground">
+            <h3 id={headingId} className="m-0 text-sm font-semibold text-foreground">
               Brouillon
             </h3>
             <p className="m-0 text-sm text-muted-foreground">
@@ -600,7 +600,7 @@ export function DraftChange({
     >
       <div data-target="draft-head" className="draft-head">
         <div className="draft-title-row">
-          <h3 ref={headingRef} id={headingId} tabIndex={-1} className="m-0 text-base font-semibold text-foreground outline-none">
+          <h3 ref={headingRef} id={headingId} tabIndex={-1} className="m-0 text-sm font-semibold text-foreground outline-none">
             Brouillon
           </h3>
           {data?.uncommitted && (

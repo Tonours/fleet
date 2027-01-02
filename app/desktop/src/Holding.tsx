@@ -98,7 +98,7 @@ function Seen({ says, url, open }: { says: string; url?: string; open?: () => vo
   if (!leads) return <p data-part="seen">{says}</p>;
   return (
     <div data-part="seen">
-      <Button variant="link" role={url ? 'link' : undefined} className="gap-1 border-0 p-0 text-left text-[0.78125rem]/4.5 font-normal" onClick={leads}>
+      <Button variant="link" role={url ? 'link' : undefined} className="gap-1 border-0 p-0 text-left text-fact font-normal" onClick={leads}>
         {says}
         {url && <ArrowUpRight aria-hidden className="size-3.5" />}
       </Button>

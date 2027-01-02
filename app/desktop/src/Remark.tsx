@@ -267,7 +267,7 @@ export const Remark = memo(function Remark({ desk, one, level, moved, onConfirm,
         <span data-part="moved">
           <span>{moved}</span>
           {onConfirm && !leaves && (
-            <Button variant="link" className="border-0 p-0 text-[0.78125rem]/4.5 text-foreground" onClick={onConfirm}>
+            <Button variant="link" className="border-0 p-0 text-fact text-foreground" onClick={onConfirm}>
               Garder ici
             </Button>
           )}
@@ -276,7 +276,7 @@ export const Remark = memo(function Remark({ desk, one, level, moved, onConfirm,
       {action && (
         <span data-part="moved" data-tone="muted">
           <span>{action.note}</span>
-          <Button variant="link" className="border-0 p-0 text-[0.78125rem]/4.5 text-foreground" onClick={action.onClick}>
+          <Button variant="link" className="border-0 p-0 text-fact text-foreground" onClick={action.onClick}>
             {action.label}
           </Button>
         </span>

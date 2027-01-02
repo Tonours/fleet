@@ -204,6 +204,9 @@ pub struct Member {
     /// Whether a resolved thread still holds its worktree. Absent on older daemons.
     #[serde(default)]
     pub kept: bool,
+    /// Whether this thread was placed on another machine. Absent on older daemons.
+    #[serde(default)]
+    pub remote: bool,
     pub session: Option<String>,
     pub pane: Option<AgentPane>,
     pub pr: Option<Pr>,
@@ -371,5 +374,25 @@ mod tests {
         let old = crossed(&raw);
         assert_eq!(old["branch"], Value::Null);
         assert_eq!(old["kept"], false);
+    }
+
+    #[test]
+    fn member_remote_crosses_the_bridge_and_defaults_false() {
+        let crossed = |raw: &Value| {
+            let member: Member = serde_json::from_value(raw.clone()).unwrap();
+            serde_json::to_value(member).unwrap()
+        };
+        let mut raw = json!({
+            "id": "t2", "slug": "export-distant", "project": "web", "stage": "progress", "state": "working",
+            "fact": "Working", "generation": "remote:d1", "privateRoot": null, "session": null,
+            "branch": "fleet/t2-export-distant", "remote": true
+        });
+        let placed = crossed(&raw);
+        assert_eq!(placed["remote"], true);
+        assert_eq!(placed["generation"], "remote:d1");
+        assert_eq!(placed["privateRoot"], Value::Null);
+        assert_eq!(placed["session"], Value::Null);
+        raw.as_object_mut().unwrap().remove("remote");
+        assert_eq!(crossed(&raw)["remote"], false);
     }
 }

@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { day, now, type Subject } from './beside';
 import { draftFile, type DraftBehavior } from './draftChange';
-import { unfit } from './phone';
-import { choose, menu, poll, visit } from './rig';
+import { small as smallPhone, unfit } from './phone';
+import { choose, menu, poll, pressTool, visit } from './rig';
 import { agent, lineOf, mending, part, planning, pr, read, ready, sheet, starting, worker } from './sheet';
 
 const baseSha = 'a'.repeat(40);
@@ -1563,4 +1563,457 @@ test.describe('phone viewports (portrait 390x844 and landscape 844x390 with touc
       await expect(code.getByRole('button', { name: 'Voir le brouillon' })).toBeVisible();
     });
   }
+});
+
+test('placed work opens from Tous les sujets, the day and search with its draft and no field, jump or act', { tag: '@flow' }, async ({ page }) => {
+  let chatRef: Parameters<NonNullable<Parameters<typeof day>[1]['prepare']>>[0] | undefined;
+  const rig = await day(page, {
+    subjects: [
+      {
+        id: 't-remote',
+        agent: 'Nora',
+        project: 'portail',
+        slug: 'export-distant',
+        branch: 'fleet/t-remote-export-distant',
+        kept: false,
+        remote: true,
+      },
+      {
+        id: 't-remote-stalled',
+        agent: 'Nora',
+        project: 'portail',
+        slug: 'suivi-silencieux',
+        branch: 'fleet/t-remote-stalled',
+        kept: false,
+        remote: true,
+        activity: { tool: 'Bash', at: new Date(now - 14 * 60_000).toISOString(), stalled: true },
+      },
+      {
+        id: 't-remote-done',
+        agent: 'Nora',
+        project: 'portail',
+        slug: 'travail-distant-fini',
+        state: 'resolved',
+        stage: 'done',
+        branch: 'fleet/t-remote-done',
+        kept: true,
+        remote: true,
+      },
+      {
+        id: 't-remote-asked',
+        agent: 'Nora',
+        project: 'portail',
+        slug: 'question-distante',
+        branch: 'fleet/t-remote-asked',
+        kept: false,
+        remote: true,
+      },
+    ],
+    asks: [{ id: 'q-rem', of: 't-remote-asked', text: 'Question distante ?' }],
+    adjust(board) {
+      board.desktop.agentChange = true;
+      board.desktop.jump = true;
+    },
+    prepare(chat) {
+      chatRef = chat;
+      chat.draftChange.byThread.set('t-remote', {
+        uncommitted: true,
+        files: [
+          draftFile('src/remote/export.ts', {
+            additions: 2,
+            deletions: 0,
+            patch: '@@ -0,0 +1,2 @@\n+export const remoteExport = true;\n+export const format = "csv";',
+          }),
+        ],
+      });
+      chat.draftChange.byThread.set('t-remote-done', {
+        uncommitted: false,
+        files: [
+          draftFile('src/remote/done.ts', {
+            additions: 1,
+            deletions: 0,
+            patch: '@@ -0,0 +1 @@\n+export const remoteDone = true;',
+          }),
+        ],
+      });
+    },
+  });
+
+  const remoteNotice = 'Ce travail continue sur une autre machine : tu peux seulement le lire d’ici.';
+
+  await (await menu(page)).getByRole('menuitem', { name: 'Tous les sujets' }).click();
+  await page.getByRole('button', { name: /Export distant/ }).click();
+  const subjectRegion = page.getByRole('region', { name: 'Conversation de l’agent' });
+  await expect(subjectRegion).toBeVisible();
+  await expect(subjectRegion).toContainText(remoteNotice);
+  await expect(subjectRegion.getByRole('textbox')).toHaveCount(0);
+  await expect(subjectRegion.getByRole('button', { name: /Écrire à l’agent|Demander une suite au Chief|Y répondre|Relancer/ })).toHaveCount(0);
+
+  const aside = page.getByRole('complementary', { name: /Discussion · Export distant/ });
+  await aside.getByRole('button', { name: 'Détails' }).click();
+  await expect(page.getByRole('dialog', { name: 'État et liens' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Ouvrir son terminal' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'État et liens' })).toHaveCount(0);
+
+  await subjectRegion.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect(subjectRegion.locator('[data-part=draft-change]')).toContainText('remoteExport = true');
+  expect(chatRef!.draftChange.calls).toHaveLength(1);
+  expect(
+    rig.calls.filter(
+      (q) =>
+        q.jump ||
+        (q['agent-history'] ?? q['agent-stream'] ?? q['agent-message'])?.target?.thread === 't-remote',
+    ),
+  ).toEqual([]);
+
+  await visit(page, 'Aujourd’hui');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Export distant/ }).click();
+  await expect(subjectRegion).toBeVisible();
+  await expect(subjectRegion).toContainText(remoteNotice);
+  await expect(subjectRegion.locator('[data-part=draft-change]')).toContainText('remoteExport = true');
+
+  await visit(page, 'Aujourd’hui');
+  await page.keyboard.press('Control+k');
+  const searchDialog = page.getByRole('dialog', { name: 'Rechercher' });
+  await searchDialog.getByRole('searchbox').fill('Export distant');
+  await searchDialog.getByRole('group', { name: 'Agents' }).getByRole('option', { name: /Export distant/ }).click();
+  await expect(subjectRegion).toBeVisible();
+  await expect(subjectRegion).toContainText(remoteNotice);
+  await expect(subjectRegion.locator('[data-part=draft-change]')).toContainText('remoteExport = true');
+
+  await (await menu(page)).getByRole('menuitem', { name: 'Tous les sujets' }).click();
+  await page.getByRole('button', { name: /Suivi silencieux/ }).click();
+  await expect(subjectRegion).toContainText(remoteNotice);
+  await expect(subjectRegion).not.toContainText('Plus rien ne bouge');
+  await expect(subjectRegion).not.toContainText('ce poste');
+  await expect(subjectRegion.getByRole('button', { name: /Relancer|Ouvrir son terminal/ })).toHaveCount(0);
+
+  await (await menu(page)).getByRole('menuitem', { name: 'Tous les sujets' }).click();
+  await page.getByRole('button', { name: /Travail distant fini/ }).click();
+  await expect(subjectRegion).toContainText(remoteNotice);
+  await expect(subjectRegion.getByRole('textbox')).toHaveCount(0);
+  await expect(subjectRegion.getByRole('button', { name: /Demander une suite au Chief/ })).toHaveCount(0);
+  await subjectRegion.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect(subjectRegion.locator('[data-part=draft-change]')).toContainText('remoteDone = true');
+
+  await (await menu(page)).getByRole('menuitem', { name: 'Tous les sujets' }).click();
+  await page.getByRole('button', { name: /Question distante/ }).click();
+  await expect(subjectRegion).toContainText(remoteNotice);
+  await expect(subjectRegion.getByRole('button', { name: 'Y répondre' })).toHaveCount(0);
+});
+
+test('placed work draft handles unavailable, refused, gone, tooLarge and multiple pages', { tag: '@flow' }, async ({ page }) => {
+  const manyFiles = [
+    draftFile('src/remote/huge.json', { tooLarge: true, additions: 15000, deletions: 0, patch: null }),
+    ...Array.from({ length: 23 }, (_, i) =>
+      draftFile(`src/remote/part-${String(i + 1).padStart(2, '0')}.ts`, {
+        additions: 2,
+        deletions: 0,
+        patch: `@@ -0,0 +1,2 @@\n+export const part${i + 1} = ${i + 1};\n+export const ok = true;`,
+      }),
+    ),
+  ];
+  let mode: 'unavailable' | 'refused' | 'gone' | 'tooLarge' | 'ok' = 'unavailable';
+  let okReads = 0;
+  let chatRef: Parameters<NonNullable<Parameters<typeof day>[1]['prepare']>>[0] | undefined;
+
+  await day(page, {
+    subjects: [
+      {
+        id: 't-remote',
+        agent: 'Nora',
+        project: 'portail',
+        slug: 'brouillon-distant',
+        branch: 'fleet/t-remote-brouillon-distant',
+        kept: false,
+        remote: true,
+      },
+    ],
+    adjust(board) {
+      board.desktop.agentChange = true;
+    },
+    prepare(chat) {
+      chatRef = chat;
+      chat.draftChange.byThread.set('t-remote', (query) => {
+        if (mode === 'tooLarge') return 'tooLarge';
+        if (mode !== 'ok') return { version: 1, state: mode };
+        const pageNum = query.page ?? 1;
+        if (pageNum === 1) okReads += 1;
+        const files =
+          okReads >= 2
+            ? [
+                draftFile('src/remote/aaa-fresh.ts', {
+                  additions: 1,
+                  deletions: 0,
+                  patch: '@@ -0,0 +1 @@\n+export const refreshed = true;',
+                }),
+                ...manyFiles,
+              ]
+            : manyFiles;
+        const start = (pageNum - 1) * 20;
+        const slice = files.slice(start, start + 20);
+        return {
+          version: 1,
+          state: 'ok',
+          at: new Date(now + okReads * 60_000).toISOString(),
+          base: baseSha,
+          head: headSha,
+          uncommitted: true,
+          page: pageNum,
+          total: files.length,
+          more: start + slice.length < files.length,
+          partial: false,
+          files: slice,
+        };
+      });
+    },
+  });
+
+  await (await menu(page)).getByRole('menuitem', { name: 'Tous les sujets' }).click();
+  await page.getByRole('button', { name: /Brouillon distant/ }).click();
+  const subjectRegion = page.getByRole('region', { name: 'Conversation de l’agent' });
+  const draft = subjectRegion.locator('[data-part=draft-change]');
+
+  await draft.getByRole('button', { name: 'Voir le brouillon' }).click();
+  const problem = draft.locator('[data-part=draft-problem]');
+  await expect(problem).toContainText('injoignable');
+  await expect(problem).toContainText('Fleet est trop ancien');
+  await expect(problem.getByRole('button', { name: 'Relire' })).toBeVisible();
+  await problem.getByRole('button', { name: 'Fermer le brouillon' }).click();
+
+  mode = 'refused';
+  await draft.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect(problem).toContainText('Ce brouillon n’est pas accessible pour cet agent.');
+  await expect(problem.getByRole('button', { name: 'Relire' })).toHaveCount(0);
+  await problem.getByRole('button', { name: 'Fermer le brouillon' }).click();
+
+  mode = 'gone';
+  await draft.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect(problem).toContainText('Le dossier de travail de cet agent n’existe plus.');
+  await expect(problem.getByRole('button', { name: 'Relire' })).toHaveCount(0);
+  await problem.getByRole('button', { name: 'Fermer le brouillon' }).click();
+
+  mode = 'tooLarge';
+  await draft.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect(problem).toContainText('Ce brouillon est trop volumineux pour être lu ici.');
+  await expect(problem.getByRole('button', { name: 'Relire' })).toBeVisible();
+
+  mode = 'ok';
+  await problem.getByRole('button', { name: 'Relire' }).click();
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('24 fichiers');
+  await expect(draft).toContainText('20 fichiers sur 24');
+  await draft.getByRole('button', { name: 'Lire la suite' }).click();
+  await expect(draft.locator('[data-row="src/remote/part-23.ts"]')).toBeVisible();
+  await expect(draft.getByRole('button', { name: 'Lire la suite' })).toHaveCount(0);
+
+  const largeRow = draft.locator('[data-row="src/remote/huge.json"]');
+  await expect(largeRow).toContainText('trop long');
+  await largeRow.locator('summary').click();
+  await expect(largeRow.locator('[data-part=draft-file-note]')).toContainText('Fichier trop long pour être affiché ici.');
+
+  await draft.getByRole('button', { name: 'Relire' }).click();
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('25 fichiers');
+  await expect(draft.locator('[data-row="src/remote/aaa-fresh.ts"]')).toBeVisible();
+  expect(chatRef!.draftChange.calls.slice(-4).map((c) => c.page)).toEqual([1, 2, 1, 2]);
+});
+
+test('placed work works with the keyboard alone and restores focus on close', { tag: '@flow' }, async ({ page }) => {
+  await day(page, {
+    subjects: [
+      {
+        id: 't-remote',
+        agent: 'Nora',
+        project: 'portail',
+        slug: 'clavier-distant',
+        branch: 'fleet/t-remote-clavier-distant',
+        kept: false,
+        remote: true,
+      },
+    ],
+    adjust(board) {
+      board.desktop.agentChange = true;
+    },
+    prepare(chat) {
+      chat.draftChange.byThread.set('t-remote', {
+        uncommitted: true,
+        files: [
+          draftFile('src/remote/keys.ts', {
+            additions: 1,
+            deletions: 0,
+            patch: '@@ -0,0 +1 @@\n+export const keyboardOnly = true;',
+          }),
+        ],
+      });
+    },
+  });
+
+  await pressTool(page, 'Tous les sujets');
+  const listRow = page.getByRole('complementary', { name: 'Tous les sujets' }).getByRole('button', { name: /Clavier distant/ });
+  await listRow.focus();
+  await expect(listRow).toBeFocused();
+  await page.keyboard.press('Enter');
+
+  const aside = page.getByRole('complementary', { name: /Discussion · Clavier distant/ });
+  const heading = aside.getByRole('heading', { level: 2 });
+  await expect(heading).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(heading).toBeFocused();
+
+  const openDraftBtn = aside.getByRole('button', { name: 'Voir le brouillon' });
+  for (let i = 0; i < 6; i += 1) {
+    if (await openDraftBtn.evaluate((el) => el === document.activeElement)) break;
+    await page.keyboard.press('Tab');
+  }
+  await expect(openDraftBtn).toBeFocused();
+  await page.keyboard.press('Enter');
+
+  const draft = aside.locator('[data-part=draft-change]');
+  await expect(draft.getByRole('heading', { name: 'Brouillon' })).toBeFocused();
+  await expect(draft).toContainText('keyboardOnly = true');
+
+  await page.keyboard.press('Escape');
+  await expect(openDraftBtn).toBeFocused();
+
+  await page.keyboard.press('Escape');
+  await expect(aside).toHaveCount(0);
+  await expect(listRow).toBeFocused();
+
+  await page.keyboard.press('Escape');
+  const dayRow = page.locator('[data-part=day]').getByRole('button', { name: /Clavier distant/ });
+  await dayRow.focus();
+  await expect(dayRow).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(heading).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(aside).toHaveCount(0);
+  await expect(dayRow).toBeFocused();
+});
+
+test('local member keeps its field, jump, chief follow-up and host notice alongside a placed work', { tag: '@flow' }, async ({ page }) => {
+  await day(page, {
+    subjects: [
+      {
+        id: 't-remote',
+        agent: 'Nora',
+        project: 'portail',
+        slug: 'export-distant',
+        branch: 'fleet/t-remote-export-distant',
+        kept: false,
+        remote: true,
+      },
+      {
+        id: 't-local',
+        agent: 'Iris',
+        project: 'portail',
+        slug: 'fil-local',
+        branch: 'fleet/t-local-fil-local',
+        kept: false,
+        said: 'Je termine les tests.',
+      },
+      {
+        id: 't-local-no-root',
+        agent: 'Léo',
+        project: 'portail',
+        slug: 'fil-sans-racine',
+        branch: 'fleet/t-local-no-root',
+        kept: false,
+      },
+      {
+        id: 't-local-done',
+        agent: 'Mila',
+        project: 'portail',
+        slug: 'fil-local-fini',
+        state: 'resolved',
+        stage: 'done',
+        branch: 'fleet/t-local-done',
+        kept: true,
+        said: 'Terminé.',
+      },
+    ],
+    adjust(board) {
+      board.desktop.agentChange = true;
+      board.desktop.jump = true;
+      for (const member of board.desktop.missions.flatMap((m) => m.members)) {
+        if (member.id === 't-local-no-root') member.privateRoot = null;
+      }
+    },
+  });
+
+  await (await menu(page)).getByRole('menuitem', { name: 'Tous les sujets' }).click();
+  await page.getByRole('button', { name: /Iris/ }).click();
+  const subjectRegion = page.getByRole('region', { name: 'Conversation de l’agent' });
+  await expect(subjectRegion).not.toContainText('une autre machine');
+  await expect(subjectRegion.getByRole('textbox')).toBeVisible();
+  await expect(subjectRegion.getByRole('button', { name: 'Voir le brouillon' })).toBeVisible();
+  const localAside = page.getByRole('complementary', { name: /Discussion · Iris/ });
+  await localAside.getByRole('button', { name: 'Détails' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Ouvrir son terminal' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await (await menu(page)).getByRole('menuitem', { name: 'Tous les sujets' }).click();
+  await page.getByRole('button', { name: /Léo/ }).click();
+  await expect(subjectRegion).toContainText('Discussion indisponible pour ce fil sur cet hôte.');
+  await expect(subjectRegion).not.toContainText('une autre machine');
+
+  await (await menu(page)).getByRole('menuitem', { name: 'Tous les sujets' }).click();
+  await page.getByRole('button', { name: /Mila/ }).click();
+  await expect(subjectRegion.getByRole('button', { name: /Demander une suite au Chief/ })).toBeVisible();
+});
+
+test.describe('placed work on a 360 px phone', () => {
+  test.use(smallPhone);
+
+  test('opens a placed work and reads its draft by touch at 360 px', { tag: '@flow' }, async ({ page }) => {
+    await day(page, {
+      subjects: [
+        {
+          id: 't-remote',
+          agent: 'Nora',
+          project: 'portail',
+          slug: 'mobile-distant',
+          branch: 'fleet/t-remote-mobile-distant',
+          kept: false,
+          remote: true,
+        },
+      ],
+      adjust(board) {
+        board.desktop.agentChange = true;
+        board.desktop.jump = true;
+      },
+      prepare(chat) {
+        chat.draftChange.byThread.set('t-remote', {
+          uncommitted: true,
+          files: [
+            draftFile('src/remote/mobile.ts', {
+              additions: 2,
+              deletions: 1,
+              patch:
+                '@@ -1 +1,2 @@\n-const narrow = true;\n+const longRemoteIdentifier = "abcdefghijklmnopqrstuvwxyz0123456789_very_long_remote_draft_line";\n+export { longRemoteIdentifier };',
+            }),
+          ],
+        });
+      },
+    });
+
+    await page.locator('[data-part=day]').getByRole('button', { name: /Mobile distant/ }).tap();
+    const subjectRegion = page.getByRole('region', { name: 'Conversation de l’agent' });
+    await expect(subjectRegion).toBeVisible();
+    await expect(subjectRegion).toContainText('Ce travail continue sur une autre machine : tu peux seulement le lire d’ici.');
+    await expect(subjectRegion.getByRole('textbox')).toHaveCount(0);
+
+    const openBtn = subjectRegion.getByRole('button', { name: 'Voir le brouillon' });
+    await openBtn.tap();
+    const draft = subjectRegion.locator('[data-part=draft-change]');
+    await expect(draft.getByRole('heading', { name: 'Brouillon' })).toBeVisible();
+    await draft.locator('[data-row="src/remote/mobile.ts"] summary').tap();
+    await expect(draft.locator('.lines')).toContainText('longRemoteIdentifier');
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+    expect(await unfit(page)).toEqual([]);
+
+    await draft.getByRole('button', { name: 'Fermer le brouillon' }).tap();
+    await expect(openBtn).toBeVisible();
+  });
 });

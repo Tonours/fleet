@@ -308,6 +308,9 @@ test('draftLineTotals, mergeDraftPage, labels, notices and problem messages cove
   for (const kind of ['refused', 'gone', 'unavailable', 'error']) {
     assert.ok(draftProblemMessage(kind).length > 10);
   }
+  assert.match(draftProblemMessage('unavailable'), /injoignable/i);
+  assert.match(draftProblemMessage('unavailable'), /Fleet est trop ancien/i);
+  assert.match(draftProblemMessage('error', { error: 'tooLarge' }), /trop volumineux/i);
 });
 
 test('hasDraftPageDrift detects head, base, total, overlap and count mismatches between pages', () => {

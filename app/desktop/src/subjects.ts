@@ -97,7 +97,9 @@ export function everySubject(board: Reading, waits: readonly Waiting[], agents: 
       const uniqueThread = (byMember.get(member.id)?.length ?? 0) === 1;
       if (uniqueThread) seenThreads.add(member.id);
       /** An older daemon gives no session: it names the terminal of a thread by the id of that thread. */
-      const own = [...checks].find(({ check }) => (check!.id ? check!.id === member.session : check!.agent === member.id));
+      const own = member.remote
+        ? undefined
+        : [...checks].find(({ check }) => (check!.id ? check!.id === member.session : check!.agent === member.id));
       if (own && member.pane?.state === 'blocked') checks.delete(own);
       rows[kindOf(member, board)].push({
         ...row,

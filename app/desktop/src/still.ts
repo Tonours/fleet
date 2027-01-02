@@ -125,7 +125,8 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     /** They came back to the end, as it was or as it is, and that event is still to come. */
     if (follows.current === false && up < 0 && (left() < 48 || Math.abs(ended - el.scrollTop) < 48)) follows.current = true;
     /** Nothing came, and the owner has just gone up a little: that first step is theirs, and takes them no further. */
-    const same = !sent.current && !owner.holds && comes.current === undefined && from <= top && end() === placed.current;
+    const edge = end();
+    const same = !sent.current && !owner.holds && comes.current === undefined && from <= top && edge === ended && edge <= placed.current;
     if (follows.current && !same) {
       const to = goal();
       sent.current = false;

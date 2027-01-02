@@ -881,7 +881,9 @@ fn build_remote_thread(row: &ThreadElsewhere, view: Option<&Value>) -> Option<Bo
     let branch = view
         .and_then(|v| v["branch"].as_str())
         .and_then(valid_remote_branch)
-        .or_else(|| row.branch.as_deref().and_then(valid_remote_branch));
+        .or_else(|| row.branch.as_deref().and_then(valid_remote_branch))
+        // A discussion has no worktree, so no draft to read.
+        .filter(|_| kind != "discussion");
     let error = match view {
         Some(v) => clean_cut_opt(v["error"].as_str(), 300),
         None => clean_cut_opt(row.error.as_deref(), 300),
@@ -1051,4 +1053,19 @@ impl BoardItem {
             Self::Question { question } => &question.id,
         }
     }
+}
+
+#[test]
+fn a_placed_discussion_has_no_branch_to_read_a_draft_from() {
+    let placed = |kind: &str| {
+        let row: ThreadElsewhere = serde_json::from_value(serde_json::json!({
+            "thread": "t1", "project": "web", "slug": "far", "machine": "far", "state": "working",
+            "error": null, "readAt": "2026-01-02T00:00:00.000Z", "stale": false,
+            "kind": kind, "branch": "feat/far",
+        }))
+        .unwrap();
+        build_remote_thread(&row, None).unwrap().branch
+    };
+    assert_eq!(placed("thread").as_deref(), Some("feat/far"));
+    assert_eq!(placed("discussion"), None);
 }

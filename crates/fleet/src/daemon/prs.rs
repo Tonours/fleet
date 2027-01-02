@@ -1952,6 +1952,8 @@ impl Prs {
                     }
                     match self.reviewer_email(&row.reviewer, &row.repo).await? {
                         Some(email) => email,
+                        // A limit says nothing of the email: it takes no try.
+                        None if super::gh::paused() => continue,
                         None => {
                             let tries = failed + 1;
                             if tries < EMAIL_TRIES {
@@ -2040,6 +2042,10 @@ impl Prs {
         let fresh = iso_string((self.now)() - REVIEWER_MISSING_MS);
         if let Some(found) = self.storage().reviewer_slack(login, &fresh)? {
             return Ok(Some(found.email));
+        }
+        // Another read of this pass can have met a limit.
+        if super::gh::paused() {
+            return Ok(None);
         }
         let org = repo.split('/').next().unwrap_or_default();
         let read = self

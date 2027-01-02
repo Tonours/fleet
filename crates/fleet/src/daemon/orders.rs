@@ -799,13 +799,15 @@ impl Orders {
         let unread = |unread: look::Unread| Look::Unread(unread.why);
         let (mut pull, rest) = self.look(order, &asked.floors).await.map_err(unread)?;
         // What REST tells in several calls can have moved since the first: no order goes
-        // on from it alone. While it waits for its checks, one read each time is enough.
+        // on from it alone, nor back to its checks. While it waits for these, one read each
+        // time is enough.
         if let Some(read) = pull.take_if(|read| rest && read.state == "OPEN") {
             let judgement = judge(&asked.owed(Some(&read)), &facts, Some(&read), false);
             let kept = read.clone().kept(merges(judgement.phase, &judgement));
             let same = judgement.phase == order.phase
                 && order.seen.as_deref() == Some(json!(kept).to_string().as_str());
-            pull = if same || judgement.phase == OrderPhase::Checking {
+            let waits = [order.phase, judgement.phase] == [OrderPhase::Checking; 2];
+            pull = if same || waits {
                 Some(read)
             } else {
                 match self.confirmed(order, read).await.map_err(unread)? {

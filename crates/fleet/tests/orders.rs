@@ -9731,6 +9731,39 @@ fn a_sweep_through_rest_takes_no_order_on_from_what_changed_while_it_read() {
 }
 
 #[test]
+fn a_ready_order_goes_back_to_its_checks_only_once_two_reads_of_rest_agree() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        assert_eq!(line.look(&[line.pull(|_| {})]).await["phase"], "ready");
+        let orders = line.orders();
+        let green = line.rest();
+        let mut runs = green.clone();
+        let run = &mut rest_of(&mut runs, "check-runs")["check_runs"][0];
+        (run["status"], run["conclusion"]) = (json!("queued"), json!(null));
+        for (stable, phase) in [(false, "ready"), (true, "checking")] {
+            if stable {
+                line.only_rest(&runs, now_ms() + 600 * MINUTE);
+            } else {
+                // The check runs at the first read alone.
+                let mut now = rest_then(&runs, &green);
+                turns_after(&mut now, "check-runs", 1);
+                line.gh.set(&json!({ "routes": now }));
+            }
+            skew_clock(16 * MINUTE);
+            line.gh.forget_calls();
+            orders.sweep().await.expect("sweep");
+            let calls = line.gh.calls().len();
+            assert!((9..=32).contains(&calls), "{phase}: {calls} calls");
+            assert_eq!(show(&orders, &line.id)["phase"], phase);
+            let back = line.facts("pull");
+            let back = back.iter().filter(|fact| fact["phase"] == "checking");
+            assert_eq!(back.count(), usize::from(stable), "{phase}");
+        }
+    });
+}
+
+#[test]
 fn checks_that_keep_changing_leave_the_submission_for_later() {
     run(async {
         let line = Line::new(HANDED).await;
@@ -10103,7 +10136,8 @@ fn a_try_that_finds_the_pr_before_the_push_waits_for_github() {
 #[test]
 fn a_try_cut_short_waits_when_the_pr_is_at_an_older_commit_and_at_no_other() {
     run(async {
-        for at in ["older", "newer", "elsewhere"] {
+        // The last one is of a commit that the folder does not have.
+        for at in ["older", "newer", "elsewhere", "unknown"] {
             let line = Line::new(HANDED).await;
             line.hand_plan();
             let orders = line.orders();
@@ -10114,6 +10148,7 @@ fn a_try_cut_short_waits_when_the_pr_is_at_an_older_commit_and_at_no_other() {
             let there = match at {
                 "older" => older,
                 "newer" => git(&line.dir, &args),
+                "unknown" => "1".repeat(40),
                 _ => git(&line.dir, &["commit-tree", "HEAD^{tree}", "-m", "x"]),
             };
             let mut rest = line.rest();

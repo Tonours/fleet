@@ -5743,6 +5743,47 @@ mod fixed_notice {
         });
     }
 
+    // it: a limit met on the email of one reviewer takes no try, leaves the next one unread and a known one due
+    #[test]
+    fn a_limit_on_one_email_asks_for_no_other() {
+        run(async {
+            for (said, out) in [
+                ("gh: HTTP 503", super::OUT),
+                ("gh: API rate limit exceeded for user ID 1.", ""),
+            ] {
+                let Notice { rig, .. } = notice_rig(Some(&["carol"]));
+                rig.pass(&[]).await;
+                let mut seen = pr(7, 'a').by(OWNER);
+                for (id, login) in [("RV2", "alice"), ("RV3", "bob"), ("RV4", "carol")] {
+                    seen.reviews.push(review(id, login, "COMMENTED", "rename"));
+                }
+                rig.pass(&[&seen]).await;
+                seen.head = "b".repeat(40);
+                let [alice, bob] = ["alice", "bob"].map(|login| {
+                    let mut route = email_route(login, out, 1);
+                    route["stderr"] = json!(said);
+                    route
+                });
+                rig.gh.set(&json!({ "routes": [alice, bob, { "argv": ["api", "graphql"], "stdout": search(&[&seen], None) }] }));
+                rig.prs.pass().await.expect("pass");
+                let asked = rig.gh.calls();
+                let asked = asked
+                    .iter()
+                    .filter(|call| call["argv"].to_string().contains("login="));
+                assert_eq!(asked.count(), 1, "{said}");
+                let waiting = rows(&rig, "waiting");
+                assert_eq!(waiting.len(), 2, "{said}");
+                assert!(
+                    waiting.iter().all(|(_, tries)| tries.is_none()),
+                    "{waiting:?}"
+                );
+                assert_eq!(rows(&rig, "due"), [("carol".to_string(), None)], "{said}");
+                // The pause is over for the next turn.
+                fleet::time::skew_clock(16 * 60_000);
+            }
+        });
+    }
+
     // it: a reviewer found without a verified email is read again after a day
     #[test]
     fn a_missing_email_is_read_again_after_a_day() {

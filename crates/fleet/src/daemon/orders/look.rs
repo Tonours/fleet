@@ -1202,7 +1202,8 @@ impl Orders {
             .await
     }
 
-    /// Whether `repo` lacks a commit. `None` when git did not say.
+    /// Whether `repo` lacks the commit of a full id, for which `cat-file -e` ends with 1. It
+    /// ends with 128 on any other failure, `^{commit}` after the id included: `None` then.
     pub(super) async fn lacks(&self, repo: &str, commit: &str) -> Option<bool> {
         let has = self.says(repo, &["cat-file", "-e", commit]).await;
         has.map(|has| !has)

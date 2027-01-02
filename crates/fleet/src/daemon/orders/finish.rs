@@ -192,8 +192,15 @@ impl Orders {
             let before = &found["timelineItems"]["nodes"][0]["id"];
             let body = json!({ "number": pull.number, "pull": id, "before": before });
             // Kept first: a limit can hold the next call for longer than this daemon lives.
-            self.note(&order.id, ASTRAY, &body)
-                .map_err(|error| error.message().to_string())?;
+            let noted = self.note(&order.id, ASTRAY, &body);
+            if !noted.map_err(|error| error.message().to_string())? {
+                // Only an order that is closed takes no note: the PR is its owner's.
+                (self.log)(&format!(
+                    "orders: {}: PR #{} moved as Fleet opened it, and stays open: the order is closed",
+                    order.id, pull.number
+                ));
+                return Err(moved());
+            }
             if let Err(unread) = self.put_back(&order.id, gh, &body, None).await {
                 (self.log)(&format!(
                     "orders: {}: PR #{} moved as Fleet opened it, and is not back in draft yet: {}",

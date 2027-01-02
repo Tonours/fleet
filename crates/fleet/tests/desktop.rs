@@ -1622,6 +1622,32 @@ fn desktop_snapshot_omits_shared_ids_handles_offline_and_sanitizes_remote_views(
         .unwrap();
         db.set_thread_state("t-local", ThreadState::Working, &Default::default())
             .unwrap();
+        db.record_thread(&NewThread {
+            id: "t-over".into(),
+            project: "p1".into(),
+            slug: "over-work".into(),
+            repo: None,
+            dir: hub_repo.display().to_string(),
+            task: "over".into(),
+            kind: Some(ThreadKind::Thread),
+            created_by: "owner".into(),
+            parent: None,
+            model: None,
+            effort: None,
+            harness: None,
+            profile: None,
+            done_when: None,
+        })
+        .unwrap();
+        db.set_thread_state("t-over", ThreadState::Resolved, &Default::default())
+            .unwrap();
+        Connection::open(setup.data_dir().join("fleet.sqlite"))
+            .unwrap()
+            .execute(
+                "UPDATE threads SET created_at = ?1, resolved_at = ?1, updated_at = ?1 WHERE id = 't-over'",
+                [fleet::time::iso_string(fleet::time::now_ms() - 10 * 86_400_000)],
+            )
+            .unwrap();
 
         let add_dispatch = |id: &str, slug: &str, thread: &str, machine: &str, branch: &str| {
             db.record_dispatch(&NewDispatch {
@@ -1647,6 +1673,7 @@ fn desktop_snapshot_omits_shared_ids_handles_offline_and_sanitizes_remote_views(
             "box-a",
             "b-clash",
         );
+        add_dispatch("d-over-clash", "clash-over", "t-over", "box-a", "b-over");
         add_dispatch("d-dup-1", "dup-one", "t-dup", "box-a", "b-dup-1");
         add_dispatch("d-dup-2", "dup-two", "t-dup", "box-b", "b-dup-2");
         add_dispatch(
@@ -1699,6 +1726,10 @@ fn desktop_snapshot_omits_shared_ids_handles_offline_and_sanitizes_remote_views(
         assert_eq!(local_mission["members"][0]["privateRoot"], "t-local");
 
         assert!(find("t-dup").is_none(), "shared remote id must be omitted");
+        assert!(
+            find("t-over").is_none(),
+            "the id of a local thread that is over must be omitted"
+        );
 
         let offline = &find("t-offline").expect("offline thread stays visible")["members"][0];
         assert_eq!(offline["remote"], true);

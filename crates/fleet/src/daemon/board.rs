@@ -1227,7 +1227,20 @@ fn render_snapshot(
         snapshot["desktopQuiet"] = json!(true);
     }
     let sent = storage.open_dispatches()?;
-    let elsewhere = elsewhere(&sent, elsewhere_views.as_ref(), now);
+    let mut elsewhere = elsewhere(&sent, elsewhere_views.as_ref(), now);
+    if elsewhere_views.is_some() {
+        // A local thread keeps its id, even over and out of the lists above.
+        let mut alone = Vec::new();
+        for row in elsewhere {
+            if storage
+                .thread(row["thread"].as_str().unwrap_or_default())?
+                .is_none()
+            {
+                alone.push(row);
+            }
+        }
+        elsewhere = alone;
+    }
     if !elsewhere.is_empty() {
         snapshot["elsewhere"] = Value::Array(elsewhere);
     }

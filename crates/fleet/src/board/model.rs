@@ -272,8 +272,9 @@ pub struct BoardThread {
     /// snapshot that predates them and from a thread without rows.
     #[serde(default)]
     pub progress: Option<ThreadProgress>,
-    /// Whether this thread runs on another machine.
-    #[serde(default)]
+    /// Whether this thread runs on another machine. Only
+    /// `adopt_for_desktop` says it, never a read.
+    #[serde(skip)]
     pub remote: bool,
 }
 

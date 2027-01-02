@@ -1331,7 +1331,7 @@ test('a large message covers the pinned question, keeps the reply and gives Esca
   await expand(box).click();
   await expect(question).toBeHidden();
   await expect(box.locator('[data-part=answers]')).toContainText(/Le Chief.*Garder le tri \?/);
-  await expect.poll(async () => Math.abs((await writing(field)).talk - talk)).toBeLessThanOrEqual(1);
+  expect(Math.abs((await settled(field)) - talk)).toBeLessThanOrEqual(1);
   await field.fill('');
   await expect(reduce(box)).toBeVisible();
   await field.press('/');

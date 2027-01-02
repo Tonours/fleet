@@ -64,8 +64,8 @@ export function OutagePage({
     >
       {strip && <div data-part="strip">{strip}</div>}
       <article className="grid min-w-0 max-w-[44rem] grid-cols-[minmax(0,1fr)] gap-6 pb-10">
-        <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-          <div className="min-w-0">
+        <header className="page-head">
+          <div>
             <p className="fact">
               {outage ? `${ordersOf(outage.held.length)} ${outage.held.length > 1 ? 'l’attendent' : 'l’attend'}` : 'La commande de Fleet'}
             </p>
@@ -87,7 +87,7 @@ export function OutagePage({
               </p>
             )}
           </div>
-          <Button variant="ghost" className="-mx-2.5" onClick={back}>
+          <Button variant="ghost" onClick={back}>
             <ChevronLeft className="size-4" />
             {backLabel}
           </Button>
@@ -140,7 +140,7 @@ export function OutagePage({
               <ul className="m-0 grid min-w-0 list-none gap-1 p-0">
                 {outage.held.map((one) => (
                   <li key={one.id} data-work={`order:${one.id}`} className="min-w-0">
-                    <Button variant="ghost" size="row" data-item className="items-start" onClick={() => openOrder(one)}>
+                    <Button variant="ghost" size="row" data-item className="items-start gap-3" onClick={() => openOrder(one)}>
                       <Ring at={flowOf(one).at} tone="muted" className="h-lh" />
                       <span className="min-w-0">
                         <span className="block truncate font-medium">{one.title || one.slug}</span>

@@ -861,7 +861,7 @@ export function Sheet({ scope, order, full, crossed, outcome, listing, state, me
                   {upLabel}
                 </Button>
               )}
-              {onProject ? (
+              {up && upLabel === order.project ? null : onProject ? (
                 <Button variant="ghost" className="px-1.5 text-fact font-normal" onClick={onProject}>
                   {order.project}
                 </Button>

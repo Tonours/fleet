@@ -272,10 +272,10 @@ export function useReturn(
       ref={recapRoot}
       tabIndex={-1}
       data-part={problem ? 'return-error' : headline ? 'return' : 'recaps-bar'}
-      className="mb-3 rounded-xl px-2.5 py-1 short:mb-1 short:py-0.5"
+      className="-mx-2.5 mb-3 rounded-xl px-2.5 py-1 short:mb-1 short:py-0.5"
     >
       <div className="flex flex-wrap items-center gap-2 has-[details[open]]:items-start">
-        <div className="min-w-0 flex-1 basis-[min(10rem,100%)]">
+        <div className="min-w-0 flex-1 basis-[min(16rem,100%)]">
           {detailed ? (
             <Disclosure
               ref={details}

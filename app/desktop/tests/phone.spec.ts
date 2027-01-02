@@ -671,8 +671,11 @@ test.describe('a phone', () => {
       );
       expect(wide, 'nothing else slides').toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
-      await lines.evaluate((el) => (el.scrollLeft = el.scrollWidth));
-      await expect(lines, 'their end is there').not.toHaveAttribute('data-after');
+      /** What the finger threw can still slide, and take the place that is given here. */
+      await expect(async () => {
+        await lines.evaluate((el) => (el.scrollLeft = el.scrollWidth));
+        await expect(lines, 'their end is there').not.toHaveAttribute('data-after', { timeout: 500 });
+      }).toPass({ timeout: 10_000 });
     });
 
   test('back on its network, a phone reads again without waiting for a lost answer', { tag: '@flow' }, async ({ page }) => {

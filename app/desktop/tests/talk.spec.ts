@@ -1127,6 +1127,32 @@ for (const change of ['pause', 'offline', 'late', 'decision'] as const) {
   });
 }
 
+test('A line that comes over the page before it tells of its last scroll moves nothing that is read', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 20) });
+  const row = page.locator('[data-part=message]').nth(7);
+  await expect(row).toBeAttached();
+  await afterWorkspaceResize(page);
+  const [over, was, is] = await row.evaluate(async (el) => {
+    const drawn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const top = () => el.getBoundingClientRect().top;
+    const main = el.closest('main')!;
+    await drawn();
+    const stood = main.getBoundingClientRect().top;
+    const line = document.createElement('p');
+    line.style.cssText = 'height: 41px; margin: 0';
+    document.addEventListener('scroll', () => document.querySelector('[data-part=late]')!.append(line), { capture: true, once: true });
+    el.scrollIntoView({ block: 'start' });
+    const was = top();
+    await drawn();
+    const over = main.getBoundingClientRect().top - stood;
+    await drawn();
+    return [over, was, top()];
+  });
+  expect(over, 'the page starts lower').toBe(41);
+  expect(Math.abs(is - was)).toBeLessThan(2);
+});
+
 test('A timezone change updates conversation dates on an otherwise identical poll', { tag: '@flow' }, async ({ page }) => {
   const session = await page.context().newCDPSession(page);
   await session.send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Paris' });

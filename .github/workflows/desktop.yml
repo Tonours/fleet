@@ -43,7 +43,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.scope.outputs.window == 'false' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
-    # Ten more than the tests have in playwright.config.ts, for what runs before them and to keep what they left.
+    # Four more than its tests have below, for what runs before them and to keep what they left.
     timeout-minutes: 36
     outputs:
       Linux: ${{ steps.passed.outputs.Linux }}
@@ -75,7 +75,8 @@ jobs:
         run: |
           npx playwright install webkit
           npx playwright test tests/pull.spec.ts --browser=webkit --grep @diff
-      - run: npm run test:built -- --shard=1/2
+      # A slow machine needs some 30 min for this half. The suite stops before the job, so that what its tests left is still kept.
+      - run: npm run test:built -- --shard=1/2 --global-timeout=1920000
       - name: Keep what the failed tests left
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

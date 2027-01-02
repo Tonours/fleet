@@ -241,6 +241,7 @@ test('Order sheet reads required and optional failed checks on demand and skips 
     id: 'o9k2m9x4qa',
     slug: 'sans-head',
     title: 'Ordre sans head',
+    threadId: undefined,
     pr: {
       number: 242,
       url: 'https://github.com/atelier/portail/pull/242',

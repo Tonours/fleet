@@ -1156,3 +1156,590 @@ fn configured_orgs_scope_totals_and_cursors_before_both_limits() {
     assert!(before.is_null());
     assert_eq!(reviews(&store, None).unwrap()["total"], 8);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn owner_desktop_snapshot_includes_placed_work() {
+    use common::support::{call, run};
+    use common::{FleetFixture, fake_binary, files, git_path, project_file_default, write_fleet};
+    use fleet::daemon::daemon::start_daemon;
+    use fleet::storage::db::{
+        NewDispatch, NewQuestion, NewThread, PrState, QuestionFrom, ThreadFields, ThreadKind,
+        ThreadPr, ThreadState,
+    };
+    use std::os::unix::fs::PermissionsExt;
+
+    run(async {
+        let root = temp_dir();
+        let worker_root = root.path().join("worker");
+        let hub_root = root.path().join("hub");
+        let worker_repo = worker_root.join("repo");
+        let hub_repo = hub_root.join("repo");
+        fs::create_dir_all(&worker_repo).unwrap();
+        fs::create_dir_all(&hub_repo).unwrap();
+
+        let make_setup = |base: &Path, repo: &Path, extra_toml: &str| {
+            let project_dir = base.join("p1");
+            let bin_dir = base.join("bin");
+            fs::create_dir_all(&project_dir).unwrap();
+            fs::create_dir_all(&bin_dir).unwrap();
+            let node = fake_binary(&bin_dir, "node");
+            let herdr = fake_binary(&bin_dir, "herdr");
+            let claude = fake_binary(&bin_dir, "claude");
+            let setup = common::support::Setup::with_fleet(write_fleet(FleetFixture {
+                toml: Some(format!(
+                    "timezone = \"UTC\"\n[binaries]\nnode = {:?}\nherdr = {:?}\nclaude = {:?}\ngit = {:?}\n{extra_toml}",
+                    node.display().to_string(),
+                    herdr.display().to_string(),
+                    claude.display().to_string(),
+                    git_path()
+                )),
+                agents: None,
+                projects: files(&[(
+                    "p1.md",
+                    &project_file_default(&format!(
+                        "goal: First\ndir: {}\nrepos:\n  - {}\nthreadHarness:\n  kind: claude",
+                        project_dir.display(),
+                        repo.display()
+                    )),
+                )]),
+            }));
+            let mut opts = setup.options();
+            opts.thread_sweep_ms = Some(3_600_000);
+            opts.thread_pr_sweep_ms = Some(3_600_000);
+            opts.exchange_sweep_ms = Some(3_600_000);
+            (setup, opts)
+        };
+
+        let (worker_setup, worker_opts) = make_setup(&worker_root, &worker_repo, "");
+        let worker = start_daemon(worker_opts).await.unwrap();
+        let worker_db = Storage::open(worker_setup.data_dir().join("fleet.sqlite")).unwrap();
+        let worker_epoch = worker_db.journal_epoch().unwrap();
+
+        let worker_thread = worker_db
+            .record_dispatched_thread(
+                &NewThread {
+                    id: "t-rem".into(),
+                    project: "p1".into(),
+                    slug: "rem".into(),
+                    repo: Some(worker_repo.display().to_string()),
+                    dir: worker_repo.display().to_string(),
+                    task: "remote task".into(),
+                    kind: Some(ThreadKind::Thread),
+                    created_by: "owner".into(),
+                    parent: None,
+                    model: None,
+                    effort: None,
+                    harness: None,
+                    profile: None,
+                    done_when: None,
+                },
+                "d-rem",
+            )
+            .unwrap();
+        worker_db
+            .prepare_thread(&worker_thread.id, Some(("feat/remote", "origin/main")))
+            .unwrap();
+        worker_db
+            .set_thread_state(
+                &worker_thread.id,
+                ThreadState::Working,
+                &ThreadFields::default(),
+            )
+            .unwrap();
+        worker_db
+            .set_thread_pr(
+                &worker_thread.id,
+                Some(&ThreadPr {
+                    number: 42,
+                    url: "https://github.com/acme/web/pull/42".into(),
+                    state: PrState::Open,
+                    waiting: Some("awaiting review".into()),
+                }),
+            )
+            .unwrap();
+        worker_db
+            .set_thread_note(
+                &worker_thread.id,
+                Some(("compiling", "2026-01-02T00:00:00.000Z")),
+            )
+            .unwrap();
+        worker_db
+            .record_question(&NewQuestion {
+                id: "q-rem".into(),
+                from: QuestionFrom::Thread("t-rem".into()),
+                project: Some("p1".into()),
+                chain: "t-rem".into(),
+                digest: "q-rem".into(),
+                session_id: None,
+                text: "Remote question?".into(),
+                options: vec![],
+                created_at: "2026-01-02T00:00:00.000Z".into(),
+            })
+            .unwrap();
+        worker_db
+            .escalate_question(
+                "q-rem",
+                "Remote question?",
+                None,
+                "2026-01-02T00:00:00.000Z",
+            )
+            .unwrap();
+
+        let ssh_script = root.path().join("fake-ssh");
+        fs::write(
+            &ssh_script,
+            format!(
+                "#!/bin/sh\n[ \"$2\" = -V ] && exit 0\nFLEET_SOCKET='{}' exec '{}' machine serve\n",
+                worker.socket_path.display(),
+                env!("CARGO_BIN_EXE_fleet"),
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&ssh_script, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (hub_setup, mut hub_opts) = make_setup(
+            &hub_root,
+            &hub_repo,
+            "[balancer]\nenabled = true\n[[balancer.machines]]\nname = \"worker-box\"\nssh = \"ssh-worker-alias\"\n",
+        );
+        hub_opts.ssh = Some(ssh_script);
+        let _ = fs::remove_file(hub_setup.data_dir().join("fleet.sqlite"));
+        let hub_db = Storage::open(hub_setup.data_dir().join("fleet.sqlite")).unwrap();
+        let hub_epoch = hub_db.journal_epoch().unwrap();
+        assert_ne!(worker_epoch, hub_epoch);
+        hub_db
+            .record_dispatch(&NewDispatch {
+                id: "d-rem".into(),
+                project: "p1".into(),
+                slug: "rem".into(),
+                kind: ThreadKind::Thread,
+                machine: "worker-box".into(),
+                ssh: "ssh-worker-alias".into(),
+                fleet: worker_epoch.clone(),
+                repo: "acme/web".into(),
+                branch: Some("feat/remote".into()),
+            })
+            .unwrap();
+        hub_db
+            .dispatch_started("d-rem", "t-rem", ThreadState::Working, None)
+            .unwrap();
+        drop(hub_db);
+
+        let hub = start_daemon(hub_opts).await.unwrap();
+        let mut seen = Value::Null;
+        for _ in 0..50 {
+            let reply = call(&hub.socket_path, json!({"method": "desktop-snapshot"})).await;
+            assert_eq!(reply["ok"], true, "{reply}");
+            let mission = reply["result"]["desktop"]["missions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["id"] == "thread:t-rem")
+                .cloned();
+            if let Some(m) = mission
+                && m["members"][0]["pr"]["number"] == 42
+            {
+                seen = m;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert!(seen.is_object(), "placed member not found with PR view");
+        let member = &seen["members"][0];
+        assert_eq!(member["remote"], true);
+        assert_eq!(member["id"], "t-rem");
+        assert_eq!(member["project"], "p1");
+        assert_eq!(member["slug"], "rem");
+        assert_eq!(member["state"], "working");
+        assert_eq!(member["kind"], "thread");
+        assert_eq!(member["branch"], "feat/remote");
+        assert_eq!(member["pr"]["number"], 42);
+        assert_eq!(member["pr"]["url"], "https://github.com/acme/web/pull/42");
+        assert_eq!(member["pr"]["state"], "OPEN");
+        assert_eq!(member["note"], "compiling");
+        assert!(member["generation"].as_str().is_some_and(|g| !g.is_empty()));
+        assert!(member["privateRoot"].is_null());
+        assert!(member["session"].is_null());
+        assert_eq!(seen["decisions"], json!([]));
+        assert!(seen["root"].is_null());
+
+        let first_gen = member["generation"].as_str().unwrap().to_string();
+        let again = call(&hub.socket_path, json!({"method": "desktop-snapshot"})).await;
+        assert_eq!(again["ok"], true, "{again}");
+        let whole_json = again["result"].to_string();
+        for forbidden in [
+            "worker-box",
+            "ssh-worker-alias",
+            &worker_epoch,
+            &worker_repo.display().to_string(),
+            &worker_root.display().to_string(),
+        ] {
+            assert!(
+                !whole_json.contains(forbidden),
+                "desktop-snapshot leaked {forbidden}: {whole_json}"
+            );
+        }
+        let second_member = &again["result"]["desktop"]["missions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == "thread:t-rem")
+            .unwrap()["members"][0];
+        assert_eq!(second_member["generation"], first_gen);
+        assert_eq!(
+            second_member["remote"], true,
+            "placed member JSON: {second_member}"
+        );
+
+        let hub_db = Storage::open(hub_setup.data_dir().join("fleet.sqlite")).unwrap();
+        let pid = std::process::id() as i32;
+        let info = fleet::peer::native::process_info(pid).unwrap();
+        hub_db
+            .begin_session(
+                "s-caller",
+                1,
+                "claude",
+                None,
+                Some("alpha"),
+                Some("c-caller"),
+                None,
+            )
+            .unwrap();
+        hub_db
+            .set_session_process("s-caller", i64::from(pid), Some(info.started_at_ms))
+            .unwrap();
+        let session_with_remote =
+            call(&hub.socket_path, json!({"method": "desktop-snapshot"})).await;
+        assert_eq!(session_with_remote["ok"], true, "{session_with_remote}");
+        assert!(
+            session_with_remote["result"]["desktop"]["missions"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "non-owner session must not see placed works: {session_with_remote}"
+        );
+        for forbidden in [
+            "t-rem",
+            "feat/remote",
+            "compiling",
+            "worker-box",
+            "ssh-worker-alias",
+            &worker_epoch,
+        ] {
+            assert!(
+                !session_with_remote["result"]
+                    .to_string()
+                    .contains(forbidden),
+                "non-owner desktop-snapshot leaked {forbidden}: {session_with_remote}"
+            );
+        }
+
+        hub_db.close_dispatch("d-rem").unwrap();
+        let session_without_remote =
+            call(&hub.socket_path, json!({"method": "desktop-snapshot"})).await;
+        assert_eq!(
+            session_without_remote["ok"], true,
+            "{session_without_remote}"
+        );
+        let mut left = session_with_remote["result"].clone();
+        let mut right = session_without_remote["result"].clone();
+        left["at"] = json!("fixed");
+        right["at"] = json!("fixed");
+        assert_eq!(
+            serde_json::to_string(&left).unwrap(),
+            serde_json::to_string(&right).unwrap(),
+            "non-owner snapshot must stay byte-for-byte identical"
+        );
+
+        hub_db
+            .end_session(
+                "s-caller",
+                &fleet::storage::db::SessionEnd {
+                    outcome: fleet::storage::db::SessionOutcome::Ok,
+                    exit_code: Some(0),
+                    tokens: None,
+                },
+            )
+            .unwrap();
+
+        hub_db
+            .record_dispatch(&NewDispatch {
+                id: "d-rem-2".into(),
+                project: "p1".into(),
+                slug: "rem".into(),
+                kind: ThreadKind::Thread,
+                machine: "worker-box".into(),
+                ssh: "ssh-worker-alias".into(),
+                fleet: worker_epoch.clone(),
+                repo: "acme/web".into(),
+                branch: Some("feat/remote-2".into()),
+            })
+            .unwrap();
+        hub_db
+            .dispatch_started("d-rem-2", "t-rem", ThreadState::Working, None)
+            .unwrap();
+        let replaced = call(&hub.socket_path, json!({"method": "desktop-snapshot"})).await;
+        assert_eq!(replaced["ok"], true, "{replaced}");
+        let replaced_member = &replaced["result"]["desktop"]["missions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == "thread:t-rem")
+            .unwrap()["members"][0];
+        assert_ne!(
+            replaced_member["generation"], first_gen,
+            "generation must change when the dispatch changes"
+        );
+        assert_eq!(replaced_member["branch"], "feat/remote-2");
+
+        hub.stop().await.unwrap();
+        worker.stop().await.unwrap();
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn desktop_snapshot_omits_shared_ids_handles_offline_and_sanitizes_remote_views() {
+    use common::support::{call, run};
+    use common::{FleetFixture, fake_binary, files, git_path, project_file_default, write_fleet};
+    use fleet::daemon::daemon::start_daemon;
+    use fleet::storage::db::{NewDispatch, NewThread, ThreadKind, ThreadState};
+    use std::os::unix::fs::PermissionsExt;
+
+    run(async {
+        let root = temp_dir();
+        let hub_root = root.path().join("hub");
+        let hub_repo = hub_root.join("repo");
+        let project_dir = hub_root.join("p1");
+        let bin_dir = hub_root.join("bin");
+        fs::create_dir_all(&hub_repo).unwrap();
+        fs::create_dir_all(&project_dir).unwrap();
+        fs::create_dir_all(&bin_dir).unwrap();
+
+        let hostile_reply = json!({
+            "ok": true,
+            "result": {
+                "at": "2026-01-02T00:00:00.000Z",
+                "threads": {
+                    "d-hostile": {
+                        "id": "t-hostile",
+                        "state": "working",
+                        "open": true,
+                        "pane": "working",
+                        "session": "fleet-local-hijack",
+                        "parent": "t-local",
+                        "branch": "bad\u{202e}branch",
+                        "error": null,
+                        "resolution": null,
+                        "kept": null,
+                        "pr": {
+                            "number": 9,
+                            "title": format!("T\u{202e}\x07{}", "y".repeat(400)),
+                            "state": "OPEN",
+                            "waiting": "evil\u{202e}wait",
+                            "url": "javascript:alert(1)"
+                        },
+                        "note": format!("a\u{202e}b\x07{}", "x".repeat(400)),
+                        "noteAt": "not-a-timestamp\u{202e}",
+                        "wake": format!("w\u{202e}\x07{}", "z".repeat(300)),
+                        "checks": "evil",
+                        "review": "evil",
+                        "questions": [{
+                            "id": "q-evil",
+                            "from": {"thread": "t-hostile"},
+                            "text": "Approve?",
+                            "options": [],
+                            "status": "open",
+                            "createdAt": "2026-01-02T00:00:00.000Z",
+                            "escalatedAt": "2026-01-02T00:00:00.000Z",
+                            "answer": null
+                        }]
+                    }
+                },
+                "cut": [],
+                "proposals": { "items": [], "total": 0 }
+            }
+        });
+        let hostile_file = root.path().join("hostile.json");
+        fs::write(&hostile_file, hostile_reply.to_string()).unwrap();
+
+        let ssh_script = root.path().join("fake-ssh");
+        fs::write(
+            &ssh_script,
+            format!(
+                "#!/bin/sh\n[ \"$2\" = -V ] && exit 0\ncase \"$*\" in\n  *ssh-box-d*)\n    echo ready\n    read -r _req || exit 0\n    cat '{}'\n    echo ''\n    exit 0\n    ;;\nesac\nexit 255\n",
+                hostile_file.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&ssh_script, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let node = fake_binary(&bin_dir, "node");
+        let herdr = fake_binary(&bin_dir, "herdr");
+        let claude = fake_binary(&bin_dir, "claude");
+        let setup = common::support::Setup::with_fleet(write_fleet(FleetFixture {
+            toml: Some(format!(
+                "timezone = \"UTC\"\n[binaries]\nnode = {:?}\nherdr = {:?}\nclaude = {:?}\ngit = {:?}\n[balancer]\nenabled = true\n[[balancer.machines]]\nname = \"box-a\"\nssh = \"ssh-box-a\"\n[[balancer.machines]]\nname = \"box-b\"\nssh = \"ssh-box-b\"\n[[balancer.machines]]\nname = \"box-c\"\nssh = \"ssh-box-c\"\n[[balancer.machines]]\nname = \"box-d\"\nssh = \"ssh-box-d\"\n",
+                node.display().to_string(),
+                herdr.display().to_string(),
+                claude.display().to_string(),
+                git_path()
+            )),
+            agents: None,
+            projects: files(&[(
+                "p1.md",
+                &project_file_default(&format!(
+                    "goal: First\ndir: {}\nrepos:\n  - {}\nthreadHarness:\n  kind: claude",
+                    project_dir.display(),
+                    hub_repo.display()
+                )),
+            )]),
+        }));
+        let mut opts = setup.options();
+        opts.ssh = Some(ssh_script);
+        opts.thread_sweep_ms = Some(3_600_000);
+        opts.thread_pr_sweep_ms = Some(3_600_000);
+        opts.exchange_sweep_ms = Some(3_600_000);
+
+        let db = open_storage(setup.data_dir().join("fleet.sqlite")).unwrap();
+        db.record_thread(&NewThread {
+            id: "t-local".into(),
+            project: "p1".into(),
+            slug: "local-work".into(),
+            repo: None,
+            dir: hub_repo.display().to_string(),
+            task: "local".into(),
+            kind: Some(ThreadKind::Thread),
+            created_by: "owner".into(),
+            parent: None,
+            model: None,
+            effort: None,
+            harness: None,
+            profile: None,
+            done_when: None,
+        })
+        .unwrap();
+        db.set_thread_state("t-local", ThreadState::Working, &Default::default())
+            .unwrap();
+
+        let add_dispatch = |id: &str, slug: &str, thread: &str, machine: &str, branch: &str| {
+            db.record_dispatch(&NewDispatch {
+                id: id.into(),
+                project: "p1".into(),
+                slug: slug.into(),
+                kind: ThreadKind::Thread,
+                machine: machine.into(),
+                ssh: format!("ssh-{machine}"),
+                fleet: format!("epoch-{machine}"),
+                repo: "acme/web".into(),
+                branch: Some(branch.into()),
+            })
+            .unwrap();
+            db.dispatch_started(id, thread, ThreadState::Working, None)
+                .unwrap();
+        };
+
+        add_dispatch(
+            "d-local-clash",
+            "clash-local",
+            "t-local",
+            "box-a",
+            "b-clash",
+        );
+        add_dispatch("d-dup-1", "dup-one", "t-dup", "box-a", "b-dup-1");
+        add_dispatch("d-dup-2", "dup-two", "t-dup", "box-b", "b-dup-2");
+        add_dispatch(
+            "d-offline",
+            "offline-work",
+            "t-offline",
+            "box-c",
+            "feat/off",
+        );
+        add_dispatch(
+            "d-hostile",
+            "hostile-work",
+            "t-hostile",
+            "box-d",
+            "feat/clean",
+        );
+        drop(db);
+
+        let hub = start_daemon(opts).await.unwrap();
+        let mut snap = Value::Null;
+        for _ in 0..50 {
+            let reply = call(&hub.socket_path, json!({"method": "desktop-snapshot"})).await;
+            assert_eq!(reply["ok"], true, "{reply}");
+            let has_hostile_view = reply["result"]["desktop"]["missions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["id"] == "thread:t-hostile" && m["members"][0]["pr"]["number"] == 9);
+            if has_hostile_view {
+                snap = reply["result"].clone();
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert!(snap.is_object(), "hostile view never arrived");
+        let missions = snap["desktop"]["missions"].as_array().unwrap();
+        let find = |id: &str| {
+            missions.iter().find(|m| {
+                m["members"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|m| m["id"] == id)
+            })
+        };
+
+        let local_mission = find("t-local").expect("local thread must keep its id");
+        assert_eq!(local_mission["members"].as_array().unwrap().len(), 1);
+        assert!(local_mission["members"][0].get("remote").is_none());
+        assert_eq!(local_mission["members"][0]["privateRoot"], "t-local");
+
+        assert!(find("t-dup").is_none(), "shared remote id must be omitted");
+
+        let offline = &find("t-offline").expect("offline thread stays visible")["members"][0];
+        assert_eq!(offline["remote"], true);
+        assert_eq!(offline["branch"], "feat/off");
+        assert_eq!(offline["fact"], "Working");
+        assert!(offline["pane"].is_null());
+        assert!(offline["pr"].is_null());
+        assert!(offline["session"].is_null());
+        assert!(offline["privateRoot"].is_null());
+        assert!(offline["generation"].is_string());
+
+        let hostile_mission = find("t-hostile").expect("hostile view is sanitized");
+        assert_eq!(hostile_mission["id"], "thread:t-hostile");
+        assert_eq!(hostile_mission["decisions"], json!([]));
+        let hostile = &hostile_mission["members"][0];
+        assert_eq!(hostile["remote"], true);
+        assert!(hostile["session"].is_null());
+        assert!(hostile["privateRoot"].is_null());
+        assert_eq!(hostile["branch"], "feat/clean");
+        assert!(hostile["pr"]["url"].is_null());
+        assert!(hostile["pr"]["waiting"].is_null());
+        assert!(hostile["pr"]["title"].as_str().unwrap().chars().count() <= 300);
+        assert!(hostile["note"].as_str().unwrap().chars().count() <= 200);
+        assert!(hostile["noteAt"].is_null());
+        assert!(hostile["wake"].as_str().unwrap().chars().count() <= 120);
+        assert!(hostile["checks"].is_null());
+        assert!(hostile["review"].is_null());
+
+        let raw_text = snap.to_string();
+        assert!(!raw_text.contains('\u{202e}') && !raw_text.contains('\x07'));
+        for secret in ["box-a", "box-b", "box-c", "box-d", "ssh-box", "epoch-box"] {
+            assert!(!raw_text.contains(secret), "leaked {secret}");
+        }
+
+        let terminal_board = call(&hub.socket_path, json!({"method": "board"})).await;
+        assert_eq!(terminal_board["ok"], true, "{terminal_board}");
+        assert!(terminal_board["result"].get("desktop").is_none());
+        let elsewhere = terminal_board["result"]["elsewhere"].as_array().unwrap();
+        assert!(elsewhere.iter().all(|row| row.get("branch").is_none()));
+        assert!(elsewhere.iter().all(|row| row.get("dispatch").is_none()));
+
+        hub.stop().await.unwrap();
+    });
+}

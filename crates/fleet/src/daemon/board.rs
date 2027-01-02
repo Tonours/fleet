@@ -31,7 +31,7 @@ use crate::storage::db::{
 use crate::time::{iso_string, now_ms};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, hash_map::Entry};
+use std::collections::{BTreeMap, HashMap, HashSet, hash_map::Entry};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -333,6 +333,7 @@ struct BoardInput {
     recap_at: Vec<u16>,
     prs: Option<(PrRead, Option<String>)>,
     sources: Vec<Value>,
+    elsewhere_views: Option<BTreeMap<String, Value>>,
 }
 
 /// A source is stale once its last read is older than twice its poll
@@ -545,7 +546,7 @@ fn next_phase(current: &mut Option<Span>, health: Option<&Recorder>, name: &str)
 }
 
 pub async fn board_snapshot(deps: &BoardDeps) -> CallResult<Value> {
-    snapshot_with_window(deps, None).await
+    snapshot_with_window(deps, None, None).await
 }
 
 /// The snapshot as `caller` may read it.
@@ -593,11 +594,13 @@ pub fn withhold_arguments(
 pub(super) async fn snapshot_with_window(
     deps: &BoardDeps,
     window: Option<super::desktop::Window>,
+    elsewhere_views: Option<BTreeMap<String, Value>>,
 ) -> CallResult<Value> {
     let health = deps.storage.health_recorder();
     let mut phase = health.as_ref().map(|health| health.board("sessions"));
     let desktop = window.is_some();
-    let mut result = snapshot_phases(deps, &mut phase, health.as_ref(), window).await;
+    let mut result =
+        snapshot_phases(deps, &mut phase, health.as_ref(), window, elsewhere_views).await;
     if !desktop && let (Ok(snapshot), Some(mode)) = (&mut result, &deps.mode) {
         snapshot["mode"] = mode()?;
     }
@@ -616,6 +619,7 @@ async fn snapshot_phases(
     phase: &mut Option<Span>,
     health: Option<&Recorder>,
     window: Option<super::desktop::Window>,
+    elsewhere_views: Option<BTreeMap<String, Value>>,
 ) -> CallResult<Value> {
     let now = deps.now.as_ref().map_or_else(now_ms, |now| now());
     let at = iso_string(now);
@@ -722,7 +726,9 @@ async fn snapshot_phases(
             .as_ref()
             .and_then(|feed| Some((feed.slot.borrow().clone()?, feed.channel.clone()))),
         sources: sources_json(&deps.storage, now),
+        elsewhere_views,
     };
+    let include_elsewhere = input.elsewhere_views.is_some();
     if let Some(worker) = &deps.worker {
         let permit = worker.acquire().await?;
         if let Some(prior) = phase.take() {
@@ -778,7 +784,7 @@ async fn snapshot_phases(
                             let pending = storage.read_snapshot(|| collect(input.clone()))?;
                             let (raw, data) =
                                 pending.finish(homes.as_ref(), Some(&untrusted), turns);
-                            let projection = super::desktop::project(&raw)?;
+                            let projection = super::desktop::project(&raw, include_elsewhere)?;
                             let attached = storage.read_snapshot(|| {
                                 super::desktop::attach_projection(storage, raw, w, projection, data)
                             });
@@ -788,7 +794,13 @@ async fn snapshot_phases(
                             storage.read_snapshot(|| {
                                 let (raw, data) =
                                     collect(input)?.finish(homes.as_ref(), Some(&untrusted), turns);
-                                super::desktop::attach(storage, raw, Some(w), data)
+                                super::desktop::attach(
+                                    storage,
+                                    raw,
+                                    Some(w),
+                                    include_elsewhere,
+                                    data,
+                                )
                             })
                         })()
                     }
@@ -832,7 +844,9 @@ async fn snapshot_phases(
                 &mut deps.turns.borrow_mut(),
             )
         })
-        .and_then(|(raw, data)| super::desktop::attach(&deps.storage, raw, window.as_ref(), data))
+        .and_then(|(raw, data)| {
+            super::desktop::attach(&deps.storage, raw, window.as_ref(), include_elsewhere, data)
+        })
     };
     if desktop {
         deps.storage.read_snapshot(read)
@@ -918,6 +932,7 @@ fn render_snapshot(
         recap_at,
         prs,
         sources,
+        elsewhere_views,
     } = input;
     let threads = storage.reuse("live threads", "", || storage.live_threads(None, LIMIT))?;
     let pr_reviews = pr_reviews.map(|mut records| {
@@ -1212,10 +1227,18 @@ fn render_snapshot(
         snapshot["desktopQuiet"] = json!(true);
     }
     let sent = storage.open_dispatches()?;
-    let elsewhere = elsewhere(&sent, now);
+    let elsewhere = elsewhere(&sent, elsewhere_views.as_ref(), now);
     if !elsewhere.is_empty() {
         snapshot["elsewhere"] = Value::Array(elsewhere);
     }
+    let dispatches = if desktop && elsewhere_views.is_some() {
+        sent.iter()
+            .filter(|one| one.state == DispatchState::Started)
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
     let lost = lost_starts(storage, sent, now)?;
     if !lost.is_empty() {
         snapshot["lostStarts"] = Value::Array(lost);
@@ -1238,6 +1261,7 @@ fn render_snapshot(
             } else {
                 Vec::new()
             },
+            dispatches,
             relations: Rc::clone(&rows.links),
         },
         raw: snapshot,
@@ -1257,12 +1281,16 @@ const UNCONFIRMED_MS: i64 = 45_000;
 pub(super) const STALE_MS: i64 = 90_000;
 
 /// The threads on another machine, as last read there.
-fn elsewhere(sent: &[DispatchRecord], now: i64) -> Vec<Value> {
+fn elsewhere(
+    sent: &[DispatchRecord],
+    views: Option<&BTreeMap<String, Value>>,
+    now: i64,
+) -> Vec<Value> {
     let late = iso_string(now - STALE_MS);
     sent.iter()
         .filter_map(|one| {
             let (thread, read_at) = (one.thread.as_ref()?, one.read_at.as_ref()?);
-            Some(json!({
+            let mut row = json!({
                 "thread": thread,
                 "project": one.project,
                 "slug": one.slug,
@@ -1271,7 +1299,17 @@ fn elsewhere(sent: &[DispatchRecord], now: i64) -> Vec<Value> {
                 "error": one.error,
                 "readAt": read_at,
                 "stale": *read_at <= late,
-            }))
+            });
+            if let Some(views) = views {
+                row["dispatch"] = json!(one.id);
+                row["kind"] = json!(one.kind);
+                row["branch"] = json!(one.branch);
+                row["view"] = views
+                    .get(&one.id)
+                    .cloned()
+                    .unwrap_or_else(|| json!({ "is": "unread" }));
+            }
+            Some(row)
         })
         .collect()
 }

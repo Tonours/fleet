@@ -9975,6 +9975,48 @@ fn a_sweep_that_sees_the_pr_at_another_commit_drops_the_kept_words_before_their_
 }
 
 #[test]
+fn a_pr_seen_back_at_the_kept_commit_while_git_answers_drops_nothing() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        let other = line.orders();
+        line.keeps(&other, "all pass").await;
+        let [taken, over] = line.barrier();
+        let script = format!(
+            "#!/bin/sh\ncase \"$*\" in *--is-ancestor*)\n: > '{}'\nn=0\nwhile [ ! -e '{}' ] && [ $n -lt 1000 ]; do sleep 0.02; n=$((n+1)); done;;\nesac\nexec '{}' \"$@\"\n",
+            taken.display(),
+            over.display(),
+            git_path()
+        );
+        let slow = Path::new(&line.env.dir).join("git");
+        std::fs::write(&slow, script).expect("script");
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&slow, mode).expect("mode");
+        let orders = line.orders();
+
+        let at = line.made.commit("other");
+        let mut pull = line.pull(|_| {});
+        pull["headRefOid"] = json!(at);
+        pull["commits"]["nodes"][0]["commit"]["oid"] = json!(at);
+        line.answer(&[pull]);
+        let back = line.meanwhile(async {
+            line.answer(&[line.pull(|_| {})]);
+            other.sweep().await
+        });
+        let (swept, seen) = tokio::join!(orders.sweep(), back);
+        swept.expect("sweep");
+        seen.expect("the other sweep");
+        assert!(line.facts("dropped").is_empty());
+        assert!(line.dropped().is_empty());
+        let status = orders.status(&line.thread()).expect("status");
+        assert_eq!(status["submission"]["state"], "pending");
+        skew_clock(2 * MINUTE);
+        orders.sweep().await.expect("sweep");
+        assert_eq!(line.facts("submit").len(), 1);
+    });
+}
+
+#[test]
 fn a_limit_of_graphql_alone_leaves_no_order_of_a_sweep_unread() {
     run(async {
         for limit in [

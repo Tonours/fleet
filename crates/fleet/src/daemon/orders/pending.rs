@@ -209,7 +209,18 @@ impl Orders {
         if self.git(&order.repo, &behind).await.is_ok() {
             return Ok(());
         }
-        self.give_back(id, kept, &moved(&pull.head, said))
+        // Git took its time: the PR can have been seen at that commit again. The order as it
+        // was before is what the drop is written against.
+        if !drop_kept(
+            &self.storage,
+            &order,
+            &facts,
+            kept,
+            &moved(&pull.head, said),
+        )? {
+            return Ok(());
+        }
+        self.tell_dropped(&order, &self.storage.order_facts(id)?)
     }
 
     /// Drops a submission that no longer holds, and wakes its agent for another.

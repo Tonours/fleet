@@ -200,8 +200,10 @@ pub fn checked(read: Result<String, String>, log: impl Fn(&str)) -> Result<Strin
 /// Pauses the background reads when `error` is a limit of the account, until the time
 /// that `limit`, read from its headers, gives.
 pub fn pause(error: &str, limit: Option<Limit>, log: impl Fn(&str)) {
-    let every = limit.filter(|limit| limit.secondary);
-    if let Some(secondary) = every.map(|_| true).or_else(|| limited(error)) {
+    // A server that is out holds its own API alone.
+    let account = limit.filter(|_| !said(error).contains("HTTP 5"));
+    let secondary = account.map(|limit| limit.secondary);
+    if let Some(secondary) = secondary.or_else(|| limited(error)) {
         let tripped = !paused();
         let until = pause_end(secondary, limit.and_then(|limit| limit.back));
         PAUSED_UNTIL.set(until);
@@ -217,8 +219,8 @@ pub fn pause(error: &str, limit: Option<Limit>, log: impl Fn(&str)) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Limit, PAUSE_MS, PAUSED_UNTIL, SECONDARY_MS, denied, headed, in_orgs, limit, no_call_until,
-        pause, resets_at, secondary, transient, unreachable,
+        Limit, PAUSE_MS, PAUSED_UNTIL, RESET_MARGIN_MS, SECONDARY_MS, denied, headed, in_orgs,
+        limit, no_call_until, pause, resets_at, secondary, transient, unreachable,
     };
     use crate::time::{iso_string, now_ms};
 
@@ -247,6 +249,13 @@ mod tests {
             pause(hourly, of(Some(minutes(told)), false), |_| {});
             assert_eq!(PAUSED_UNTIL.get(), minutes(until));
         }
+        // A limit that only its headers tell from a secondary one, whatever its words.
+        PAUSED_UNTIL.set(0);
+        let many = "gh failed: x\ngh: Too many requests (HTTP 429)";
+        let reset = minutes(50) / 1000;
+        let headers = format!("X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {reset}");
+        pause(many, limit(many, &headers), |_| {});
+        assert_eq!(PAUSED_UNTIL.get(), reset * 1000 + RESET_MARGIN_MS);
         assert!(!secondary() && no_call_until().is_none());
 
         // A reader that saw no header knows no time: background reads wait for longer

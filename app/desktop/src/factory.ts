@@ -53,6 +53,20 @@ export interface Expectation {
   place: string | null;
 }
 
+/** Another live thread or open PR of the repository that changes files of the order. */
+export interface Overlap {
+  kind: 'thread' | 'pr';
+  slug?: string;
+  number?: number;
+  url?: string;
+  title: string;
+  files: string[];
+  moreFiles?: number;
+  /** Those that the PR of a thread changes, when it is not all of them. */
+  prFiles?: string[];
+  morePrFiles?: number;
+}
+
 /** Closed set of structured hold kinds that the daemon sends on `desktop-orders`. */
 export const HOLD_KINDS = [
   'closed', 'several', 'unchecked', 'moving', 'unread', 'contested',
@@ -109,6 +123,12 @@ export interface OrderRow {
   suspended?: string | null;
   /** What makes its proof weaker than a rule on GitHub would. Older daemons leave it out. */
   caution?: string | null;
+  /** Null when none was found and not all was read. Closed orders and older daemons leave it out. */
+  overlaps?: Overlap[] | null;
+  /** How many of them the answer leaves out. */
+  overlapsOmitted?: number;
+  /** What could not be read of the other work. */
+  overlapsUnknown?: string[];
   /** What the daemon can do of it now. Older ones leave it out. */
   acts?: string[];
   /** The PR was not read again since the daemon started, or could not be. */

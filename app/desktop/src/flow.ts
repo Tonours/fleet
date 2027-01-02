@@ -3,7 +3,7 @@
  * The daemon says the phase and who acts next, this file says what that means for the change.
  */
 import type { Tone } from '#components/status-label';
-import { contestedIn, fails, isContested, isGiven, isHalted, isSlow, knownHoldKind, line, lower, objectionsOf, pieceName, remarksOf, say, type Expectation, type HoldKind, type OrderPhase, type OrderRow, type Piece } from './factory.ts';
+import { contestedIn, fails, isContested, isGiven, isHalted, isSlow, knownHoldKind, line, lower, objectionsOf, pieceName, remarksOf, say, type Expectation, type HoldKind, type OrderPhase, type OrderRow, type Overlap, type Piece } from './factory.ts';
 import { capital } from './names.ts';
 import type { Member } from './desktop';
 import { causeOf, silentSince, type Cause } from './holds.ts';
@@ -85,6 +85,24 @@ export function weakens(found: string[]) {
     const files = found.filter((_, i) => kinds[i] === kind).map((what) => what.replace(form, kept));
     return files.length ? [{ does: tell(files.join(', '), files.length), brief: brief(files.length, files[0]) }] : [];
   });
+}
+
+const sharedOf = (files: string[], more?: number) => [files.join(', '), more && `et ${more} de plus`].filter(Boolean).join(' ');
+
+/** One other work on the files of an order: how it is called, and these files. A PR that has only some of them is named beside those. */
+const crossingOf = ({ slug, number, title, files, moreFiles, prFiles, morePrFiles }: Overlap) => ({
+  name: [title, slug, number && !prFiles && `PR #${number}`].filter(Boolean).join(' · '),
+  files: sharedOf(files, moreFiles) + (prFiles ? `, dont ${sharedOf(prFiles, morePrFiles)} dans la PR #${number}` : ''),
+});
+
+/** The other live work that changes the files of an open order. It holds nothing back. */
+export function crossingsOf({ closedAt, overlaps, overlapsOmitted, overlapsUnknown }: OrderRow) {
+  if (closedAt !== null || (!overlaps?.length && !overlapsUnknown?.length)) return undefined;
+  return {
+    works: (overlaps ?? []).map(crossingOf),
+    more: overlapsOmitted ? `Et ${overlapsOmitted} de plus.` : undefined,
+    unknown: overlapsUnknown?.length ? 'Fleet n’a pas pu lire tous les autres travaux du dépôt.' : undefined,
+  };
 }
 
 /** What makes the proof of an open order weaker. */

@@ -379,6 +379,27 @@ test('What holds a work can come while its page is read: it takes no press at fi
   await expect(page.getByRole('alertdialog')).toBeVisible();
 });
 
+test('A work that stops beside a version that is kept says what holds it and the other work on its files', { tag: '@flow' }, async ({ page }) => {
+  const near = (number: number, title: string) => ({ kind: 'pr' as const, number, url: `https://github.com/atelier/portail/pull/${number}`, title, files: ['src/auth/afterLogin.ts'] });
+  const { chat } = await read(page, stalled({ who: 'agent', hold: null, action: 'its agent builds the change', overlaps: [near(8, 'Refaire la connexion')] }), hears);
+  const others = part(page, 'Changement').getByRole('region', { name: 'Travaux voisins' }).getByRole('listitem');
+  const version = sheet(page).locator('[data-part=name] > p');
+  await expect(others).toHaveText(['Refaire la connexion · PR #8 : src/auth/afterLogin.ts']);
+  await expect(ways(page)).toHaveCount(0);
+
+  const came = second(stalled({ overlaps: [near(9, 'Trier les routes')] }));
+  chat.factory.orders = [came];
+  await expect(names(page)).toHaveText(['Donner un indice et relancer', 'Prendre la main', 'Laisser tomber']);
+  await expect(others).toHaveText(['Trier les routes · PR #9 : src/auth/afterLogin.ts']);
+  await expect(version, 'the page stays on what its owner reads').toContainText('Version 2 est là');
+
+  await hint(page).fill('Regarde login.spec.ts.');
+  chat.factory.orders = [{ ...came, overlaps: [] }];
+  await expect(others).toHaveCount(0);
+  await expect(hint(page)).toHaveValue('Regarde login.spec.ts.');
+  await expect(names(page)).toHaveCount(3);
+});
+
 test.describe('on a phone', () => {
   test.use({ ...small, colorScheme: 'light' });
 

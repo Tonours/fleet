@@ -33,6 +33,8 @@ test('Mes PR is retired from navigation, shortcuts, help, and search', { tag: '@
   await search.getByRole('searchbox').fill('Mes PR');
   await expect(search.getByRole('option', { name: /^Mes PR/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
+  await expect(search).toHaveCount(0);
+  await expect(page.locator('[data-part=day] h1')).toBeFocused();
 
   await page.keyboard.press('?');
   const help = page.getByRole('dialog', { name: 'Raccourcis' });

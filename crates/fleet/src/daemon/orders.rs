@@ -47,6 +47,7 @@ pub(crate) use learning::file_record;
 mod lessons;
 mod limits;
 mod look;
+mod overlap;
 mod page;
 pub(crate) mod pending;
 mod rest;
@@ -447,6 +448,15 @@ pub struct Orders {
     install: Option<Install>,
     /// What each open order cost so far, and when it was counted.
     costs: RefCell<HashMap<String, (i64, Value)>>,
+    /// The repository on GitHub of each folder as last read, as `owner/name` in lower case.
+    origins: RefCell<HashMap<String, String>>,
+    /// The folders whose next look at a PR reads the open ones of its repository again.
+    anew: RefCell<HashSet<String>>,
+    /// The open PRs of each of these repositories.
+    opens: RefCell<HashMap<String, overlap::Listed>>,
+    /// The other work that crosses each order as last read, and with which list of
+    /// open PRs.
+    crossed: RefCell<HashMap<String, (overlap::Source, overlap::Overlaps)>>,
 }
 
 impl Orders {
@@ -491,6 +501,10 @@ impl Orders {
             machine: tools.machine,
             install: tools.install,
             costs: RefCell::default(),
+            origins: RefCell::default(),
+            anew: RefCell::default(),
+            opens: RefCell::default(),
+            crossed: RefCell::default(),
             storage,
             threads,
             projects,
@@ -716,6 +730,7 @@ impl Orders {
         if self.storage.paused()? {
             return Ok(());
         }
+        self.ask_open_everywhere();
         self.hand_over_kept().await?;
         self.look_over(|_| true, super::gh::secondary).await?;
         // A study that cannot start holds back nothing of the orders.
@@ -768,6 +783,7 @@ impl Orders {
                 Err(Look::Storage(error)) => return Err(error),
                 Err(Look::Unread(why)) => self.unread(&order.id, &why),
             }
+            self.follow_overlaps(&self.known(&order.id)?).await;
         }
         Ok(())
     }
@@ -991,6 +1007,7 @@ impl Orders {
         if !expectations.is_empty() {
             shown["expectations"] = json!(expectations);
         }
+        self.put_overlaps(order, &mut shown);
         Ok((shown, hold_reason))
     }
 
@@ -1154,6 +1171,21 @@ impl Orders {
         Ok(answer)
     }
 
+    /// The same with the other live work that crosses the order. What the answer to a new
+    /// plan names is news no more. A plan run again leaves it to the next wake.
+    pub async fn plan_beside_others(&self, thread: &ThreadRecord) -> CallResult<Value> {
+        let order = self.carried(thread, "order plan")?;
+        let known = self.storage.order_facts(&order.id)?;
+        let mut answer = self.plan(thread)?;
+        let overlaps = self.overlaps(&order).await;
+        self.still_carries(thread, &order, "order plan")?;
+        overlaps.put(&mut answer);
+        if plan_digest(&known) != answer["plan"].as_str() {
+            self.note_told(&order.id, &overlaps.marks());
+        }
+        Ok(answer)
+    }
+
     /// The open order `thread` works on.
     fn carried(&self, thread: &ThreadRecord, what: &str) -> CallResult<Order> {
         self.storage.open_order_of(&thread.id)?.ok_or_else(|| {
@@ -1246,6 +1278,10 @@ impl Orders {
             return Err(refused(
                 "this project asks a Threat review of every change: leave `--no-threat` out".into(),
             ));
+        }
+        // The full sweep asks for the open PRs again before it takes up a kept one.
+        if kept.is_none() {
+            self.anew.borrow_mut().insert(order.repo.clone());
         }
         // What was said is of this commit, whatever is committed while GitHub answers.
         let then = match kept.and_then(|kept| kept.body["head"].as_str()) {
@@ -1412,7 +1448,7 @@ impl Orders {
                 Ok(held) => {
                     self.looked(&order.id, held);
                     self.review_due(&order.id).await?;
-                    self.status(thread)
+                    self.status_beside_others(thread).await
                 }
                 Err(Look::Storage(error)) => Err(error),
                 Err(Look::Unread(why)) => Err(refused(why)),
@@ -1595,6 +1631,80 @@ impl Orders {
         let facts = self.storage.order_facts(&order.id)?;
         shown["reviews"] = json!(review::findings(&facts));
         Ok(shown)
+    }
+
+    /// The same once the other live work that crosses the order is read again.
+    pub async fn status_beside_others(&self, thread: &ThreadRecord) -> CallResult<Value> {
+        let order = self.carried(thread, "order status")?;
+        self.overlaps(&order).await;
+        self.still_carries(thread, &order, "order status")?;
+        self.status(thread)
+    }
+
+    /// Refuses an answer that waited for files when the session that asked ended
+    /// meanwhile, or when its thread carries another order now.
+    fn still_carries(&self, asked: &ThreadRecord, order: &Order, what: &str) -> CallResult<()> {
+        let now = self.storage.thread(&asked.id)?;
+        let session = asked.session_id.as_deref();
+        let open = match session {
+            Some(id) => self
+                .storage
+                .session(id)?
+                .is_some_and(|s| s.ended_at.is_none()),
+            None => true,
+        };
+        if open
+            && now.is_some_and(|now| now.session_id.as_deref() == session)
+            && self.carried(asked, what)?.id == order.id
+        {
+            return Ok(());
+        }
+        Err(CallError::refused(format!(
+            "{what} refused: the session that asked is over"
+        )))
+    }
+
+    /// One order as `show_for` gives it, once the other live work that crosses it is
+    /// read again.
+    pub async fn show_beside_others(
+        &self,
+        asks: &Asks,
+        caller: &Caller,
+        params: Option<&Value>,
+    ) -> CallResult<Value> {
+        let shown = self.show_for(asks, caller, params)?;
+        let Some(id) = shown["id"].as_str() else {
+            return Ok(shown);
+        };
+        let order = self.known(id)?;
+        if order.closed_at.is_some() {
+            return Ok(shown);
+        }
+        self.overlaps(&order).await;
+        // Whoever asked may have lost the right to the answer during the read.
+        self.show_for(asks, caller, Some(&json!({ "id": id })))
+    }
+
+    /// Has each wake of an agent name the other work that it was not told of.
+    pub fn tell_wakes(self: &Rc<Self>) {
+        let orders = Rc::downgrade(self);
+        self.threads.set_news(Rc::new(move |thread| {
+            let orders = orders.clone();
+            Box::pin(async move {
+                let news = orders.upgrade()?.news(&thread).await?;
+                let news = Rc::new(news);
+                let told = Rc::clone(&news);
+                Some(crate::daemon::threads::News {
+                    most: news.most(),
+                    said: Box::new(move |named| news.said(named)),
+                    typed: Box::new(move |named| {
+                        if let Some(orders) = orders.upgrade() {
+                            orders.note_told(&told.order, &told.marks(named));
+                        }
+                    }),
+                })
+            })
+        }));
     }
 
     fn known(&self, id: &str) -> CallResult<Order> {
@@ -1854,6 +1964,7 @@ fn again(slug: &str, turn: usize) -> String {
 
 pub(super) fn order_methods(methods: &mut Methods, orders: Rc<Orders>, asks: &Rc<Asks>) {
     Rc::clone(&orders).watch();
+    orders.tell_wakes();
     let caller_asks = Rc::clone(asks);
     let caller: Rc<dyn Fn(&CallContext) -> CallResult<ThreadRecord>> = Rc::new(move |ctx| {
         let states = [ThreadState::Working, ThreadState::Blocked];
@@ -1863,9 +1974,12 @@ pub(super) fn order_methods(methods: &mut Methods, orders: Rc<Orders>, asks: &Rc
     let (plan, of) = (Rc::clone(&orders), Rc::clone(&caller));
     methods.insert(
         "order-plan".into(),
-        sync_method(Access::Session, move |params, ctx| {
-            no_params(&params, "order-plan")?;
-            plan.plan(&of(&ctx)?)
+        async_method(Access::Session, move |params, ctx| {
+            let (orders, thread) = (Rc::clone(&plan), of(&ctx));
+            async move {
+                no_params(&params, "order-plan")?;
+                orders.plan_beside_others(&thread?).await
+            }
         }),
     );
     let (submit, of) = (Rc::clone(&orders), Rc::clone(&caller));
@@ -1909,9 +2023,12 @@ pub(super) fn order_methods(methods: &mut Methods, orders: Rc<Orders>, asks: &Rc
     let (status, of) = (Rc::clone(&orders), Rc::clone(&caller));
     methods.insert(
         "order-status".into(),
-        sync_method(Access::Session, move |params, ctx| {
-            no_params(&params, "order-status")?;
-            status.status(&of(&ctx)?)
+        async_method(Access::Session, move |params, ctx| {
+            let (orders, thread) = (Rc::clone(&status), of(&ctx));
+            async move {
+                no_params(&params, "order-status")?;
+                orders.status_beside_others(&thread?).await
+            }
         }),
     );
     let start = Rc::clone(&orders);
@@ -1963,9 +2080,14 @@ pub(super) fn order_methods(methods: &mut Methods, orders: Rc<Orders>, asks: &Rc
     let (show, show_asks) = (Rc::clone(&orders), Rc::clone(asks));
     methods.insert(
         "order-show".into(),
-        sync_method(Access::Any, move |params, ctx| {
-            let caller = (ctx.caller)();
-            show.show_for(&show_asks, &caller, params.as_ref())
+        async_method(Access::Any, move |params, ctx| {
+            let (orders, asks) = (Rc::clone(&show), Rc::clone(&show_asks));
+            async move {
+                let caller = (ctx.caller)();
+                orders
+                    .show_beside_others(&asks, &caller, params.as_ref())
+                    .await
+            }
         }),
     );
     methods.insert(

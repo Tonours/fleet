@@ -5,7 +5,6 @@ use super::Orders;
 use super::limits::not_kept;
 use super::rest::Rest;
 use crate::daemon::gh::{self, Api, Limit};
-use crate::daemon::reviews::ORIGIN;
 use crate::daemon::threads::env_with_gh;
 use crate::exec::{ExecError, ExecOptions, exec_file};
 use crate::harness::run::{
@@ -30,7 +29,7 @@ const SAID_CHARS: usize = 300;
 const SHOWN: usize = 5;
 const BATCH_CHECK: &str = "--batch-check=%(objectname) %(objecttype)";
 
-const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){defaultBranchRef{name rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft mergeable isCrossRepository createdAt headRefName headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
+const READ: &str = "query($owner:String!,$name:String!,$branch:String!,$others:Boolean!){repository(owner:$owner,name:$name){others:pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}) @include(if:$others){totalCount nodes{number title url headRefName baseRefName isCrossRepository files(first:100){totalCount nodes{path}}}} defaultBranchRef{name rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft mergeable isCrossRepository createdAt headRefName headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
 /// The checks of one PR past the first page.
 const MORE: &str = "query($owner:String!,$name:String!,$number:Int!,$after:String!){repository(owner:$owner,name:$name){pullRequest(number:$number){commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$after){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}";
 /// How many times the last facts of REST are read until two reads agree.
@@ -1476,6 +1475,46 @@ impl Orders {
         serde_json::from_str(gh::headed(&answer).1).map_err(|error| error.to_string().into())
     }
 
+    /// Reads the PRs of a branch, with the open ones of the repository when they are
+    /// due. They never cost the order its own PR: it is asked again without them, unless
+    /// GitHub limits the calls or denies the login, which that would not change.
+    async fn ask_with_others(
+        &self,
+        gh: &str,
+        slug: &str,
+        fields: &[&str],
+    ) -> Result<Value, Unread> {
+        let others = self.asks_open(slug);
+        let with = |others: bool| {
+            let asked = if others {
+                "others=true"
+            } else {
+                "others=false"
+            };
+            [fields, &["-F", asked]].concat()
+        };
+        let answer = self.ask(gh, READ, &with(others)).await;
+        if !others {
+            return answer;
+        }
+        let list = answer.as_ref().ok();
+        self.keep_open(
+            slug,
+            list.map(|answer| &answer["data"]["repository"]["others"]),
+        );
+        match answer {
+            Err(unread)
+                if unread.wait.is_none()
+                    && !unread.stands()
+                    && !gh::paused()
+                    && !gh::unreachable(&unread.why) =>
+            {
+                self.ask(gh, READ, &with(false)).await
+            }
+            answer => answer,
+        }
+    }
+
     /// Adds the checks of a PR that its first page left out. One that cannot be read
     /// leaves the list short, and a short list proves nothing. A limit is told apart:
     /// REST can still have the whole list. So is a login that GitHub denies, which is
@@ -1570,9 +1609,8 @@ impl Orders {
         let mut lists = Lists::default();
         for branch in &order.branches {
             let on = format!("branch={branch}");
-            let mut answer = self
-                .ask(gh, READ, &["-f", &on, "-f", &owner, "-f", &name])
-                .await;
+            let fields = ["-f", &on, "-f", &owner, "-f", &name];
+            let mut answer = self.ask_with_others(gh, slug, &fields).await;
             if let Ok(answer) = &mut answer {
                 base = answer["data"]["repository"]["defaultBranchRef"].take();
             }
@@ -1763,11 +1801,11 @@ impl Orders {
     async fn place(&self, order: &Order) -> Result<(&str, String), Unread> {
         let gh = self.gh.as_deref().ok_or("no [binaries] gh in fleet.toml")?;
         let repo = &order.repo;
-        let origin = self.git(repo, &["remote", "get-url", "origin"]).await?;
-        let slug = ORIGIN
-            .captures(origin.trim())
-            .ok_or_else(|| format!("{repo} has no GitHub origin"))?[1]
-            .to_string();
+        let (_, slug) = self.read_origin(repo).await?;
+        let slug = slug.ok_or_else(|| format!("{repo} has no GitHub origin"))?;
+        if self.anew.borrow_mut().remove(repo) {
+            self.ask_open_of(&slug);
+        }
         Ok((gh, slug))
     }
 

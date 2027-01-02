@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { blocks, cases, evidence, halts, only, order, plain, said, factoryPeer } from './factory';
 import { enlarge, pocket, small, unfit } from './phone';
-import { here, open, otherViews, places, projectPage, toProject, visit } from './rig';
+import { here, on, open, otherViews, places, projectPage, toProject, visit } from './rig';
 import { act, agent, lineOf, look, other, part, sheet, step, steps, stepsAre, title, up } from './sheet';
 import { learningStudy, outcome, after as observed } from './factory-learning';
 import type { FullOrder, Improvement, OrderPage, OrderPhase } from '../src/factory';
@@ -536,6 +536,57 @@ test('An order whose base requires no check says so from its start', { tag: '@fl
   await expect(checks.getByRole('listitem')).toHaveText(['Testsréussi', 'Deploysauté']);
   await expect(checks.locator('.text-destructive')).toHaveCount(0);
   await expect(part(page, 'Contrôles')).toContainText('1 contrôle passé, un autre peut encore arriver');
+});
+
+test('An order names the other work on its files, and says when it could not read it all', { tag: '@flow' }, async ({ page }) => {
+  await start(page, [
+    order('crossed', 'building', now, {
+      title: 'Arrondir la TVA', action: 'its agent builds the change', overlapsOmitted: 2, overlaps: [
+        { kind: 'thread', slug: 'web/tax', number: 8, url: 'https://github.com/acme/web/pull/8', title: 'Refaire la TVA', files: ['src/tax.ts', 'src/total.ts'], moreFiles: 3 },
+        { kind: 'thread', slug: 'web/rates', number: 10, url: 'https://github.com/acme/web/pull/10', title: 'Revoir les taux', files: ['src/rates.ts', 'src/tax.ts'], prFiles: ['src/tax.ts'] },
+        { kind: 'pr', number: 9, url: 'https://github.com/acme/web/pull/9', title: '<b>Totaux</b>', files: ['src/total.ts'] },
+      ],
+    }),
+    order('unknown', 'building', now, { title: 'Exporter en CSV', action: 'its agent builds the change', overlaps: null, overlapsUnknown: ['the open PRs of the repository'] }),
+    order('alone', 'building', now, { title: 'Garder le menu ouvert', action: 'its agent builds the change', overlaps: [] }),
+  ]);
+  const others = part(page, 'Changement').getByRole('region', { name: 'Travaux voisins' });
+  await look(page, 'Arrondir la TVA');
+  await expect(others.getByRole('listitem')).toHaveText([
+    'Refaire la TVA · web/tax · PR #8 : src/tax.ts, src/total.ts et 3 de plus',
+    'Revoir les taux · web/rates : src/rates.ts, src/tax.ts, dont src/tax.ts dans la PR #10',
+    '<b>Totaux</b> · PR #9 : src/total.ts',
+  ]);
+  await expect(others).toContainText('Et 2 de plus.');
+
+  await look(page, 'Exporter en CSV');
+  await expect(others).toHaveText('Fleet n’a pas pu lire tous les autres travaux du dépôt.');
+
+  await look(page, 'Garder le menu ouvert');
+  await expect(act(page)).toContainText('Son agent écrit le code.');
+  await expect(others).toHaveCount(0);
+});
+
+test('Other work that is over leaves an order that cannot be read again', { tag: '@flow' }, async ({ page }) => {
+  const crossed = order('crossed', 'building', now, {
+    title: 'Arrondir la TVA', action: 'its agent builds the change',
+    overlaps: [{ kind: 'pr', number: 8, url: 'https://github.com/acme/web/pull/8', title: 'Refaire la TVA', files: ['src/tax.ts'] }],
+  });
+  await page.clock.install({ time: now });
+  const { chat } = await factory(page, [crossed]);
+  await look(page, 'Arrondir la TVA');
+  const others = part(page, 'Changement').getByRole('region', { name: 'Travaux voisins' });
+  await expect(others.getByRole('listitem')).toHaveText(['Refaire la TVA · PR #8 : src/tax.ts']);
+
+  chat.factory.lost = crossed.id;
+  chat.factory.orders = [{ ...crossed, overlaps: [] }];
+  await page.clock.runFor(41_000);
+  await expect(sheet(page)).toContainText('Le journal et les remarques datent de');
+  await expect(others).toHaveCount(0);
+
+  chat.factory.orders = [{ ...crossed, overlaps: null, overlapsUnknown: ['the open PRs of the repository'] }];
+  await page.clock.runFor(21_000);
+  await expect(others).toHaveText('Fleet n’a pas pu lire tous les autres travaux du dépôt.');
 });
 
 test('A review that refuses a change sends it back to the code', { tag: '@flow' }, async ({ page }) => {
@@ -2823,11 +2874,8 @@ test('Factory learning sends the edited launch once while waiting for the daemon
 });
 
 test('Returning to a started order while focus is in the Chief field does not close it', { tag: '@flow' }, async ({ page }) => {
-  /** On a Mac a field keeps what Option writes: the key leads nowhere from there. */
-  await page.addInitScript(() => {
-    const { userAgent } = navigator;
-    Object.defineProperty(navigator, 'userAgent', { get: () => userAgent.replace(/\([^)]*\)/, '(X11; Linux x86_64)') });
-  });
+  // On a Mac a field keeps Alt and a figure, which write signs there.
+  await on(page, 'X11; Linux x86_64');
   await page.setViewportSize({ width: 1440, height: 900 });
   const { chat, holdRequest } = await factory(page, []);
   await page.getByRole('button', { name: 'Nouveau travail' }).click();

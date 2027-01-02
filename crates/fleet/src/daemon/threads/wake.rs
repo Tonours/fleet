@@ -34,12 +34,15 @@ impl Threads {
         ]
     }
 
+    /// The text of a wake, and how many entries of `news` it names. They take the room
+    /// that the wake leaves, and never keep it from its agent.
     async fn wake_handoff(
         &self,
         thread: &ThreadRecord,
         project: &ProjectSpec,
         lines: &[String],
-    ) -> CallResult<String> {
+        news: Option<&News>,
+    ) -> CallResult<(String, usize)> {
         let (memory, older) = served_memory(&self.storage, MemoryScope::Project, &project.slug)?;
         let handoff = thread_handoff_with(
             &self.gated(&Placed::from(thread))?,
@@ -50,7 +53,6 @@ impl Threads {
             &self.coordinator_label(&thread.id, thread.parent.as_deref())?,
             None,
         );
-        let head = handoff::wake_head(handoff, lines);
         let path = note_path(&thread.dir);
         let base = thread.base.as_deref();
         let note = read_note(&path);
@@ -67,13 +69,25 @@ impl Threads {
         } else {
             None
         };
-        let full = handoff::with_note(&head, &path, note, branch);
-        if full.len() <= MAX_PANE_PROMPT_BYTES {
-            return Ok(full);
+        let compose = |lines: &[String]| {
+            let head = handoff::wake_head(handoff.clone(), lines);
+            let full = handoff::with_note(&head, &path, note.clone(), branch.clone());
+            if full.len() <= MAX_PANE_PROMPT_BYTES {
+                full
+            } else {
+                handoff::with_pointer(head, &path, base)
+            }
+        };
+        let text = compose(lines);
+        bounded(&text)?;
+        let room = MAX_PANE_PROMPT_BYTES - text.len();
+        for named in (1..=news.map_or(0, |news| news.most)).rev() {
+            let said = news.map(|news| format!("- {}", (news.said)(named)));
+            if let Some(line) = said.filter(|line| line.len() < room) {
+                return Ok((compose(&[lines, &[line]].concat()), named));
+            }
         }
-        let small = handoff::with_pointer(head, &path, base);
-        bounded(&small)?;
-        Ok(small)
+        Ok((text, 0))
     }
 
     fn review_wake_held(&self, wakes: &[WakeRecord]) -> CallResult<bool> {
@@ -433,6 +447,11 @@ impl Threads {
         if !restful(state) {
             return Ok(());
         }
+        let news = self.news.borrow().clone();
+        let news = match news {
+            Some(news) => news(id.to_string()).await,
+            None => None,
+        };
         let harness = self
             .storage
             .session(&session)?
@@ -458,7 +477,9 @@ impl Threads {
         } else if purged {
             lines.insert(0, "Fleet removed regenerable caches while this thread slept, and the project no longer has a setup to rebuild them. Reinstall the dependencies before using them.".into());
         }
-        let text = self.wake_handoff(&thread, &project, &lines).await?;
+        let (text, named) = self
+            .wake_handoff(&thread, &project, &lines, news.as_ref())
+            .await?;
         if self.wakes_held(id, &wakes)? {
             return Ok(());
         }
@@ -479,6 +500,9 @@ impl Threads {
                 return Ok(());
             }
             PanePromptResult::Settled { .. } => {}
+        }
+        if let Some(news) = news.filter(|_| named > 0) {
+            (news.typed)(named);
         }
         let ids: Vec<i64> = wakes.iter().map(|wake| wake.id).collect();
         let delivered: Vec<i64> = wakes.iter().take(shown).map(|wake| wake.id).collect();

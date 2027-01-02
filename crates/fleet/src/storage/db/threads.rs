@@ -659,6 +659,18 @@ impl Storage {
         })
     }
 
+    /// The live threads that work in a repository.
+    pub fn live_repo_threads(&self) -> Result<Vec<ThreadRecord>, StorageError> {
+        self.with("read live threads of a repository", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM threads WHERE repo IS NOT NULL AND state IN ('starting', 'working', 'blocked', 'sleeping') ORDER BY created_at, rowid",
+                [],
+                thread_row,
+            )
+        })
+    }
+
     /// `prThreads`: live threads with a branch.
     pub fn pr_threads(&self) -> Result<Vec<ThreadRecord>, StorageError> {
         self.with("read PR threads", |conn| {

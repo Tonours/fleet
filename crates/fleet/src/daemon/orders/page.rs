@@ -235,7 +235,7 @@ impl Orders {
         };
         let state =
             |piece: &super::judge::Piece| json!({ "name": piece.name, "state": piece.state });
-        Ok(json!({
+        let mut row = json!({
             "id": order.id,
             "project": order.project,
             "repo": order.repo,
@@ -271,7 +271,9 @@ impl Orders {
             // Its cost is counted later, and moves nothing.
             "movedAt": facts.iter().rfind(|fact| fact.kind != "cost").and_then(|fact| parse_ms(&fact.observed_at)),
             "tally": tally(facts, now_ms()),
-        }))
+        });
+        self.put_overlaps(order, &mut row);
+        Ok(row)
     }
 
     /// Does what the owner asks of an order from a window. A refusal is an answer,
@@ -363,6 +365,13 @@ impl Orders {
                 crate::health::waiting(end + PEEK, tokio::time::sleep(PEEK)).await;
             }
             fields.remove("after");
+        }
+        // Its owner opens this one: what crosses it now, not at the last look.
+        if let Some(id) = optional_text(&fields, "order")? {
+            let order = self.known(&id)?;
+            if order.closed_at.is_none() {
+                self.overlaps(&order).await;
+            }
         }
         self.page(Some(&Value::Object(fields)))
     }

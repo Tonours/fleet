@@ -247,6 +247,29 @@ for (const from of ['inside Aujourd’hui', 'from another space'])
     await settled(page, calls);
   });
 
+test('An agent closed as soon as it opens leads back to its work, and the day reads nothing meanwhile', { tag: '@flow' }, async ({ page }) => {
+  const rig = await unsettled(page, (board) => {
+    adjust(board);
+    Object.assign(board.desktop.missions[2].members[0], {
+      generation: '1'.repeat(64),
+      pane: { agent: 'Iris', state: 'working', harness: 'Codex' },
+    });
+  });
+  const calls = journal(rig.chat);
+  await find(page, 'iris');
+  const agent = palette(page).getByRole('group', { name: 'Agents' }).getByRole('option').first();
+  await expect(agent).toBeVisible();
+  await agent.evaluate(async (option: HTMLElement) => {
+    option.click();
+    for (let i = 0; i < 100 && !document.querySelector('#side-pane > aside:not([data-list])'); i++) await Promise.resolve();
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  });
+  await expect(here(page)).toHaveAccessibleName(/Affiner les droits/);
+  await expect(page.getByRole('complementary', { name: /^Discussion · Iris/ })).toBeHidden();
+  await page.waitForTimeout(300);
+  expect(calls.filter((q) => q.conversation || q.operation)).toEqual([]);
+});
+
 for (const [when, words] of [['nothing is chosen', null], ['a check is chosen in the search', 'oscar']] as const)
   test(`A message whose receipt is lost on Fleet is found at the next reading, when ${when}`, { tag: '@flow' }, async ({ page }) => {
     const rig = await open(page, (board) => {

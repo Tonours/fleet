@@ -15,6 +15,7 @@ import {
   tinted,
   tour,
 } from './rig';
+import { beside } from '../src/media';
 
 // Rules that hold on every surface.
 
@@ -214,11 +215,13 @@ test('T2 · the read button keeps its word on one line', { tag: '@flow' }, async
     await page.setViewportSize({ width, height });
     await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
     await afterWorkspaceResize(page);
+    const sideBySide = await page.evaluate((query) => matchMedia(query).matches, beside);
     const exchange = page.locator('[data-part=open-exchange]');
-    if (await exchange.isVisible()) await exchange.click();
+    if (sideBySide) await expect(exchange).toHaveCount(0);
+    else await exchange.click();
+    await expect(button).toBeVisible();
     expect.soft(await lines(button), `${width} px · ${root} px`).toBe(1);
-    const close = page.locator('[data-part=close-exchange]');
-    if (await close.isVisible()) await close.click();
+    if (!sideBySide) await page.locator('[data-part=close-exchange]').click();
   }
 });
 

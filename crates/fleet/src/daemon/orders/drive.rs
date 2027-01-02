@@ -1,14 +1,18 @@
 //! What keeps an order moving: its agent, once at rest, is woken with what is
 //! left for it to give. No model decides it, and it ends by itself.
 
-use super::judge::{BASE, CHECKS, HoldReason, PLAN, Piece, RESERVED, Standing};
-use super::look::{CheckState, Pull};
-use super::review::{Axis, cut, unended};
-use super::{Orders, WAKES, asked};
+use super::judge::{
+    ARCHIVE, BASE, CHECKS, HoldReason, PLAN, Piece, RESERVED, Standing, actionable, judge,
+};
+use super::look::{Check, CheckState, Pull};
+use super::review::cut;
+use super::{Order, Orders, WAKES, asked, asked_with};
 use crate::daemon::socket::CallResult;
 use crate::harness::run::{ReadCommandOptions, read_command};
 use crate::storage::db::{OrderFact, Storage, StorageError};
+use serde::Deserialize;
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::rc::Rc;
 
 /// How long the agent rests before the first of them. The next ones wait longer.
@@ -26,11 +30,13 @@ const BACK: &str = "back";
 /// What says that the owner put the order aside, or took it up again.
 const ASIDE: [&str; 2] = ["suspend", "resume"];
 
-/// The facts from the last one back, without the reads of the PR, the time aside
-/// and the losses of Fleet's own command: nothing of these is what the agent gave.
-fn given(facts: &[OrderFact]) -> impl Iterator<Item = &OrderFact> {
+/// The facts from the last one back, each with its place, without the reads of the PR,
+/// the time aside and the losses of Fleet's own command: nothing of these is what the
+/// agent gave.
+fn given(facts: &[OrderFact]) -> impl Iterator<Item = (usize, &OrderFact)> {
     let others = |kind: &str| ["pull", LOST, BACK].contains(&kind) || ASIDE.contains(&kind);
-    facts.iter().rev().filter(move |fact| !others(&fact.kind))
+    let all = facts.iter().enumerate().rev();
+    all.filter(move |(_, fact)| !others(&fact.kind))
 }
 
 /// Why its owner put the order aside, until they take it up again.
@@ -48,10 +54,77 @@ pub fn put_aside(storage: &Storage, thread: &str) -> Result<bool, StorageError> 
     Ok(suspended(&storage.order_facts(&order.id)?).is_some())
 }
 
-/// What a wake or a stall is about: the same pieces missing of the same change.
+/// What a wake or a stall is about: the same pieces missing of the same change, and the
+/// checks to fix among them.
 fn about(owed: &[(String, String)], pull: Option<&Pull>) -> Value {
     let names: Vec<&str> = owed.iter().map(|(name, _)| name.as_str()).collect();
-    json!({ "lacks": names, "change": pull.map(|pull| &pull.change) })
+    let change = pull.map(|pull| &pull.change);
+    json!({ "lacks": names, "change": change, "checks": to_fix(owed, pull) })
+}
+
+/// The checks that the agent is to act on, each with its state, when it owes them.
+fn to_fix(owed: &[(String, String)], pull: Option<&Pull>) -> Vec<Check> {
+    let asked = owed.iter().any(|(name, _)| name == CHECKS);
+    let own = pull.filter(|_| asked).map(actionable).unwrap_or_default();
+    own.into_iter()
+        .flat_map(|(_, held)| held)
+        .cloned()
+        .collect()
+}
+
+/// The PR as these facts last read it.
+fn last_read(facts: &[OrderFact]) -> Result<Option<Pull>, serde_json::Error> {
+    let read = facts.iter().rfind(|fact| fact.kind == "pull");
+    let pull = read.map(|fact| &fact.body["pull"]);
+    pull.filter(|pull| !pull.is_null())
+        .map(Pull::deserialize)
+        .transpose()
+}
+
+/// The checks that an earlier Fleet named in a wake, with the PR as it read it: those in
+/// the first state alone, and none while another ran or was unread, or while a base that
+/// requires none could still get one. A required one yet to come held no wake back: it
+/// named the failed ones all the same.
+fn told_earlier(pull: &Pull) -> Vec<Check> {
+    let mut states = pull.checks.iter().map(|check| check.state);
+    let unsettled = states.any(|state| matches!(state, CheckState::Running | CheckState::Unread))
+        || pull.unruled.as_ref().is_some_and(|unruled| unruled.waits);
+    let first = actionable(pull).into_iter().next().filter(|_| !unsettled);
+    let held = first.map(|(_, held)| held).unwrap_or_default();
+    held.into_iter().cloned().collect()
+}
+
+/// Whether the wake or the stall at this place told of the check in that state. One of an
+/// earlier Fleet kept no check: the PR as read before it says which. It told of none when
+/// nothing says so.
+fn told_of(facts: &[OrderFact], at: usize) -> impl Fn(&Check) -> bool {
+    let told: Option<Vec<Check>> = match facts[at].body.get("checks") {
+        Some(kept) => Vec::deserialize(kept).ok(),
+        None => last_read(&facts[..at])
+            .ok()
+            .flatten()
+            .as_ref()
+            .map(told_earlier),
+    };
+    move |check| told.as_ref().is_some_and(|told| told.contains(check))
+}
+
+/// How many wakes in a row asked for all that is left of this change: for its checks, as
+/// many as told of the one that they told of least. A check that passes gives none back.
+fn woken_for(facts: &[OrderFact], about: &Value, checks: &[Check]) -> usize {
+    let wakes: Vec<_> = given(facts)
+        .take_while(|(_, fact)| {
+            [WAKE, STALLED]
+                .iter()
+                .any(|kind| is_about(fact, kind, about))
+        })
+        .filter(|(_, fact)| fact.kind == WAKE)
+        .map(|(at, _)| told_of(facts, at))
+        .collect();
+    let each = checks
+        .iter()
+        .map(|check| wakes.iter().filter(|told| told(check)).count());
+    each.min().unwrap_or(wakes.len())
 }
 
 fn is_about(fact: &OrderFact, kind: &str, about: &Value) -> bool {
@@ -81,7 +154,8 @@ fn first_lacking(evidence: &[Piece]) -> Option<&Piece> {
 }
 
 /// Why the order waits for its owner, when it lacks something of such an agent. A base
-/// that moved is such a thing only once Fleet could not bring it in: `tried` in vain.
+/// that moved is such a thing only once Fleet could not bring it in, `tried` in vain, or
+/// GitHub says that it conflicts.
 pub fn lost(
     evidence: &[Piece],
     facts: &[OrderFact],
@@ -95,6 +169,7 @@ pub fn lost(
         .filter(|path| !path.is_empty())
         .map(str::to_string);
     let mut owed = owed(evidence, pull).into_iter();
+    let tried = tried || pull.is_some_and(|pull| pull.conflicts.is_some());
     owed.any(|(name, _)| tried || name != BASE).then(|| {
         (
             HoldReason::Command {
@@ -114,14 +189,16 @@ pub fn stalled(
     facts: &[OrderFact],
     pull: Option<&Pull>,
 ) -> Option<(HoldReason, String)> {
-    let last = given(facts).next()?;
+    let (at, last) = given(facts).next()?;
+    let owed = owed(evidence, pull);
+    let known = || to_fix(&owed, pull).iter().all(told_of(facts, at));
     let woken = last.body["woken"].as_u64().unwrap_or(WAKES as u64);
     let times = if woken == 1 {
         "once"
     } else {
         &format!("{woken} times")
     };
-    is_about(last, STALLED, &about(&owed(evidence, pull), pull)).then(|| {
+    (is_about(last, STALLED, &about(&owed, pull)) && known()).then(|| {
         let reason = match (first_lacking(evidence), pull) {
             (Some(piece), Some(pull)) if piece.name == RESERVED => match &pull.raised {
                 Some(file) => HoldReason::Reserved {
@@ -141,19 +218,100 @@ pub fn stalled(
     })
 }
 
-/// Whether a wake asked for when the record held `at` facts still says what is
-/// left. A PR that moved since is judged again first. The time aside changes nothing.
-pub fn still_due(facts: &[OrderFact], at: usize) -> bool {
-    let mut since = facts.iter().skip(at).map(|fact| fact.kind.as_str());
-    since.all(|kind| kind == WAKE || ASIDE.contains(&kind))
+/// Whether a wake asked for when the record held `at` facts still says what is left: its
+/// agent owes the same of the same version, for the same reasons. Of the checks that it
+/// named, one that is left is enough, and no other may be added. What else GitHub tells
+/// meanwhile changes nothing, such as a check that passed or a base that moved and
+/// conflicts as before, nor does the time aside.
+pub fn still_due(order: &Order, facts: &[OrderFact], at: usize) -> bool {
+    let left = |facts: &[OrderFact]| {
+        let pull = last_read(facts).ok()?;
+        let asked = asked_with(&order.recipe, facts).ok()?;
+        let judged = judge(&asked.owed(pull.as_ref()), facts, pull.as_ref(), false);
+        let mut owed = owed(&judged.evidence, pull.as_ref());
+        // The reason names each check, so it changes with every one that passes.
+        let named = to_fix(&owed, pull.as_ref());
+        if let Some((_, why)) = owed.iter_mut().find(|(name, _)| name == CHECKS)
+            && !named.is_empty()
+        {
+            why.clear();
+        }
+        let version = pull.map(|pull| (pull.number, pull.head, pull.change));
+        (judged.hold.is_none() && !owed.is_empty()).then_some((owed, version, named))
+    };
+    let (known, since) = facts.split_at(at.min(facts.len()));
+    let mut kinds = since.iter().map(|fact| fact.kind.as_str());
+    kinds.all(|kind| ["pull", WAKE].contains(&kind) || ASIDE.contains(&kind))
+        && left(known)
+            .zip(left(facts))
+            .is_some_and(|((owed, version, named), now)| {
+                (owed, version) == (now.0, now.1) && now.2.iter().all(|check| named.contains(check))
+            })
 }
 
-/// What the agent has to give now, none while anything else runs or is unknown.
-fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
-    let unsettled = |pull: &Pull| {
-        let mut states = pull.checks.iter().map(|check| check.state);
-        states.any(|state| matches!(state, CheckState::Running | CheckState::Unread))
-            || pull.unruled.as_ref().is_some_and(|unruled| unruled.waits)
+/// Whether the agent never got the wake of this fact, nor will: it was dropped before it
+/// started, or is about to be. An earlier Fleet kept no key of a wake: it then counts.
+fn canceled(
+    storage: &Storage,
+    order: &Order,
+    facts: &[OrderFact],
+    fact: &OrderFact,
+) -> CallResult<bool> {
+    let key = fact.body["key"].as_str().filter(|_| fact.kind == WAKE);
+    let Some((key, at)) = key.and_then(|key| Some((key, key.rsplit_once(':')?.1))) else {
+        return Ok(false);
+    };
+    let Some(wake) = storage.wake(key)? else {
+        return Ok(!storage.pruned_order_wake(key)?);
+    };
+    Ok(wake.started_at.is_none() && !still_due(order, facts, at.parse().unwrap_or(0)))
+}
+
+/// The record without the wakes that its agent never got: they tell nothing of what it
+/// was asked, nor do they end a stall.
+pub fn reached<'a>(
+    storage: &Storage,
+    order: &Order,
+    facts: &'a [OrderFact],
+) -> CallResult<Cow<'a, [OrderFact]>> {
+    let mut lost = Vec::new();
+    for (at, fact) in facts.iter().enumerate() {
+        if canceled(storage, order, facts, fact)? {
+            lost.push(at);
+        }
+    }
+    if lost.is_empty() {
+        return Ok(Cow::Borrowed(facts));
+    }
+    let all = facts.iter().enumerate();
+    let got = all.filter(|(at, _)| !lost.contains(at));
+    Ok(got.map(|(_, fact)| fact.clone()).collect())
+}
+
+/// What the agent has to give now, none while a review runs or the PR is unknown.
+/// Required checks that could not all be read are its own once nothing known to run can
+/// give them.
+/// While GitHub runs required checks: those that it can act on, and what does not depend
+/// on them.
+/// While it runs those of a base that requires none: only one that failed.
+pub fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
+    let any = |state: CheckState| {
+        pull.is_some_and(|pull| pull.checks.iter().any(|check| check.state == state))
+    };
+    let unruled = pull.and_then(|pull| pull.unruled.as_ref());
+    let runs = any(CheckState::Running)
+        || pull.is_some_and(|pull| pull.awaited.is_some())
+        || unruled.is_some_and(|unruled| unruled.waits);
+    let now = |name: &str| match name {
+        _ if !runs => true,
+        // Without a rule, each check that reported counts, and another can still come:
+        // only one that failed is its own meanwhile.
+        _ if unruled.is_some() => name == CHECKS && any(CheckState::Failed),
+        CHECKS => pull.is_some_and(|pull| !actionable(pull).is_empty()),
+        // Fleet brings it in by itself once the checks passed, unless it conflicts.
+        BASE => pull.is_some_and(|pull| pull.conflicts.is_some()),
+        ARCHIVE => false,
+        _ => true,
     };
     let is = |name: &str, state: Standing| {
         let mut all = evidence.iter();
@@ -163,10 +321,10 @@ fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
     let red = is(CHECKS, Standing::Missing) || is(RESERVED, Standing::Missing);
     let others = evidence.iter().any(|piece| match piece.state {
         Standing::Unread => true,
-        Standing::Waiting => !red,
+        Standing::Waiting => !red && !runs,
         _ => false,
     });
-    if others || pull.is_some_and(unsettled) {
+    if others {
         return Vec::new();
     }
     if pull.is_none() && !is(PLAN, Standing::Missing) {
@@ -178,6 +336,7 @@ fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
         .filter(|piece| piece.state == Standing::Missing && piece.contested == 0)
         // Before the PR, each other piece only says that there is none.
         .filter(|piece| pull.is_some() || piece.name == PLAN)
+        .filter(|piece| now(&piece.name))
         .map(|piece| {
             let why = piece.why.clone().unwrap_or_else(|| "missing".into());
             (piece.name.clone(), why)
@@ -215,14 +374,11 @@ impl Orders {
         let mut body = about(&owed, pull.as_ref());
         let wakes = asked(&order.recipe).map_or(WAKES, |asked| asked.added.wakes.unwrap_or(WAKES));
         // Red checks do not hide a review of the version before.
-        if Axis::ALL
-            .iter()
-            .any(|axis| unended(&facts, *axis).is_some())
-        {
+        if judgement.review.is_some() {
             return Ok(());
         }
-        let woken = given(&facts).take_while(|fact| is_about(fact, WAKE, &body));
-        let woken = woken.count();
+        let got = reached(&self.storage, &order, &facts)?;
+        let woken = woken_for(&got, &body, &to_fix(&owed, pull.as_ref()));
         let patience = REST_MS * [1, 3, 9][woken.min(2)];
         if rested < patience
             || (rested < LONGEST_MS && self.threads.works_aside(&order.thread).await?)
@@ -244,7 +400,7 @@ impl Orders {
             return Ok(());
         }
         // The last wake before a loss may have been in vain: one more is due.
-        let mut since = facts.iter().rev().map(|fact| fact.kind.as_str());
+        let mut since = got.iter().rev().map(|fact| fact.kind.as_str());
         let back = since.find(|kind| [WAKE, BACK].contains(kind)) == Some(BACK);
         if woken >= wakes && !back {
             body["woken"] = json!(woken);
@@ -261,8 +417,9 @@ impl Orders {
             event.push_str(&format!("\n  - {name}: {why}"));
         }
         // The same record wakes once, even if Fleet stops before the fact is written.
-        self.threads
-            .record_run_wake(&thread, &format!("order:{id}:{}", facts.len()), event);
+        let name = format!("order:{id}:{}", facts.len());
+        body["key"] = json!(format!("{}:{name}", thread.id));
+        self.threads.record_run_wake(&thread, &name, event);
         self.note(id, WAKE, &body)?;
         Ok(())
     }
@@ -321,8 +478,64 @@ impl Orders {
 #[cfg(test)]
 mod tests {
     use super::super::judge::{BASE, CHECKS, Piece, Standing, contested};
-    use super::owed;
-    use serde_json::json;
+    use super::{OrderFact, WAKE, owed, told_of};
+    use crate::daemon::orders::look::{Check, CheckState};
+    use serde_json::{Value, json};
+
+    /// The checks, by name, that a wake told of when it kept none and the PR was last
+    /// read as `pull` before it.
+    fn told(pull: Value, asked: &[(&str, CheckState)]) -> Vec<String> {
+        let fact = |kind: &str, body: Value| OrderFact {
+            kind: kind.into(),
+            producer: "daemon".into(),
+            body,
+            observed_at: "2026-01-01T00:00:00Z".into(),
+        };
+        let facts = [
+            fact("pull", json!({ "pull": pull })),
+            fact(WAKE, json!({"lacks": [CHECKS], "change": "c"})),
+        ];
+        let told = told_of(&facts, 1);
+        let of = |&(name, state): &(&str, CheckState)| Check {
+            name: name.into(),
+            app: None,
+            state,
+        };
+        let known = asked.iter().map(of).filter(|check| told(check));
+        known.map(|check| check.name).collect()
+    }
+
+    #[test]
+    fn a_wake_that_kept_no_check_told_of_those_in_the_first_state_of_a_settled_read() {
+        use CheckState::{Failed, Missing, Running, Skipped, Unread};
+        let pull = |checks: &[(&str, CheckState)]| {
+            let checks: Vec<Value> = checks
+                .iter()
+                .map(|(name, state)| json!({"name": name, "app": null, "state": state}))
+                .collect();
+            json!({"number": 1, "url": "u", "state": "OPEN", "draft": true, "open": 1,
+                "base": "main", "head": "h", "checks": checks, "behind": false, "change": "c", "raised": null})
+        };
+        let red = [("lint", Skipped), ("macos", Failed), ("linux", Failed)];
+        assert_eq!(told(pull(&red), &red), ["macos", "linux"]);
+        let rest = [("build", Missing), ("lint", Skipped)];
+        assert_eq!(told(pull(&rest), &rest), ["lint"]);
+        assert_eq!(told(pull(&rest[..1]), &rest), ["build"]);
+        for state in [Running, Unread] {
+            let open = [("macos", Failed), ("linux", state)];
+            assert!(told(pull(&open), &open).is_empty(), "{state:?}");
+        }
+        let mut open = pull(&red);
+        open["unruled"] = json!({"head": 1, "since": 1, "waits": true});
+        assert!(told(open, &red).is_empty());
+        let absent = [("lint", Failed), ("macos", Missing)];
+        let mut open = pull(&absent);
+        open["waits_optional"] = json!(true);
+        assert_eq!(told(open, &absent), ["lint"]);
+        for unknown in [Value::Null, json!({"number": "none"})] {
+            assert!(told(unknown, &red).is_empty());
+        }
+    }
 
     /// Each piece in each state that it has: given, missing, waiting, or its owner's.
     #[test]

@@ -272,6 +272,11 @@ test('An agent closed as soon as it opens leads back to its work, and the day re
   await expect(page.getByRole('complementary', { name: /^Discussion · Iris/ })).toBeHidden();
   await page.waitForTimeout(300);
   expect(calls.filter((q) => q.conversation || q.operation)).toEqual([]);
+  await find(page, 'aujourd');
+  await page.keyboard.press('Enter');
+  await expect(here(page)).toHaveAccessibleName(/^Aujourd’hui/);
+  await expect(talk(page).getByText('Envoi à vérifier')).toBeVisible();
+  expect(calls.filter((q) => q.operation)).toEqual([]);
 });
 
 for (const [when, words] of [['nothing is chosen', null], ['a check is chosen in the search', 'oscar']] as const)

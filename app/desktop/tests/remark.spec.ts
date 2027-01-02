@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ChangedFile } from '../src/pull';
 import { beside, day, name, now, portal, says as speaks, search, type Ask } from './beside';
 import { changed, codeIn, lineIn, many, opens, pulls, table } from './pull';
-import { caretAt, poll } from './rig';
+import { afterWorkspaceResize, caretAt, poll } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -184,10 +184,20 @@ test('The keyboard goes from one changed line to the next, corrects one, and com
 });
 
 test('A letter redraws its box alone, and the page stays where it is', { tag: '@flow' }, async ({ page }) => {
-  await start(page);
+  const { holdRequest } = await start(page);
   await corrects(page, line(page, 45), 'Une phrase');
+  /** What is read again by itself redraws the page too: both reads come late, and are over before the letters that count. */
+  const reads = ['snapshot', 'agent-history'].map((read) => holdRequest(read, true));
   await line(page, 9).click();
   await page.keyboard.type('Une');
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(1_000);
+      return reads.every((read) => read.calls() === 1);
+    })
+    .toBe(true);
+  for (const read of reads) read.pass();
+  /** The first letter counts one more correction: the day is drawn again, then the hidden views once the window has time. */
   await box(page, 2).evaluate((card) => {
     const seen: string[] = [];
     Object.assign(window, { seen });
@@ -205,6 +215,9 @@ test('A letter redraws its box alone, and the page stays where it is', { tag: '@
   }).toPass();
   await page.keyboard.type(' autre phrase');
   await expect(field(page, 2)).toHaveValue('Une autre phrase');
+  /** What a letter would draw later counts too. */
+  await page.clock.runFor(500);
+  await afterWorkspaceResize(page);
   expect(await seen()).toEqual([]);
 });
 

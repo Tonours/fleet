@@ -2951,6 +2951,8 @@ test.describe('move', () => {
     await start(page, many);
     const list = page.locator('nav [data-part=tabs]');
     await expect(list).toBeVisible();
+    await page.evaluate(async () => { await document.fonts.ready; });
+    await poll(page);
 
     const measure = (target: string) =>
       page.evaluate((name) => {

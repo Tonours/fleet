@@ -1494,8 +1494,9 @@ fn an_agent_is_left_alone_while_a_check_can_still_come() {
         made.asleep(|_| wakes(&made.line.env).len() == 1).await;
         let event = &wakes(&made.line.env)[0];
         assert!(event.contains("review.spec"), "{event}");
-        // Two workflows have a job of the same name: one failed, the other runs.
-        for (other, woken) in [("", 1), ("SUCCESS", 2)] {
+        // Two workflows have a job of the same name: one failed, which is its own at once.
+        // Once the other ends, so is the rest.
+        for (other, woken) in [("", 2), ("SUCCESS", 3)] {
             let both = jobs(&[("test", 1, "FAILURE"), ("test", 2, other)]);
             let pull = made.line.pull(|pull| {
                 unruled(pull);
@@ -1506,7 +1507,60 @@ fn an_agent_is_left_alone_while_a_check_can_still_come() {
             let shown = made.asleep(|_| wakes(&made.line.env).len() >= woken).await;
             let left = action(&shown);
             assert!(left.ends_with("checks.required: test failed"), "{left}");
-            assert_eq!(wakes(&made.line.env).len(), woken, "{other}");
+            let wakes = wakes(&made.line.env);
+            assert_eq!(wakes.len(), woken, "{other}");
+            let last = wakes.last().expect("a wake");
+            assert!(last.contains("test failed"), "{last}");
+            assert_eq!(last.contains("review.spec"), !other.is_empty(), "{last}");
+        }
+    });
+}
+
+#[test]
+fn without_a_rule_only_a_failed_check_wakes_the_agent_while_the_ci_runs() {
+    run(async {
+        // The last job still runs, or only its workflow does.
+        for (lint, test, woken) in [
+            ("FAILURE", "", 1),
+            ("FAILURE", "SUCCESS", 1),
+            ("SUCCESS", "", 0),
+            ("SKIPPED", "", 0),
+            ("SKIPPED", "SUCCESS", 0),
+        ] {
+            // Nobody handed the version over, which waits for the end of the checks.
+            let made = Reviewed::new().await;
+            let env = &made.line.env;
+            let all = jobs(&[("lint", 1, lint), ("test", 1, test)]);
+            let pull = made.line.pull(|pull| {
+                unruled(pull);
+                set_runs(pull, all);
+            });
+            made.line.shows(pull, &[suite(1, 1, "")]);
+            made.asleep(|_| true).await;
+            let shown = made.asleep(|_| wakes(env).len() >= woken).await;
+            let who = if woken == 1 { "agent" } else { "github" };
+            assert_eq!(shown["next"]["who"], who, "{lint} {test}: {shown}");
+            // It rests for less than the second wake takes.
+            let mut rests = false;
+            for _ in 0..500 {
+                rests = made.line.sleeps(5);
+                if rests {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert!(rests, "{lint} {test}: the wake was never typed");
+            made.orders.sweep().await.expect("sweep");
+            let wakes = wakes(env);
+            assert_eq!(wakes.len(), woken, "{lint} {test}: {wakes:?}");
+            if let Some(event) = wakes.first() {
+                assert!(
+                    event.ends_with("\n  - checks.required: lint failed"),
+                    "{event}"
+                );
+                let left = action(&shown);
+                assert!(left.ends_with("checks.required: lint failed"), "{left}");
+            }
         }
     });
 }
@@ -4596,11 +4650,57 @@ fn a_change_handed_over_whose_check_fails_still_wakes_its_agent() {
             .stdin(std::process::Stdio::piped())
             .spawn()
             .expect("a reviewer");
-        made.asleep(|_| true).await;
-        assert!(wakes(&made.line.env).is_empty(), "a review runs");
+        let shown = made.asleep(|_| true).await;
+        assert!(wakes(env).is_empty(), "a review runs");
+        assert_eq!(state_of(&shown, "checks.required"), "missing");
+        let runs = json!({"who": "fleet", "action": "review.logic: round 1 runs"});
+        assert_eq!(shown["next"], runs);
+        let status = made.orders.status(&made.line.thread()).expect("status");
+        assert_eq!(status["next"], runs);
+
+        // What its agent asks the owner goes before the review.
+        db(env)
+            .execute(
+                "INSERT INTO questions (id, chain, digest, text, options, status, created_at, from_thread) VALUES ('q7', ?, 'd', 'Go?', '[]', 'open', '2026-01-01T00:00:00.000Z', ?)",
+                [format!("thread:{}", thread.id), thread.id.clone()],
+            )
+            .expect("question");
+        let handed = env
+            .storage
+            .escalate_question("q7", "Go?", None, "2026-01-01T00:05:00.000Z");
+        assert!(handed.expect("handed over"));
+        let as_state = |state| {
+            let set = env
+                .storage
+                .set_thread_state(&thread.id, state, &ThreadFields::default());
+            set.expect("state");
+            show(&made.orders, &made.line.id)["next"].clone()
+        };
+        assert_eq!(
+            as_state(ThreadState::Blocked),
+            json!({"who": "owner", "action": "answer its question: `fleet context --question q7`"})
+        );
+        db(env)
+            .execute(
+                "UPDATE questions SET status = 'answered', delivered_at = '2026-01-01T00:10:00.000Z' WHERE id = 'q7'",
+                [],
+            )
+            .expect("answered");
+        assert_eq!(as_state(ThreadState::Working), runs);
+        // `fleet resume` would not wake it before the review ends.
+        env.storage.set_paused(true).expect("paused");
+        assert_eq!(as_state(ThreadState::Sleeping), runs);
+        env.storage.set_paused(false).expect("resumed");
+        assert_eq!(as_state(ThreadState::Failed)["who"], "owner");
+
         alive.kill().expect("killed");
         alive.wait().expect("ended");
-        made.asleep(|_| wakes(&made.line.env).len() == 1).await;
+        let shown = made.asleep(|_| wakes(env).len() == 1).await;
+        assert_eq!(shown["next"]["who"], "agent", "{shown}");
+        assert!(
+            action(&shown).contains("checks.required: test failed"),
+            "{shown}"
+        );
         let told = &wakes(&made.line.env)[0];
         assert!(told.contains("checks.required: test failed"), "{told}");
         assert!(!told.contains("review.logic"), "{told}");
@@ -4615,10 +4715,16 @@ fn an_order_that_waits_for_others_wakes_nobody() {
         let pending = made
             .line
             .pull(|pull| set_runs(pull, runs(&[("test", 15, "")])));
+        made.reports("logic", Some(&report(&[], "")));
+        let none = json!({"noThreat": "none"});
+        made.submit(&none).await.expect("handed over");
+        made.settled().await;
         made.line.answer(&[pending]);
         made.asleep(|_| true).await;
         assert!(wakes(env).is_empty(), "GitHub runs a check");
         env.storage.set_paused(true).expect("paused");
+        // A version that its agent has not handed over.
+        made.line.commit("later.txt");
         made.line.answer(&[made.line.pull(|_| {})]);
         made.orders.sweep().await.expect("sweep");
         assert!(wakes(env).is_empty(), "Fleet is paused");
@@ -4628,6 +4734,12 @@ fn an_order_that_waits_for_others_wakes_nobody() {
 
         // Asked for before the order closed, not sent since.
         let id = made.line.thread().id;
+        for _ in 0..500 {
+            if env.storage.pending_wakes(&id).expect("wakes").is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         let closed = json!({"id": made.line.id, "reason": "enough"});
         made.orders.abandon(Some(&closed)).expect("abandoned");
         let late = NewWake {
@@ -7629,6 +7741,1426 @@ fn a_chief_of_staff_answer_settles_a_deferred_objection_while_an_unrecorded_one_
                 .contains("includes 1 Chief-approved waiver"),
             "{mergeable}"
         );
+    });
+}
+
+/// A PR whose base requires `macos` alone, with these runs on its head commit.
+fn needs_macos(line: &Line, all: &[(&str, i64, &str)]) -> Value {
+    line.pull(|pull| {
+        let rule = &mut pull["baseRef"]["rules"]["nodes"][0]["parameters"];
+        rule["requiredStatusChecks"] = json!([{"context": "macos", "integrationId": 15}]);
+        set_runs(pull, runs(all));
+    })
+}
+
+/// Fleet first saw the order wait that much earlier.
+fn waited(line: &Line, ms: i64) {
+    let sql = "UPDATE factory_orders SET seen = json_set(seen, '$.awaited.since', json_extract(seen, '$.awaited.since') - ?1)";
+    db(&line.env).execute(sql, [ms]).expect("an older wait");
+}
+
+const HOUR: i64 = 3_600 * SECOND;
+const MATRIX: [(&str, i64, &str); 3] = [
+    ("lint", 15, "SUCCESS"),
+    ("test (1)", 15, ""),
+    ("test (2)", 15, ""),
+];
+
+/// An order handed over, whose review finds nothing once it runs.
+async fn handed_to_macos() -> Reviewed {
+    handed_to_macos_by(&archived_last()).await
+}
+
+async fn handed_to_macos_by(recipe: &str) -> Reviewed {
+    let made = Reviewed::on(recipe, None).await;
+    made.reports("logic", Some(&report(&[], "")));
+    made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
+    let said = json!({"checks": "c", "spec": "s", "noThreat": "none"});
+    let thread = made.line.thread();
+    let done = made.orders.submit(&thread, Some(&said)).await;
+    done.expect("handed over");
+    made
+}
+
+#[test]
+fn a_required_check_that_the_ci_can_still_give_wakes_nobody() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        for _ in 0..5 {
+            let shown = made.asleep(|_| true).await;
+            assert_eq!(shown["phase"], "checking");
+            assert_eq!(shown["next"]["who"], "github", "{shown}");
+            assert!(shown["hold"].is_null(), "{shown}");
+            let since = shown["pull"]["awaited"]["since"].as_i64().expect("since");
+            let why =
+                "macos waits for earlier checks on this commit: test (1), test (2); awaited since";
+            assert_eq!(
+                action(&shown),
+                format!("checks.required: {why} {}", iso_string(since))
+            );
+            let status = made.orders.status(&made.line.thread()).expect("status");
+            assert_eq!(status["next"], shown["next"]);
+        }
+        let shown = show(&made.orders, &made.line.id);
+        assert!(wakes(env).is_empty());
+        assert!(!shown["facts"].to_string().contains("stalled"));
+        assert_eq!(
+            made.read("logic"),
+            0,
+            "no review before the required checks"
+        );
+
+        made.line
+            .answer(&[needs_macos(&made.line, &[("macos", 15, "SUCCESS")])]);
+        made.sweep().await;
+        assert_eq!(made.read("logic"), 1);
+    });
+}
+
+#[test]
+fn a_required_check_is_missing_once_every_run_of_its_commit_ended() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        let over = [("lint", 15, "SUCCESS"), ("test (1)", 15, "SUCCESS")];
+        let pull = || needs_macos(&made.line, &over);
+        let head = made.line.head();
+        // Between two jobs, only the run of the workflow says that more can come.
+        made.line.shows(pull(), &[suite(1, 1, "")]);
+        let shown = made.asleep(|_| true).await;
+        assert_eq!(shown["next"]["who"], "github");
+        assert!(action(&shown).contains("on this commit: ci; "), "{shown}");
+        assert!(wakes(env).is_empty());
+
+        // An app that runs nothing here, and the CI of an older commit, hold nothing.
+        let mut app = suite(2, 1, "");
+        app["workflowRun"] = Value::Null;
+        made.line.shows(pull(), &[suite(1, 1, "SUCCESS"), app]);
+        let mut state = made.line.gh.state();
+        let old = json!({"data": {"repository": {"object": {"checkSuites":
+            {"totalCount": 1, "nodes": [suite(3, 1, "")]}}}}});
+        let routes = state["routes"].as_array_mut().expect("routes");
+        assert_eq!(routes[0]["argv"][3], format!("head={head}"));
+        routes.insert(
+            1,
+            json!({"argv": ["api", "graphql", "-f", "head=0000"], "stdout": old.to_string()}),
+        );
+        made.line.gh.set(&state);
+        let shown = made.asleep(|_| wakes(env).len() == 1).await;
+        assert_eq!(shown["next"]["who"], "agent");
+        assert!(wakes(env)[0].contains("checks.required: macos has not run on this commit"));
+    });
+}
+
+#[test]
+fn only_what_can_come_from_the_app_of_an_absent_check_is_awaited() {
+    run(async {
+        let of = |app: Value| {
+            let mut queued = suite(1, 1, "");
+            queued["app"] = app;
+            queued
+        };
+        let over = ("lint", 15, "SUCCESS");
+        let (ours, other) = (json!({"databaseId": 15}), json!({"databaseId": 99}));
+        let two = json!([{"context": "macos", "integrationId": 15}, {"context": "scan", "integrationId": 99}]);
+        let any = json!([{"context": "macos"}]);
+        let macos = json!([{"context": "macos", "integrationId": 15}]);
+        let listed = ("scan", 99, "");
+        for (case, asked, all, suites, waits) in [
+            (
+                "its app",
+                &macos,
+                vec![over],
+                vec![of(ours.clone())],
+                Some("ci"),
+            ),
+            (
+                "another app",
+                &macos,
+                vec![over],
+                vec![of(other.clone())],
+                None,
+            ),
+            (
+                "an app not told",
+                &macos,
+                vec![over],
+                vec![of(Value::Null)],
+                Some("ci"),
+            ),
+            (
+                "a rule without app",
+                &any,
+                vec![over],
+                vec![of(other.clone())],
+                Some("ci"),
+            ),
+            (
+                "one of two absent",
+                &two,
+                vec![over],
+                vec![of(other.clone())],
+                None,
+            ),
+            (
+                "one of two absent, listed",
+                &two,
+                vec![over, ("lint", 99, "")],
+                vec![],
+                None,
+            ),
+            (
+                "two absent, each its app",
+                &two,
+                vec![over],
+                vec![of(other.clone()), of(ours.clone())],
+                Some("ci"),
+            ),
+            (
+                "a required one of another app runs",
+                &two,
+                vec![over, listed],
+                vec![],
+                None,
+            ),
+            (
+                "a required one of another app runs, its suite behind",
+                &two,
+                vec![over, listed],
+                vec![of(ours.clone())],
+                Some("ci"),
+            ),
+            (
+                "another app, listed",
+                &macos,
+                vec![over, listed],
+                vec![],
+                None,
+            ),
+            (
+                "its name, another app",
+                &macos,
+                vec![("macos", 99, "")],
+                vec![],
+                None,
+            ),
+            (
+                "its suite behind another",
+                &macos,
+                vec![over, listed],
+                vec![of(other), of(ours)],
+                Some("ci"),
+            ),
+            (
+                "listed, a rule without app",
+                &any,
+                vec![over, listed],
+                vec![],
+                Some("scan"),
+            ),
+        ] {
+            let made = handed_to_macos().await;
+            let mut pull = needs_macos(&made.line, &all);
+            pull["baseRef"]["rules"]["nodes"][0]["parameters"]["requiredStatusChecks"] =
+                asked.clone();
+            made.line.shows(pull, &suites);
+            let woken = usize::from(waits.is_none());
+            let shown = made.asleep(|_| wakes(&made.line.env).len() == woken).await;
+            assert_eq!(wakes(&made.line.env).len(), woken, "{case}: {shown}");
+            let who = if waits.is_some() { "github" } else { "agent" };
+            assert_eq!(shown["next"]["who"], who, "{case}: {shown}");
+            match waits {
+                Some(name) => assert!(
+                    action(&shown).contains(&format!("on this commit: {name}; awaited")),
+                    "{case}: {shown}"
+                ),
+                None => assert!(
+                    wakes(&made.line.env)[0]
+                        .contains("checks.required: macos has not run on this commit"),
+                    "{case}"
+                ),
+            }
+        }
+    });
+}
+
+#[test]
+fn runs_that_cannot_be_read_leave_a_required_check_missing() {
+    run(async {
+        for broken in [
+            json!({"stderr": "down", "exit": 1}),
+            json!({"stdout": json!({"data": {"repository": {"object": {"checkSuites":
+                {"totalCount": 101, "nodes": [suite(1, 1, "")]}}}}}).to_string()}),
+        ] {
+            let made = handed_to_macos().await;
+            let pull = needs_macos(&made.line, &[("lint", 15, "SUCCESS")]);
+            made.line.shows(pull, &[]);
+            let mut state = made.line.gh.state();
+            let mut route = broken;
+            route["argv"] = state["routes"][0]["argv"].clone();
+            state["routes"][0] = route;
+            made.line.gh.set(&state);
+            let shown = made.asleep(|_| wakes(&made.line.env).len() == 1).await;
+            assert_eq!(state_of(&shown, "checks.required"), "missing");
+            assert_eq!(shown["next"]["who"], "agent");
+        }
+    });
+}
+
+#[test]
+fn what_its_agent_can_give_wakes_it_while_other_checks_still_run() {
+    run(async {
+        // A required check failed, and another one that is required still runs.
+        let made = handed_to_macos().await;
+        let red = |pull: &mut Value| {
+            pull["baseRef"]["rules"]["nodes"][0]["parameters"]["requiredStatusChecks"] = json!([{"context": "macos", "integrationId": 15}, {"context": "test (1)", "integrationId": 15}]);
+            let all = [&MATRIX[..], &[("macos", 15, "FAILURE")]].concat();
+            set_runs(pull, runs(&all));
+        };
+        made.line.answer(&[made.line.pull(red)]);
+        let shown = made.asleep(|_| wakes(&made.line.env).len() == 1).await;
+        assert_eq!(shown["next"]["who"], "agent");
+        let told = &wakes(&made.line.env)[0];
+        assert!(told.contains("checks.required: macos failed"), "{told}");
+        assert!(!told.contains("plan.archived"), "it comes last: {told}");
+
+        // A base that only moved is Fleet's to bring in. One that conflicts is not.
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        made.line.made.commit("other");
+        let on = |mergeable: &str| {
+            let mut pull = needs_macos(&made.line, &MATRIX);
+            pull["mergeable"] = json!(mergeable);
+            pull
+        };
+        for told in ["MERGEABLE", "UNKNOWN"] {
+            made.line.answer(&[on(told)]);
+            let shown = made.asleep(|_| true).await;
+            assert_eq!(shown["next"]["who"], "github", "{told}: {shown}");
+        }
+        assert!(wakes(env).is_empty());
+        made.line.answer(&[on("CONFLICTING")]);
+        let shown = made.asleep(|_| wakes(env).len() == 1).await;
+        assert_eq!(shown["next"]["who"], "agent");
+        assert!(
+            action(&shown).contains("base.current: main moved"),
+            "{shown}"
+        );
+        let told = &wakes(env)[0];
+        assert!(told.contains("base.current: main moved"), "{told}");
+        assert!(!told.contains("checks.required"), "{told}");
+        // GitHub works it out again: what it said of this commit stands.
+        made.line.answer(&[on("UNKNOWN")]);
+        made.orders.sweep().await.expect("sweep");
+        assert_eq!(show(&made.orders, &made.line.id)["next"]["who"], "agent");
+        // Of another base, it said nothing: the conflict can be gone.
+        made.line.made.commit("compatible");
+        made.line.answer(&[on("UNKNOWN")]);
+        let shown = made.asleep(|_| true).await;
+        assert_eq!(shown["next"]["who"], "github", "{shown}");
+        assert!(shown["pull"]["conflicts"].is_null(), "{shown}");
+        assert_eq!(wakes(env).len(), 1);
+        made.line.answer(&[on("CONFLICTING")]);
+        let shown = made.asleep(|_| wakes(env).len() == 2).await;
+        assert_eq!(shown["next"]["who"], "agent");
+
+        // A version that was not handed over.
+        made.line.commit("more.txt");
+        made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
+        made.asleep(|_| wakes(env).len() == 3).await;
+        assert!(wakes(env)[2].contains("review.spec"), "{:?}", wakes(env));
+    });
+}
+
+#[test]
+fn while_checks_and_an_earlier_review_run_github_is_next_and_nothing_is_told() {
+    run(async {
+        for (handed, green) in [(true, false), (false, false), (false, true)] {
+            let logic = r#"{"name":"review.logic","from":"reviewer"}"#;
+            let spec = r#"{"name":"review.spec","from":"author"}"#;
+            let recipe = archived_last();
+            assert!(recipe.contains(&format!("{logic},{spec}")));
+            let made = if green {
+                let first = format!("{spec},{logic}");
+                handed_to_macos_by(&recipe.replace(&format!("{logic},{spec}"), &first)).await
+            } else {
+                handed_to_macos().await
+            };
+            let env = &made.line.env;
+            let order = env.storage.order(&made.line.id);
+            let order = order.expect("read").expect("order");
+            let started = json!({"axis": "logic", "round": 1, "run": 1});
+            let step = env
+                .storage
+                .step_order(&order, order.phase, "review", "daemon", &started);
+            assert!(step.expect("step"));
+            let place = format!("{}/orders/{}/logic-1.json", env.dir, made.line.id);
+            let mut alive = std::process::Command::new("sh")
+                .args(["-c", "read -r _", "run-reviewer", &place])
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .expect("a reviewer");
+            if !handed {
+                made.line.commit("more.txt");
+                made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
+            }
+            made.asleep(|_| true).await;
+            waited(&made.line, 3 * HOUR);
+            let shown = made.asleep(|_| true).await;
+            assert_eq!(shown["pull"]["awaited"]["late"], true, "{shown}");
+            let spec = if handed { "declared" } else { "missing" };
+            assert_eq!(state_of(&shown, "review.spec"), spec);
+            assert_eq!(shown["next"]["who"], "github", "{shown}");
+            assert!(action(&shown).starts_with("checks.required: "), "{shown}");
+            assert!(shown["hold"].is_null(), "{shown}");
+            assert!(wakes(env).is_empty() && told(env).is_empty());
+
+            if green {
+                // Its checks pass, then Fleet is paused: only the review keeps its agent asleep.
+                let passed = [("macos", 15, "SUCCESS")];
+                made.line.answer(&[needs_macos(&made.line, &passed)]);
+                let given = |shown: &Value| state_of(shown, "checks.required") == "given";
+                made.asleep(given).await;
+                env.storage.set_paused(true).expect("paused");
+                let shown = made.asleep(|_| true).await;
+                assert_eq!(state_of(&shown, "review.spec"), "missing");
+                let runs = json!({"who": "fleet", "action": "review.logic: round 1 runs"});
+                assert_eq!(shown["next"], runs);
+                env.storage.set_paused(false).expect("resumed");
+                assert_eq!(made.asleep(|_| true).await["next"], runs);
+                assert!(wakes(env).is_empty(), "the review still runs");
+            }
+
+            alive.kill().expect("killed");
+            alive.wait().expect("ended");
+            if handed {
+                let shown = made.asleep(|shown| !shown["hold"].is_null()).await;
+                let hold = shown["hold"].as_str().expect("hold");
+                assert!(hold.starts_with("a long wait on GitHub since "), "{hold}");
+                assert!(wakes(env).is_empty());
+            } else {
+                let shown = made.asleep(|_| wakes(env).len() == 1).await;
+                assert_eq!(shown["next"]["who"], "agent", "{shown}");
+                assert!(wakes(env)[0].contains("review.spec"), "{:?}", wakes(env));
+            }
+        }
+    });
+}
+
+#[test]
+fn a_wait_for_github_that_lasts_is_told_to_the_owner_as_one() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        waited(&made.line, HOUR);
+        assert!(made.asleep(|_| true).await["hold"].is_null());
+        assert!(told(env).is_empty());
+        waited(&made.line, HOUR);
+        let shown = made.asleep(|_| true).await;
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.starts_with("a long wait on GitHub since "), "{hold}");
+        assert_eq!(shown["next"], json!({"who": "owner", "action": hold}));
+        assert!(!hold.contains("woken"), "{hold}");
+        assert!(waits_since(&made.orders).is_i64());
+        assert_eq!(told(env), [hold]);
+
+        // One of the runs ends, then the check itself is listed: the same wait.
+        let events = |env: &Env| -> i64 {
+            let sql = "SELECT COUNT(*) FROM owner_events WHERE subject LIKE 'order:%'";
+            db(env)
+                .query_row(sql, [], |row| row.get(0))
+                .expect("events")
+        };
+        let before = events(env);
+        for all in [&MATRIX[..2], &[("macos", 15, "")]] {
+            made.line.answer(&[needs_macos(&made.line, all)]);
+            assert_eq!(made.asleep(|_| true).await["hold"], hold);
+        }
+        assert_eq!(events(env), before, "told once");
+        assert!(wakes(env).is_empty());
+
+        // Another commit starts its own wait.
+        let shown = made.asleep(|_| true).await;
+        assert!(!shown["facts"].to_string().contains("stalled"));
+        made.line.commit("next.txt");
+        made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
+        made.orders.sweep().await.expect("sweep");
+        assert!(show(&made.orders, &made.line.id)["hold"].is_null());
+        assert!(told(env).is_empty());
+    });
+}
+
+/// A PR whose base requires each of these checks of the app 15.
+fn needs(line: &Line, required: &[&str], all: &[(&str, i64, &str)]) -> Value {
+    line.pull(|pull| {
+        let one = |name: &&str| json!({"context": name, "integrationId": 15});
+        let rule = &mut pull["baseRef"]["rules"]["nodes"][0]["parameters"];
+        rule["requiredStatusChecks"] = required.iter().map(one).collect();
+        set_runs(pull, runs(all));
+    })
+}
+
+#[test]
+fn a_skipped_required_check_is_its_agents_while_the_others_run() {
+    run(async {
+        let all = ["lint", "macos", "test"];
+        for required in [&all[..], &all[..2]] {
+            let made = handed_to_macos().await;
+            let env = &made.line.env;
+            let on = |lint: &str| {
+                needs(
+                    &made.line,
+                    required,
+                    &[("lint", 15, lint), ("test", 15, "")],
+                )
+            };
+            made.line.answer(&[on("SKIPPED")]);
+            let shown = made.asleep(|_| wakes(env).len() == 1).await;
+            assert_eq!(shown["next"]["who"], "agent", "{shown}");
+            assert!(action(&shown).contains("lint was skipped"), "{shown}");
+            assert!(wakes(env)[0].contains("checks.required: lint was skipped"));
+            assert!(!wakes(env)[0].contains("plan.archived"));
+            // What runs is recorded all the same, and the owner hears of no long wait.
+            waited(&made.line, 3 * HOUR);
+            made.orders.sweep().await.expect("sweep");
+            let shown = show(&made.orders, &made.line.id);
+            assert_eq!(shown["pull"]["awaited"]["late"], true, "{shown}");
+            assert!(shown["hold"].is_null(), "{shown}");
+
+            // Without it, GitHub alone is waited for, and the owner knows.
+            made.line.answer(&[on("SUCCESS")]);
+            made.orders.sweep().await.expect("sweep");
+            let shown = show(&made.orders, &made.line.id);
+            let hold = shown["hold"].as_str().expect("hold");
+            assert!(hold.starts_with("a long wait on GitHub since "), "{hold}");
+            assert_eq!(wakes(env).len(), 1);
+        }
+    });
+}
+
+#[test]
+fn the_order_of_a_recipe_gives_its_agent_nothing_while_github_runs() {
+    run(async {
+        let check = r#"{"name":"checks.required","from":"github"},"#;
+        let recipe = REVIEWED.replace(check, "").replace(
+            r#""when":"threat-lists-tests"}]"#,
+            r#""when":"threat-lists-tests"},{"name":"plan.archived","from":"repository"},{"name":"base.current","from":"github"},{"name":"checks.required","from":"github"}]"#,
+        );
+        assert!(recipe.contains(r#""plan.archived""#));
+        let made = Reviewed::on(&recipe, None).await;
+        // The base moved too, which Fleet brings in by itself.
+        made.line.made.commit("other");
+        made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
+        let said = json!({"checks": "c", "spec": "s", "noThreat": "none"});
+        let thread = made.line.thread();
+        let done = made.orders.submit(&thread, Some(&said)).await;
+        done.expect("handed over");
+        let shown = made.asleep(|_| true).await;
+        assert_eq!(shown["next"]["who"], "github", "{shown}");
+        assert!(
+            action(&shown).starts_with("checks.required: macos waits"),
+            "{shown}"
+        );
+        assert!(wakes(&made.line.env).is_empty());
+    });
+}
+
+#[test]
+fn a_review_first_in_the_recipe_is_its_agents_only_when_it_is_woken_for_it() {
+    run(async {
+        let check = r#"{"name":"checks.required","from":"github"},"#;
+        let recipe = REVIEWED.replace(check, "").replace(
+            r#""when":"threat-lists-tests"}]"#,
+            r#""when":"threat-lists-tests"},{"name":"checks.required","from":"github"}]"#,
+        );
+        assert!(recipe.find("review.spec") < recipe.find("checks.required"));
+        let made = Reviewed::on(&recipe, None).await;
+        let env = &made.line.env;
+        // Nobody handed the version over. Without a rule, every check counts.
+        let jobs = jobs(&[("lint", 1, "SUCCESS"), ("test", 1, "")]);
+        made.line.unruled(jobs, &[suite(1, 1, "SUCCESS")]).await;
+        let shown = made.asleep(|_| true).await;
+        assert_eq!(shown["next"]["who"], "github", "{shown}");
+        assert!(
+            action(&shown).starts_with("checks.required: test runs"),
+            "{shown}"
+        );
+        assert!(wakes(env).is_empty());
+
+        // With a rule, the agent can hand it over meanwhile, and is woken for it.
+        made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
+        let shown = made.asleep(|_| !wakes(env).is_empty()).await;
+        assert_eq!(shown["next"]["who"], "agent", "{shown}");
+        assert!(action(&shown).contains("review.logic"), "{shown}");
+    });
+}
+
+/// The same with one more check, on a second page that no route answers.
+fn cut_short(line: &Line, required: &[&str], all: &[(&str, i64, &str)]) {
+    let mut page = runs(all);
+    page["totalCount"] = json!(all.len() + 1);
+    page["pageInfo"] = json!({"endCursor": "one"});
+    let mut pull = needs(line, required, &[]);
+    set_runs(&mut pull, page);
+    line.answer(&[pull]);
+    let read = line.gh.state()["stdout"].clone();
+    line.gh.set(&json!({"routes": [
+        {"argv": ["api", "graphql", "-f"], "stdout": read},
+    ]}));
+}
+
+#[test]
+fn required_checks_cut_short_by_a_page_wake_the_agent_once_none_is_known_to_run() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        cut_short(&made.line, &["macos"], &[("lint", 15, "")]);
+        for _ in 0..5 {
+            let shown = made.asleep(|_| true).await;
+            assert_eq!(shown["pull"]["checks"][0]["state"], "unread", "{shown}");
+            assert_eq!(shown["next"]["who"], "github", "{shown}");
+            assert!(action(&shown).contains("some still run: lint"), "{shown}");
+        }
+        assert!(wakes(env).is_empty());
+
+        cut_short(&made.line, &["macos"], &[("lint", 15, "SUCCESS")]);
+        let shown = made.asleep(|_| !wakes(env).is_empty()).await;
+        assert_eq!(shown["next"]["who"], "agent", "{shown}");
+        assert!(
+            wakes(env)[0].contains("checks.required: macos is among too many checks to read"),
+            "{:?}",
+            wakes(env)
+        );
+    });
+}
+
+#[test]
+fn a_failed_required_check_on_a_list_cut_short_wakes_the_agent_while_others_run() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        let on = |own: &str, other: &str| {
+            let all = [("lint", 15, own), ("lint", 16, other), ("test", 15, "")];
+            cut_short(&made.line, &["lint", "test", "macos"], &all);
+        };
+        let states = |shown: &Value| {
+            let checks = shown["pull"]["checks"].as_array().expect("checks");
+            let states = checks.iter().map(|check| check["state"].clone());
+            Value::from_iter(states)
+        };
+        // Neither a pass nor the failure of another app says how the check ends.
+        for (own, other) in [
+            ("SUCCESS", "SUCCESS"),
+            ("SKIPPED", "SUCCESS"),
+            ("SUCCESS", "FAILURE"),
+        ] {
+            on(own, other);
+            let shown = made.asleep(|_| true).await;
+            assert_eq!(states(&shown), json!(["unread", "unread", "unread"]));
+            assert_eq!(shown["next"]["who"], "github", "{shown}");
+        }
+        assert!(wakes(env).is_empty());
+
+        on("FAILURE", "SUCCESS");
+        let shown = made.asleep(|_| !wakes(env).is_empty()).await;
+        assert_eq!(states(&shown), json!(["failed", "unread", "unread"]));
+        assert_eq!(shown["next"]["who"], "agent", "{shown}");
+        assert_eq!(shown["pull"]["awaited"]["runs"], json!(["test"]));
+        let status = made.orders.status(&made.line.thread()).expect("status");
+        assert!(action(&status).contains("lint failed"), "{status}");
+        made.orders.sweep().await.expect("sweep");
+        let woken = wakes(env);
+        assert_eq!(woken.len(), 1, "{woken:?}");
+        assert!(woken[0].contains("checks.required: lint failed"));
+        assert!(!woken[0].contains("too many"), "{woken:?}");
+    });
+}
+
+#[test]
+fn only_the_head_of_the_orders_own_pr_can_hold_the_wait() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        let over = [("lint", 15, "SUCCESS")];
+        // The PR of a fork, on a branch of the same name.
+        let mut fork = needs_macos(&made.line, &MATRIX);
+        fork["number"] = json!(8);
+        fork["isCrossRepository"] = json!(true);
+        made.line.answer(&[fork, needs_macos(&made.line, &over)]);
+        let shown = made.asleep(|_| wakes(env).len() == 1).await;
+        assert_eq!(shown["pull"]["number"], 7);
+        assert!(shown["pull"]["awaited"].is_null(), "{shown}");
+
+        // The checks of another commit are none of this one's: nothing is read.
+        let mut old = needs_macos(&made.line, &MATRIX);
+        old["commits"]["nodes"][0]["commit"]["oid"] = json!("0".repeat(40));
+        made.line.answer(&[old]);
+        made.orders.sweep().await.expect("sweep");
+        let shown = show(&made.orders, &made.line.id);
+        assert_eq!(shown["stale"], true, "{shown}");
+        assert!(shown["pull"]["awaited"].is_null(), "{shown}");
+
+        made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
+        made.orders.sweep().await.expect("sweep");
+        let shown = show(&made.orders, &made.line.id);
+        assert!(shown["pull"]["awaited"].is_object(), "{shown}");
+    });
+}
+
+#[test]
+fn a_check_of_another_app_neither_holds_the_turn_nor_passes() {
+    run(async {
+        let made = handed_to_macos().await;
+        let other = [("macos", 99, "SUCCESS"), ("lint", 99, "")];
+        made.line.answer(&[needs_macos(&made.line, &other)]);
+        let shown = made.asleep(|_| wakes(&made.line.env).len() == 1).await;
+        assert_eq!(shown["next"]["who"], "agent", "{shown}");
+        assert_eq!(state_of(&shown, "checks.required"), "missing");
+        assert_eq!(made.read("logic"), 0);
+        let own = [("macos", 15, "SUCCESS"), ("lint", 99, "")];
+        made.line.answer(&[needs_macos(&made.line, &own)]);
+        made.sweep().await;
+        assert_eq!(made.read("logic"), 1);
+    });
+}
+
+#[test]
+fn the_status_names_every_run_while_a_required_check_is_absent() {
+    run(async {
+        let all = [("lint", 15, ""), ("test", 15, "")];
+        for (required, left) in [
+            (&["macos", "test"][..], "test, lint"),
+            (&["macos"], "lint, test"),
+        ] {
+            let made = handed_to_macos().await;
+            made.line.answer(&[needs(&made.line, required, &all)]);
+            made.asleep(|_| true).await;
+            let shown = made.orders.status(&made.line.thread()).expect("status");
+            assert_eq!(shown["next"]["who"], "github", "{shown}");
+            let why = format!(
+                "checks.required: macos waits for earlier checks on this commit: {left}; awaited since "
+            );
+            assert!(action(&shown).starts_with(&why), "{shown}");
+            assert!(wakes(&made.line.env).is_empty());
+        }
+    });
+}
+
+#[test]
+fn a_workflow_run_alone_can_become_a_long_wait() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        let pull = || needs_macos(&made.line, &[("lint", 15, "SUCCESS")]);
+        made.line.shows(pull(), &[suite(1, 1, "")]);
+        assert!(made.asleep(|_| true).await["hold"].is_null());
+        waited(&made.line, 2 * HOUR);
+        let shown = made.asleep(|_| true).await;
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.starts_with("a long wait on GitHub since "), "{hold}");
+        assert_eq!(shown["next"]["who"], "owner");
+        assert!(wakes(env).is_empty());
+        made.line.shows(pull(), &[suite(1, 1, "SUCCESS")]);
+        let shown = made.asleep(|_| wakes(env).len() == 1).await;
+        assert!(shown["hold"].is_null(), "{shown}");
+        assert_eq!(shown["next"]["who"], "agent");
+    });
+}
+
+#[test]
+fn a_failed_required_check_is_its_agents_while_another_one_is_absent() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        let all = [("lint", 15, "FAILURE"), ("test", 15, "")];
+        made.line
+            .answer(&[needs(&made.line, &["lint", "macos"], &all)]);
+        let shown = made.asleep(|_| wakes(env).len() == 1).await;
+        assert_eq!(shown["next"]["who"], "agent");
+        assert!(wakes(env)[0].contains("checks.required: lint failed"));
+        assert!(!wakes(env)[0].contains("macos"), "{:?}", wakes(env));
+        assert_eq!(shown["pull"]["awaited"]["runs"], json!(["test"]));
+    });
+}
+
+#[test]
+fn a_wake_that_the_ci_canceled_is_none_of_those_before_a_stall() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        let over = || needs_macos(&made.line, &[("lint", 15, "SUCCESS")]);
+        made.line.answer(&[over()]);
+        for woken in 1..=3 {
+            made.asleep(|_| wakes(env).len() == woken).await;
+        }
+        for _ in 0..500 {
+            if made.line.sleeps(300) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        // The third one is still on its way when a run of the same commit starts.
+        let last = "UPDATE wakes SET started_at = NULL WHERE id = (SELECT max(id) FROM wakes WHERE key LIKE '%:order:%')";
+        assert_eq!(db(env).execute(last, []).expect("on its way"), 1);
+        made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
+        made.orders.sweep().await.expect("sweep");
+        for _ in 0..500 {
+            env.threads.sweep().await.expect("sweep");
+            if wakes(env).len() == 2 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(wakes(env).len(), 2, "dropped");
+
+        made.line.answer(&[over()]);
+        let shown = made
+            .asleep(|shown| wakes(env).len() == 3 || !shown["hold"].is_null())
+            .await;
+        assert!(shown["hold"].is_null(), "two wakes came: {shown}");
+        let shown = made.asleep(|shown| !shown["hold"].is_null()).await;
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.contains("woken 3 times"), "{hold}");
+        assert_eq!(wakes(env).len(), 3);
+    });
+}
+
+/// What its agent was not told yet gives it three more wakes of the same change. A check
+/// that passes gives none back, and neither does one that comes back as it was. A fact of
+/// an earlier Fleet names no check: the read before it does.
+#[test]
+fn another_check_to_fix_gives_more_wakes_and_one_that_passes_gives_none() {
+    run(async {
+        for earlier in [false, true] {
+            let made = handed_to_macos().await;
+            let env = &made.line.env;
+            let on = |macos: &str, lint: &str| {
+                let all = [("macos", 15, macos), ("lint", 15, lint)];
+                needs(&made.line, &["macos", "lint"], &all)
+            };
+            let held = async |left: usize| {
+                let shown = made
+                    .asleep(|shown| wakes(env).len() > left || !shown["hold"].is_null())
+                    .await;
+                assert_eq!(wakes(env).len(), left, "{shown}");
+                let hold = shown["hold"].as_str().expect("hold");
+                assert!(hold.contains("brought nothing new"), "{hold}");
+            };
+            made.line.answer(&[on("FAILURE", "SUCCESS")]);
+            made.asleep(|shown| !shown["hold"].is_null()).await;
+            held(3).await;
+            if earlier {
+                let unnamed = "DROP TRIGGER factory_facts_fixed; UPDATE factory_facts SET body = json_remove(body, '$.checks') WHERE kind IN ('wake', 'stalled')";
+                db(env).execute_batch(unnamed).expect("an earlier Fleet");
+                held(3).await;
+            }
+
+            made.line.answer(&[on("FAILURE", "SKIPPED")]);
+            let shown = made.asleep(|_| wakes(env).len() == 4).await;
+            assert!(shown["hold"].is_null(), "{shown}");
+            assert!(wakes(env)[3].contains("lint was skipped"));
+
+            // It passes before the two others: macos had its three.
+            made.line.answer(&[on("FAILURE", "SUCCESS")]);
+            held(4).await;
+
+            made.line.answer(&[on("FAILURE", "SKIPPED")]);
+            made.asleep(|_| wakes(env).len() == 6).await;
+            held(6).await;
+
+            made.line.answer(&[on("FAILURE", "FAILURE")]);
+            made.asleep(|_| wakes(env).len() == 9).await;
+            held(9).await;
+            made.line.answer(&[on("SUCCESS", "FAILURE")]);
+            held(9).await;
+        }
+    });
+}
+
+/// An earlier Fleet named the checks in the first state alone: one in another state has
+/// its own three wakes.
+#[test]
+fn a_wake_of_an_earlier_fleet_told_only_of_the_checks_in_the_first_state() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        let all = [("macos", 15, "FAILURE"), ("lint", 15, "SKIPPED")];
+        made.line
+            .answer(&[needs(&made.line, &["macos", "lint"], &all)]);
+        made.asleep(|shown| !shown["hold"].is_null()).await;
+        assert_eq!(wakes(env).len(), 3);
+
+        let unnamed = "DROP TRIGGER factory_facts_fixed; UPDATE factory_facts SET body = json_remove(body, '$.checks') WHERE kind IN ('wake', 'stalled')";
+        db(env).execute_batch(unnamed).expect("an earlier Fleet");
+        made.asleep(|_| wakes(env).len() == 6).await;
+        let held = async || {
+            let shown = made
+                .asleep(|shown| wakes(env).len() > 6 || !shown["hold"].is_null())
+                .await;
+            let all = wakes(env);
+            assert_eq!(all.len(), 6, "{shown}");
+            let named = |wake: &String| wake.contains("lint was skipped");
+            assert!(all[3..].iter().all(named), "{all:?}");
+            let hold = shown["hold"].as_str().expect("hold");
+            assert!(hold.contains("brought nothing new"), "{hold}");
+        };
+        held().await;
+
+        // The three first ones told of macos: it has none left.
+        let all = [("macos", 15, "FAILURE"), ("lint", 15, "SUCCESS")];
+        made.line
+            .answer(&[needs(&made.line, &["macos", "lint"], &all)]);
+        held().await;
+    });
+}
+
+/// Prunes the thread of an order, and its wakes with it: alone, or in the `whole` pass.
+fn prune(line: &Line, whole: bool) {
+    let env = &line.env;
+    let thread = line.thread().id;
+    let over = "UPDATE threads SET state = 'resolved', resolution = 'owner', resolved_at = '2020-01-01T00:00:00.000Z' WHERE id = ?1";
+    db(env).execute(over, [&thread]).expect("resolved");
+    let ended = "UPDATE sessions SET ended_at = started_at WHERE ended_at IS NULL";
+    db(env).execute(ended, []).expect("ended");
+    if whole {
+        let pruned = env.storage.prune("2021-01-01T00:00:00.000Z");
+        assert_eq!(pruned.expect("prune").threads, 1);
+    } else {
+        // This path keeps a thread with a wake on its way.
+        let started = "UPDATE wakes SET started_at = created_at WHERE started_at IS NULL";
+        db(env).execute(started, []).expect("started");
+        let known = [env.thread(&thread)];
+        let gone = [thread.clone()].into();
+        let pruned = env.storage.prune_threads(&known, &gone, i64::MAX, false);
+        let pruned = pruned.expect("prune");
+        assert_eq!(pruned.removed, [thread], "{:?}", pruned.retained);
+    }
+    assert!(wakes(env).is_empty());
+}
+
+/// A conflict came and went. Its agent got nothing new of it, unless the wake was typed
+/// or an earlier Fleet kept no key of it: that wake then ends the stall before it.
+#[test]
+fn a_wake_that_was_canceled_hides_no_stall_before_it() {
+    run(async {
+        for (wake, whole) in [
+            ("on its way", false),
+            ("on its way", true),
+            ("typed", false),
+            ("typed", true),
+            ("without a key", false),
+        ] {
+            let made = handed_to_macos().await;
+            let env = &made.line.env;
+            made.line.made.commit("other");
+            let on = |mergeable: &str| {
+                let all = [("macos", 15, "FAILURE"), ("test (1)", 15, "")];
+                let mut pull = needs(&made.line, &["macos", "test (1)"], &all);
+                pull["mergeable"] = json!(mergeable);
+                pull
+            };
+            made.line.answer(&[on("MERGEABLE")]);
+            let shown = made.asleep(|shown| !shown["hold"].is_null()).await;
+            let stall = shown["hold"].as_str().expect("hold").to_string();
+            assert!(stall.contains("woken 3 times"), "{stall}");
+            assert_eq!(wakes(env).len(), 3);
+
+            made.line.answer(&[on("CONFLICTING")]);
+            let shown = made.asleep(|_| wakes(env).len() == 4).await;
+            assert!(shown["hold"].is_null(), "{shown}");
+            for _ in 0..500 {
+                if made.line.sleeps(300) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            let pending = "UPDATE wakes SET started_at = NULL WHERE id = (SELECT max(id) FROM wakes WHERE key LIKE '%:order:%')";
+            let unnamed = "DROP TRIGGER factory_facts_fixed; UPDATE factory_facts SET body = json_remove(body, '$.key') WHERE seq = (SELECT max(seq) FROM factory_facts WHERE kind = 'wake')";
+            if wake != "typed" {
+                assert_eq!(db(env).execute(pending, []).expect("on its way"), 1);
+            }
+            if wake == "without a key" {
+                db(env).execute_batch(unnamed).expect("an earlier Fleet");
+            }
+
+            made.line.answer(&[on("MERGEABLE")]);
+            made.orders.sweep().await.expect("sweep");
+            let shown = show(&made.orders, &made.line.id);
+            if wake != "on its way" {
+                assert!(shown["hold"].is_null(), "{wake}: {shown}");
+                assert_eq!(shown["next"]["who"], "agent", "{wake}");
+                prune(&made.line, whole);
+                let shown = show(&made.orders, &made.line.id);
+                assert!(shown["hold"].is_null(), "{wake}, pruned: {shown}");
+                continue;
+            }
+            let held = async |left: usize| {
+                for _ in 0..5 {
+                    let shown = made.asleep(|_| true).await;
+                    assert_eq!(shown["hold"], json!(stall), "{shown}");
+                    assert_eq!(shown["next"]["who"], "owner", "{shown}");
+                }
+                assert_eq!(wakes(env).len(), left, "its agent is not woken again");
+                let facts = env.storage.order_facts(&made.line.id).expect("facts");
+                let back = facts.iter().rfind(|fact| fact.kind == "pull");
+                let back = parse_ms(&back.expect("read").observed_at);
+                let page = made.orders.page(None).expect("page");
+                assert_eq!(page["open"][0]["waitsSince"], json!(back), "{page}");
+            };
+            held(4).await;
+            for _ in 0..500 {
+                env.threads.sweep().await.expect("sweep");
+                if wakes(env).len() == 3 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            held(3).await;
+            // Three wakes came and one was dropped: no row tells them apart any more.
+            prune(&made.line, whole);
+            let shown = show(&made.orders, &made.line.id);
+            assert_eq!(shown["hold"], json!(stall), "pruned: {shown}");
+        }
+    });
+}
+
+#[test]
+fn a_change_that_github_moved_past_is_not_handed_over_while_its_checks_run() {
+    run(async {
+        let made = handed_to_macos().await;
+        let said = json!({"checks": "passed", "spec": "done", "noThreat": "none"});
+        let submits = || {
+            let facts = made.line.env.storage.order_facts(&made.line.id);
+            let facts = facts.expect("facts");
+            facts.iter().filter(|fact| fact.kind == "submit").count()
+        };
+        let before = submits();
+        made.line.commit("next.txt");
+        made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
+        git(&made.line.dir, &["reset", "--quiet", "--hard", "HEAD~1"]);
+        let thread = made.line.thread();
+        let refused = made.orders.submit(&thread, Some(&said)).await;
+        let refused = refused.expect_err("an older version");
+        assert!(refused.message().contains("push, then run it again"));
+        assert_eq!(submits(), before);
+
+        git(&made.line.dir, &["reset", "--quiet", "--hard", "ORIG_HEAD"]);
+        let done = made.orders.submit(&thread, Some(&said)).await;
+        let shown = done.expect("handed over");
+        assert_eq!(shown["next"]["who"], "github", "{shown}");
+        assert_eq!((submits(), made.read("logic")), (before + 1, 0));
+    });
+}
+
+#[test]
+fn a_wake_for_a_missing_check_is_dropped_once_the_ci_can_give_it() {
+    run(async {
+        for comes in [true, false] {
+            let made = handed_to_macos().await;
+            let storage = &made.line.env.storage;
+            let over = [("lint", 15, "SUCCESS")];
+            made.line.answer(&[needs_macos(&made.line, &over)]);
+            made.orders.sweep().await.expect("sweep");
+            let thread = made.line.thread().id;
+            let at = storage.order_facts(&made.line.id).expect("facts").len();
+            assert!(made.line.sleeps(300));
+            let lacks = NewWake {
+                head: None,
+                key: format!("{thread}:order:{}:{at}", made.line.id),
+                rule: WakeRuleName::JobDone,
+                event: "checks.required: macos has not run on this commit".into(),
+                cause: None,
+                question_id: None,
+                session_id: None,
+            };
+            storage.record_wakes(&thread, &[lacks]).expect("recorded");
+            if comes {
+                made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
+                made.orders.sweep().await.expect("sweep");
+            }
+            let waiting = || storage.pending_wakes(&thread).expect("wakes").len();
+            for _ in 0..500 {
+                made.line.env.threads.sweep().await.expect("sweep");
+                if waiting() == 0 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            let state = if comes {
+                ThreadState::Sleeping
+            } else {
+                ThreadState::Working
+            };
+            assert_eq!((waiting(), made.line.thread().state), (0, state));
+        }
+    });
+}
+
+/// Its agent is about to be woken for a version that it has not handed over.
+#[test]
+fn a_wake_stays_while_the_same_work_is_owed_and_goes_once_it_changes() {
+    run(async {
+        let required = ["macos", "test (1)"];
+        let ran = |one: &'static str, macos: &'static str| {
+            vec![
+                ("lint", 15, ""),
+                ("test (1)", 15, one),
+                ("macos", 15, macos),
+            ]
+        };
+        for (then, kept) in [
+            ("a check passes", true),
+            ("the base conflicts with another tip", true),
+            ("the conflict is gone", false),
+            ("a check fails", false),
+            ("another commit", false),
+            ("every check passed", false),
+            ("the PR is closed", false),
+        ] {
+            let made = handed_to_macos().await;
+            let storage = &made.line.env.storage;
+            let on = |all: &[(&str, i64, &str)], mergeable: &str| {
+                let mut pull = needs(&made.line, &required, all);
+                pull["mergeable"] = json!(mergeable);
+                pull
+            };
+            made.line.commit("later.txt");
+            made.line.made.commit("other");
+            made.line.answer(&[on(&ran("", ""), "CONFLICTING")]);
+            made.orders.sweep().await.expect("sweep");
+            let thread = made.line.thread().id;
+            let facts = || storage.order_facts(&made.line.id).expect("facts").len();
+            let at = facts();
+            assert!(made.line.sleeps(300));
+            let lacks = NewWake {
+                head: None,
+                key: format!("{thread}:order:{}:{at}", made.line.id),
+                rule: WakeRuleName::JobDone,
+                event: "review.spec: this version was not handed over".into(),
+                cause: None,
+                question_id: None,
+                session_id: None,
+            };
+            storage.record_wakes(&thread, &[lacks]).expect("recorded");
+            let next = match then {
+                "a check passes" => on(&ran("SUCCESS", ""), "CONFLICTING"),
+                "the base conflicts with another tip" => {
+                    made.line.made.commit("more");
+                    on(&ran("", ""), "CONFLICTING")
+                }
+                "the conflict is gone" => on(&ran("", ""), "MERGEABLE"),
+                "a check fails" => on(&ran("FAILURE", ""), "CONFLICTING"),
+                "another commit" => {
+                    made.line.commit("again.txt");
+                    on(&ran("", ""), "CONFLICTING")
+                }
+                "every check passed" => {
+                    let all = [("test (1)", 15, "SUCCESS"), ("macos", 15, "SUCCESS")];
+                    on(&all, "CONFLICTING")
+                }
+                _ => {
+                    let mut pull = on(&ran("", ""), "CONFLICTING");
+                    pull["state"] = json!("CLOSED");
+                    pull
+                }
+            };
+            made.line.answer(&[next]);
+            made.orders.sweep().await.expect("sweep");
+            assert!(facts() > at, "{then}: the record says so");
+            for _ in 0..500 {
+                made.line.env.threads.sweep().await.expect("sweep");
+                if storage.pending_wakes(&thread).expect("wakes").is_empty() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            let state = if kept {
+                ThreadState::Working
+            } else {
+                ThreadState::Sleeping
+            };
+            assert_eq!(made.line.thread().state, state, "{then}");
+            let left = storage.pending_wakes(&thread).expect("wakes");
+            assert!(left.is_empty(), "{then}: typed or dropped");
+        }
+    });
+}
+
+/// Its agent is about to be woken for two required checks that failed.
+#[test]
+fn a_wake_for_failed_checks_stays_while_one_of_them_is_still_to_fix() {
+    run(async {
+        let required = ["lint", "macos", "test (1)"];
+        for (then, lint, macos, test, kept) in [
+            ("one of them passes", "", "FAILURE", "SUCCESS", true),
+            ("one of them runs again", "", "FAILURE", "", true),
+            ("another one is skipped", "SKIPPED", "FAILURE", "", false),
+            ("both pass", "", "SUCCESS", "SUCCESS", false),
+            ("another one fails too", "FAILURE", "FAILURE", "", false),
+            ("another one fails instead", "FAILURE", "SUCCESS", "", false),
+            (
+                "one of them is skipped instead",
+                "",
+                "SKIPPED",
+                "SUCCESS",
+                false,
+            ),
+            (
+                "one passes on another commit",
+                "",
+                "FAILURE",
+                "SUCCESS",
+                false,
+            ),
+        ] {
+            let made = handed_to_macos().await;
+            let storage = &made.line.env.storage;
+            let on = |lint: &str, macos: &str, test: &str| {
+                let all = [
+                    ("lint", 15, lint),
+                    ("macos", 15, macos),
+                    ("test (1)", 15, test),
+                ];
+                needs(&made.line, &required, &all)
+            };
+            made.line.answer(&[on("", "FAILURE", "FAILURE")]);
+            made.orders.sweep().await.expect("sweep");
+            let shown = show(&made.orders, &made.line.id);
+            assert!(action(&shown).contains("macos, test (1) failed"), "{shown}");
+            let thread = made.line.thread().id;
+            let facts = || storage.order_facts(&made.line.id).expect("facts").len();
+            let at = facts();
+            assert!(made.line.sleeps(300));
+            let lacks = NewWake {
+                head: None,
+                key: format!("{thread}:order:{}:{at}", made.line.id),
+                rule: WakeRuleName::JobDone,
+                event: "checks.required: macos, test (1) failed".into(),
+                cause: None,
+                question_id: None,
+                session_id: None,
+            };
+            storage.record_wakes(&thread, &[lacks]).expect("recorded");
+            if then == "one passes on another commit" {
+                made.line.commit("again.txt");
+            }
+            made.line.answer(&[on(lint, macos, test)]);
+            made.orders.sweep().await.expect("sweep");
+            assert!(facts() > at, "{then}: the record says so");
+            for _ in 0..500 {
+                made.line.env.threads.sweep().await.expect("sweep");
+                if storage.pending_wakes(&thread).expect("wakes").is_empty() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            let state = if kept {
+                ThreadState::Working
+            } else {
+                ThreadState::Sleeping
+            };
+            assert_eq!(made.line.thread().state, state, "{then}");
+            let left = storage.pending_wakes(&thread).expect("wakes");
+            assert!(left.is_empty(), "{then}: typed or dropped");
+            if then == "another one is skipped" {
+                made.asleep(|_| wakes(&made.line.env).len() == 1).await;
+                let told = &wakes(&made.line.env)[0];
+                let both = "checks.required: macos failed; lint was skipped, which is no pass";
+                assert!(told.contains(both), "{told}");
+            }
+        }
+    });
+}
+
+/// A question of its agent went to its owner before the wake for a failed check was typed.
+#[test]
+fn a_wake_for_a_failed_check_waits_for_the_owners_answer() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        let storage = &env.storage;
+        let failed = needs(&made.line, &["macos"], &[("macos", 15, "FAILURE")]);
+        made.line.answer(&[failed]);
+        made.orders.sweep().await.expect("sweep");
+        let thread = made.line.thread().id;
+        let at = storage.order_facts(&made.line.id).expect("facts").len();
+        let lacks = format!("{thread}:order:{}:{at}", made.line.id);
+        let other = format!("{thread}:job:other");
+        let wake = |key: &str| NewWake {
+            head: None,
+            key: key.into(),
+            rule: WakeRuleName::JobDone,
+            event: format!("told by {key}"),
+            cause: None,
+            question_id: None,
+            session_id: made.line.thread().session_id,
+        };
+        let queued = [wake(&lacks), wake(&other)];
+        storage.record_wakes(&thread, &queued).expect("recorded");
+        asks(&made.line, "q7", |question| {
+            question.chain = format!("thread:{thread}");
+        });
+        storage
+            .set_thread_state(&thread, ThreadState::Blocked, &ThreadFields::default())
+            .expect("blocked");
+        let handed = storage.escalate_question("q7", "Go?", None, "2026-10-17T00:00:30.000Z");
+        assert!(handed.expect("handed over"));
+
+        let started = |key: &str| {
+            let wake = storage.wake(key).expect("wake").expect("it is kept");
+            wake.started_at.is_some()
+        };
+        let reaches = async |key: &str| {
+            for _ in 0..500 {
+                env.threads.sweep().await.expect("sweep");
+                if started(key) {
+                    return true;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            false
+        };
+        assert!(reaches(&other).await, "another wake goes on");
+        for _ in 0..20 {
+            made.orders.sweep().await.expect("sweep");
+            env.threads.sweep().await.expect("sweep");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(!started(&lacks), "it waits");
+        assert_eq!(wakes(env).len(), 1, "no other is asked for meanwhile");
+        let next = &show(&made.orders, &made.line.id)["next"];
+        assert_eq!(next["who"], "owner", "{next}");
+
+        answered(&made.line, "q7", 0, [None, Some("go")], "owner");
+        let question = storage.question("q7").expect("read").expect("question");
+        let told = env.threads.answered(&thread, &question);
+        told.expect("told");
+        assert!(reaches(&lacks).await, "it goes on after the answer");
+        let left = storage.undelivered_answers().expect("answers");
+        assert!(left.is_empty(), "the answer is typed too");
+    });
+}
+
+#[test]
+fn a_wake_that_is_no_longer_due_once_its_pane_answers_is_never_typed() {
+    run(async {
+        for then in ["nothing", "it passes", "its owner is asked"] {
+            let (passes, asked) = (then == "it passes", then == "its owner is asked");
+            let made = Rc::new(handed_to_macos().await);
+            let env = &made.line.env;
+            let on = |macos: &str| needs(&made.line, &["macos"], &[("macos", 15, macos)]);
+            let (failed, next) = (
+                on("FAILURE"),
+                on(if passes { "SUCCESS" } else { "FAILURE" }),
+            );
+            made.line.answer(&[failed]);
+            // The look at its pane leaves time for another read of the order, or a question.
+            let looked = Rc::new(Cell::new(false));
+            let (owner, looks) = (Rc::downgrade(&made), Rc::clone(&looked));
+            *env.panes.state_hook.borrow_mut() = Some(Rc::new(move |_| {
+                let made = owner.upgrade().expect("the order");
+                let first = !wakes(&made.line.env).is_empty() && !looks.replace(true);
+                let next = next.clone();
+                Box::pin(async move {
+                    if first && asked {
+                        let storage = &made.line.env.storage;
+                        let thread = made.line.thread().id;
+                        asks(&made.line, "q7", |question| {
+                            question.chain = format!("thread:{thread}");
+                        });
+                        let fields = ThreadFields::default();
+                        let blocked =
+                            storage.set_thread_state(&thread, ThreadState::Blocked, &fields);
+                        blocked.expect("blocked");
+                        let at = "2026-10-17T00:00:30.000Z";
+                        let handed = storage.escalate_question("q7", "Go?", None, at);
+                        assert!(handed.expect("handed over"));
+                    } else if first {
+                        made.line.answer(&[next]);
+                        made.orders.sweep().await.expect("sweep");
+                        made.orders.sweep().await.expect("sweep");
+                    }
+                    None
+                })
+            }));
+            let typed = || {
+                let prompts = env.panes.prompts.borrow();
+                let all = prompts.iter();
+                all.filter(|prompt| prompt.text.contains("macos failed"))
+                    .count()
+            };
+            made.asleep(|_| looked.get()).await;
+            let id = made.line.thread().id;
+            for _ in 0..if asked { 20 } else { 500 } {
+                env.threads.sweep().await.expect("sweep");
+                if env.storage.pending_wakes(&id).expect("wakes").is_empty() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert_eq!(typed(), usize::from(then == "nothing"), "{then}");
+            assert_eq!(wakes(env).is_empty(), passes, "{then}");
+            let left = env.storage.pending_wakes(&id).expect("wakes").len();
+            assert_eq!(left, usize::from(asked), "{then}");
+        }
+    });
+}
+
+#[test]
+fn a_question_for_the_owner_goes_before_a_wait_for_github() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        let thread = made.line.thread().id;
+        let shown = || {
+            let status = made.orders.status(&made.line.thread()).expect("status");
+            let shown = show(&made.orders, &made.line.id);
+            assert_eq!(status["next"], shown["next"]);
+            assert_eq!(state_of(&shown, "checks.required"), "waiting");
+            shown
+        };
+        env.storage
+            .set_thread_state(&thread, ThreadState::Blocked, &ThreadFields::default())
+            .expect("blocked");
+        db(env)
+            .execute(
+                "INSERT INTO questions (id, chain, digest, text, options, status, created_at, from_thread) VALUES ('q7', ?, 'd', 'Go?', '[]', 'open', '2026-01-01T00:00:00.000Z', ?)",
+                [format!("thread:{thread}").as_str(), thread.as_str()],
+            )
+            .expect("question");
+        made.orders.sweep().await.expect("sweep");
+        assert_eq!(shown()["next"]["who"], "github", "the Chief looks first");
+
+        let handed = "2026-01-01T00:05:00.000Z";
+        let escalated = env.storage.escalate_question("q7", "Go?", None, handed);
+        assert!(escalated.expect("handed over"));
+        let answer =
+            json!({"who": "owner", "action": "answer its question: `fleet context --question q7`"});
+        for ago in [0, 3 * HOUR] {
+            waited(&made.line, ago);
+            made.orders.sweep().await.expect("sweep");
+            let shown = shown();
+            assert_eq!(shown["pull"]["awaited"]["late"], ago > 0);
+            assert_eq!(shown["next"], answer);
+            assert!(shown["hold"].is_null(), "{shown}");
+            assert_eq!(waits_since(&made.orders), json!(parse_ms(handed)));
+            assert!(told(env).is_empty(), "its question is told by itself");
+        }
+
+        // Once it is answered, the wait is what is left.
+        db(env)
+            .execute(
+                "UPDATE questions SET status = 'answered' WHERE id = 'q7'",
+                [],
+            )
+            .expect("answered");
+        made.orders.sweep().await.expect("sweep");
+        let shown = shown();
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.starts_with("a long wait on GitHub since "), "{hold}");
+        assert_eq!(shown["next"], json!({"who": "owner", "action": hold}));
+        assert_eq!(told(env), [hold]);
     });
 }
 

@@ -334,7 +334,7 @@ const pieces: Record<string, string> = {
 export const isGiven = ({ state }: Piece) => state === 'given' || state === 'declared';
 /** Something went wrong, against what is only yet to come. */
 export const fails = ({ state, why = '' }: Piece) =>
-  state === 'missing' && (/ (?:failed|was skipped, which is no pass)$/.test(why) || / has \d+ blocking: |, which no order may: /.test(why));
+  state === 'missing' && (/ (?:failed|was skipped, which is no pass)(?:; |$)/.test(why) || / has \d+ blocking: |, which no order may: /.test(why));
 /** How much this review objects to that was answered by the agent alone: nobody else says that it is mended. */
 export const contestedIn = ({ why = '' }: Piece) => Number(/ has (\d+) blocking, which only its agent answered$/.exec(why)?.[1] ?? 0);
 export const isContested = (piece: Piece) => contestedIn(piece) > 0;
@@ -374,6 +374,10 @@ const plural = (n: number | string, one: string, many: string) => `${n} ${Number
 const lost =
   /^Fleet's own command does not run, so every command of its agent is refused: (?:(\/(?:(?!\/fleet (?:answers|failed:|timed|printed) ).)*\/fleet) is gone|(.+))\. Once it runs again, Fleet goes on by itself$/s;
 
+const moment = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+/** A date of the daemon as a person says it here, or as it was written when it is none. */
+const dated = (iso: string) => (Number.isNaN(Date.parse(iso)) ? iso : moment.format(Date.parse(iso)));
+
 /** What the daemon says of an order: `daemon/orders.rs`, `orders/judge.rs`, `review.rs` and `drive.rs`. What holds it is in `holds.ts`. */
 const said: [RegExp, (...values: string[]) => string][] = [
   [/^it changes (.+), which no order may: put it back .+$/, (path) => `Il touche ${path}, réservé. Son agent doit le remettre comme il était, sauf si tu autorises sa modification`],
@@ -393,6 +397,11 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [
     /^(\d+) blocking objections? that only its agent answered: .+$/s,
     (n) => `Seul son agent a répondu à ${objectionsOf(Number(n))}. Fais vérifier sa réponse, ou fusionne la PR sur GitHub telle quelle`,
+  ],
+  [
+    /^a long wait on GitHub since (\S+): its CI has not ended on the last commit of PR #(\d+), .+$/s,
+    (since, n) =>
+      `Longue attente de GitHub depuis le ${dated(since)}. La CI n’a pas fini sur le dernier commit de la PR #${n}, que son agent attend aussi. Regarde ses contrôles sur GitHub. L’ordre repart seul dès qu’ils finissent`,
   ],
   // Who acts next, and on what.
   [/^(.+); its PR was not read: (.+)$/s, (work, why) => `${say(work)}. Sa PR n’a pas pu être lue : ${why}`],
@@ -424,6 +433,10 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [/^sleeps until Fleet wakes it for (.+)$/s, (work) => `En veille. Fleet le réveillera pour ceci : ${lower(say(work))}`],
   [/^([a-z]+\.[a-z0-9_-]+): (.+)$/s, (name, why) => `${pieceName(name)} : ${lower(say(why))}`],
   // Why a piece is missing.
+  [
+    /^(.+ (?:failed|was skipped, which is no pass|is among too many checks to read)); (.+ (?:was skipped, which is no pass|is among too many checks to read|has not run on this commit))$/,
+    (some, others) => `${say(some)} ; ${say(others)}`,
+  ],
   [/^no READY plan was handed over with `.+`$/, () => 'Aucun plan prêt n’est remis'],
   [/^the branch has no PR$/, () => 'Pas encore de PR'],
   [/^this version was not handed over with `.+`$/, () => 'L’agent n’a pas encore remis cette version'],
@@ -457,6 +470,18 @@ const said: [RegExp, (...values: string[]) => string][] = [
   ],
   [/^(.+) failed$/, (names) => `${names} en échec`],
   [/^(.+) runs$/, (names) => `${names} en cours`],
+  [
+    /^(.+) waits for earlier checks on this commit: (.+); awaited since (\S+)$/,
+    (names, runs, since) =>
+      `${names} attend la fin des contrôles précédents : ${runs.replace(/, (\d+) more$/, ' et $1 de plus')}. Attente depuis le ${dated(since)}`,
+  ],
+  [
+    /^(.+) is among too many checks to read, and some still run: (.+); awaited since (\S+)$/,
+    (names, runs, since) =>
+      `${names} se perd parmi trop de contrôles, dont certains tournent encore : ${runs.replace(/, (\d+) more$/, ' et $1 de plus')}. Attente depuis le ${dated(since)}`,
+  ],
+  [/^(.+) runs; awaited since (\S+)$/, (names, since) => `${names} en cours. Attente depuis le ${dated(since)}`],
+  // An older daemon names no run.
   [/^(.+) waits for earlier checks$/, (names) => `${names} attend les contrôles précédents`],
   [/^missing$/, () => 'Manque'],
   [/^waits$/, () => 'Attend'],
@@ -574,8 +599,11 @@ export const isRetryableHold = ({ hold, held }: OrderRow) =>
   held && knownHoldKind(held.kind) ? retryableKinds.has(held.kind) : !!hold?.includes('`fleet order retry ');
 /** Fleet has it on record, and its agent is not there yet. */
 export const isStarting = ({ who, action }: OrderRow) => who === 'fleet' && action === 'starts its agent';
+/** GitHub takes long: the daemon tells its owner, who has nothing to do, and it goes on by itself. */
+export const slow = /^a long wait on GitHub since (\S+): /;
+export const isSlow = ({ hold }: OrderRow) => slow.test(hold ?? '');
 /** Its owner has the next move. */
-export const isMine = (order: OrderRow) => order.who === 'owner' && !isHalted(order);
+export const isMine = (order: OrderRow) => order.who === 'owner' && !isHalted(order) && !isSlow(order);
 
 /** Fleet's own command does not run: one thing to mend, however many orders it holds. */
 export interface Outage {
@@ -611,9 +639,9 @@ export function outageOf(orders: OrderRow[]): Outage | undefined {
   return said ? { held, since: Math.min(...held.map(sinceOf)), file, failure } : undefined;
 }
 
-/** What waits for the owner comes first, the one that has waited longest before the others. */
+/** What waits for the owner comes first, the one that has waited longest before the others. A long wait on GitHub comes last. */
 export function ranked(orders: OrderRow[]): OrderRow[] {
-  const rank = (order: OrderRow) => (isMine(order) ? sinceOf(order) : Number.MAX_SAFE_INTEGER);
+  const rank = (order: OrderRow) => (isMine(order) ? sinceOf(order) : Number.MAX_SAFE_INTEGER - (isSlow(order) ? 0 : 1));
   return [...orders].sort((a, b) => rank(a) - rank(b));
 }
 

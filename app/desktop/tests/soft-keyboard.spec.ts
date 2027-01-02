@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pocket, small } from './phone';
-import { afterWorkspaceResize, open, scrolls, seedMessages, visit } from './rig';
+import { afterWorkspaceResize, open, scrolls, seedMessages, settled, visit } from './rig';
 
 test.use(small);
 
@@ -151,6 +151,8 @@ test('a finger leads the field and the slash list, even over an earlier message'
   await expect(list).toBeVisible();
   await scrolls(page.getByRole('main'), 0);
   const read = await top(last(page));
+  // The list slides into place as it opens.
+  await settled(page);
   const input = await field(page).elementHandle();
   if (!input) throw new Error('The composer must exist to measure the gap');
   const readGap = () => list.evaluate((menu, input) =>

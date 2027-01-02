@@ -4,7 +4,7 @@
 use super::judge::{HoldReason, Judgement, judge};
 use super::look::Pull;
 use super::signals::Readings;
-use super::{Asked, Judged, Orders, asked, last, review};
+use super::{Asked, Judged, Orders, asked, drive, last, review};
 use crate::daemon::asks::{optional_text, record, text};
 use crate::daemon::projects::only;
 use crate::daemon::socket::{CallError, CallResult};
@@ -188,7 +188,8 @@ impl Orders {
     ) -> CallResult<Option<i64>> {
         if judgement.hold.is_some() {
             let asked = asked(&order.recipe).map_err(CallError::other)?;
-            return Ok(held_since(&asked, facts));
+            let got = drive::reached(&self.storage, order, facts)?;
+            return Ok(held_since(&asked, &got));
         }
         if order.phase == OrderPhase::Ready {
             return Ok(ready_since(facts));

@@ -258,6 +258,9 @@ pub struct Unread {
     pub sure: bool,
     /// The commit of the open PR, when that much was read.
     pub head: Option<String>,
+    /// Why no submission can be of the PR that speaks, when it was read and is not open.
+    /// The other API is still asked: a merge ends the order.
+    pub closed: Option<String>,
 }
 
 impl From<String> for Unread {
@@ -267,6 +270,7 @@ impl From<String> for Unread {
             wait: None,
             sure: false,
             head: None,
+            closed: None,
         }
     }
 }
@@ -318,6 +322,9 @@ impl Unread {
 
     /// GitHub wants no call at all for now.
     fn alone(self) -> Self {
+        if let Some(why) = self.closed {
+            return Self::sure(why);
+        }
         Self {
             why: format!("GitHub limits the calls of this account ({})", self.said()),
             ..self
@@ -330,6 +337,9 @@ impl Unread {
         let Some((graph, other)) = self.wait.zip(rest.wait) else {
             return rest;
         };
+        if let Some(why) = self.closed.clone().filter(|_| rest.head.is_none()) {
+            return Self::sure(why);
+        }
         let (limit, lack) = (self.said(), rest.said());
         Self {
             why: format!(
@@ -339,6 +349,7 @@ impl Unread {
             sure: false,
             // The last one read.
             head: rest.head.or(self.head),
+            closed: None,
         }
     }
 }
@@ -368,9 +379,8 @@ async fn either<T>(
     }
 }
 
-/// Why the rest of a PR is not read, with what is known of it all the same. A try that
-/// comes later would find no more of a PR that is not open that a submission can be of.
-fn seen_pr(pr: &Value, unread: Unread) -> Unread {
+/// Why the rest of a PR is not read, with what is known of it all the same.
+fn known_pr(pr: &Value, unread: Unread) -> Unread {
     if unread.wait.is_none() {
         return unread;
     }
@@ -380,10 +390,24 @@ fn seen_pr(pr: &Value, unread: Unread) -> Unread {
     }
     let state = pr["state"].as_str().unwrap_or_default().to_lowercase();
     let number = &pr["number"];
-    Unread::sure(format!(
+    let closed = format!(
         "PR #{number} is {state}, open the draft PR of this branch first ({})",
         unread.said()
-    ))
+    );
+    Unread {
+        closed: Some(closed),
+        ..unread
+    }
+}
+
+/// The same once no other API is left to ask. A try that comes later would find no more
+/// of a PR that is not open that a submission can be of.
+fn seen_pr(pr: &Value, unread: Unread) -> Unread {
+    let known = known_pr(pr, unread);
+    match known.closed {
+        Some(why) => Unread::sure(why),
+        None => known,
+    }
 }
 
 /// One entry of the answer, before git is asked.
@@ -1226,10 +1250,10 @@ impl Orders {
             Ok(answer) => (Ok(answer), String::new()),
             Err((why, printed)) => (Err(why), printed),
         };
-        let answer = gh::checked(answer, |line| (self.log)(line));
-        let answer = answer.map_err(|why| Unread {
-            wait: gh::limit(&why, gh::headed(&printed).0),
-            ..why.into()
+        let answer = answer.map_err(|why| {
+            let wait = gh::limit(&why, gh::headed(&printed).0);
+            gh::pause(&why, wait, |line| (self.log)(line));
+            Unread { wait, ..why.into() }
         });
         let answer = answer.inspect_err(|unread| self.met(api, unread))?;
         serde_json::from_str(gh::headed(&answer).1).map_err(|error| error.to_string().into())
@@ -1327,27 +1351,27 @@ impl Orders {
             if let Ok(answer) = &mut answer {
                 base = answer["data"]["repository"]["defaultBranchRef"].take();
             }
-            let mut prs = answer.and_then(|answer| {
+            let prs = answer.and_then(|answer| {
                 let list = &answer["data"]["repository"]["pullRequests"];
                 Ok(own(list, &order.created_at)?)
             });
-            if let Ok(found) = &mut prs {
-                let open = found.iter().find(|pr| pr["state"] == "OPEN");
-                let open = open.filter(|_| order.branch.as_ref() == Some(branch));
-                let head = open.and_then(|pr| pr["headRefOid"].as_str());
-                let head = head.map(str::to_string);
-                for pr in found {
-                    if let Err(limited) = self.complete(gh, &owner, &name, pr).await {
-                        prs = Err(Unread { head, ..limited });
-                        break;
-                    }
-                }
-            }
             if !lists.add(order, branch, prs) {
                 break;
             }
         }
-        let mut found = lists.read()?;
+        // The checks of another PR say nothing of the order.
+        let mut spoken = speaks(&lists.now, &lists.earlier).cloned();
+        if let Some(pr) = &mut spoken
+            && lists.unread.is_none()
+        {
+            lists.unread = self.complete(gh, &owner, &name, pr).await.err();
+            let commit = pr["commits"]["nodes"][0]["commit"].clone();
+            lists.fill(&pr["number"], pr["baseRef"].clone(), commit);
+        }
+        let mut found = lists.read().map_err(|why| match &spoken {
+            Some(pr) => known_pr(pr, why),
+            None => why,
+        })?;
         let mut running = false;
         if let Some(Read { pull, commit, .. }) = &mut found
             && pull.unruled.is_some()
@@ -1357,7 +1381,7 @@ impl Orders {
                 Err(why) if pull.state != "MERGED" => {
                     let pr = serde_json::json!({"number": pull.number, "state": pull.state,
                         "headRefOid": pull.head});
-                    return Err(seen_pr(&pr, why));
+                    return Err(known_pr(&pr, why));
                 }
                 read => read.unwrap_or(false),
             };

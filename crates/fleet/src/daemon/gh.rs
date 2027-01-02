@@ -4,6 +4,9 @@ use std::cell::Cell;
 const PAUSE_MS: i64 = 15 * 60_000;
 /// How far the clock of this machine can be ahead of the one of GitHub.
 const RESET_MARGIN_MS: i64 = 5_000;
+/// The longest that Fleet waits, far over what GitHub asks for: a header that makes no
+/// sense does not stop it for good.
+pub const HORIZON_MS: i64 = 30 * 24 * 3_600_000;
 
 thread_local! {
     static PAUSED_UNTIL: Cell<i64> = const { Cell::new(0) };
@@ -19,13 +22,14 @@ pub fn resets_at(iso: &str) {
 }
 
 /// A fixed while, or less when the hourly budget is back before it. A secondary
-/// limit has no such time, and a refusal of the other kind does not shorten it.
-fn pause_end(secondary: bool) -> i64 {
+/// limit ends at `told`, when GitHub said it. Nothing shortens one that holds already.
+fn pause_end(secondary: bool, told: Option<i64>) -> i64 {
     let now = now_ms();
     let longest = now + PAUSE_MS;
     if secondary {
-        SECONDARY_UNTIL.set(longest);
-        return longest;
+        let until = told.map_or(longest, |told| told.min(now + HORIZON_MS));
+        SECONDARY_UNTIL.set(until.max(SECONDARY_UNTIL.get()));
+        return SECONDARY_UNTIL.get().max(PAUSED_UNTIL.get());
     }
     let back = RESETS_AT.get() + RESET_MARGIN_MS;
     let until = if back > now {
@@ -113,7 +117,8 @@ fn limited(error: &str) -> Option<bool> {
 
 /// The limit behind the error of `gh api -i`, with the headers it printed. A time to
 /// wait is one, whatever the words that come with it, and it holds for every call: the
-/// end of an hourly budget comes in another header.
+/// end of an hourly budget comes in another header. With a server error, it says when the
+/// API that was asked is back, and nothing of the account or of the other API.
 pub fn limit(error: &str, headers: &str) -> Option<Limit> {
     let number = |name: &str| {
         headers.lines().find_map(|line| {
@@ -128,6 +133,12 @@ pub fn limit(error: &str, headers: &str) -> Option<Limit> {
     let used_up = number("x-ratelimit-remaining") == Some(0);
     let many = said.contains("HTTP 429");
     let told = limited(error);
+    if told.is_none() && after.is_some() && said.contains("HTTP 5") {
+        return Some(Limit {
+            back: after,
+            ..Limit::default()
+        });
+    }
     if told.is_none() && !many && !(said.contains("HTTP 403") && after.is_some()) {
         return None;
     }
@@ -167,11 +178,19 @@ pub fn denied(error: &str) -> bool {
 }
 
 pub fn checked(read: Result<String, String>, log: impl Fn(&str)) -> Result<String, String> {
-    if let Err(error) = &read
-        && let Some(secondary) = limited(error)
-    {
+    if let Err(error) = &read {
+        pause(error, None, log);
+    }
+    read
+}
+
+/// Pauses the background reads when `error` is a limit of the account, until the time
+/// that `limit`, read from its headers, gives.
+pub fn pause(error: &str, limit: Option<Limit>, log: impl Fn(&str)) {
+    let every = limit.filter(|limit| limit.secondary);
+    if let Some(secondary) = every.map(|_| true).or_else(|| limited(error)) {
         let tripped = !paused();
-        let until = pause_end(secondary);
+        let until = pause_end(secondary, every.and_then(|limit| limit.back));
         PAUSED_UNTIL.set(until);
         if tripped {
             log(&format!(
@@ -180,7 +199,6 @@ pub fn checked(read: Result<String, String>, log: impl Fn(&str)) -> Result<Strin
             ));
         }
     }
-    read
 }
 
 #[cfg(test)]
@@ -224,6 +242,20 @@ mod tests {
         ] {
             let told = limit(&format!("gh failed: x\n{said}"), headers);
             assert!(told.is_some_and(|told| told.secondary), "{said}");
+        }
+        // A server that is out says it of itself alone.
+        let before = crate::time::now_ms();
+        let out = "gh failed: x\ngh: HTTP 503";
+        let told = limit(out, "Retry-After: 120").expect("a time to wait");
+        assert!(!told.secondary && told.back.expect("a time") >= before + 120_000);
+        for (said, headers) in [
+            (out, ""),
+            (
+                "gh failed: x\ngh: Bad credentials (HTTP 401)",
+                "Retry-After: 120",
+            ),
+        ] {
+            assert_eq!(limit(said, headers), None, "{said}");
         }
         // The words of the hourly limit do not lift a time that holds for every call.
         let many = "gh failed: x\ngh: API rate limit exceeded (HTTP 429)";

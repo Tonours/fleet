@@ -208,11 +208,14 @@ impl Orders {
             return Ok(());
         };
         let (judgement, pull) = self.judged(&order)?;
-        // What it handed over waits for GitHub. Only a check that failed on its change
-        // asks it for another one.
+        // What it handed over waits for GitHub. Only a check that failed on that very
+        // commit asks it for another one: GitHub can still show the one before a push.
         let red = |piece: &Piece| piece.name == CHECKS && piece.state == Standing::Missing;
-        if pending::kept(&facts).is_some()
-            && !(pull.is_some() && judgement.evidence.iter().any(red))
+        if let Some(kept) = pending::kept(&facts)
+            && !(pull
+                .as_ref()
+                .is_some_and(|pull| kept.body["head"] == pull.head)
+                && judgement.evidence.iter().any(red))
         {
             return Ok(());
         }

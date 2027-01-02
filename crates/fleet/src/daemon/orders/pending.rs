@@ -2,10 +2,9 @@
 //! PR. The record keeps the words of the agent with the commit they are of, and Fleet
 //! hands them over again by itself, as if they had just been sent.
 
-use super::limits::HORIZON_MS;
 use super::look::Unread;
 use super::{Orders, drive, plan_digest, seen};
-use crate::daemon::gh::Limit;
+use crate::daemon::gh::{HORIZON_MS, Limit};
 use crate::daemon::socket::{CallError, CallResult};
 use crate::storage::db::{Order, OrderFact, Storage, StorageError};
 use crate::time::{iso_string, now_ms, parse_ms};
@@ -33,6 +32,13 @@ fn last(facts: &[OrderFact]) -> Option<&OrderFact> {
 /// The submission that waits, when the last one does.
 pub fn kept(facts: &[OrderFact]) -> Option<&OrderFact> {
     last(facts).filter(|fact| fact.kind == PENDING)
+}
+
+/// What the agent last handed over, and where in the record. None while it waits, or once
+/// Fleet gave it back: what was taken before it does not count again.
+pub fn taken(facts: &[OrderFact]) -> Option<(usize, &OrderFact)> {
+    let at = place(facts)?;
+    Some((at, &facts[at])).filter(|(_, fact)| fact.kind == "submit")
 }
 
 /// Whether the agent still has to hand over again what Fleet gave back at `at`. An

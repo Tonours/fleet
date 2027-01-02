@@ -2,7 +2,7 @@
 //! that time only makes the wait longer: orders make none, whoever asks.
 
 use super::look::Unread;
-use crate::daemon::gh::Limit;
+use crate::daemon::gh::{HORIZON_MS, Limit};
 use crate::time::now_ms;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -10,9 +10,6 @@ use std::path::PathBuf;
 
 /// How long a secondary limit lasts when GitHub does not say.
 const SECONDARY_MS: i64 = 60_000;
-/// The longest that Fleet waits, far over what GitHub asks for: a header that makes no
-/// sense does not stop it for good.
-pub(super) const HORIZON_MS: i64 = 30 * 24 * 3_600_000;
 
 /// The two APIs, which each have a budget of their own.
 #[derive(Clone, Copy)]
@@ -110,6 +107,7 @@ impl Limits {
                 }),
                 sure: false,
                 head: None,
+                closed: None,
             })
         })
     }
@@ -131,6 +129,7 @@ mod tests {
             }),
             sure: false,
             head: None,
+            closed: None,
         }
     }
 

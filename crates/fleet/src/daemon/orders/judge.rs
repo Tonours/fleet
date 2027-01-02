@@ -369,16 +369,23 @@ fn checks(pull: &Pull) -> (Standing, Option<String>) {
     (Standing::Given, None)
 }
 
+/// Where a piece stands that the agent handed over, and that waits for GitHub: it took
+/// the place of what was handed over before it.
+fn waits(facts: &[OrderFact]) -> Option<(Standing, Option<String>)> {
+    pending::kept(facts)?;
+    let why = "it was handed over, and waits for GitHub to say how the PR stands";
+    Some((Standing::Waiting, Some(why.into())))
+}
+
 /// Whether the agent handed over the very change of `pull`, and what it said at `said`.
-/// What waits for GitHub took the place of what was handed over before it.
 fn submitted(facts: &[OrderFact], pull: Option<&Pull>, said: &str) -> (Standing, Option<String>) {
-    if pending::kept(facts).is_some() {
-        let why = "it was handed over, and waits for GitHub to say how the PR stands";
-        return (Standing::Waiting, Some(why.into()));
+    if let Some(waits) = waits(facts) {
+        return waits;
     }
     let change = pull.map(|pull| pull.change.as_str());
     let of_now = |fact: &&OrderFact| change.is_some_and(|change| fact.body["change"] == change);
-    if let Some(fact) = last(facts, "submit").filter(of_now) {
+    let taken = pending::taken(facts).map(|(_, fact)| fact);
+    if let Some(fact) = taken.filter(of_now) {
         let said = fact
             .body
             .pointer(said)
@@ -397,13 +404,12 @@ fn axis_of(name: &str) -> Option<Axis> {
     Axis::ALL.into_iter().find(|axis| axis.evidence() == name)
 }
 
-fn standing(turn: Turn, pull: &Pull) -> (Standing, Option<String>) {
+fn standing(turn: Turn, facts: &[OrderFact], pull: &Pull) -> (Standing, Option<String>) {
     match turn {
+        Turn::Agent(why) => waits(facts).unwrap_or((Standing::Missing, Some(why))),
         Turn::Read => (Standing::Given, None),
         Turn::Declared(said) => (Standing::Declared, Some(said)),
-        Turn::Agent(why) | Turn::Stuck(_, why) | Turn::Contested { why, .. } => {
-            (Standing::Missing, Some(why))
-        }
+        Turn::Stuck(_, why) | Turn::Contested { why, .. } => (Standing::Missing, Some(why)),
         Turn::Due { round, .. } => (
             Standing::Waiting,
             Some(if pull.unruled.is_some() {
@@ -433,11 +439,10 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
         ),
         CHECKS => pull.map_or_else(no_pr, checks),
         LOCAL => submitted(facts, pull, "/checks"),
-        SPEC if pending::kept(facts).is_none()
-            && last(facts, "submit").is_some_and(|fact| {
-                // It answers one plan.
-                fact.body["plan"].as_str() != plan_digest(facts)
-            }) =>
+        SPEC if pending::taken(facts).is_some_and(|(_, fact)| {
+            // It answers one plan.
+            fact.body["plan"].as_str() != plan_digest(facts)
+        }) =>
         {
             (
                 Standing::Missing,
@@ -448,14 +453,16 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
             )
         }
         SPEC => submitted(facts, pull, "/spec"),
-        TESTS => pull.map_or_else(no_pr, |pull| standing(attack_tests(facts, pull), pull)),
+        TESTS => pull.map_or_else(no_pr, |pull| {
+            standing(attack_tests(facts, pull), facts, pull)
+        }),
         name if axis_of(name).is_some() => match (axis_of(name), pull) {
             (Some(axis), Some(pull)) => {
                 let turn = turn(axis, asked.each, facts, pull);
                 if let Turn::Contested { blocking, .. } = turn {
                     contested = blocking;
                 }
-                standing(turn, pull)
+                standing(turn, facts, pull)
             }
             _ => no_pr(),
         },

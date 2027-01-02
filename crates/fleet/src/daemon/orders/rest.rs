@@ -276,7 +276,8 @@ impl<'a> Rest<'a> {
         let head = encoded(&format!("{}:{branch}", self.owner));
         let place =
             format!("/pulls?state=all&sort=created&direction=desc&per_page={PAGE}&head={head}");
-        let answer = self.get(&place).await?;
+        // Only a repository that is gone has no list of PRs. Other paths also miss a branch.
+        let answer = self.get(&place).await.map_err(missing)?;
         let told = answer.as_array().into_iter().flatten();
         let prs: Option<Vec<Value>> = told.map(|told| pr(told, branch)).collect();
         let prs = prs.filter(|_| answer.is_array());

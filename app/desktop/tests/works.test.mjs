@@ -360,6 +360,7 @@ test('a placed work takes no request of this machine, and none of its terminals'
   const [blocked] = read({ members: [placed({ pane: pane('blocked'), fact: 'Pane blocked', base: 'Pane blocked' })] }).waits;
   assert.equal(blocked.word, 'Bloqué ailleurs');
   assert.equal(inTerminal(blocked), false);
+  assert.deepEqual(read({ members: [placed({ base: 'Answer question' })] }).waits, []);
 });
 
 test('what is over is not in the day', () => {

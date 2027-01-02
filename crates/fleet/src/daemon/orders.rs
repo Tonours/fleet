@@ -1292,6 +1292,18 @@ impl Orders {
                 }
                 looked => looked.map(|(pull, _)| pull),
             };
+            let looked = match (looked, kept) {
+                (Ok(Some(pull)), Some(kept))
+                    if pull.state == "OPEN" && self.is_late(&order, kept, &pull.head).await =>
+                {
+                    let why = format!("GitHub still shows the PR at {}", pull.head);
+                    Err(look::Unread {
+                        head: Some(pull.head),
+                        ..look::Unread::later(why)
+                    })
+                }
+                (looked, _) => looked,
+            };
             let pull = match looked {
                 Ok(pull) => pull,
                 Err(unread) => {
@@ -1306,8 +1318,14 @@ impl Orders {
                     }
                     // No other answer makes these words be of the commit it is at.
                     if let Some(head) = unread.head.as_ref().filter(|head| **head != here) {
-                        let waited = kept.and_then(|_| moved(head));
-                        return Err(refused(waited.unwrap_or_else(|| unpushed(head, &here))));
+                        let late = match kept {
+                            Some(kept) => self.is_late(&order, kept, head).await,
+                            None => false,
+                        };
+                        if !late {
+                            let waited = kept.and_then(|_| moved(head));
+                            return Err(refused(waited.unwrap_or_else(|| unpushed(head, &here))));
+                        }
                     }
                     let said = (&json!(fields), here.as_str());
                     if self.keep(&order, &facts, said, (&unread, limit), kept)? {

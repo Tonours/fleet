@@ -122,9 +122,13 @@ fn rule(told: &Value) -> Option<Value> {
 
 /// What the classic protection of a branch asks for: the rule itself for an
 /// administrator, and the names alone for anyone else, as GraphQL shows them. GitHub may
-/// leave its checks out when it requires none.
-fn protection(told: &Value, admin: bool) -> Option<(Value, Value)> {
-    if !told["enabled"].as_bool()? {
+/// leave its checks out when it requires none. Its schema leaves `enabled` optional too: a
+/// branch that says it is not protected needs no more.
+fn protection(branch: &Value, admin: bool) -> Option<(Value, Value)> {
+    let told = &branch["protection"];
+    let untold = (told.is_null() || told.is_object()) && told["enabled"].is_null();
+    let bare = untold && branch["protected"] == false;
+    if bare || !told["enabled"].as_bool()? {
         return Some((Value::Null, Value::Null));
     }
     let none = json!({ "contexts": [], "checks": [] });
@@ -266,12 +270,6 @@ impl<'a> Rest<'a> {
         Ok(found)
     }
 
-    /// The commit that a branch is at now, null once it is gone.
-    pub async fn at(&self, branch: &str) -> Result<Value, Unread> {
-        let tip = tip(self.orders, self.gh, &self.slug, branch).await?;
-        Ok(json!(tip.map(|(tip, _)| tip)))
-    }
-
     /// The PRs of a branch, the newest first, without their bases and their checks.
     pub async fn prs(&self, branch: &str) -> Result<Value, Unread> {
         let head = encoded(&format!("{}:{branch}", self.owner));
@@ -290,7 +288,7 @@ impl<'a> Rest<'a> {
         let Some((tip, told)) = tip(self.orders, self.gh, &self.slug, branch).await? else {
             return Ok(Value::Null);
         };
-        let guarded = protection(&told["protection"], self.admin);
+        let guarded = protection(&told, self.admin);
         let (rule, names) = guarded.ok_or_else(|| lacks("protection of the base"))?;
         let place = format!("/rules/branches/{}?per_page={PAGE}", encoded(branch));
         let answer = self.get(&place).await?;
@@ -365,17 +363,20 @@ mod tests {
     }
 
     /// The `main` of `Tonours/fleet`, which rulesets alone protect, and the one of
-    /// `grafana/grafana`, which has a classic protection too. Both say `protected`.
+    /// `grafana/grafana`, which has a classic protection too. Both say `protected`. The
+    /// `master` of `octocat/Hello-World` does not, and GitHub gives its `protection` all the
+    /// same: 9 such branches of 3 repositories have it, `enabled` being false.
     #[test]
     fn a_branch_says_whether_it_has_a_classic_protection() {
-        for (enabled, names) in [
-            (false, Value::Null),
-            (true, json!({"requiredStatusCheckContexts": []})),
+        for (protected, enabled, names) in [
+            (true, false, Value::Null),
+            (true, true, json!({"requiredStatusCheckContexts": []})),
+            (false, false, Value::Null),
         ] {
-            let rest = json!({"protected": true, "protection": {"enabled": enabled,
+            let rest = json!({"protected": protected, "protection": {"enabled": enabled,
                 "required_status_checks":
                     {"enforcement_level": "off", "contexts": [], "checks": []}}});
-            let read = protection(&rest["protection"], false);
+            let read = protection(&rest, false);
             assert_eq!(read, Some((Value::Null, names)));
         }
     }
@@ -389,6 +390,7 @@ mod tests {
             json!({"enabled": true}),
             json!({"enabled": true, "required_status_checks": null}),
         ] {
+            let told = json!({"protected": true, "protection": told});
             let read = protection(&told, false);
             assert_eq!(read, Some((Value::Null, names.clone())));
             let read = protection(&told, true);
@@ -400,12 +402,31 @@ mod tests {
             json!({"contexts": null}),
             json!(false),
         ] {
-            let told = json!({"enabled": true, "required_status_checks": asked});
+            let told = json!({"protection": {"enabled": true, "required_status_checks": asked}});
             for admin in [false, true] {
                 assert_eq!(protection(&told, admin), None, "{told}");
             }
         }
-        assert_eq!(protection(&json!({}), false), None);
+        // Only a branch that says it is not protected needs no word on its protection.
+        for short in [
+            json!({}),
+            json!({"protection": null}),
+            json!({"protection": {}}),
+        ] {
+            for (protected, read) in [
+                (json!(false), Some((Value::Null, Value::Null))),
+                (json!(true), None),
+                (json!(null), None),
+            ] {
+                let mut told = short.clone();
+                told["protected"] = protected;
+                assert_eq!(protection(&told, false), read, "{told}");
+                assert_eq!(protection(&told, true), read, "{told}");
+            }
+            assert_eq!(protection(&short, false), None, "{short}");
+        }
+        let odd = json!({"protected": false, "protection": "x"});
+        assert_eq!(protection(&odd, false), None);
     }
 
     /// `vercel/next.js` at `421ead18dfc9766c7f235262f57fbeb2cfa4ec8e`, the head of a PR to

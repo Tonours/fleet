@@ -139,7 +139,7 @@ impl Orders {
         });
         if tries >= TRIES {
             return Err(CallError::refused(format!(
-                "GitHub limited {TRIES} tries in a row: {}",
+                "{TRIES} tries in a row did not read the PR as it is: {}",
                 unread.why
             )));
         }
@@ -156,6 +156,19 @@ impl Orders {
         Ok(self
             .storage
             .step_order(order, order.phase, PENDING, by, &body)?)
+    }
+
+    /// Whether GitHub can show the open PR at `there` only because it is late: the commit
+    /// that `kept` is of comes after it, or git did not say that it does not.
+    pub(super) async fn is_late(&self, order: &Order, kept: &OrderFact, there: &str) -> bool {
+        let Some(said) = kept.body["head"].as_str().filter(|said| *said != there) else {
+            return false;
+        };
+        match self.is_ancestor(&order.repo, there, said).await {
+            Some(older) => older,
+            // The commit before a push is here, as all that the pushed one comes from.
+            None => self.lacks(&order.repo, there).await != Some(true),
+        }
     }
 
     /// Hands over again each submission whose time has come.

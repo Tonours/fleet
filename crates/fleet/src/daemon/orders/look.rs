@@ -1198,14 +1198,30 @@ impl Orders {
         ancestor: &str,
         commit: &str,
     ) -> Option<bool> {
-        let args = ["-C", repo, "merge-base", "--is-ancestor", ancestor, commit];
+        self.says(repo, &["merge-base", "--is-ancestor", ancestor, commit])
+            .await
+    }
+
+    /// Whether `repo` lacks a commit. `None` when git did not say.
+    pub(super) async fn lacks(&self, repo: &str, commit: &str) -> Option<bool> {
+        let has = self.says(repo, &["cat-file", "-e", commit]).await;
+        has.map(|has| !has)
+    }
+
+    /// The yes or no of a git command that ends with 0 or 1. Any other end says nothing.
+    async fn says(&self, repo: &str, args: &[&str]) -> Option<bool> {
+        let args: Vec<String> = ["-C", repo]
+            .iter()
+            .chain(args)
+            .map(ToString::to_string)
+            .collect();
         let options = ExecOptions {
             timeout_ms: TIMEOUT_MS,
             max_buffer: READ_COMMAND_BYTES,
             cwd: Some(PathBuf::from(repo)),
             ..ExecOptions::default()
         };
-        match exec_file(&self.git, &args.map(String::from), &options).await {
+        match exec_file(&self.git, &args, &options).await {
             Ok(_) => Some(true),
             Err(ExecError::Exited { code: Some(1), .. }) => Some(false),
             Err(_) => None,
@@ -1467,8 +1483,7 @@ impl Orders {
         if base.is_null() && open {
             return Err(Unread::sure(format!("its base branch {name} is gone")));
         }
-        let tip = base["target"]["oid"].clone();
-        lists.fill(&pr["number"], base, commit);
+        lists.fill(&pr["number"], base.clone(), commit);
         let mut found = lists.read()?;
         let mut running = false;
         if let Some(Read { pull, commit, .. }) = &mut found
@@ -1478,7 +1493,7 @@ impl Orders {
             running = count_all(pull, commit, Some(&suites))?;
         }
         // The checks were asked by commit: only the PR says that it still is at it, and
-        // only its base that nothing landed there meanwhile.
+        // only its base that nothing landed there meanwhile, and that it asks for the same.
         // Another PR of the order can open or merge meanwhile, unless this one is merged.
         let branch = text(&pr["headRefName"])?;
         let mut now = Lists::default();
@@ -1493,7 +1508,7 @@ impl Orders {
             .iter()
             .all(|field| spoken.is_some_and(|now| now[field] == pr[field]))
             && (merged || now.open() == opened)
-            && (!open || rest.at(&name).await? == tip);
+            && (!open || rest.base(&name).await? == base);
         Ok(same.then_some(Told {
             found,
             base: None,

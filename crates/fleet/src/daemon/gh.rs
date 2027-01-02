@@ -22,7 +22,8 @@ thread_local! {
     static RESETS_AT: Cell<i64> = const { Cell::new(0) };
     static SECONDARY_UNTIL: Cell<i64> = const { Cell::new(0) };
     static NO_CALL_UNTIL: Cell<i64> = const { Cell::new(0) };
-    /// For each API, when its hourly budget is back, if a secondary limit came with it used up.
+    /// For each API, when it answers again, if that is not the time for both: its hourly
+    /// budget was used up under a secondary limit, or its server was out.
     static USED_UP_UNTIL: Cell<[i64; 2]> = const { Cell::new([0; 2]) };
     static KEEPER: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
 }
@@ -224,23 +225,40 @@ pub fn checked(read: Result<String, String>, log: impl Fn(&str)) -> Result<Strin
     read
 }
 
+/// Holds the background reads of `api` alone until then, or for longer if they wait already.
+fn hold(api: Api, until: i64) {
+    let mut held = USED_UP_UNTIL.get();
+    held[api as usize] = until.min(now_ms() + HORIZON_MS).max(held[api as usize]);
+    USED_UP_UNTIL.set(held);
+}
+
 /// Pauses the background reads when `error` is a limit of the account, until the time
 /// that `limit`, read from its headers, gives. The hourly budget of
-/// `api`, when it is used up too, holds the reads of that one alone.
+/// `api`, when it is used up too, holds the reads of that one alone, and so does the time
+/// that comes with a server error.
 pub fn pause(error: &str, api: Option<Api>, limit: Option<Limit>, log: impl Fn(&str)) {
-    // A server that is out holds its own API alone.
-    let account = limit.filter(|_| !said(error).contains("HTTP 5"));
+    let out = said(error).contains("HTTP 5");
+    if out
+        && limited(error).is_none()
+        && let Some((api, back)) = api.zip(limit.and_then(|limit| limit.back))
+    {
+        let tripped = !paused_on(api);
+        hold(api, back);
+        if tripped {
+            log(&format!(
+                "gh: GitHub is out; background reads of the API that was asked pause until {}",
+                iso_string(USED_UP_UNTIL.get()[api as usize])
+            ));
+        }
+        return;
+    }
+    let account = limit.filter(|_| !out);
     let secondary = account.map(|limit| limit.secondary);
     if let Some(secondary) = secondary.or_else(|| limited(error)) {
         let tripped = !paused();
         let until = pause_end(secondary, limit.and_then(|limit| limit.back));
         if let Some((api, own)) = account.and_then(|limit| Some((api?, limit.own?))) {
-            let own = own.min(now_ms() + HORIZON_MS);
-            let held = |mut until: [i64; 2]| {
-                until[api as usize] = own.max(until[api as usize]);
-                until
-            };
-            USED_UP_UNTIL.set(held(USED_UP_UNTIL.get()));
+            hold(api, own);
         }
         PAUSED_UNTIL.set(until);
         if tripped {
@@ -280,6 +298,13 @@ mod tests {
             0,
             "a server that is out holds itself alone"
         );
+        for (told, until) in [(5, 5), (2, 5)] {
+            pause(out, Some(Api::Rest), of(Some(minutes(told)), false), |_| {});
+            assert_eq!(USED_UP_UNTIL.get(), [0, minutes(until)]);
+            assert!(paused_on(Api::Rest) && !paused());
+        }
+        assert_eq!(PAUSED_UNTIL.get(), 0);
+        USED_UP_UNTIL.set([0; 2]);
         // The reset that another read gave can be the one of the hour before.
         resets_at(&iso_string(minutes(2)));
         for (told, until) in [(10, 10), (40, 40), (20, 40)] {

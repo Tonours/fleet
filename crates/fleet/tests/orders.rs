@@ -9,6 +9,7 @@ mod support;
 use common::gh::{FakeGh, fake_gh};
 use common::git_path;
 use common::support::{Turns, run};
+use fleet::daemon::gh::Api;
 use fleet::daemon::orders::{OrderTools, Orders, started_thread};
 use fleet::daemon::panes::PaneStatus;
 use fleet::daemon::socket::CallError;
@@ -8155,7 +8156,7 @@ fn a_change_handed_over_while_graphql_is_limited_is_read_through_rest() {
             assert!(shown["submission"].is_null(), "{shown}");
             assert_eq!(state_of(&shown, "checks.local"), "declared", "{what}");
             let calls = line.gh.calls().len();
-            assert!(calls <= 29, "{what}: {calls} calls");
+            assert!(calls <= 31, "{what}: {calls} calls");
             let read = show(&orders, &line.id)["pull"].clone();
             assert_eq!(read["checks"], checks, "{what}");
 
@@ -8971,15 +8972,23 @@ fn a_shorter_time_of_another_call_does_not_end_a_limit() {
     run(async {
         let line = Line::new(HANDED).await;
         line.hand_plan();
+        // GitHub answers the first call once it took the second one, and that one once the
+        // first answer was dealt with.
+        let [taken, over] = line.barrier();
         let mut long = secondary(&["api", "graphql"]);
-        (long["once"], long["delayMs"]) = (json!(true), json!(400));
+        (long["once"], long["awaits"]) = (json!(true), json!(taken));
         let mut short = secondary(&["api", "graphql"]);
         short["stdout"] = json!("HTTP/2.0 403 Forbidden\r\nRetry-After: 60\r\n\r\n{}");
-        short["delayMs"] = json!(1200);
+        line.holds(&mut short);
         line.gh.set(&json!({"routes": [long, short]}));
         line.gh.forget_calls();
         let orders = line.orders();
-        let (_, second) = tokio::join!(line.hand(&orders, "first"), line.hand(&orders, "second"));
+        let hand = async |words: &str| {
+            let told = line.hand(&orders, words).await;
+            std::fs::write(&over, "").expect("let GitHub answer");
+            told
+        };
+        let (_, second) = tokio::join!(hand("first"), hand("second"));
         second.expect("kept");
         assert_eq!(line.asked(), (2, 0), "both were on their way");
         skew_clock(MINUTE + MINUTE / 2);
@@ -9696,7 +9705,7 @@ fn a_sweep_through_rest_takes_no_order_on_from_what_changed_while_it_read() {
                 line.gh.forget_calls();
                 orders.sweep_soon().await.expect("sweep");
                 let calls = line.gh.calls().len();
-                assert!((1..=10).contains(&calls), "{calls} calls");
+                assert!((1..=11).contains(&calls), "{calls} calls");
             }
         }
     });
@@ -9978,6 +9987,138 @@ fn a_sweep_that_sees_the_pr_at_another_commit_drops_the_kept_words_before_their_
                 assert_eq!(status["submission"]["state"], "pending");
             }
         }
+    });
+}
+
+#[test]
+fn a_try_that_finds_the_pr_before_the_push_waits_for_github() {
+    run(async {
+        for (rest, git_says) in [(false, true), (true, true), (false, false)] {
+            let what = format!("rest {rest}, git says {git_says}");
+            let line = Line::new(HANDED).await;
+            line.hand_plan();
+            let before = line.head();
+            let older = line.rest();
+            let mut pull = line.pull(|_| {});
+            pull["headRefOid"] = json!(before);
+            pull["commits"]["nodes"][0]["commit"]["oid"] = json!(before);
+            line.commit("later.txt");
+            line.keeps(&line.orders(), "all pass").await;
+            if !git_says {
+                line.git_compares("exit 128");
+            }
+            if rest {
+                line.only_rest(&older, now_ms() + 600 * MINUTE);
+            } else {
+                line.answer(&[pull]);
+            }
+            let orders = line.orders();
+            for late in 1..=2 {
+                skew_clock(20 * MINUTE);
+                orders.sweep_soon().await.expect("sweep");
+                assert!(line.dropped().is_empty(), "{what}: {:?}", line.dropped());
+                let kept = line.facts("pending");
+                assert_eq!(kept.len(), 1 + late, "{what}");
+                let why = kept[late]["why"].as_str().expect("why");
+                let said = format!("still shows the PR at {before}");
+                assert!(why.contains(&said), "{what}: {why}");
+            }
+            if !git_says {
+                std::fs::remove_file(Path::new(&line.env.dir).join("git")).expect("git is back");
+            }
+            let orders = line.orders();
+            if rest {
+                line.only_rest(&line.rest(), now_ms() + 600 * MINUTE);
+            } else {
+                line.answer(&[line.pull(|_| {})]);
+            }
+            skew_clock(20 * MINUTE);
+            orders.sweep_soon().await.expect("sweep");
+            assert_eq!(line.facts("submit").len(), 1, "{what}");
+        }
+    });
+}
+
+/// The PR is read at a commit, then a limit ends the read: only that commit is known.
+#[test]
+fn a_try_cut_short_waits_when_the_pr_is_at_an_older_commit_and_at_no_other() {
+    run(async {
+        for at in ["older", "newer", "elsewhere"] {
+            let line = Line::new(HANDED).await;
+            line.hand_plan();
+            let orders = line.orders();
+            let older = line.head();
+            line.commit("later.txt");
+            line.keeps(&orders, "all pass").await;
+            let args = ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "x"];
+            let there = match at {
+                "older" => older,
+                "newer" => git(&line.dir, &args),
+                _ => git(&line.dir, &["commit-tree", "HEAD^{tree}", "-m", "x"]),
+            };
+            let mut rest = line.rest();
+            rest_of(&mut rest, "/pulls?")[0]["head"]["sha"] = json!(there);
+            let reset = now_ms() + 600 * MINUTE;
+            let mut routes = vec![limited(&["api", "graphql"], reset)];
+            let prs = |route: &Value| {
+                route["argv"][1]
+                    .as_str()
+                    .is_some_and(|at| at.contains("/pulls?"))
+            };
+            let repo = |route: &Value| route["argv"][1] == "repos/acme/web";
+            routes.extend(
+                rest_routes(&rest)
+                    .into_iter()
+                    .filter(|route| prs(route) || repo(route)),
+            );
+            routes.push(limited(&["api"], reset));
+            line.gh.set(&json!({ "routes": routes }));
+            skew_clock(20 * MINUTE);
+            orders.sweep_soon().await.expect("sweep");
+            assert!(line.facts("submit").is_empty(), "{at}");
+            let waits = at == "older";
+            assert_eq!(line.facts("pending").len(), 1 + usize::from(waits), "{at}");
+            let told = line.dropped();
+            assert_eq!(told.len(), usize::from(!waits), "{at}: {told:?}");
+            assert!(
+                told.iter().all(|told| told.contains("changed since")),
+                "{told:?}"
+            );
+        }
+    });
+}
+
+#[test]
+fn rules_that_change_while_rest_reads_a_check_that_waits_are_the_ones_on_record() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        let orders = line.orders();
+        let mut runs = line.rest();
+        let run = &mut rest_of(&mut runs, "check-runs")["check_runs"][0];
+        (run["status"], run["conclusion"]) = (json!("queued"), json!(null));
+        line.only_rest(&runs, now_ms() + 600 * MINUTE);
+        line.hand(&orders, "all pass").await.expect("taken");
+        assert_eq!(show(&orders, &line.id)["phase"], "checking");
+
+        let mut more = runs.clone();
+        let asked = &mut rest_of(&mut more, "/rules/")[1]["parameters"]["required_status_checks"];
+        let asked = asked.as_array_mut().expect("the checks");
+        let mut lint = asked[0].clone();
+        lint["context"] = json!("lint");
+        asked.push(lint);
+        let mut now = rest_then(&runs, &more);
+        turns_after(&mut now, "/rules/", 1);
+        line.gh.set(&json!({ "routes": now }));
+        skew_clock(16 * MINUTE);
+        orders.sweep().await.expect("sweep");
+        let shown = show(&orders, &line.id);
+        assert_eq!(shown["phase"], "checking", "{shown}");
+        let checks = shown["pull"]["checks"].as_array().expect("checks");
+        assert!(
+            checks.iter().any(|check| check["name"] == "lint"),
+            "{shown}"
+        );
     });
 }
 
@@ -10595,7 +10736,8 @@ fn a_server_that_is_out_holds_its_own_api_for_the_time_it_gives() {
         line.hand(&orders, "all pass").await.expect("taken");
         assert_eq!(line.facts("submit").len(), 1);
         assert_eq!(line.asked().0, 1, "GraphQL is left alone meanwhile");
-        assert!(!fleet::daemon::gh::paused(), "nothing of the account");
+        let paused = [Api::Graph, Api::Rest].map(fleet::daemon::gh::paused_on);
+        assert_eq!(paused, [true, false], "nothing of the other API");
 
         line.gh.set(&json!({ "routes": [out(&["api"], 120)] }));
         let before = now_ms();

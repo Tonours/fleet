@@ -796,7 +796,8 @@ fn without_paths(text: &str) -> String {
     use regex::Regex;
     use std::sync::LazyLock;
     static PATHS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(^|[\s"'`(\[<=:,])~?/[^\s/"'`)\]>,][^\s"'`)\]>,]*"#).expect("absolute paths")
+        Regex::new(r#"(^|[\s"'`(\[<=:,]|file://[^\s/]*)~?/[^\s/"'`)\]>,][^\s"'`)\]>,]*"#)
+            .expect("absolute paths")
     });
     PATHS.replace_all(text, "$1…").into_owned()
 }
@@ -1090,7 +1091,7 @@ fn a_placed_thread_says_no_path_of_its_machine() {
     let view = serde_json::json!({
         "id": "t1", "state": "resolved",
         "kept": "worktree kept: worktree left at /home/me/.fleet/aside/t1",
-        "error": "git failed in '/srv/work tree': see ~/logs/a.txt",
+        "error": "git failed in '/srv/work tree': see ~/logs/a.txt file:///srv/a.js:3",
         "note": "reads src/app/main.rs and/or https://example.test/a/b",
     });
     let seen = build_remote_thread(&row, Some(&view)).unwrap();
@@ -1098,7 +1099,10 @@ fn a_placed_thread_says_no_path_of_its_machine() {
         seen.kept.as_deref(),
         Some("worktree kept: worktree left at …")
     );
-    assert_eq!(seen.error.as_deref(), Some("git failed in '… tree': see …"));
+    assert_eq!(
+        seen.error.as_deref(),
+        Some("git failed in '… tree': see … file://…")
+    );
     assert_eq!(seen.note.as_deref(), view["note"].as_str());
     let unread = build_remote_thread(&row, None).unwrap();
     assert_eq!(unread.error.as_deref(), Some("cannot read …"));

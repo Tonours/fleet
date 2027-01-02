@@ -47,6 +47,18 @@ test('A sheet says what its order is worth, who works on it, and the one act tha
   await expect(act.getByRole('link')).toHaveAccessibleName('Fusionner #241 sur GitHub');
 });
 
+for (const [device, width, height, hasTouch, size, line] of [['a computer', 1280, 800, false, '14px', '22px'], ['a phone', 390, 844, true, '16px', '24px']] as const)
+  test.describe(`On ${device}`, () => {
+    test.use({ viewport: { width, height }, hasTouch });
+    test(`The last words of the agent are as large as what is read at length on ${device}`, { tag: '@flow' }, async ({ page }) => {
+      await read(page, ready());
+      const words = agent(page).getByRole('region', { name: 'Ce que dit Claude' }).locator('.reading-copy').first();
+      await expect(words).toContainText('Les trois corrections sont faites.');
+      await expect(words).toHaveCSS('font-size', size);
+      await expect(words).toHaveCSS('line-height', line);
+    });
+  });
+
 /** What the plan of an order goes through. */
 const plan = (page: Page) => part(page, 'Plan').getByRole('list', { name: 'Étapes du plan' }).getByRole('listitem');
 const writes = 'Lire le code concerné et écrire le plan';

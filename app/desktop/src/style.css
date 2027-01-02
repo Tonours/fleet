@@ -3071,8 +3071,8 @@
       .order-foot { position: static }
     }
   }
-  /* On the sheet of an order the text is as large as the rest of the window, and what its agent says a little quieter. */
-  :is(.order-sheet, .order-notes) .text-base:not(.order-question *, .order-thread *) { font-size: 0.875rem; line-height: 1.25rem }
+  /* On the sheet of an order short text is as large as the rest of the window. What is read at length, a question or a message, keeps its size, and what its agent says is a little quieter. */
+  :is(.order-sheet, .order-notes) .text-base:not(.reading-copy, .order-question *, .order-thread *, article[data-target], article[data-target] *) { font-size: 0.875rem; line-height: 1.25rem }
   .order-notes .reading-copy { color: var(--say) }
   /* Its talk is read whole: its words are in ink, at the size of what is read. */
   .order-thread .reading-copy { color: var(--foreground) }

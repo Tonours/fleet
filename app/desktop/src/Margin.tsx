@@ -397,7 +397,7 @@ function Talk({ scope, target, member, pull, seenHead, staleVersion, onReadLates
             )
           ) : (
             last && (
-                <Clamped text={last.body} label="Tout lire" lines="under:max-h-40">
+                <Clamped text={last.body} label="Tout lire" lines="under:max-h-[9.625rem] phone:under:max-h-[10.5rem]">
                   <Markdown body={last.body} />
                 </Clamped>
               )

@@ -1043,7 +1043,7 @@ for (const answer of ['unavailable', 'broken'] as const) {
 
     await openPull(page);
     // The first reading adds this line over the button: a press under way would end beside it.
-    await expect(sheet(page).getByText(/^Dernière page lue/)).toBeVisible();
+    await expect(sheet(page).getByText(/GitHub lu à/)).toBeVisible();
     await sinceBtn(page).click();
     await expect(sinceBtn(page)).toHaveText('Depuis ta lecture (1)');
 

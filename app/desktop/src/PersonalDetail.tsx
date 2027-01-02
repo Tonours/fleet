@@ -612,17 +612,18 @@ export const PersonalDetail = memo(
     const displayTitle = cleanTitle || `${pr.repo} #${pr.number}`;
     const { subject, context } = cleanTitle ? pullHeading(cleanTitle) : { subject: displayTitle, context: undefined };
     const peers = [page?.base, ...(scope.board.prs?.groups ?? []).flatMap((g) => g.items.map((item) => item.head))];
+    /** The line under the title says when GitHub was read, once the detail is there. */
     const headState = isReview
       ? foot.datedAt
         ? `état ${dated('de', foot.datedAt, now)}`
-        : !review.requested && page?.at
+        : !review.requested && !detail && page?.at
           ? `lue ${dated('à', page.at, now)}`
           : undefined
       : foot.datedAt
         ? `état ${dated('de', foot.datedAt, now)}`
         : group === 'announce'
           ? 'prête à être relue'
-          : page?.at
+          : !detail && page?.at
             ? `lue ${dated('à', page.at, now)}`
             : undefined;
     const footTitle = isReview
@@ -854,7 +855,6 @@ export const PersonalDetail = memo(
           />
         )}
         <Part step="building" name="Changement" slot={hold}>
-          {fileTime && <p className="m-0 text-xs text-muted-foreground">Dernière page lue {dated('à', fileTime, now)}</p>}
           {readsPull ? (
             <PullSection
               scope={scope}

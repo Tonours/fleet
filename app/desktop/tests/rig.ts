@@ -13,6 +13,13 @@ import type { Reading } from '../src/desktop';
 
 type Rpc = (name: string, query: Query) => unknown;
 
+/** The same window on another computer. */
+export const on = (page: Page, system: 'Macintosh' | 'X11; Linux x86_64') =>
+  page.addInitScript((system) => {
+    const { userAgent } = navigator;
+    Object.defineProperty(navigator, 'userAgent', { get: () => userAgent.replace(/\([^)]*\)/, `(${system})`) });
+  }, system);
+
 export const talk = (page: Page) => page.getByRole('region', { name: 'Le Chief' });
 
 /** The button at the end of the bar: the machine, and in its name how fresh its reading is. */
@@ -48,7 +55,7 @@ export async function pressTool(page: Page, name: string | RegExp) {
 export const choose = async (page: Page, name: string) =>
   (await menu(page)).getByRole('menuitem', { name }).click();
 
-/** The page of a machine, from the menu. */
+/** The page of a machine, from the menu. The menu closes before it acts, and keeps the keys until then. */
 export async function machine(page: Page, name = 'Ce poste') {
   await choose(page, name);
   const region = page.getByRole('region', { name, exact: true });
@@ -84,7 +91,7 @@ export const still = (page: Page) =>
     const animate = Element.prototype.animate;
     Element.prototype.animate = function (...how) {
       const move = animate.apply(this, how);
-      if (this.matches('[data-part=split], #day-pane, #factory-pane') || this.closest('[data-part=works]')) move.pause();
+      if (this.matches('[data-part=split], #day-pane, #order-pane') || this.closest('[data-part=works]')) move.pause();
       return move;
     };
   });
@@ -92,7 +99,7 @@ export const still = (page: Page) =>
 export const moves = (page: Page) =>
   page.evaluate(() =>
     document.getAnimations().flatMap(({ effect }) => {
-      if (!(effect instanceof KeyframeEffect) || effect.pseudoElement || !effect.target?.closest('#day-pane, #factory-pane') || effect.getComputedTiming().endTime === Infinity) return [];
+      if (!(effect instanceof KeyframeEffect) || effect.pseudoElement || !effect.target?.closest('#day-pane, #order-pane') || effect.getComputedTiming().endTime === Infinity) return [];
       const [{ opacity, translate }, end] = effect.getKeyframes();
       const what = effect.target.id || effect.target.querySelector('.font-medium')?.firstChild?.textContent;
       const how = end.opacity === '0' ? 'leaves' : opacity === '0' ? 'comes' : effect.target.id ? `from ${translate}` : 'glides';
@@ -141,49 +148,22 @@ export const places = (page: Page) => page.getByRole('navigation', { name: 'Trav
 export const here = (page: Page) => places(page).locator('[aria-current=page]');
 /** The day, first along the top. It says how many works wait there after its name. */
 export const today = (page: Page) => places(page).locator('[data-tab=day]');
-/** The views of before. One menu holds them. */
-export type View = 'Usine';
-export const viewOf = (page: Page, view: View) => page.getByRole('menuitem', { name: new RegExp(`^${view}`) });
 export const otherViews = (page: Page) => page.getByRole('button', { name: 'Autres vues' });
-/** Goes to the day, or to one of the other views. Without an order, Usine writes the first one. */
-export async function visit(page: Page, view: View | 'Aujourd’hui') {
-  if (view === 'Aujourd’hui') await today(page).click();
-  else {
-    await toTools(page);
-    await otherViews(page).click();
-    await viewOf(page, view).click();
-    /** It keeps the keys while it leaves. */
-    await expect(page.getByRole('menu')).toHaveCount(0);
-  }
-  if (view === 'Usine' && await projectPage(page).isVisible()) {
-    await expect(here(page)).toHaveText(await projectPage(page).getByRole('heading', { level: 1 }).innerText());
-    return;
-  }
-  await expect(here(page)).toHaveText(new RegExp(view === 'Usine' ? '^(Usine|Nouveau travail)' : `^${view}`));
+/** Goes to the day. */
+export async function visit(page: Page, view: 'Aujourd’hui') {
+  await today(page).click();
+  await expect(here(page)).toHaveText(new RegExp(`^${view}`));
 }
 export const projectPage = (page: Page) => page.locator('[data-part=project]:visible');
 
+/** Opens a project page from the project links at the foot of Aujourd’hui. */
 export async function toProject(page: Page, name = 'web') {
-  await page.getByRole('button', { name: /^Projets/ }).click();
-  await page.getByRole('menuitem').filter({ hasText: name }).click();
+  const link = page.locator(`[data-part=day-projects] [data-project-link="${name}"]`);
+  if (!(await link.isVisible())) await visit(page, 'Aujourd’hui');
+  await link.click();
   await expect(projectPage(page).getByRole('heading', { level: 1 })).toHaveText(name);
   return projectPage(page);
 }
-
-/** Reads the menu of the other views, then shuts it. */
-async function inViews(page: Page, read: () => Promise<void>) {
-  await toTools(page);
-  await otherViews(page).click();
-  await read();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('menu')).toHaveCount(0);
-}
-/** What it says of one of them after its name, and nothing without `words`. */
-export const viewSays = (page: Page, view: View, words = '') =>
-  inViews(page, () => expect(viewOf(page, view)).toHaveAccessibleName(`${view} ${words}`.trim()));
-/** The ones that it offers, in its order. */
-export const offered = (page: Page, views: View[]) =>
-  inViews(page, () => expect(page.getByRole('menuitem')).toHaveText(views.map((view) => new RegExp(`^${view}`))));
 
 // Playwright's clock advances the polls, but not Chromium's layout cycle.
 // Wait for one real delivery after the app's existing resize observers, even when a sheet hides the workspace.
@@ -245,29 +225,48 @@ export const roll = (box: Locator, from: number, steps: number, busy = false) =>
 
 /**
  * A mouse whose wheel is turned slowly up while a reply is written: a line comes at its end with the last notch of
- * each of these `turns`, before the browser tells of the scroll, or after a `rest`. How far down that reply went in the
- * window, and how far its end is then.
+ * each of these `turns`, before the browser tells of the scroll, or after a `rest`. When `busy`, the window does
+ * something else for as long after that notch, and tells of it late. How far down that reply went in the window, and
+ * how far its end is then. The page counts only the time that is asked for here, and 16 ms a frame: a slow runner can
+ * take far longer to tell of a scroll, and the page rightly takes that for another one.
  */
-export const climb = (box: Locator, reply: string, turns: number[], { rest = 0, line = 28 } = {}) =>
-  box.evaluate(async (el, [reply, turns, rest, line]) => {
-    const drawn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+export const climb = (box: Locator, reply: string, turns: number[], { rest = 0, busy = 0, line = 28 } = {}) =>
+  box.evaluate(async (el, [reply, turns, rest, busy, line]) => {
+    const real = Object.getOwnPropertyDescriptor(performance, 'now');
+    let now = performance.now();
+    Object.defineProperty(performance, 'now', { configurable: true, value: () => now });
+    const frame = () => new Promise<void>((done) => requestAnimationFrame(() => ((now += 16), done())));
+    const drawn = async () => {
+      await frame();
+      await frame();
+    };
     const last = [...el.querySelectorAll<HTMLElement>(reply)].at(-1)!;
     const { top } = last.getBoundingClientRect();
     for (const notches of turns) {
       for (let n = 0; n < notches; n++) {
         if (n) await drawn();
-        el.dispatchEvent(new WheelEvent('wheel', { deltaY: -4, bubbles: true }));
+        const wheel = new WheelEvent('wheel', { deltaY: -4, bubbles: true });
+        Object.defineProperty(wheel, 'timeStamp', { value: now });
+        el.dispatchEvent(wheel);
         el.scrollTop -= 4;
       }
-      if (rest) await new Promise((done) => setTimeout(done, rest));
+      /** Without a pause for the browser, whatever that takes: it tells of the scroll once the line has come. */
+      now += busy;
+      if (rest) {
+        await drawn();
+        await new Promise((done) => setTimeout(done, rest));
+        now += rest;
+      }
       last.style.paddingBottom = `${parseFloat(getComputedStyle(last).paddingBottom) + line}px`;
       await drawn();
     }
+    if (real) Object.defineProperty(performance, 'now', real);
+    else Reflect.deleteProperty(performance, 'now');
     return {
       by: Math.round(last.getBoundingClientRect().top - top),
       left: Math.round(el.scrollHeight - el.clientHeight - el.scrollTop),
     };
-  }, [reply, turns, rest, line] as const);
+  }, [reply, turns, rest, busy, line] as const);
 
 /**
  * A key that leads up, pressed while a reply is written. A Mac takes the page up by these `steps`, from a moment later,
@@ -815,7 +814,7 @@ export async function tour(page: Page, visit: Visit) {
 }
 
 /** What opens, or goes off after a moment, is measured once it is there. A mark that turns has no end. */
-const settled = (page: Page) =>
+export const settled = (page: Page) =>
   page.evaluate(async () => {
     const ending = document.getAnimations().filter((one) => one.effect?.getComputedTiming().endTime !== Infinity);
     await Promise.allSettled(ending.map((one) => one.finished));

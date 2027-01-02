@@ -223,7 +223,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
 
     await touchSwipe(page, 'nav[data-part=thumb]', { dx: 240, steps: 6, stepMs: 16, release: false });
     const midToDay = await page.evaluate(() => {
-      const front = document.getElementById('factory-pane')!;
+      const front = document.getElementById('order-pane')!;
       const under = document.getElementById('day-pane')!;
       return {
         frontLeft: Math.round(front.getBoundingClientRect().left),
@@ -273,23 +273,23 @@ test.describe('bar swipe on a phone (motion on)', () => {
         };
       });
 
-    // 1. day -> order: both leaving (#day-pane + #main-pane or [data-back-leave]) and arriving (#factory-pane) animate.
+    // 1. day -> order: both leaving (#day-pane + #main-pane or [data-back-leave]) and arriving (#order-pane) animate.
     await installProbe();
     await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 5, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
     const dayToOrder = await page.evaluate(() => (window as any).animTargets as { id: string; leave: boolean }[]);
     expect(dayToOrder.some((t) => t.leave || t.id === 'day-pane')).toBe(true);
-    expect(dayToOrder.some((t) => t.id === 'factory-pane')).toBe(true);
+    expect(dayToOrder.some((t) => t.id === 'order-pane')).toBe(true);
     await expect(page.locator('[data-flying]')).toHaveCount(0);
     expect(await page.evaluate(() => document.getElementById('main-pane')!.style.transform)).toBe('');
 
-    // 2. order -> order: leaving picture ([data-back-leave]) and arriving (#factory-pane) both animate.
+    // 2. order -> order: leaving picture ([data-back-leave]) and arriving (#order-pane) both animate.
     await page.evaluate(() => ((window as any).animTargets = []));
     await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 5, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
     const orderToOrder = await page.evaluate(() => (window as any).animTargets as { id: string; leave: boolean }[]);
     expect(orderToOrder.some((t) => t.leave)).toBe(true);
-    expect(orderToOrder.some((t) => t.id === 'factory-pane')).toBe(true);
+    expect(orderToOrder.some((t) => t.id === 'order-pane')).toBe(true);
 
     // 3. order -> day: leaving picture ([data-back-leave]) and arriving (#day-pane + #main-pane) animate, and Chief settles at x = 0.
     await touchSwipe(page, 'nav[data-part=thumb]', { dx: 240, steps: 5, stepMs: 16 });
@@ -544,7 +544,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
     await page.locator('[data-part=day] [data-work]').filter({ hasText: 'Thème sombre' }).getByRole('button').first().tap();
     await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
     await page.getByRole('button', { name: 'Échange', exact: true }).tap();
-    const field = page.locator('#factory-pane textarea').first();
+    const field = page.locator('#order-pane textarea').first();
     await field.fill('Brouillon à garder intact');
     await field.evaluate((el: HTMLTextAreaElement) => {
       el.focus();
@@ -561,7 +561,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
 
     // Swipe left past the last work: resists and returns, keeping draft, caret, focus, and marks.
     await touchSwipe(page, 'nav[data-part=thumb]', { dx: -240, steps: 6, stepMs: 20, release: false });
-    const resistLast = await page.evaluate(() => Math.round(document.getElementById('factory-pane')!.getBoundingClientRect().left));
+    const resistLast = await page.evaluate(() => Math.round(document.getElementById('order-pane')!.getBoundingClientRect().left));
     expect(resistLast).toBeLessThan(0);
     expect(resistLast).toBeGreaterThan(-40);
     await releaseTouch(page, 'nav[data-part=thumb]', -240);
@@ -695,7 +695,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
     await page.waitForTimeout(30);
     await page.locator('nav[data-part=thumb] [data-part=new-work]').tap();
-    await expect(page.getByRole('heading', { level: 1, name: /Nouveau travail|Usine|3 ordres/ })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Nouveau travail' })).toBeVisible();
   });
 
   test('focus after a bar swipe matches a tab press (never body, never opening the keyboard)', { tag: '@flow' }, async ({ page }) => {
@@ -712,7 +712,7 @@ test.describe('bar swipe on a phone (motion on)', () => {
     await page.locator('[data-part=day] [data-work]').filter({ hasText: 'Exporter les factures' }).getByRole('button').first().tap();
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
     await page.getByRole('button', { name: 'Échange', exact: true }).tap();
-    const orderField = page.locator('#factory-pane textarea').first();
+    const orderField = page.locator('#order-pane textarea').first();
     await expect(orderField).toBeVisible();
     await orderField.fill('Brouillon en cours');
     await orderField.focus();
@@ -925,11 +925,11 @@ test.describe('bar swipe on a phone (motion on)', () => {
     await setupPhone(page);
     await openWorksFromDay(page, ['Exporter les factures', 'Thème sombre']);
 
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -380, steps: 6, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { lockFirst: -12, dx: -380, steps: 6, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -380, steps: 6, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { lockFirst: -12, dx: -380, steps: 6, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Thème sombre' })).toBeVisible();
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: 380, steps: 6, stepMs: 16 });
+    await touchSwipe(page, 'nav[data-part=thumb]', { lockFirst: 12, dx: 380, steps: 6, stepMs: 16 });
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
   });
 });

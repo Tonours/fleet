@@ -84,6 +84,17 @@ impl Storage {
         })
     }
 
+    /// Whether the agent of an order got this wake, whose row was pruned since.
+    pub fn pruned_order_wake(&self, key: &str) -> Result<bool, StorageError> {
+        self.with("read pruned order wake", |conn| {
+            Ok(conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM order_wakes WHERE key = ?)",
+                params![key],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
     pub fn cause_wakes(
         &self,
         thread: &str,

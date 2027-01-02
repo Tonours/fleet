@@ -2400,6 +2400,76 @@ fn check_log_allows_order_and_requested_colleague_private_prs() {
 }
 
 #[test]
+fn check_log_asks_rest_nothing_before_the_time_github_gave() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+        let mut pr = read(&f);
+        set_checks(
+            &mut pr,
+            json!([
+                actions_check(401, "tests", "FAILURE"),
+                actions_check(402, "lint", "FAILURE"),
+            ]),
+            false,
+        );
+        write(&f, &pr);
+
+        // The time comes while the job of the other log is read: its download waits too.
+        fs::write(f.bin.join("job_held_401"), "").unwrap();
+        fs::write(f.bin.join("job_out_402"), "").unwrap();
+        let held = get(check_log_req(&f, &pr, "tests"));
+        let out = async {
+            let asked = async {
+                while !f.bin.join("calls").exists() || calls(&f, "actions/jobs/401") == 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            };
+            let limit = std::time::Duration::from_secs(20);
+            let asked = tokio::time::timeout(limit, asked).await;
+            let out = get(check_log_req(&f, &pr, "lint")).await;
+            fs::write(f.bin.join("job_goes_on"), "").unwrap();
+            asked.expect("the job was asked");
+            out
+        };
+        let (held, out) = tokio::join!(held, out);
+        assert_eq!(out.unwrap()["state"], "unavailable");
+        assert_eq!(held.unwrap()["state"], "unavailable");
+        assert_eq!(calls(&f, "actions/jobs/401/logs"), 0);
+
+        // GitHub is back before that time: REST is not asked, GraphQL is.
+        fs::remove_file(f.bin.join("job_out_402")).unwrap();
+        let graph = calls(&f, "api graphql");
+        let again = get(check_log_req(&f, &pr, "lint")).await.unwrap();
+        assert_eq!(again["state"], "unavailable", "{again}");
+        assert_eq!(calls(&f, "actions/jobs/402"), 1);
+        assert!(calls(&f, "api graphql") > graph);
+    });
+}
+
+#[test]
+fn check_log_keeps_the_time_that_came_with_a_failed_download() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+        let mut pr = read(&f);
+        let checks = json!([actions_check(401, "tests", "FAILURE")]);
+        set_checks(&mut pr, checks, false);
+        write(&f, &pr);
+
+        fs::write(f.bin.join("log_out"), "").unwrap();
+        let out = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(out["state"], "unavailable", "{out}");
+        fs::remove_file(f.bin.join("log_out")).unwrap();
+        let again = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(again["state"], "unavailable", "{again}");
+        // The job and its log, once each: nothing since GitHub gave a time.
+        assert_eq!(calls(&f, "actions/jobs/401"), 1);
+        assert_eq!(calls(&f, "actions/jobs/401/logs"), 1);
+    });
+}
+
+#[test]
 fn check_log_retries_without_escape_flag_on_older_gh() {
     run(async {
         let (f, _l, _e, api) = setup().await;

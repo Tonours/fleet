@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { FullOrder, OrderFact, Piece } from '../src/factory';
 import { day, now } from './beside';
-import { find, open, openCheck, poll, request, visit } from './rig';
+import { find, open, openCheck, poll, request } from './rig';
 import { evidence, order } from './factory';
 import { enlarge, pocket, small, unfit } from './phone';
 import { act, agent, lineOf, other, part, passed, pr, read, second, sheet, step, stepsAre, title, worker, works } from './sheet';
@@ -350,6 +350,10 @@ for (const [name, one, cause, all] of [
   ],
   ['its agent waits in its terminal', held('its agent is blocked: look at the pane of web-1', {}, 'action'), 'Il attend dans son terminal', ['Lui répondre dans son terminal > Ouvrir son terminal', 'Laisser tomber > Abandonner…']],
   ['Fleet is paused', held('Fleet is paused: `fleet resume` starts its agent', {}, 'action'), 'Fleet est en pause', ['Reprendre Fleet > Copier, Vérifier']],
+  [
+    'GitHub takes long', held('a long wait on GitHub since 2026-12-15T05:00:00.000Z: its CI has not ended on the last commit of PR #241, and its agent has nothing to do. Look at its runs on GitHub. The order goes on by itself once they end'),
+    'GitHub n’a pas fini ses contrôles', ['Regarder ses contrôles > Ouvrir les contrôles'],
+  ],
 ] as const)
   test(`A work says what holds it when ${name}, and what its owner can do from there`, { tag: '@flow' }, async ({ page }) => {
     await read(page, one, hears);
@@ -373,6 +377,27 @@ test('What holds a work can come while its page is read: it takes no press at fi
   await page.clock.runFor(300);
   await drops.click();
   await expect(page.getByRole('alertdialog')).toBeVisible();
+});
+
+test('A work that stops beside a version that is kept says what holds it and the other work on its files', { tag: '@flow' }, async ({ page }) => {
+  const near = (number: number, title: string) => ({ kind: 'pr' as const, number, url: `https://github.com/atelier/portail/pull/${number}`, title, files: ['src/auth/afterLogin.ts'] });
+  const { chat } = await read(page, stalled({ who: 'agent', hold: null, action: 'its agent builds the change', overlaps: [near(8, 'Refaire la connexion')] }), hears);
+  const others = part(page, 'Changement').getByRole('region', { name: 'Travaux voisins' }).getByRole('listitem');
+  const version = sheet(page).locator('[data-part=name] > p');
+  await expect(others).toHaveText(['Refaire la connexion · PR #8 : src/auth/afterLogin.ts']);
+  await expect(ways(page)).toHaveCount(0);
+
+  const came = second(stalled({ overlaps: [near(9, 'Trier les routes')] }));
+  chat.factory.orders = [came];
+  await expect(names(page)).toHaveText(['Donner un indice et relancer', 'Prendre la main', 'Laisser tomber']);
+  await expect(others).toHaveText(['Trier les routes · PR #9 : src/auth/afterLogin.ts']);
+  await expect(version, 'the page stays on what its owner reads').toContainText('Version 2 est là');
+
+  await hint(page).fill('Regarde login.spec.ts.');
+  chat.factory.orders = [{ ...came, overlaps: [] }];
+  await expect(others).toHaveCount(0);
+  await expect(hint(page)).toHaveValue('Regarde login.spec.ts.');
+  await expect(names(page)).toHaveCount(3);
 });
 
 test.describe('on a phone', () => {
@@ -524,13 +549,12 @@ test('A silent agent on an order has a way out on the sheet and a terminal on th
   await expect(sheet(page)).not.toContainText('Tu n’as rien à faire.');
 });
 
-test('An older daemon order without threadId still shows its silent agent on the list and sheet', { tag: '@flow' }, async ({ page }) => {
+test('An older daemon order without threadId still shows its silent agent on the day and sheet', { tag: '@flow' }, async ({ page }) => {
   const older = stalled({ who: 'agent', action: 'its agent builds the change', hold: null, threadId: undefined });
   await works(page, [older], {
     ...hears, subjects: [{ ...worker, slug: 'redirection', activity: { tool: 'Bash', at: new Date(ago(14)).toISOString(), stalled: true } }],
   });
-  await visit(page, 'Usine');
-  await expect(page.getByRole('list', { name: 'Ordres' }).locator(`[data-order=${older.id}]`)).toContainText('Sans activité');
+  await expect(page.locator('[data-part=day]')).toContainText('Son agent ne donne plus de signe.');
   await lineOf(page, older.id).click();
   const quiet = sheet(page).getByRole('region', { name: 'Plus rien ne bouge depuis 14 min' });
   await expect(quiet.getByRole('button', { name: 'Relancer' })).toBeVisible();

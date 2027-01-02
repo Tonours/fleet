@@ -297,8 +297,8 @@ test('Order sheet reads required and optional failed checks on demand and skips 
   expect(checkCalls).toHaveLength(2);
   await expect(checks.getByRole('list', { name: 'Contrôles facultatifs' }).getByRole('button', { name: /1 de plus/ })).toHaveCount(0);
 
-  await sheet(page).getByRole('button', { name: 'Usine' }).click();
-  await page.getByRole('list', { name: 'Ordres' }).locator('[data-order=o9k2m9x4qa] [data-item]').click();
+  await page.getByRole('button', { name: /^Aujourd’hui/ }).click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Ordre sans head/ }).click();
   await expect(part(page, 'Contrôles')).toContainText('tests');
   await expect(part(page, 'Contrôles').locator('[data-part=check-log-trigger]')).toHaveCount(0);
 });

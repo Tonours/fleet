@@ -492,19 +492,15 @@ impl Reviews {
         env.push(("GH_PROMPT_DISABLED".to_string(), "1".to_string()));
         env.push(("GH_NO_UPDATE_NOTIFIER".to_string(), "1".to_string()));
         let args: Vec<String> = args.iter().map(ToString::to_string).collect();
-        let read = read_command(
-            &self.deps.gh,
-            &args,
-            COMMAND_TIMEOUT_MS,
-            Some(&ReadCommandOptions {
-                health: self.deps.storage.health_recorder(),
-                cwd: None,
-                env: Some(env),
-                stdin: None,
-            }),
-        )
-        .await;
-        super::gh::checked(read, |line| self.log(line))
+        let options = ReadCommandOptions {
+            health: self.deps.storage.health_recorder(),
+            cwd: None,
+            env: Some(env),
+            stdin: None,
+        };
+        let log = |line: &str| self.log(line);
+        let read = super::gh::read(&self.deps.gh, &args, COMMAND_TIMEOUT_MS, &options, log);
+        read.await.map_err(|(error, _)| error)
     }
 
     async fn git(&self, dir: &str, args: &[&str]) -> Result<String, String> {
@@ -633,6 +629,10 @@ impl Reviews {
         number: i64,
         before: Option<&str>,
     ) -> Result<RequesterData, String> {
+        // Several PRs are read at once: one of them can have met a limit since.
+        if super::gh::paused() {
+            return Err("background reads of GitHub pause".to_string());
+        }
         let mut args: Vec<String> = vec![
             "api".into(),
             "graphql".into(),
@@ -1234,7 +1234,8 @@ impl Reviews {
     }
 
     async fn poll_once(self: &Rc<Self>) -> Result<(), StorageError> {
-        if super::gh::paused() {
+        // `gh search` goes through REST, and all that follows it through GraphQL.
+        if super::gh::paused() || super::gh::paused_on(super::gh::Api::Rest) {
             return Ok(());
         }
         let now = (self.now)();

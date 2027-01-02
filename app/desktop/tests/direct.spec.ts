@@ -216,10 +216,23 @@ for (const width of [1512, 900])
     await view(1e6);
     expect((await more('Je pousse.')).left).toBeLessThan(2);
 
+    /** A first notch up stays, however often the page is read again with nothing new. What comes then is followed. */
+    const notch = await view();
+    await talk(page).evaluate((el) => {
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -4, bubbles: true }));
+      el.scrollTop -= 4;
+    });
+    await poll(page);
+    await page.clock.runFor(2000);
+    expect((await view()).top).toBe(notch.top - 4);
+    expect((await more('Je vérifie.')).left).toBeLessThan(2);
+
     /** Who goes up slowly as it writes is not taken back, even if a busy window tells of it once more has come. */
-    for (const rest of [0, 700]) {
-      expect((await climb(talk(page), '[data-target]', [2, 1], { rest })).by).toBe(12);
+    for (const [rest, busy] of [[0, 0], [700, 0], [0, 600], [700, 600]]) {
+      expect((await climb(talk(page), '[data-target]', [2, 1], { rest, busy })).by, `a rest of ${rest} ms, busy for ${busy} ms`).toBe(12);
       await roll(talk(page), 60, 5);
+      /** A last step down that is still to be told would take the first notch up with it. */
+      await view();
     }
     expect(await lift(talk(page), '[data-target]', [0])).toEqual({ by: -28, left: 0 });
     expect((await lift(talk(page), '[data-target]', [0, 1, 9, 30, 60])).by).toBe(100);

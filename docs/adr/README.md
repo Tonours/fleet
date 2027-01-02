@@ -60,7 +60,7 @@ Decisions live in this directory. Run `/adr` to record one.
 - [0056](0056-a-project-may-only-strengthen-its-line.md) — A project may only strengthen its line [accepted]
 - [0057](0057-a-line-learns-only-by-its-owner.md) — A line learns only by its owner [accepted]
 - [0058](0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md) — A model reads the traces of orders and its owner picks [accepted]
-- [0059](0059-the-factory-is-a-space-of-the-desktop.md) — The factory is a space of the desktop [accepted]
+- [0059](0059-the-factory-is-a-space-of-the-desktop.md) — The factory is a space of the desktop [superseded by ADR-0069]
 - [0060](0060-the-chief-writes-an-order-and-the-owner-starts-it.md) — The Chief writes an order and the owner starts it [accepted]
 - [0061](0061-an-order-can-be-put-aside.md) — An order can be put aside [accepted]
 - [0062](0062-an-approved-ticket-can-become-an-order.md) — An approved ticket can become an order [accepted]
@@ -78,3 +78,4 @@ Decisions live in this directory. Run `/adr` to record one.
 - [0074](0074-a-phone-helps-with-a-sentence-never-with-a-name.md) — A phone helps with a sentence, never with a name [accepted]
 - [0075](0075-one-hub-places-threads-on-other-fleets.md) — One hub places threads on other Fleets [accepted]
 - [0076](0076-the-owner-judges-an-improvement-after-activation.md) — The owner judges an improvement after activation [accepted]
+- [0077](0077-an-order-names-the-work-that-crosses-it.md) — An order names the work that crosses it [accepted]

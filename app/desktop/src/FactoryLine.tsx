@@ -235,7 +235,8 @@ export function useActs({ scope, order, listed, offline, recalled, shown = true,
     at: `${cachePrefix(scope)}order:${order.id}:${act}:draft`,
     open: asked?.act === act,
     toggled: () => put((was) => (was?.act === 'over' ? was : undefined)),
-    back: () => stopping.current,
+    /** Off until the order is read again, it would lose the focus: what had it before takes it back. */
+    back: () => (stopping.current?.disabled ? null : stopping.current),
     off,
     async confirm(reason: string) {
       const done = await send({ act, id: order.id, reason });
@@ -364,7 +365,7 @@ export function useOrderMenu({ scope, orders, offline, acted, leads, work, askin
     question: order && (
       <Fragment key={order.id}>
         <Ends variant="default" {...ends(stops[0])}>
-          Fleet ne relance plus son agent, ni aucune relecture. Ce qui tourne déjà va à son terme. Tu le reprends quand tu veux, dans Usine.
+          Fleet ne relance plus son agent, ni aucune relecture. Ce qui tourne déjà va à son terme. Tu le reprends quand tu veux.
         </Ends>
         <Ends {...ends(stops[1])}>
           Fleet cesse de le suivre. Son agent, sa branche et sa PR restent comme ils sont.

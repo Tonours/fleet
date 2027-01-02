@@ -5,7 +5,7 @@ import { LostDecision } from '#components/lost-decision';
 import { MenuRule, ToolLine, ToolMenu } from '#components/tool-menu';
 import { Button, useFalls } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
-import { useBack, type BackGesture } from './back';
+import { useBack } from './back';
 import { dated } from './board';
 import { targetOf } from './AgentDialogue';
 import type { DiscussionAction } from './Conversation';
@@ -283,6 +283,8 @@ interface Props {
   order: OrderRow;
   /** What only its own reading has. */
   full?: FullOrder;
+  /** The later reading of it, which tells the other work on its files. */
+  crossed: OrderRow;
   outcome?: ReactNode;
   /** Its line in the list, another object at each reading. */
   listing: OrderRow;
@@ -311,12 +313,14 @@ interface Props {
   blocked?: () => void;
   /** Opens the page of its agent. */
   work?: () => void;
+  /** Opens the page of the order's project. */
+  onProject?: () => void;
   /** Opens the page of a new one. */
   start?: () => void;
-  /** Back to the page of its space that led to it, when one did. */
+  /** Back to the linked page that opened this sheet, when one did. */
   up?: () => void;
-  /** Back gesture for returning to Usine or a project page inside `#factory-pane`. */
-  upGesture?: BackGesture;
+  /** Label of the linked page that `up` returns to. */
+  upLabel?: string;
   onward: Onward;
   /** The link that led to it, to one of its steps when it names one. */
   aim?: { step?: StepPhase; starts?: boolean };
@@ -330,7 +334,7 @@ interface Props {
 }
 
 /** One order on one page: at the left what it is worth, at the right who works on it and what is left to its owner. */
-export function Sheet({ scope, order, full, outcome, listing, state, member, by, now, skew, offline, late, lost, shown, recalled, answer, question, blocked, work, start, up, upGesture, onward, aim, arrived, talk, acted, onSent, children }: Props) {
+export function Sheet({ scope, order, full, crossed, outcome, listing, state, member, by, now, skew, offline, late, lost, shown, recalled, answer, question, blocked, work, onProject, start, up, upLabel = 'Retour', onward, aim, arrived, talk, acted, onSent, children }: Props) {
   const box = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -741,7 +745,6 @@ export function Sheet({ scope, order, full, outcome, listing, state, member, by,
     flushSync(() => talking(false));
     if (adrift() || document.activeElement?.matches('[data-hides=field] textarea')) heading.current!.focus({ preventScroll: true });
   };
-  useBack(shown && !!up, () => up!(), 'sheet', upGesture);
   useBack(shown && whole, close, 'sheet');
 
   /** The act that freed it leaves with the focus: who pressed it goes on from the title, which says that the work does too. */
@@ -855,10 +858,16 @@ export function Sheet({ scope, order, full, outcome, listing, state, member, by,
               {up && (
                 <Button variant="ghost" data-part="up" className="gap-1 px-1.5 text-[0.78125rem]/4.5 font-normal" onClick={up}>
                   <ChevronLeft aria-hidden className="-ml-1.5 size-4" />
-                  Usine
+                  {upLabel}
                 </Button>
               )}
-              <span>{order.project}</span>
+              {onProject ? (
+                <Button variant="ghost" className="px-1.5 text-[0.78125rem]/4.5 font-normal" onClick={onProject}>
+                  {order.project}
+                </Button>
+              ) : (
+                <span>{order.project}</span>
+              )}
               {pr && <PullLink pr={pr} />}
               <span className={closed ? undefined : 'under:hidden'}>
                 {closed ? `${order.phase === 'delivered' ? 'fusionné' : 'abandonné'} ${dated('à', order.closedAt!, now)}` : `demandé ${dated('à', order.createdAt, now)}`}
@@ -987,6 +996,7 @@ export function Sheet({ scope, order, full, outcome, listing, state, member, by,
               <Change
                 step={code}
                 order={version.order}
+                crossed={crossed}
                 head={known?.head}
                 slot={hold}
                 draft={<OrderDraftChange scope={scope} order={order} member={member} opens={sided ? 1 : 0} />}

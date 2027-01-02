@@ -618,6 +618,20 @@ fn collect_matching_check(
     }
 }
 
+/// Where the body starts in what `gh api -i` printed so far, none until its headers end.
+fn body_at(printed: &[u8]) -> Option<usize> {
+    let mark = b"HTTP/";
+    let seen = printed.len().min(mark.len());
+    if printed[..seen] != mark[..seen] || printed.len() > gh::HEADER_BYTES {
+        return Some(0);
+    }
+    let end = |mark: &[u8]| {
+        let at = printed.windows(mark.len()).position(|part| part == mark)?;
+        Some(at + mark.len())
+    };
+    end(b"\r\n\r\n").into_iter().chain(end(b"\n\n")).min()
+}
+
 /// Runs `binary` with `args`, streaming stdout into `collector` up to
 /// `max_download_bytes` and `timeout_ms`, killing the child immediately once
 /// the download cap, failing-step boundary, or timeout is reached.
@@ -660,6 +674,8 @@ async fn stream_bounded_log(
     let mut err_buf = vec![0u8; 4 * 1024];
     let mut err_bytes = Vec::new();
     let mut total_bytes: usize = 0;
+    let mut head = Vec::new();
+    let mut in_head = true;
     let mut out_open = true;
     let mut err_open = true;
     let mut status: Option<std::io::Result<std::process::ExitStatus>> = None;
@@ -677,7 +693,16 @@ async fn stream_bounded_log(
                         let remaining = max_download_bytes.saturating_sub(total_bytes);
                         let take = n.min(remaining);
                         total_bytes += take;
-                        collector.push_chunk(&out_buf[..take]);
+                        if in_head {
+                            head.extend_from_slice(&out_buf[..take]);
+                            if let Some(at) = body_at(&head) {
+                                in_head = false;
+                                collector.push_chunk(&head[at..]);
+                                head.truncate(at);
+                            }
+                        } else {
+                            collector.push_chunk(&out_buf[..take]);
+                        }
                         if collector.stopped_at_step_end() {
                             let _ = child.start_kill();
                             break;
@@ -744,7 +769,10 @@ async fn stream_bounded_log(
             }
             return StreamResult::UnknownFlag;
         }
-        let _ = gh::checked(Err(err_text), |_| {});
+        // As the other commands tell it: what gh said comes after the first line.
+        let error = format!("{binary} failed: job log\n{err_text}");
+        let headers = String::from_utf8_lossy(&head).into_owned();
+        let _ = gh::checked_on(gh::Api::Rest, Err((error, headers)), |_| {});
         if let Some(span) = span {
             span.finish(crate::health::Outcome::Failed);
         }
@@ -842,7 +870,7 @@ impl Proofs {
                     url
                 };
                 let (step, failed_steps, window) = extract_steps(&job);
-                if gh::paused() || self.threads.halted() {
+                if gh::paused_on(gh::Api::Rest) || self.threads.halted() {
                     return Ok(state("unavailable"));
                 }
                 let Some(gh_bin) = self.gh.as_deref() else {
@@ -853,6 +881,7 @@ impl Proofs {
                     format!("repos/{}/actions/jobs/{job_id}/logs", k.repo),
                     "--method".into(),
                     "GET".into(),
+                    "-i".into(),
                     "--allow-escape-sequences".into(),
                 ];
                 let first = stream_bounded_log(
@@ -1039,6 +1068,31 @@ mod tests {
             .parse()
             .expect("numeric pid");
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn stream_bounded_log_leaves_out_headers_that_come_in_parts() {
+        for (head, lines) in [
+            (
+                r"HT' 'TP/2.0 200 OK\nA: b\r\n\r' '\n",
+                vec!["one", "", "two"],
+            ),
+            ("", vec!["one", "", "two"]),
+            (
+                r"HTTP/2.0 200 OK\nA: b\r\n\r\nHTTP/1.1\n",
+                vec!["HTTP/1.1", "one", "", "two"],
+            ),
+        ] {
+            let script = format!(
+                "for part in '{head}' 'one\\n\\ntwo\\n'; do printf \"$part\"; sleep 0.05; done"
+            );
+            let args = ["-c".into(), script];
+            let result = stream_bounded_log("/bin/sh", &args, None, None, 5_000, 64 * 1024, None);
+            let StreamResult::Excerpt(excerpt) = result.await else {
+                panic!("no excerpt");
+            };
+            assert_eq!(excerpt.lines, lines);
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]

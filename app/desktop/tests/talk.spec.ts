@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { afterWorkspaceResize, climb, drag, headline, journal, laidOut, lift, open, poll, roll, seedMessages } from './rig';
+import { afterWorkspaceResize, climb, drag, headline, journal, laidOut, lift, open, poll, roll, seedMessages, visit } from './rig';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 const fromEnd = (page: Page) =>
@@ -170,8 +170,8 @@ const reply = '[data-part=message]';
 test('an owner who goes up slowly while a reply is written stays there, until they are back at its end', { tag: '@flow' }, async ({ page }) => {
   await full(page);
   const main = page.getByRole('main');
-  for (const rest of [700, 0]) {
-    expect(await climb(main, reply, [2, 1], { rest })).toEqual({ by: 12, left: 12 + 2 * 28 });
+  for (const [rest, busy] of [[700, 0], [0, 0], [0, 600], [700, 600]]) {
+    expect(await climb(main, reply, [2, 1], { rest, busy }), `a rest of ${rest} ms, busy for ${busy} ms`).toEqual({ by: 12, left: 12 + 2 * 28 });
     await roll(main, 60, 5);
   }
   expect(await climb(main, reply, [0])).toEqual({ by: -28, left: 0 });
@@ -977,19 +977,19 @@ test('a reader back where the page ended stays there, after a key in the field, 
 test('each space has one title', { tag: '@component' }, async ({ page }) => {
   await open(page, undefined, true, true, {
     prepare(chat) {
-      chat.factory.enabled = true;
+      Object.assign(chat.factory, { enabled: true, acts: true, projects: ['atelier'] });
     },
   });
-  for (const [key, pane] of [['0', '#day-pane'], ['f', '#day-pane'], ['u', '#factory-pane']] as const) {
+  for (const [key, pane] of [['0', '#day-pane'], ['f', '#day-pane'], ['n', '#day-pane']] as const) {
     await page.getByRole('main').focus();
     await page.keyboard.press(key);
     await expect(page.locator('#main-pane h1:visible'), `${key} chief`).toHaveCount(1);
     await expect(page.locator(`${pane} h1:visible`), `${key} ${pane}`).toHaveCount(1);
   }
-  await page.keyboard.press('0');
+  await visit(page, 'Aujourd’hui');
   await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await expect(page.locator('h1:visible'), 'personal PR sheet').toHaveCount(1);
-  await page.keyboard.press('0');
+  await visit(page, 'Aujourd’hui');
   await page.locator('[data-part=day]').getByRole('button', { name: /Corriger les exemples/ }).click();
   await expect(page.locator('h1:visible'), 'review sheet').toHaveCount(1);
 });
@@ -1110,7 +1110,9 @@ for (const change of ['pause', 'offline', 'late', 'decision'] as const) {
     // The line above the field, or the one under the bar.
     const line = change === 'late' ? '[data-part=late] > *' : change === 'decision' ? '[data-part=ask-decision]' : '[data-part=stopped]';
     await page.addStyleTag({ content:
-      `body:has(${line}) #main-pane [data-part=opening]::after { content: ""; display: block; height: 150px }`,
+      `body:has(${line}) #main-pane [data-part=opening]::after { content: ""; display: block; height: 150px }
+      /* The line under the bar moves the whole page. Only what grows inside it is read here. */
+      [data-part=late][role=status] > * { display: none }`,
     });
     const height = (await priority.boundingBox())!.height;
     await afterWorkspaceResize(page);
@@ -1130,6 +1132,32 @@ for (const change of ['pause', 'offline', 'late', 'decision'] as const) {
     expect(Math.abs((await row.boundingBox())!.y - y)).toBeLessThan(2);
   });
 }
+
+test('A line that comes over the page before it tells of its last scroll moves nothing that is read', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 20) });
+  const row = page.locator('[data-part=message]').nth(7);
+  await expect(row).toBeAttached();
+  await afterWorkspaceResize(page);
+  const [over, was, is] = await row.evaluate(async (el) => {
+    const drawn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const top = () => el.getBoundingClientRect().top;
+    const main = el.closest('main')!;
+    await drawn();
+    const stood = main.getBoundingClientRect().top;
+    const line = document.createElement('p');
+    line.style.cssText = 'height: 41px; margin: 0';
+    document.addEventListener('scroll', () => document.querySelector('[data-part=late]')!.append(line), { capture: true, once: true });
+    el.scrollIntoView({ block: 'start' });
+    const was = top();
+    await drawn();
+    const over = main.getBoundingClientRect().top - stood;
+    await drawn();
+    return [over, was, top()];
+  });
+  expect(over, 'the page starts lower').toBe(41);
+  expect(Math.abs(is - was)).toBeLessThan(2);
+});
 
 test('A timezone change updates conversation dates on an otherwise identical poll', { tag: '@flow' }, async ({ page }) => {
   const session = await page.context().newCDPSession(page);

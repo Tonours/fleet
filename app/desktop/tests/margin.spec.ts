@@ -40,7 +40,6 @@ async function start(page: Page, one = ready(), size = { width: 1440, height: 90
   await page.setViewportSize(size);
   const rig = await works(page, [one], more);
   rig.pull.files = [table(), changed('src/241.ts'), changed('ci.yml')];
-  await visit(page, 'Usine');
   await lineOf(page, one.id).click();
   const file = sheet(page).locator('[data-row="src/rates.ts"] > details');
   await expect(file).toBeVisible();
@@ -166,14 +165,32 @@ test('A page that turns round while one writes keeps the box, the words and the 
   await expect(field(page, 1)).toHaveValue('Garde le bon jour.');
 });
 
-test('The list also withholds merge until the corrections leave', { tag: '@flow' }, async ({ page }) => {
+test('A field that the turn of the page hides before its line has it again keeps the caret', { tag: '@flow' }, async ({ page }) => {
+  await start(page, ready(), { width: 844, height: 390 });
+  await corrects(page, 9, 'Garde le jour.');
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft');
+  const margin = boxes(page).and(page.locator('[data-level]'));
+  await margin.evaluate((card: HTMLElement) => void (card.style.display = 'none'));
+  await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  /** What the field does as it loses the focus waits for a timer: this one comes after it. */
+  await page.evaluate(() => new Promise((over) => setTimeout(over)));
+  await page.setViewportSize({ width: 390, height: 480 });
+  await expect(margin).toHaveCount(0);
+  await expect(field(page, 1)).toBeFocused();
+  await page.keyboard.type('bon ');
+  await expect(field(page, 1)).toHaveValue('Garde le bon jour.');
+});
+
+test('The day also withholds merge until the corrections leave', { tag: '@flow' }, async ({ page }) => {
   await start(page);
   await corrects(page, 9, 'Garde le jour.');
-  await up(page);
-  const orders = page.getByRole('list', { name: 'Ordres' });
-  await expect(orders).toBeVisible();
-  await expect(orders.getByRole('link', { name: 'Fusionner #241' })).toHaveCount(0);
-  await expect(orders).toContainText('À renvoyer');
+  await visit(page, 'Aujourd’hui');
+  const day = page.locator('[data-part=day]');
+  await expect(day).toBeVisible();
+  await expect(day.getByRole('link', { name: 'Fusionner #241' })).toHaveCount(0);
+  await expect(day).toContainText('1 correction non envoyée');
+  await expect(day.getByRole('button', { name: 'Relire les corrections' })).toBeVisible();
+  await expect(page.locator('[data-tab="order:redirection"]')).toContainText('À renvoyer');
 });
 
 test('An order whose agent has finished offers no new corrections', { tag: '@flow' }, async ({ page }) => {
@@ -357,9 +374,8 @@ test('Ctrl Z takes back what was done last, one thing per press, and respects an
   const next = ready({ id: 'export', title: 'Exporter les factures', threadId: undefined });
   const rig = await works(page, [first, next]);
   rig.pull.files = [table(), changed('src/241.ts'), changed('ci.yml')];
-  await visit(page, 'Usine');
   await lineOf(page, next.id).click();
-  await visit(page, 'Usine');
+  await visit(page, 'Aujourd’hui');
   await lineOf(page, first.id).click();
   const file = sheet(page).locator('[data-row="src/rates.ts"] > details');
   await expect(file).toBeVisible();

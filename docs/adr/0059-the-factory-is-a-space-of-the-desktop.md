@@ -1,11 +1,14 @@
 ---
-status: accepted
+status: superseded by ADR-0069
+superseded_by: ADR-0069
 date: 2026-12-29
 tags: [factory, desktop, ux]
 affected_components: [app/desktop]
 ---
 
 # The factory is a space of the desktop
+
+> Superseded by [ADR 0069](0069-fleet-desktop-shows-one-sheet-for-each-work.md): the **Usine** space and **Autres vues** menu are retired. Open orders live on **Aujourd’hui** and open on their own full-width sheets, while projects, new work, outages, and finished works open on dedicated sheets beside the Chief.
 
 The orders opened in a window from the menu of the source: two clicks away, closed most of the time, and read only while it was open. The owner runs the factory all day and speaks mostly to the Chief, so they need to see where each order is without asking, and to speak of it on the same screen.
 

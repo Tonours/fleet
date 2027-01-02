@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { here, open, otherViews, poll, today, viewOf } from './rig';
+import { here, open, otherViews, poll, today } from './rig';
 
 function attempt(id: string, repo: string, number: number, head: string, at: string, extra: Record<string, unknown> = {}) {
   return {
@@ -50,13 +50,11 @@ test('Reviews is retired from navigation, shortcuts, help, and search', { tag: '
   await expect(page.locator('[data-part=up]')).toHaveCount(0);
 });
 
-test('With orders, Autres vues lists only Usine', { tag: '@flow' }, async ({ page }) => {
+test('With orders, Autres vues stays absent now that Usine is retired', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true, {
     prepare: ({ factory }) => void Object.assign(factory, { enabled: true }),
   });
-  await otherViews(page).click();
-  await expect(viewOf(page, 'Usine')).toBeVisible();
-  await expect(page.getByRole('menuitem')).toHaveCount(1);
+  await expect(otherViews(page)).toHaveCount(0);
 });
 
 test('Tracked reviews stay folded with alerts surfaced in summary and history pagination', { tag: '@flow' }, async ({ page }) => {
@@ -755,11 +753,10 @@ test('N2 · answering a scrolled decision never slides under mouse, typing, phon
   await expect(choice.locator('input')).not.toBeChecked();
   /** The page glides to what was chosen, and takes its place back from who writes it meanwhile. */
   await expect(async () => {
-    const top = await day.evaluate((el) => el.scrollTop);
-    await page.waitForTimeout(150);
-    expect(await day.evaluate((el) => el.scrollTop)).toBe(top);
+    await day.evaluate((el) => (el.scrollTop = 60));
+    await page.waitForTimeout(250);
+    expect(await day.evaluate((el) => el.scrollTop)).toBe(60);
   }).toPass();
-  await day.evaluate((el) => (el.scrollTop = 60));
   await expect(day).not.toHaveAttribute('data-hand');
   const box = (await choice.boundingBox())!;
   const at = { x: box.x + 40, y: box.y + box.height / 2 };
@@ -776,7 +773,10 @@ test('N2 · answering a scrolled decision never slides under mouse, typing, phon
   const field = day.getByRole('textbox').first();
   await field.fill('Une réponse');
   await field.focus();
+  /** The lower window brings the field back into view when it says so, which can come after the size is set. */
+  const resized = await page.evaluateHandle(() => ({ said: new Promise<void>((said) => addEventListener('resize', () => said(), { once: true })) }));
   await page.setViewportSize({ width: 390, height: 430 });
+  await resized.evaluate(({ said }) => said);
   /** The page brings the field back over the keyboard, which can come after the window has its new size. */
   await expect.poll(async () => (await field.boundingBox())!.y).toBeLessThan(215);
   const beforeY = (await field.boundingBox())!.y;
@@ -913,4 +913,31 @@ test('M3 · 50-request cap agrees between headline and tab', { tag: '@flow' }, a
   );
   await expect(page.locator('[data-part=day] h1')).toHaveText(/^Au moins 50 travaux t’attendent/);
   await expect(today(page)).toHaveAccessibleName('Aujourd’hui au moins 50 pour toi');
+});
+
+test('Search finds a tracked review by the word Slack when a run has a post or reactions', { tag: '@flow' }, async ({ page }) => {
+  const now = Date.parse('2026-12-15T10:00:00Z');
+  const iso = (min: number) => new Date(now - min * 60_000).toISOString();
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions = { items: [], more: 0 };
+      b.desktop.watch = [];
+      b.prs!.requests = [];
+      b.desktop.history = {
+        version: 1,
+        epoch: 'demo',
+        reset: false,
+        total: 1,
+        items: [attempt('slack-run', 'atelier/portail', 77, 'c'.repeat(40), iso(20)) as never],
+        next: null,
+      };
+    },
+    true,
+    true,
+  );
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('dialog', { name: 'Rechercher' });
+  await search.getByRole('searchbox').fill('Slack');
+  await expect(search.getByRole('option', { name: /atelier\/portail.*#77|#77/ })).toBeVisible();
 });

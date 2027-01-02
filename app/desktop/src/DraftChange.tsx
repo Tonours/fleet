@@ -97,6 +97,7 @@ export function DraftChange({
   opens,
   gone = false,
   standalone = false,
+  remote = false,
 }: {
   scope: Scope;
   thread: string;
@@ -107,6 +108,8 @@ export function DraftChange({
   gone?: boolean;
   /** True on an agent page where the draft is its own top-level block rather than inside `Change`. */
   standalone?: boolean;
+  /** True when the work runs on another machine, whose silence has its own causes. */
+  remote?: boolean;
 }) {
   const headingId = useId();
   const rootRef = useRef<HTMLElement | null>(null);
@@ -647,7 +650,7 @@ export function DraftChange({
         )}
         {problem && data && (
           <StatusLabel as="p" tone="warning" role="alert" data-part="draft-problem" className="m-0 text-sm">
-            {draftProblemMessage(problem.kind, problem)}
+            {draftProblemMessage(problem.kind, { ...problem, remote })}
           </StatusLabel>
         )}
       </div>
@@ -664,7 +667,7 @@ export function DraftChange({
       {problem && !data && (
         <div data-part="draft-problem" data-state={problem.kind} className="draft-problem">
           <p role="alert" className="m-0 text-sm text-muted-foreground">
-            {draftProblemMessage(problem.kind, problem)}
+            {draftProblemMessage(problem.kind, { ...problem, remote })}
           </p>
           <div className="draft-problem-acts">
             {(problem.kind === 'unavailable' || problem.kind === 'error') && (
@@ -831,6 +834,7 @@ export function AgentDraftChange({
       gone={isAgentDraftGone(member)}
       opens={opens}
       standalone
+      remote={member.remote}
     />
   );
 }

@@ -22,6 +22,8 @@ export interface AgentExactRef {
   sleeping: boolean;
   finished: boolean;
   privateRoot: string | null;
+  /** Placed on another machine: read-only from this hub. */
+  remote?: boolean;
   agentName: string;
 }
 
@@ -56,7 +58,7 @@ export interface ObservedAgent {
   key: string;
   source: AgentSource;
   sourceLabel: string;
-  /** Exact local detail only when unambiguous thread and generation have a session or a verified parent; else dated section. */
+  /** Exact detail only when unambiguous thread and generation have a session, a verified parent, or a remote placement; else dated section. */
   route: 'detail' | 'section';
   exactRef: AgentExactRef | null;
   /** Mission thread behind a member activity, so a reply naming it can open it. */
@@ -266,6 +268,9 @@ function describeMemberStatus(
   if (member.state === 'starting') {
     return { statusLabel: 'Démarrage', terminalStateLabel, livePositive: false, tone: 'muted', sortRank: 3 };
   }
+  if (!paneState && member.remote && member.state === 'working' && member.base !== 'No agent running') {
+    return { statusLabel: 'Actif au relevé', terminalStateLabel, livePositive: false, tone: 'muted', sortRank: 2 };
+  }
   if (!paneState) {
     return { statusLabel: 'État inconnu', terminalStateLabel, livePositive: false, tone: 'warning', sortRank: 0 };
   }
@@ -429,7 +434,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
       mission.id &&
       member.id &&
       member.generation &&
-      (member.session || member.privateRoot) &&
+      (member.session || member.privateRoot || member.remote) &&
       exactCounts.get(JSON.stringify([member.id, member.generation])) === 1
     );
     const exactRef: AgentExactRef | null = hasExactIdentity
@@ -444,6 +449,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
           sleeping: member.state === 'sleeping',
           finished: isFinished(member),
           privateRoot: member.privateRoot ?? null,
+          ...(member.remote ? { remote: true } : {}),
           agentName: recorded,
         }
       : null;
@@ -695,9 +701,12 @@ export function exactAgent(
   const matches = agents.filter((item) => {
     const next = item.exactRef;
     if (!next) return false;
+    if (Boolean(next.remote) !== Boolean(ref.remote)) return false;
+    const remote = Boolean(next.remote);
     // Only a verified sleeping or finished state may drop or reacquire a session;
     // a session-less working reading never bridges session s1 to a replacement session s2.
     const sameSession =
+      (remote && !next.session && !ref.session) ||
       (next.session === ref.session &&
         next.agentName === ref.agentName &&
         (!!next.session || (next.sleeping === ref.sleeping && next.finished === ref.finished))) ||

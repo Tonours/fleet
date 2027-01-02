@@ -1,5 +1,5 @@
-import { ArrowUpRight, Check, Minus, X } from 'lucide-react';
-import { useId, useState, type ReactNode, type Ref, type SVGProps } from 'react';
+import { ArrowUpRight } from 'lucide-react';
+import { useId, useState, type ReactNode, type Ref } from 'react';
 import { StatusLabel, StatusMark, type Tone } from '#components/status-label';
 import { Running } from '#components/turning';
 import { Button, usePast, type Variant } from '#components/ui/button';
@@ -8,31 +8,12 @@ import type { Member, Scope } from './desktop';
 import { canReadCheckName, orderCheckTarget } from './checkLogs';
 import { FailedCheckRow, type CheckLogNewer } from './CheckLog';
 import { age, axes, contestedIn, expectationNames, factText, fails, isContested, isGiven, isStarting, pieceName, say, severity, sinceOf, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
-import { objections, owedOf, sameVersion, waived, type Flow, type Heard, type Mark, type Place, type Step, type StepPhase } from './flow';
+import { crossingsOf, objections, owedOf, sameVersion, waived, type Flow, type Heard, type Mark, type Place, type Step, type StepPhase } from './flow';
 import { Exactly } from './ProposalDetail';
 import { ToFiles } from './PullSection';
 import { shortRevision } from './Revision';
 import { useSecond } from './useOrders';
 import { useWebLink, WebLink } from './WebLink';
-
-const signs: Partial<Record<Mark, typeof Check>> = { done: Check, bad: X, stopped: Minus };
-
-/** Its agent asks something. */
-const QuestionMark = (props: SVGProps<SVGSVGElement>) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" {...props}>
-    <path d="M7.5 8.5a4.5 4.5 0 1 1 6.8 3.9c-1.4.8-2.3 1.6-2.3 3.1M12 20.5h.01" />
-  </svg>
-);
-
-/** The state of a step, on the line of its order. */
-export function Sign({ mark, ask }: { mark: Mark; ask?: boolean }) {
-  const Icon = ask && mark === 'mine' ? QuestionMark : signs[mark];
-  return (
-    <span aria-hidden data-mark={mark} className="step-mark">
-      {Icon && <Icon strokeWidth={2.75} />}
-    </span>
-  );
-}
 
 /** How long ago, told each second. The hour of the daemon can differ from the one of this window. */
 export function Since({ at, skew, ago }: { at: number | null; skew: number; ago?: boolean }) {
@@ -52,18 +33,18 @@ const patience = 60_000;
  * Opens the PR on GitHub. The merge itself stays there: where the act has room for words, it says that it waits for it.
  * It is not off meanwhile, and opens the PR again.
  */
-export function PullButton({ pr, merge, verb, variant = 'outline', short, className }: { pr: Pick<NonNullable<OrderRow['pr']>, 'number' | 'url'>; merge: boolean; verb?: string; variant?: Variant; short?: boolean; className?: string }) {
+export function PullButton({ pr, merge, verb, variant = 'outline', className }: { pr: Pick<NonNullable<OrderRow['pr']>, 'number' | 'url'>; merge: boolean; verb?: string; variant?: Variant; className?: string }) {
   const { activate, failure } = useWebLink(pr.url);
   const [asked, ask] = useState<{ since: number; last: number }>();
   const lasts = usePast(asked?.since, 300);
   const over = usePast(asked?.last, patience);
-  const waits = merge && !short && lasts && !over && !failure;
+  const waits = merge && lasts && !over && !failure;
   return (
     <>
       <Button
         variant={variant}
         role="link"
-        className={cn('whitespace-nowrap', short && 'py-0.25', className)}
+        className={cn('whitespace-nowrap', className)}
         onKeyDown={(e) => {
           if (e.repeat && /^(Enter| )$/.test(e.key)) e.preventDefault();
         }}
@@ -83,8 +64,8 @@ export function PullButton({ pr, merge, verb, variant = 'outline', short, classN
         ) : (
           <span>
             {verb ?? (merge ? 'Fusionner' : 'Ouvrir')}
-            <span className={short ? 'sr-only' : undefined}> #{pr.number}</span>
-            {!short && <span data-part="where"> sur GitHub</span>}
+            <span> #{pr.number}</span>
+            <span data-part="where"> sur GitHub</span>
           </span>
         )}
         <ArrowUpRight aria-hidden className="size-4" />
@@ -133,7 +114,7 @@ const checkSays: Record<Required['state'], string> = {
 };
 /** A review that only its agent answered is for its owner to settle, as long as the order waits for them. */
 const toneOf = (piece: Piece, mark: Mark): Look =>
-  fails(piece) ? 'destructive' : isGiven(piece) ? 'success' : piece.state === 'unread' ? 'muted' : mark === 'mine' && isContested(piece) ? 'warning' : / runs$/.test(piece.why ?? '') ? 'running' : 'next';
+  fails(piece) ? 'destructive' : isGiven(piece) ? 'success' : piece.state === 'unread' ? 'muted' : mark === 'mine' && isContested(piece) ? 'warning' : / runs(?:; awaited since \S+)?$/.test(piece.why ?? '') ? 'running' : 'next';
 
 /** One line of a part: its sign, its name, what is said of it at the right, and under them what is longer. */
 export function Fact({ tone, name, says, children }: { tone: Look; name: ReactNode; says?: ReactNode; children?: ReactNode }) {
@@ -312,16 +293,40 @@ export function Plan({ step, look, order, by, skew, offline }: Shown & { look: L
   );
 }
 
+/** The other live work on the files of an order. */
+function Crossings({ works, more, unknown }: NonNullable<ReturnType<typeof crossingsOf>>) {
+  return (
+    <section aria-label="Travaux voisins" className="max-w-(--line) text-pretty text-muted-foreground">
+      {works.length > 0 && (
+        <>
+          <p className="m-0 text-foreground">D’autres travaux changent les mêmes fichiers. Cela ne retient rien.</p>
+          <ul className="m-0 mt-1 grid list-none gap-1 p-0">
+            {works.map(({ name, files }) => (
+              <li key={name} className="break-words">
+                <span className="font-medium text-foreground">{name}</span> : {files}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {more && <p className="mt-1 mb-0">{more}</p>}
+      {unknown && <p className="mt-1 mb-0">{unknown}</p>}
+    </section>
+  );
+}
+
 /** The files of the version, as `children`, which count themselves in the `slot`, and the commit that they are of. What it still owes comes over them. */
-export function Change({ step, order, head, slot, draft, children }: Shown & { head?: string; slot: Ref<HTMLDivElement>; draft?: ReactNode; children?: ReactNode }) {
+export function Change({ step, order, crossed, head, slot, draft, children }: Shown & { crossed: OrderRow; head?: string; slot: Ref<HTMLDivElement>; draft?: ReactNode; children?: ReactNode }) {
   const { pr } = order;
   const owed = step.pieces.filter((piece) => !isGiven(piece));
+  const crossings = crossingsOf(crossed);
   /** Its agent pushed since, or Fleet did not see it yet. While a version is being written, that goes without saying. */
   const apart = step.mark === 'done' && head && pr?.head && head !== pr.head;
   return (
     <Part step="building" name={pr || order.tally.versions > 0 ? 'Changement' : step.name} says={children || (pr && step.mark === 'done') ? undefined : said(step)} slot={slot}>
       {pr && <Proofs pieces={owed} mark={step.mark} />}
       {apart && <p className="m-0">Ces fichiers sont ceux de {shortRevision(head, [pr.head])}. Les contrôles et la relecture portent sur {shortRevision(pr.head!, [head])}.</p>}
+      {crossings && <Crossings {...crossings} />}
       {children ?? (pr && <ToFiles pull={pr} />)}
       {draft}
     </Part>
@@ -559,14 +564,5 @@ export function Course({ flow: { steps: [plan, code] }, order, started }: { flow
     <Part step={started ? 'planning' : undefined} name="Parcours" says={counts.length ? `En tout : ${counts.join(', ')}.` : undefined}>
       {started && <Proofs pieces={[...plan.pieces, ...code.pieces.filter(isGiven)]} mark={plan.mark} />}
     </Part>
-  );
-}
-
-/** The five marks of an order on its line, for who sees them. The words are said beside. */
-export function Marks({ flow, ask }: { flow: Flow; ask: boolean }) {
-  return (
-    <span aria-hidden className="order-marks">
-      {flow.steps.map(({ phase, mark }) => <Sign key={phase} mark={mark} ask={ask} />)}
-    </span>
   );
 }

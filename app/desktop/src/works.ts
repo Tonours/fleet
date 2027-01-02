@@ -3,7 +3,7 @@ import { standing, type AgentExactRef, type ObservedAgent } from './agents.ts';
 import { threadOf } from './beside.ts';
 import type { Question, VerificationItem } from './board.ts';
 import { isFinished, listedPull, memberPull, pullKey, type Member, type Reading } from './desktop.ts';
-import { isHalted, isMine, isPaused as isOrderPaused, outageOf, sinceOf, type OrderRow, type Outage } from './factory.ts';
+import { isHalted, isMine, isPaused as isOrderPaused, outageOf, sinceOf, type Improving, type OrderRow, type Outage } from './factory.ts';
 import { memberState, pullState } from './facts.ts';
 import { briefly, flowOf, leftOf, stateOf } from './flow.ts';
 import { capital, point, pullHeading, shortName, wholeName } from './names.ts';
@@ -45,6 +45,8 @@ export interface Work {
   says: string;
   /** What happens in it, in two or three words, for its tab. */
   word: string;
+  /** Put aside by its owner, independent of any wording change such as unsent corrections. */
+  suspended?: boolean;
   leads: Leads;
 }
 
@@ -90,10 +92,12 @@ interface Read {
   orders: readonly OrderRow[];
   /** The last closed ones, for who still has one in hand. */
   past?: readonly OrderRow[];
+  /** Started rule-improvement agents whose work or open PR still needs follow-up. */
+  improving?: readonly Improving[];
 }
 
 /** What a group of the GitHub PR overview asks, once the daemon says that nobody else sees to it. */
-const ofPull: Record<string, { gesture: Gesture; act: string; word: string }> = {
+const ofPull: Partial<Record<string, { gesture: Gesture; act: string; word: string }>> = {
   merge: { gesture: 'merge', act: 'Lire et fusionner', word: 'Prêt à fusionner' },
   feedback: { gesture: 'read', act: 'Lire le retour', word: 'Un retour' },
   announce: { gesture: 'read', act: 'Voir la PR', word: 'À faire relire' },
@@ -129,7 +133,7 @@ export function requestBelongsToOrder(
 
 /**
  * The waiting questions that an order's sheet carries inline for its owner to answer.
- * Single source of truth shared by the day (`dayOf`), Usine, and the order sheet.
+ * Single source of truth shared by the day (`dayOf`), the project page, and the order sheet.
  */
 export function sheetQuestionsOf(
   order: OrderRow,
@@ -208,7 +212,7 @@ function pullOf({ pr }: OrderRow) {
 }
 
 /** Every work of the reading, once. */
-export function dayOf({ corrections, board, agents, waits, orders, past = [] }: Read): Day {
+export function dayOf({ corrections, board, agents, waits, orders, past = [], improving = [] }: Read): Day {
   const { missions } = board.desktop;
   const members = new Map<string, Member>(missions.flatMap((mission) => mission.members.map((member) => [member.id, member] as const)));
   const day: Day = { waits: [], going: [], halted: [], aside: [], outage: outageOf([...orders]) };
@@ -222,8 +226,8 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
   function threadFrom(one: Waiting): string | undefined {
     const { thread, check } = one;
     if (thread) return thread;
-    const named = check ? [...members.values()].filter(({ id, slug, project, session, pane }) =>
-      check.kind === 'blocked' && check.id ? check.id === session : !!check.agent && [id, slug, `${project}/${slug}`, pane?.agent].includes(check.agent)) : [];
+    const named = check ? [...members.values()].filter(({ id, slug, project, session, pane, remote }) =>
+      !remote && (check.kind === 'blocked' && check.id ? check.id === session : !!check.agent && [id, slug, `${project}/${slug}`, pane?.agent].includes(check.agent))) : [];
     if (named.length) return named.length === 1 ? named[0].id : undefined;
     const from = check?.agent;
     const order = orders.find(
@@ -246,8 +250,8 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
     if (decisions.length && decisions.every((id) => known.has(id) && !open.has(id)))
       for (const { id, base } of members) if (base === 'Answer question') read.add(id);
   /** An agent that waits for its owner, when the reading leaves out what it asks. */
-  const calling = ({ pane }: Member) =>
-    ({ ...ofState[pane?.state === 'blocked' ? 'Débloquer' : 'Répondre'], mark: 'attention', word: callsFor(pane?.state), asks: [] } as const);
+  const calling = ({ pane, remote }: Member) =>
+    ({ ...ofState[pane?.state === 'blocked' ? 'Débloquer' : 'Répondre'], mark: 'attention', word: remote && pane?.state === 'blocked' ? 'Bloqué ailleurs' : callsFor(pane?.state), asks: [] } as const);
   /** The reviews that colleagues ask of the owner, and tracked reviews with an alert. The agent or the order that has such a PR is one work with it, from its start to its end. */
   const assessedReviews = grouped(board).map(assess);
   const reviewAlerts = new Map(
@@ -328,8 +332,39 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
     else if (calls && !read.has(thread)) day.waits.push({ ...work, ...calling(agent), says: memberState(agent, board).text });
     else if (quiet) day.waits.push({ ...work, ...ofState.Débloquer, mark, says: now, since: Date.parse(quiet), asks: [] });
     // Its owner put it aside: it neither waits for them nor goes on.
-    else day[typeof order.suspended === 'string' ? 'aside' : 'going'].push({ ...work, mark, says: word });
+    else day[typeof order.suspended === 'string' ? 'aside' : 'going'].push({
+      ...work,
+      mark,
+      says: word,
+      ...(typeof order.suspended === 'string' && { suspended: true }),
+    });
   }
+
+  const improvingByThread = new Map(improving.map((each) => [each.member.id, each] as const));
+  const waitOnImproved = (each: Improving, fallbackRow?: Pick<Work, 'key' | 'name' | 'whole' | 'project' | 'pull' | 'pr' | 'thread' | 'leads'>, pull?: { repo: string; number: number } | null) => {
+    const { one, member } = each;
+    threads.add(member.id);
+    const its = pull ?? memberPull(member);
+    if (its) pulls.add(prOf(its));
+    const listed = listedPull(its, board);
+    const review = reviewOf(its);
+    const base = fallbackRow ?? {
+      key: member.id,
+      name: one.title,
+      project: one.target,
+      pull: its?.number ?? member.pr?.number,
+      pr: its ? prOf(its) : undefined,
+      thread: member.id,
+      leads: { to: 'agent' as const, ref: null },
+    };
+    const toPull = its ? { leads: { to: 'pull' as const, space: 'personal' as const, target: pullKey('personal', its) } } : {};
+    const work = { ...base, name: one.title, project: one.target, pull: its?.number ?? member.pr?.number, pr: its ? prOf(its) : base.pr, ...toPull };
+    const own = listed ? ofPull[listed.group] : { gesture: 'merge' as const, act: member.pr ? `Ouvrir #${member.pr.number}` : 'Voir la PR', word: 'PR ouverte' };
+    const says = listed ? pullState(listed.row.fact, board) : memberState(member, board).text;
+    if (review) day.waits.push({ ...review, thread: member.id });
+    else if (own) day.waits.push({ ...work, ...own, mark: own.gesture === 'free' ? 'destructive' : 'attention', says, asks: [] });
+    else day.going.push({ ...work, mark: 'resting', says, word: brief(says) });
+  };
 
   for (const item of agents) {
     const member = item.thread && members.get(item.thread.member);
@@ -337,6 +372,7 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
     // Merged, its work is over, whatever becomes of it.
     const merged = member.pr?.state === 'MERGED';
     const failed = member.state === 'failed' && !merged;
+    const improved = improvingByThread.get(member.id);
     const row = {
       key: member.id,
       // As what it asks is known by: its terminal can have another name.
@@ -353,6 +389,10 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
       day.aside.push({ ...row, mark: merged ? 'success' : 'muted', says: text, word: merged ? 'Fusionné' : brief(text) });
     };
     if (isFinished(member) && !failed) {
+      if (improved && member.pr?.state === 'OPEN') {
+        waitOnImproved(improved, row, item.pull);
+        continue;
+      }
       over();
       continue;
     }
@@ -366,7 +406,11 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
     const kind = kindOf(member, board);
     const works = member.pane?.state === 'working';
     // It is done once its PR is approved. The GitHub PR overview knows what still holds the merge.
-    const own = listed ? (listed.row.forYou && !works ? ofPull[listed.group] : undefined) : kind === 'done' ? ofPull.merge : undefined;
+    const own = listed
+      ? ((listed.row.forYou || (improved && kind === 'done')) && !works ? ofPull[listed.group] : undefined)
+      : kind === 'done'
+        ? ofPull.merge
+        : undefined;
     const holds = kind === 'done' && listed && listed.group !== 'merge';
     // Its terminal says nothing any more: its thread tells why.
     const says = holds ? pullState(listed.row.fact, board) : kind === 'quiet' ? memberState(member, board).text : standing(item);
@@ -384,6 +428,11 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
     } else if (merged) over();
     else if (own) day.waits.push({ ...work, ...toRead, ...own, mark: own.gesture === 'free' ? 'destructive' : 'attention', says, asks: [] });
     else day.going.push({ ...work, mark: works || kind === 'work' ? 'running' : 'resting', says, word });
+  }
+
+  for (const each of improving) {
+    if (threads.has(each.member.id) || each.member.pr?.state !== 'OPEN') continue;
+    waitOnImproved(each);
   }
 
   for (const { key: group, items } of board.prs?.groups ?? [])

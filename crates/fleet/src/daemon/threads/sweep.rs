@@ -835,6 +835,10 @@ impl Threads {
         *self.jobs.borrow_mut() = Some(jobs);
     }
 
+    pub fn set_news(&self, news: NewsFn) {
+        *self.news.borrow_mut() = Some(news);
+    }
+
     pub fn set_setup_env(&self, env: Vec<(String, String)>) {
         *self.setup_env.borrow_mut() = env;
     }

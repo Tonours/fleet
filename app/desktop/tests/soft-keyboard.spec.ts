@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pocket, small } from './phone';
-import { afterWorkspaceResize, open, scrolls, seedMessages, visit } from './rig';
+import { afterWorkspaceResize, open, scrolls, seedMessages, settled, visit } from './rig';
 
 test.use(small);
 
@@ -151,6 +151,8 @@ test('a finger leads the field and the slash list, even over an earlier message'
   await expect(list).toBeVisible();
   await scrolls(page.getByRole('main'), 0);
   const read = await top(last(page));
+  // The list slides into place as it opens.
+  await settled(page);
   const input = await field(page).elementHandle();
   if (!input) throw new Error('The composer must exist to measure the gap');
   const readGap = () => list.evaluate((menu, input) =>
@@ -260,8 +262,7 @@ for (const kind of ['answer', 'work', 'dialog']) {
       text = card.getByRole('textbox');
       act = card.getByRole('button', { name: 'Continuer' });
     } else if (kind === 'work') {
-      await visit(page, 'Usine');
-      await page.getByRole('region', { name: 'Usine', exact: true }).getByRole('button', { name: 'Nouveau travail' }).tap();
+      await page.getByRole('button', { name: 'Nouveau travail' }).tap();
       const form = page.getByRole('form', { name: 'Nouveau travail' });
       text = form.getByLabel('Demande');
       act = form.getByRole('button', { name: /^Lancer/ });

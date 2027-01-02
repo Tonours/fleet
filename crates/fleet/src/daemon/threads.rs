@@ -61,8 +61,7 @@ use crate::harness::kinds::{
     only_permissions, pi_named_provider, with_effort, with_model, with_pi_guard,
 };
 use crate::harness::run::{
-    READ_COMMAND_BYTES, ReadCommandOptions, read_command, read_command_or_partial,
-    read_command_up_to,
+    READ_COMMAND_BYTES, ReadCommandOptions, read_command, read_command_up_to,
 };
 use crate::harness::transcripts::{ContextSize, Failed, Turn};
 use crate::ids::{random_bytes, ulid};
@@ -87,6 +86,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -254,6 +254,12 @@ static GITHUB_ORIGIN: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("GitHub origin pattern is valid")
 });
+/// The lowercased `owner/name` that the address of a repository on GitHub names.
+pub(super) fn github_slug(url: &str) -> Option<String> {
+    let found = GITHUB_ORIGIN.captures(url.trim())?;
+    Some(found[1].to_lowercase())
+}
+
 /// The lowercased `owner/name` of `repo`'s GitHub origin, if it reads.
 pub async fn github_origin(git: &str, repo: &str) -> Option<String> {
     github_origin_recorded(git, repo, None).await
@@ -419,6 +425,19 @@ type TResult<T> = Result<T, ThreadError>;
 
 /// Hears the id of what a start put on the record, before its agent starts.
 pub(crate) type Recorded<'a> = &'a dyn Fn(&str) -> CallResult<()>;
+
+/// What a wake tells an agent besides its causes, asked by the id of its thread.
+pub type NewsFn = Rc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Option<News>>>>>;
+
+/// A list that a wake names as much of as it has room for.
+pub struct News {
+    /// How many entries one wake can name.
+    pub most: usize,
+    /// The line that names the first ones, and counts the others.
+    pub said: Box<dyn Fn(usize) -> String>,
+    /// What to do once a line that names so many of them is typed.
+    pub typed: Box<dyn FnOnce(usize)>,
+}
 
 pub type RememberFn = Rc<dyn Fn(&str, &str, &str, &str) -> CallResult<()>>;
 
@@ -2549,6 +2568,7 @@ pub struct Threads {
     /// is void once it moves, whatever the thread's state does.
     question_changes: RefCell<HashMap<String, u64>>,
     jobs: RefCell<Option<Rc<Jobs>>>,
+    news: RefCell<Option<NewsFn>>,
     setup_env: RefCell<Vec<(String, String)>>,
     rotate_logs: Seen,
     resolve_logs: Seen,
@@ -2758,6 +2778,7 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
         calm_sweeps: Cell::new(0),
         settings_errors: RefCell::new(HashMap::new()),
         jobs: RefCell::new(None),
+        news: RefCell::new(None),
         setup_env: RefCell::new(Vec::new()),
         awake: RefCell::new(HashMap::new()),
         idle: RefCell::new(HashMap::new()),
@@ -2966,12 +2987,7 @@ impl Threads {
             env: Some(env_with_gh()),
             stdin: None,
         };
-        let read = read_command_or_partial(gh, &args, GH_TIMEOUT_MS, Some(&options)).await;
-        let (read, partial) = match read {
-            Ok(output) => (Ok(output), String::new()),
-            Err((error, partial)) => (Err(error), partial),
-        };
-        super::gh::checked(read, |line| self.log(line)).map_err(|error| (error, partial))
+        super::gh::read(gh, &args, GH_TIMEOUT_MS, &options, |line| self.log(line)).await
     }
 
     fn fail(&self, id: &str, error: &str) -> ThreadError {

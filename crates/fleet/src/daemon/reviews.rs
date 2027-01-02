@@ -629,6 +629,10 @@ impl Reviews {
         number: i64,
         before: Option<&str>,
     ) -> Result<RequesterData, String> {
+        // Several PRs are read at once: one of them can have met a limit since.
+        if super::gh::paused() {
+            return Err("background reads of GitHub pause".to_string());
+        }
         let mut args: Vec<String> = vec![
             "api".into(),
             "graphql".into(),

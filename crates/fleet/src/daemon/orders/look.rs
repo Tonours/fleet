@@ -187,6 +187,9 @@ pub struct Pull {
     /// check still runs, so `Checking` phase keeps waiting across `kept(false)`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits_optional: bool,
+    /// The tip of the base that an open PR was read against. An order does not keep it.
+    #[serde(skip)]
+    pub tip: String,
 }
 
 impl Pull {
@@ -217,10 +220,10 @@ impl Pull {
         }
     }
 
-    /// Whether the head still has all of its base, now at `onto`, if it had. A base that
-    /// it was behind of asks for a merge all the same once it moves.
-    fn has(&self, onto: &Onto) -> bool {
-        self.behind || matches!(onto, Onto::Tip(tip) if *tip == self.fork)
+    /// Whether the base is still where this PR was read against it: where the change
+    /// starts, and whether it is behind, were told of that tip alone.
+    fn on(&self, onto: &Onto) -> bool {
+        matches!(onto, Onto::Tip(tip) if *tip == self.tip)
     }
 
     /// Whether a required check is missing while an optional one, which it can come
@@ -262,6 +265,8 @@ pub struct Unread {
     /// Why no submission can be of the PR that speaks, when it was read and is not open.
     /// The other API is still asked: a merge ends the order.
     pub closed: Option<String>,
+    /// Whether the PR that speaks is merged, when that merge was not read whole.
+    pub merged: bool,
 }
 
 impl From<String> for Unread {
@@ -272,6 +277,7 @@ impl From<String> for Unread {
             sure: false,
             head: None,
             closed: None,
+            merged: false,
         }
     }
 }
@@ -347,15 +353,23 @@ impl Unread {
             return Self::sure(why);
         }
         let (limit, lack) = (self.said(), rest.said());
+        let merged = self.merged || rest.merged;
         Self {
-            why: format!(
-                "GitHub limits the calls to its GraphQL API ({limit}), and its REST API does not say all that is needed ({lack})"
-            ),
+            why: if merged {
+                format!(
+                    "the PR is merged, and GitHub does not say all of its merge yet (GraphQL: {limit}; REST: {lack})"
+                )
+            } else {
+                format!(
+                    "GitHub limits the calls to its GraphQL API ({limit}), and its REST API does not say all that is needed ({lack})"
+                )
+            },
             wait: Some(graph.or(other)),
             sure: false,
             // The last one read.
             head: rest.head.or(self.head),
             closed: None,
+            merged,
         }
     }
 }
@@ -387,6 +401,13 @@ async fn either<T>(
 
 /// Why the rest of a PR is not read, with what is known of it all the same.
 fn known_pr(pr: &Value, unread: Unread) -> Unread {
+    // A merge ends the order once it is read whole. Until then another try can.
+    if pr["state"] == "MERGED" {
+        return Unread {
+            merged: true,
+            ..unread.or_later()
+        };
+    }
     if unread.wait.is_none() {
         return unread;
     }
@@ -852,6 +873,7 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
             opened: None,
             weakened: Vec::new(),
             waits_optional: false,
+            tip: String::new(),
         },
         commit: commit.clone(),
         onto,
@@ -1442,9 +1464,8 @@ impl Orders {
             }
         }
         let moved = Unread::later("the PR moved while it was read".into());
-        // Where it was last seen still says whether a submission can be of it. A merge ends
-        // the order: the next look reads it whole.
-        Err(if last.is_null() || last["state"] == "MERGED" {
+        // Where it was last seen still says whether a submission can be of it.
+        Err(if last.is_null() {
             moved
         } else {
             seen_pr(&last, moved)
@@ -1610,7 +1631,7 @@ impl Orders {
             rest,
             ..
         } = self.on_github(order).await?;
-        let found = found.filter(|now| pull.is(&now.pull) && pull.has(&now.onto));
+        let found = found.filter(|now| pull.is(&now.pull) && pull.on(&now.onto));
         Ok(found.map(|now| (pull.with(now.pull, order, running), rest)))
     }
 
@@ -1691,7 +1712,7 @@ impl Orders {
         let Some(mut now) = lists.read()? else {
             return Ok(None);
         };
-        if !pull.is(&now.pull) || !pull.has(&now.onto) {
+        if !pull.is(&now.pull) || !pull.on(&now.onto) {
             return Ok(None);
         }
         let mut running = false;
@@ -1744,7 +1765,10 @@ impl Orders {
         let fork = self.git(repo, &args).await?;
         let fork = fork.trim();
         pull.behind = match &onto {
-            Onto::Tip(tip) => fork != tip,
+            Onto::Tip(tip) => {
+                pull.tip.clone_from(tip);
+                fork != tip
+            }
             // However GitHub merged it: the result is the tree that was checked,
             // or the base brought more.
             Onto::Merge(merge) => {

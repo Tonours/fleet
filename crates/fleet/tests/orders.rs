@@ -9767,27 +9767,49 @@ fn a_ready_order_goes_back_to_its_checks_only_once_two_reads_of_rest_agree() {
         assert_eq!(line.look(&[line.pull(|_| {})]).await["phase"], "ready");
         let orders = line.orders();
         let green = line.rest();
-        let mut runs = green.clone();
-        let run = &mut rest_of(&mut runs, "check-runs")["check_runs"][0];
+        let mut queued = green.clone();
+        let run = &mut rest_of(&mut queued, "check-runs")["check_runs"][0];
         (run["status"], run["conclusion"]) = (json!("queued"), json!(null));
-        for (stable, phase) in [(false, "ready"), (true, "checking")] {
-            if stable {
-                line.only_rest(&runs, now_ms() + 600 * MINUTE);
-            } else {
-                // The check runs at the first read alone.
-                let mut now = rest_then(&runs, &green);
-                turns_after(&mut now, "check-runs", 1);
-                line.gh.set(&json!({ "routes": now }));
+        for (what, phase, reads) in [
+            // The check runs at the first read alone: the next two agree that it passed.
+            ("once", "ready", 3),
+            // No read says the same as the one before.
+            ("never agrees", "ready", 4),
+            ("stays", "checking", 2),
+        ] {
+            let mut routes = vec![limited(&["api", "graphql"], now_ms() + 10 * MINUTE)];
+            if what == "never agrees" {
+                for rest in [&queued, &green].repeat(5) {
+                    let of = |route: &Value| {
+                        let path = route["argv"][1].as_str();
+                        path.is_some_and(|path| path.contains("check-runs"))
+                    };
+                    let mut route = rest_routes(rest).into_iter().find(of).expect("the runs");
+                    route["once"] = json!(true);
+                    routes.push(route);
+                }
             }
+            routes.extend(rest_routes(&queued));
+            if what == "once" {
+                routes = rest_then(&queued, &green);
+                turns_after(&mut routes, "check-runs", 1);
+            }
+            line.gh.set(&json!({ "routes": routes }));
             skew_clock(16 * MINUTE);
             line.gh.forget_calls();
             orders.sweep().await.expect("sweep");
-            let calls = line.gh.calls().len();
-            assert!((9..=32).contains(&calls), "{phase}: {calls} calls");
-            assert_eq!(show(&orders, &line.id)["phase"], phase);
+            let calls = line.gh.calls();
+            let runs = calls.iter().filter(|call| {
+                let path = call["argv"][1].as_str();
+                path.is_some_and(|path| path.contains("check-runs"))
+            });
+            assert_eq!(runs.count(), reads, "{what}");
+            let shown = show(&orders, &line.id);
+            assert_eq!(shown["phase"], phase, "{what}");
+            assert_eq!(shown["stale"], what == "never agrees", "{what}: {shown}");
             let back = line.facts("pull");
             let back = back.iter().filter(|fact| fact["phase"] == "checking");
-            assert_eq!(back.count(), usize::from(stable), "{phase}");
+            assert_eq!(back.count(), usize::from(what == "stays"), "{what}");
         }
     });
 }
@@ -10114,11 +10136,11 @@ fn a_pr_is_out_of_draft_only_once_github_says_so() {
 }
 
 impl Line {
-    /// Keeps `checks` for a minute, of which GitHub says nothing: it can be read again
-    /// before that.
-    async fn keeps(&self, orders: &Rc<Orders>, checks: &str) {
+    /// Keeps `checks` for a minute, of which GitHub says nothing. Another daemon meets that
+    /// limit: no later one waits for it before it reads the PR.
+    async fn keeps(&self, checks: &str) {
         self.gh.set(&json!({"stderr": LIMITED, "exit": 1}));
-        let shown = self.hand(orders, checks).await.expect("kept");
+        let shown = self.hand(&self.orders(), checks).await.expect("kept");
         assert_eq!(shown["submission"]["state"], "pending", "{shown}");
     }
 }
@@ -10138,7 +10160,7 @@ fn new_words_for_the_same_change_wait_even_when_the_old_ones_were_taken() {
         line.answer(&[line.pull(|_| {})]);
         line.hand(&orders, "first").await.expect("taken");
         assert_eq!(show(&orders, &line.id)["phase"], "ready");
-        line.keeps(&orders, "second").await;
+        line.keeps("second").await;
         let writes_of = |line: &Line| {
             github(line, line.pull(|_| {}), &opens(line, 7, 0));
             line.gh.forget_calls();
@@ -10155,7 +10177,7 @@ fn new_words_for_the_same_change_wait_even_when_the_old_ones_were_taken() {
         let plan = Path::new(&line.dir).join("PLAN.md");
         std::fs::write(plan, "- Status: READY\n- more\n").expect("plan");
         orders.plan(&line.thread()).expect("go");
-        line.keeps(&orders, "third").await;
+        line.keeps("third").await;
         assert_eq!(state_of(&show(&orders, &line.id), "review.spec"), "waiting");
 
         skew_clock(2 * MINUTE);
@@ -10177,7 +10199,7 @@ fn a_sweep_that_sees_the_pr_at_another_commit_drops_the_kept_words_before_their_
             let orders = line.orders();
             let before = line.head();
             line.commit("later.txt");
-            line.keeps(&orders, "all pass").await;
+            line.keeps("all pass").await;
             // GitHub shows the commit before a push for a moment.
             let at = if late {
                 before
@@ -10206,7 +10228,7 @@ fn a_sweep_that_sees_the_pr_at_another_commit_drops_the_kept_words_before_their_
                     "{told:?}"
                 );
                 // Words for the commit that it is at now are not the ones that were dropped.
-                line.keeps(&orders, "again").await;
+                line.keeps("again").await;
                 let status = orders.status(&line.thread()).expect("status");
                 assert_eq!(status["submission"]["state"], "pending");
             }
@@ -10227,7 +10249,7 @@ fn a_try_that_finds_the_pr_before_the_push_waits_for_github() {
             pull["headRefOid"] = json!(before);
             pull["commits"]["nodes"][0]["commit"]["oid"] = json!(before);
             line.commit("later.txt");
-            line.keeps(&line.orders(), "all pass").await;
+            line.keeps("all pass").await;
             if !git_says {
                 line.git_compares("exit 128");
             }
@@ -10274,7 +10296,7 @@ fn a_try_cut_short_waits_when_the_pr_is_at_an_older_commit_and_at_no_other() {
             let orders = line.orders();
             let older = line.head();
             line.commit("later.txt");
-            line.keeps(&orders, "all pass").await;
+            line.keeps("all pass").await;
             let args = ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "x"];
             let there = match at {
                 "older" => older,
@@ -10368,7 +10390,7 @@ fn a_git_that_cannot_tell_is_no_proof_that_the_pr_moved() {
     run(async {
         let line = Line::new(HANDED).await;
         line.hand_plan();
-        line.keeps(&line.orders(), "all pass").await;
+        line.keeps("all pass").await;
         let asked = Path::new(&line.env.dir).join("compared");
         let at = line.made.commit("other");
         let mut pull = line.pull(|_| {});
@@ -10400,7 +10422,7 @@ fn a_pr_seen_back_at_the_kept_commit_while_git_answers_drops_nothing() {
         let line = Line::new(HANDED).await;
         line.hand_plan();
         let other = line.orders();
-        line.keeps(&other, "all pass").await;
+        line.keeps("all pass").await;
         let [taken, over] = line.barrier();
         line.git_compares(&format!(
             ": > '{}'\nn=0\nwhile [ ! -e '{}' ] && [ $n -lt 1000 ]; do sleep 0.02; n=$((n+1)); done",
@@ -10489,7 +10511,7 @@ fn a_red_check_of_the_commit_before_a_push_wakes_nobody_while_words_wait() {
         let line = &made.line;
         let before = line.head();
         let now = line.commit("later.txt");
-        line.keeps(&made.orders, "all pass").await;
+        line.keeps("all pass").await;
         let red = |at: &str| {
             line.pull(|pull| {
                 set_runs(pull, runs(&[("test", 15, "FAILURE")]));
@@ -10580,7 +10602,7 @@ fn a_clean_review_gives_nothing_while_newer_words_wait() {
         let rounds = made.calls().len();
         line.gh.set(&json!({"stderr": LIMITED, "exit": 1}));
         let said = json!({"checks": "second", "spec": "as asked", "findings": "none"});
-        let kept = made.orders.submit(&line.thread(), Some(&said)).await;
+        let kept = line.orders().submit(&line.thread(), Some(&said)).await;
         assert_eq!(kept.expect("kept")["submission"]["state"], "pending");
         acts();
         let shown = made.sweep().await;
@@ -10606,7 +10628,7 @@ fn fleet_opens_no_pr_while_words_wait_even_ones_kept_as_it_was_about_to() {
             line.hand_plan();
             let orders = line.orders();
             if !meanwhile {
-                line.keeps(&orders, "first").await;
+                line.keeps("first").await;
             }
             let [mut id, opened] = opens(&line, 7, 0);
             line.answer(&[line.pull(|_| {})]);
@@ -11123,8 +11145,8 @@ fn a_secondary_limit_that_another_reader_met_holds_every_call_of_an_order() {
     run(async {
         let line = Line::new(HANDED).await;
         line.hand_plan();
+        line.keeps("first").await;
         let orders = line.orders();
-        line.keeps(&orders, "first").await;
         line.answer(&[line.pull(|_| {})]);
         line.gh.forget_calls();
         skew_clock(MINUTE - 10_000);
@@ -11152,7 +11174,7 @@ fn no_review_starts_on_words_that_others_took_the_place_of() {
         let line = &made.line;
         line.answer(&[line.pull(|pull| set_runs(pull, runs(&[("test", 15, "")])))]);
         line.hand(&made.orders, "first").await.expect("taken");
-        line.keeps(&made.orders, "second").await;
+        line.keeps("second").await;
         let green = || line.answer(&[line.pull(|_| {})]);
         green();
         let shown = made.sweep().await;
@@ -11180,7 +11202,7 @@ fn words_that_were_given_back_leave_no_older_ones_to_count() {
         let orders = line.orders();
         line.answer(&[line.pull(|_| {})]);
         line.hand(&orders, "first").await.expect("taken");
-        line.keeps(&orders, "second").await;
+        line.keeps("second").await;
         line.gives_up(&orders).await;
         line.answer(&[line.pull(|_| {})]);
         orders.sweep().await.expect("sweep");
@@ -11466,8 +11488,8 @@ fn a_try_that_known_limits_keep_from_asking_anything_is_not_counted() {
         for what in ["before", "meanwhile", "graphql alone"] {
             let line = Line::new(HANDED).await;
             line.hand_plan();
+            line.keeps("all pass").await;
             let mut orders = line.orders();
-            line.keeps(&orders, "all pass").await;
             for _ in 0..9 {
                 skew_clock(61 * MINUTE);
                 orders.sweep_soon().await.expect("sweep");
@@ -11645,5 +11667,308 @@ fn a_merge_that_rest_shows_closes_the_order_whatever_else_is_limited() {
             }
             skew_clock(16 * MINUTE);
         }
+    });
+}
+
+#[test]
+fn a_call_to_open_the_pr_whose_answer_is_lost_is_looked_into_by_any_daemon() {
+    run(async {
+        let ready = "ReadyForReviewEvent";
+        let draft = "ConvertToDraftEvent";
+        for what in [
+            "moved",
+            "incomplete",
+            "ours",
+            "ready",
+            "another login",
+            "drafted since",
+            "never",
+        ] {
+            let line = Line::new(PROVEN).await;
+            line.hand_plan();
+            let [id, mut lost] = opens(&line, 7, 1);
+            lost["stderr"] = json!("Post \"https://api.github.com/graphql\": i/o timeout");
+            if what == "incomplete" {
+                (lost["stdout"], lost["exit"]) = (json!("{}"), json!(0));
+            }
+            github(&line, line.pull(|_| {}), &[id, lost]);
+            line.gh.forget_calls();
+            line.orders().sweep().await.expect("sweep");
+            assert_eq!(writes(&line), ["ready 7"], "{what}");
+            let intent = line.facts("opening");
+            assert_eq!(intent.len(), 1, "{what}");
+            assert_eq!(intent[0]["head"], *line.head(), "{what}");
+            assert!(line.facts("opened").is_empty(), "{what}");
+            assert!(told(&line.env).is_empty(), "{what}: a draft harms nobody");
+
+            let head = line.head();
+            let [mut turns, back] = match what {
+                "ready" => backs(&head, false, &[ready]),
+                "drafted since" => backs(&head, true, &[ready, draft]),
+                "never" => backs(&head, true, &[]),
+                _ => backs("other", false, &[ready]),
+            };
+            if ["ours", "another login"].contains(&what) {
+                let said = turns["stdout"].as_str().expect("an answer");
+                let mut said: Value = serde_json::from_str(said).expect("json");
+                said["data"]["viewer"] = json!({"login": "me"});
+                let by = if what == "ours" { "me" } else { "you" };
+                said["data"]["node"]["timelineItems"]["nodes"][0]["actor"] = json!({"login": by});
+                turns["stdout"] = json!(said.to_string());
+            }
+            let [id, opened] = opens(&line, 7, 0);
+            let still = ["drafted since", "never"].contains(&what);
+            let pull = line.pull(|pull| pull["isDraft"] = json!(still));
+            github(&line, pull, &[id, opened, turns, back]);
+            line.gh.forget_calls();
+            let orders = line.orders();
+            orders.sweep().await.expect("sweep");
+            let done: &[&str] = match what {
+                "ready" | "another login" | "drafted since" => &[],
+                "never" => &["ready 7"],
+                _ => &["draft 7"],
+            };
+            assert_eq!(writes(&line), done, "{what}");
+            assert_eq!(line.facts("opening").len(), 1, "{what}");
+            let opened = ["ready", "never"].contains(&what);
+            assert_eq!(line.facts("opened").len(), usize::from(opened), "{what}");
+            let mended = line.facts("mended");
+            assert_eq!(mended.len(), usize::from(what != "never"), "{what}");
+            assert!(told(&line.env).is_empty(), "{what}");
+            // It is over: no later look asks for anything.
+            line.gh.forget_calls();
+            orders.sweep().await.expect("sweep");
+            assert!(writes(&line).is_empty(), "{what}: {:?}", writes(&line));
+        }
+    });
+}
+
+#[test]
+fn a_pr_that_never_left_draft_holds_back_nothing_once_its_order_is_not_ready() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let orders = line.orders();
+        let [id, mut refused] = opens(&line, 7, 1);
+        (refused["stdout"], refused["stderr"]) = (
+            json!("{}"),
+            json!("gh: Resource not accessible by personal access token (HTTP 403)"),
+        );
+        let [turns, back] = backs(&line.head(), true, &[]);
+        let routes = [id, refused, turns, back];
+        for _ in 0..3 {
+            github(&line, line.pull(|_| {}), &routes);
+            line.gh.forget_calls();
+            orders.sweep().await.expect("sweep");
+            assert_eq!(writes(&line), ["ready 7"], "it is tried again");
+        }
+        assert_eq!(line.facts("opening").len(), 1, "one record for them all");
+        let red = || line.pull(|pull| set_runs(pull, runs(&[("test", 15, "FAILURE")])));
+        for (late, over) in [(0, 0), (2 * MINUTE, 1)] {
+            skew_clock(late);
+            github(&line, red(), &routes);
+            line.gh.forget_calls();
+            orders.sweep().await.expect("sweep");
+            assert!(writes(&line).is_empty(), "{:?}", writes(&line));
+            let mended = line.facts("mended");
+            assert_eq!(mended.len(), over, "{late}");
+            assert!(mended.iter().all(|fact| fact["draft"].is_null()));
+        }
+        assert!(told(&line.env).is_empty());
+
+        // Nobody chose that draft: the order goes on at the same commit.
+        github(&line, line.pull(|_| {}), &opens(&line, 7, 0));
+        line.gh.forget_calls();
+        orders.sweep().await.expect("sweep");
+        assert_eq!(writes(&line), ["ready 7"]);
+        assert_eq!(line.facts("opened").len(), 1);
+    });
+}
+
+#[test]
+fn the_owner_is_told_of_an_open_pr_until_github_says_how_it_came_to_be() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        let orders = line.orders();
+        let [id, mut lost] = opens(&line, 7, 0);
+        lost["stdout"] = json!("{}");
+        github(&line, line.pull(|_| {}), &[id, lost]);
+        orders.sweep().await.expect("sweep");
+        let [turns, back] = backs("other", false, &["ReadyForReviewEvent"]);
+        let mut silent = turns.clone();
+        silent["stdout"] = json!("{}");
+        for (turns, said) in [(silent.clone(), 1), (silent, 1), (turns, 0)] {
+            line.is_out(&[turns, back.clone()]);
+            orders.sweep().await.expect("sweep");
+            let told = told(&line.env);
+            assert_eq!(told.len(), said, "{told:?}");
+            assert!(
+                told.iter()
+                    .all(|told| told.contains("PR #7 is out of draft"))
+            );
+        }
+        assert_eq!(writes(&line), ["draft 7"]);
+    });
+}
+
+#[test]
+fn a_limit_of_graphql_leaves_the_looks_of_each_minute_alone_to_rest() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+        assert_eq!(line.look(&[line.pull(|_| {})]).await["phase"], "ready");
+        let orders = line.orders();
+        another_reader_meets(Api::Graph);
+        line.only_rest(&line.rest(), now_ms() + 10 * MINUTE);
+        line.gh.forget_calls();
+        orders.sweep_soon().await.expect("sweep");
+        assert_eq!(
+            line.asked(),
+            (0, 0),
+            "the full sweep is never a minute away"
+        );
+        orders.sweep().await.expect("sweep");
+        let (graph, rest) = line.asked();
+        assert!(graph == 0 && rest > 0, "{graph} and {rest}");
+        assert_eq!(show(&orders, &line.id)["stale"], false);
+        skew_clock(16 * MINUTE);
+        line.answer(&[line.pull(|_| {})]);
+        line.gh.forget_calls();
+        orders.sweep_soon().await.expect("sweep");
+        assert!(line.asked().0 > 0);
+    });
+}
+
+#[test]
+fn a_limit_without_a_time_holds_the_next_submission_off_graphql_and_not_off_rest() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        let orders = line.orders();
+        let mut routes = vec![json!({"argv": ["api", "graphql"], "stderr": LIMITED, "exit": 1})];
+        routes.extend(rest_routes(&line.rest()));
+        line.gh.set(&json!({ "routes": routes }));
+        for (words, graph) in [("first", 1), ("second", 0)] {
+            line.gh.forget_calls();
+            line.hand(&orders, words).await.expect("taken");
+            let (asked, rest) = line.asked();
+            assert!(asked == graph && rest > 0, "{words}: {asked} and {rest}");
+        }
+        assert_eq!(line.facts("submit").len(), 2);
+        skew_clock(MINUTE + 1_000);
+        line.answer(&[line.pull(|_| {})]);
+        line.gh.forget_calls();
+        line.hand(&orders, "third").await.expect("taken");
+        let (graph, rest) = line.asked();
+        assert!(graph > 0 && rest == 0, "{graph} and {rest}");
+    });
+}
+
+#[test]
+fn words_wait_for_a_merge_whose_commit_github_does_not_say_yet() {
+    run(async {
+        for limit in [true, false] {
+            let line = Line::new(HANDED).await;
+            line.hand_plan();
+            let merge = line.squash();
+            let says = |known: bool| {
+                let mut rest = line.rest();
+                let pull = &mut rest_of(&mut rest, "/pulls?")[0];
+                pull["state"] = json!("closed");
+                pull["merged_at"] = json!("2999-01-02T00:00:00Z");
+                pull["merge_commit_sha"] = if known { json!(merge) } else { json!(null) };
+                line.answer(&[line.pull(|pull| {
+                    pull["state"] = json!("MERGED");
+                    pull["mergeCommit"] = if known {
+                        json!({"oid": merge})
+                    } else {
+                        json!(null)
+                    };
+                })]);
+                let read = line.gh.state()["stdout"].clone();
+                let mut routes = vec![if limit {
+                    limited(&["api", "graphql"], now_ms() + MINUTE)
+                } else {
+                    json!({"argv": ["api", "graphql"], "stdout": read})
+                }];
+                routes.extend(rest_routes(&rest));
+                line.gh.set(&json!({ "routes": routes }));
+            };
+            says(false);
+            let orders = line.orders();
+            let shown = line.hand(&orders, "all pass").await.expect("kept");
+            assert_eq!(shown["submission"]["state"], "pending", "{limit}: {shown}");
+            let why = shown["submission"]["why"].as_str().expect("why");
+            assert!(why.contains("is merged"), "{limit}: {why}");
+            skew_clock(2 * MINUTE);
+            orders.sweep().await.expect("sweep");
+            assert_eq!(line.facts("pending").len(), 2, "{limit}");
+            assert!(line.facts("dropped").is_empty(), "{limit}");
+
+            says(true);
+            skew_clock(20 * MINUTE);
+            orders.sweep().await.expect("sweep");
+            assert_eq!(show(&orders, &line.id)["phase"], "delivered", "{limit}");
+            assert!(line.dropped().is_empty(), "{limit}");
+            assert!(line.facts("submit").is_empty(), "{limit}");
+        }
+    });
+}
+
+#[test]
+fn a_base_that_moves_while_rest_reads_counts_for_a_branch_that_was_behind_already() {
+    run(async {
+        for (moves, state) in [(0, "taken"), (1, "taken"), (9, "pending")] {
+            let line = Line::new(HANDED).await;
+            line.hand_plan();
+            let tips = [line.made.commit("base-1"), line.made.commit("base-2")];
+            let mut rest = line.rest();
+            let mut routes = vec![limited(&["api", "graphql"], now_ms() + 10 * MINUTE)];
+            for at in 0..moves {
+                // One read of the PR asks for the tip twice, and finds it at one place.
+                rest_of(&mut rest, "/branches/main")["commit"]["sha"] = json!(tips[at % 2]);
+                let of = |route: &Value| {
+                    let path = route["argv"][1].as_str();
+                    path.is_some_and(|path| path.contains("/branches/main"))
+                        && !route["argv"][1]
+                            .as_str()
+                            .is_some_and(|path| path.contains("/rules/"))
+                };
+                let mut route = rest_routes(&rest).into_iter().find(of).expect("the base");
+                route["once"] = json!(true);
+                routes.extend([route.clone(), route]);
+            }
+            rest_of(&mut rest, "/branches/main")["commit"]["sha"] = json!(tips[1]);
+            routes.extend(rest_routes(&rest));
+            line.gh.set(&json!({ "routes": routes }));
+            let orders = line.orders();
+            let shown = line.hand(&orders, "all pass").await.expect("no refusal");
+            let taken = state == "taken";
+            assert_eq!(line.facts("submit").len(), usize::from(taken), "{moves}");
+            assert_eq!(shown["submission"].is_null(), taken, "{moves}: {shown}");
+            if taken {
+                assert_eq!(show(&orders, &line.id)["pull"]["behind"], true, "{moves}");
+            }
+            skew_clock(16 * MINUTE);
+        }
+    });
+}
+
+#[test]
+fn words_that_wait_say_nothing_of_an_order_whose_thread_is_gone() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        line.keeps("all pass").await;
+        let orders = line.orders();
+        assert_eq!(show(&orders, &line.id)["next"]["who"], "fleet");
+        let gone = db(&line.env);
+        let off = gone.pragma_update(None, "foreign_keys", false);
+        off.expect("pragma");
+        gone.execute("DELETE FROM threads", []).expect("pruned");
+        let next = show(&orders, &line.id)["next"].clone();
+        assert_ne!(next["who"], "fleet", "{next}");
+        assert!(next.to_string().contains("abandon"), "{next}");
     });
 }

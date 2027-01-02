@@ -741,6 +741,7 @@ mod tests {
             opened: None,
             weakened: Vec::new(),
             waits_optional: false,
+            tip: String::new(),
         }
     }
 

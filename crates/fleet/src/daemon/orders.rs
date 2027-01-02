@@ -73,6 +73,8 @@ const LOOKS_EACH: u64 = 3;
 /// An order whose checks run, or whose PR waits to be merged, is looked at each
 /// time: someone watches it.
 const SOON: Duration = Duration::from_secs(20);
+/// How many times a submission is judged again when what it was read on moved.
+const TURNS: usize = 3;
 /// How long a start waits for GitHub to say what its base requires.
 const FIRST_LOOK: Duration = Duration::from_secs(10);
 const MAX_RECIPE_BYTES: usize = 65_536;
@@ -722,8 +724,8 @@ impl Orders {
             return Ok(());
         }
         self.hand_over_kept().await?;
-        // REST takes several calls for each order: the sweep between two of these is enough
-        // while GraphQL is over its limit.
+        // This one waits while either API is over its limit. REST takes several calls for
+        // each order: the full sweep, each minute, makes them while GraphQL is limited.
         let waits =
             |order: &Order| [OrderPhase::Checking, OrderPhase::Ready].contains(&order.phase);
         self.look_over(waits, || super::gh::paused_on(super::gh::Api::Rest))
@@ -922,6 +924,7 @@ impl Orders {
             _ if starts => ("fleet", "starts its agent".to_string(), None),
             _ if order.closed_at.is_none()
                 && judgement.hold.is_none()
+                && state.is_some()
                 && let Some(told) = pending::told(facts) =>
             {
                 ("fleet", told, None)
@@ -1242,7 +1245,7 @@ impl Orders {
             None => self.head(&thread.dir).await.map_err(refused)?,
         };
         let moved = |now: &str| (now != then).then(|| pending::moved(now, &then));
-        for _ in 0..3 {
+        for read in 1..=TURNS {
             // The order as it was before the read: a step taken meanwhile voids it.
             let order = self.carried(thread, "order submit")?;
             let facts = self.storage.order_facts(&order.id)?;
@@ -1294,7 +1297,11 @@ impl Orders {
                         }
                     };
                     match last {
-                        Ok(None) => continue,
+                        Ok(None) if read < TURNS => continue,
+                        // Nothing says that another try would find it moving still.
+                        Ok(None) => Err(look::Unread::later(
+                            "the PR or its base kept moving while it was read".into(),
+                        )),
                         last => last,
                     }
                 }

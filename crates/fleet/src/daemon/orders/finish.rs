@@ -9,7 +9,7 @@ use crate::daemon::socket::CallResult;
 use crate::storage::db::{
     EventChanges, EventKind, NewEvent, ORDER_SUBJECT, Order, OrderFact, OrderPhase, StorageError,
 };
-use crate::time::{iso_string, now_ms};
+use crate::time::{iso_string, now_ms, parse_ms};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -17,14 +17,19 @@ use std::time::{Duration, Instant};
 const ID: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id headRefOid isDraft timelineItems(last:1,itemTypes:[READY_FOR_REVIEW_EVENT,CONVERT_TO_DRAFT_EVENT]){nodes{... on Node{id}}}}}}";
 const OPEN: &str = "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id headRefOid isDraft}}}";
 const DRAFT: &str = "mutation($pull:ID!){convertPullRequestToDraft(input:{pullRequestId:$pull}){pullRequest{id isDraft}}}";
-const TURNS: &str = "query($node:ID!){node(id:$node){... on PullRequest{id state isDraft headRefOid timelineItems(last:2,itemTypes:[READY_FOR_REVIEW_EVENT,CONVERT_TO_DRAFT_EVENT]){nodes{__typename ... on Node{id}}}}}}";
+const TURNS: &str = "query($node:ID!){viewer{login} node(id:$node){... on PullRequest{id state isDraft headRefOid timelineItems(last:2,itemTypes:[READY_FOR_REVIEW_EVENT,CONVERT_TO_DRAFT_EVENT]){nodes{__typename ... on Node{id} ... on ReadyForReviewEvent{actor{login}}}}}}}";
+/// Fleet is about to take the PR out of draft, and does not know yet what came of it.
+const OPENING: &str = "opening";
 /// A PR that moved as Fleet opened it, until it is known to be as it should again.
 const ASTRAY: &str = "astray";
 const MENDED: &str = "mended";
+const OPENED: &str = "opened";
 /// Fleet asked for the draft of an astray PR, and does not know whether GitHub did it.
 const REDRAFT: &str = "redraft";
 /// How long GitHub may take to show the commit an update made.
 const SHOWN_IN: Duration = Duration::from_secs(600);
+/// How long GitHub may take to show what came of a call whose answer was lost.
+const LATE_MS: i64 = 60_000;
 
 /// What Fleet last asked GitHub to do for an order.
 pub(super) struct Asked {
@@ -46,11 +51,18 @@ impl Asked {
     }
 }
 
+/// The last call that took a PR out of draft, or may have, until it is known to be as it
+/// should.
+fn unsettled(facts: &[OrderFact]) -> Option<&OrderFact> {
+    let known = [OPENING, ASTRAY, MENDED, OPENED];
+    let last = facts.iter().rev();
+    let last = last.into_iter().find(|fact| known.contains(&&*fact.kind))?;
+    [OPENING, ASTRAY].contains(&&*last.kind).then_some(last)
+}
+
 /// The PR that Fleet still has to put back in draft.
 fn astray(facts: &[OrderFact]) -> Option<&OrderFact> {
-    let mut known = facts.iter().rev();
-    let last = known.find(|fact| [ASTRAY, MENDED].contains(&fact.kind.as_str()))?;
-    (last.kind == ASTRAY).then_some(last)
+    unsettled(facts).filter(|fact| fact.kind == ASTRAY)
 }
 
 /// Whether the owner put the PR back in draft at this very commit, after Fleet opened it there.
@@ -72,8 +84,11 @@ impl Orders {
     /// waits for GitHub to show it.
     pub(super) async fn finish(&self, id: &str) -> CallResult<bool> {
         self.mend(id).await?;
-        // Nothing else is done to a PR that is open where it should not be.
-        if astray(&self.storage.order_facts(id)?).is_some() {
+        // Nothing else is done to a PR that is open where it should not be, or that can be.
+        // One that still is a draft is opened again.
+        let facts = self.storage.order_facts(id)?;
+        let opening = unsettled(&facts).is_some();
+        if astray(&facts).is_some() {
             return Ok(false);
         }
         let Some(order) = self.storage.order(id)? else {
@@ -93,7 +108,7 @@ impl Orders {
         };
         let missing = judgement.missing();
         let ready = missing.is_empty() && order.phase == OrderPhase::Ready && pull.draft;
-        if !ready && missing != [BASE] {
+        if !ready && (opening || missing != [BASE]) {
             return Ok(false);
         }
         // Once per commit: a base that conflicts is its agent's to merge, and a
@@ -144,7 +159,7 @@ impl Orders {
         );
         match ran {
             Ok(_) => {
-                let what = if ready { "opened" } else { "update" };
+                let what = if ready { OPENED } else { "update" };
                 self.note(
                     id,
                     what,
@@ -194,6 +209,42 @@ impl Orders {
         if found["headRefOid"] != *pull.head || found["isDraft"] != true || !stands()? {
             return Err(moved());
         }
+        // Kept before the call: GitHub can do it and its answer never come, to this daemon
+        // or to any.
+        let before = &found["timelineItems"]["nodes"][0]["id"];
+        let body = json!({
+            "number": pull.number, "pull": id, "head": pull.head, "before": before,
+        });
+        let facts = self.storage.order_facts(&order.id);
+        let facts = facts.map_err(|error| error.to_string())?;
+        let known = unsettled(&facts);
+        // One call that nothing came of is made again on the same record, as often as it
+        // takes. Any other is looked into first.
+        if known.is_some_and(|known| {
+            ["pull", "before"]
+                .iter()
+                .any(|key| known.body[key] != body[key])
+        }) {
+            return Err(moved());
+        }
+        if known.is_none_or(|known| known.body != body) {
+            let noted = self
+                .storage
+                .step_order(order, order.phase, OPENING, "daemon", &body);
+            if !noted.map_err(|error| error.to_string())? {
+                return Err(moved());
+            }
+        }
+        // That record is a step of its own.
+        let order = self.storage.order(&order.id);
+        let order = order
+            .map_err(|error| error.to_string())?
+            .ok_or_else(moved)?;
+        let stands = || {
+            let now = self.storage.order(&order.id);
+            let now = now.map_err(|error| error.to_string())?;
+            Ok::<_, String>(now.as_ref() == Some(&order))
+        };
         let told = self.ask(gh, OPEN, &["-f", &format!("id={id}")]).await?;
         let opened = &told["data"]["markPullRequestReadyForReview"]["pullRequest"];
         if opened["id"] != id || opened["isDraft"] != false {
@@ -201,8 +252,6 @@ impl Orders {
         }
         // GitHub opens the PR at whatever commit it has by then, judged or not.
         if opened["headRefOid"] != *pull.head || !stands()? {
-            let before = &found["timelineItems"]["nodes"][0]["id"];
-            let body = json!({ "number": pull.number, "pull": id, "before": before });
             // Kept first: a limit can hold the next call for longer than this daemon lives.
             let noted = self.note(&order.id, ASTRAY, &body);
             if !noted.map_err(|error| error.message().to_string())? {
@@ -229,11 +278,11 @@ impl Orders {
         Ok(())
     }
 
-    /// Tries again to put back in draft the PR that moved as Fleet opened it. What fails
-    /// is tried at the next sweep.
+    /// Looks into the last call that took a PR out of draft, or may have, and tries again to
+    /// put back the one that moved meanwhile. What fails is tried at the next sweep.
     async fn mend(&self, id: &str) -> CallResult<()> {
         let facts = self.storage.order_facts(id)?;
-        let Some(fact) = astray(&facts) else {
+        let Some(fact) = unsettled(&facts) else {
             return Ok(());
         };
         let Some(gh) = self.gh.as_deref() else {
@@ -316,19 +365,39 @@ impl Orders {
             let noted = self.note(order, kind, body);
             noted.map_err(|error| error.message().to_string())
         };
-        let asked = facts.iter().rev().take_while(|fact| fact.kind != ASTRAY);
+        let last = unsettled(&facts);
+        let opening = last.is_some_and(|fact| fact.kind == OPENING);
+        let asked = facts.iter().rev();
+        let asked = asked.take_while(|fact| ![OPENING, ASTRAY].contains(&&*fact.kind));
         let asked = asked.into_iter().any(|fact| fact.kind == REDRAFT);
+        // Who turned it says something only when it is not the login of Fleet.
+        let us = &found["data"]["viewer"]["login"];
+        let by = |turn: &Value| turn["actor"]["login"].clone();
+        let other = |turn: &Value| us.is_string() && by(turn).is_string() && by(turn) != *us;
         let why = if state != "OPEN" {
             "it is closed"
         } else if ready == Some(head) && !draft {
             "it is ready at its new commit"
+        } else if since.is_empty() && opening && draft {
+            // Nothing came of the call, so far. A ready order makes it again.
+            let young = last
+                .and_then(|fact| parse_ms(&fact.observed_at))
+                .is_some_and(|at| now_ms() - at < LATE_MS);
+            if ready == Some(head) || young {
+                return Err(Unread::later("GitHub did not open the PR".into()));
+            }
+            "GitHub did not open it"
         } else if since.is_empty() {
             return Err(Unread::later(
                 "GitHub does not show yet that the PR left draft".into(),
             ));
         } else if draft {
             "it is a draft"
-        } else if lost || since.len() > 1 || since[0]["__typename"] != "ReadyForReviewEvent" {
+        } else if lost
+            || since.len() > 1
+            || since[0]["__typename"] != "ReadyForReviewEvent"
+            || other(&since[0])
+        {
             "its state was chosen since"
         } else {
             let told = self.ask(gh, DRAFT, &["-f", &format!("pull={id}")]).await;
@@ -351,15 +420,15 @@ impl Orders {
         };
         if ready == Some(head) && state == "OPEN" && !draft {
             let body = json!({ "number": astray["number"], "head": head });
-            noted("opened", &body)?;
+            noted(OPENED, &body)?;
         }
         let mut body = json!({ "number": astray["number"], "why": why });
-        if state == "OPEN" && draft && !asked {
+        if state == "OPEN" && draft && !asked && !since.is_empty() {
             body["draft"] = json!(head);
         }
         noted(MENDED, &body)?;
         (self.log)(&format!(
-            "orders: {order}: PR #{} moved as Fleet opened it: {why}",
+            "orders: {order}: PR #{} was looked at again after Fleet opened it: {why}",
             astray["number"]
         ));
         Ok(())
@@ -387,6 +456,17 @@ impl Orders {
             // What was told of a PR stands until the PR is read again.
             if self.stale(&order) {
                 unread.insert(format!("{ORDER_SUBJECT}{}", order.id));
+                continue;
+            }
+            if let Some(fact) = unsettled(&facts)
+                && super::seen(&order)
+                    .is_some_and(|pull| !pull.draft && fact.body["number"] == pull.number)
+            {
+                let why = format!(
+                    "PR #{} is out of draft, and GitHub did not say whether that is what Fleet asked for: unless its commit is ready or someone else opened it, Fleet puts it back in draft as soon as GitHub takes the call",
+                    fact.body["number"]
+                );
+                held.insert(format!("{ORDER_SUBJECT}{}", order.id), (order, why));
                 continue;
             }
             // An order whose recipe cannot be read says so in `fleet order show`.

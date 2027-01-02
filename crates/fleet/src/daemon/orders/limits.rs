@@ -35,6 +35,9 @@ pub(super) fn not_kept(error: &std::io::Error) -> String {
 /// never runs on the same folder, whose socket refuses it.
 pub(super) struct Limits {
     slots: RefCell<Slots>,
+    /// For each API, the end of a limit for which GitHub gave no time that is still to
+    /// come. It is Fleet's own guess, so it holds the orders of this daemon alone.
+    guessed: RefCell<[Option<Held>; 2]>,
     file: PathBuf,
 }
 
@@ -46,6 +49,7 @@ impl Limits {
         let kept = kept.and_then(|kept| serde_json::from_slice(&kept).ok());
         let limits = Self {
             slots: RefCell::new(kept.unwrap_or_default()),
+            guessed: RefCell::default(),
             file,
         };
         for api in [Api::Graph, Api::Rest] {
@@ -67,6 +71,12 @@ impl Limits {
             return Ok(());
         };
         let now = now_ms();
+        if !limit.secondary && limit.back.is_none_or(|back| back <= now) {
+            self.guessed.borrow_mut()[api as usize] = Some(Held {
+                until: now + SECONDARY_MS,
+                why: unread.said(),
+            });
+        }
         let times = if limit.secondary {
             let every = limit.back.unwrap_or(now + SECONDARY_MS);
             [
@@ -149,7 +159,12 @@ impl Limits {
     /// Why `api` is not asked now, if it is not.
     pub fn held(&self, api: Api) -> Option<Unread> {
         let every = self.told(EVERY).map(|held| (held, true));
-        let (held, secondary) = every.or_else(|| Some((self.told(api as usize)?, false)))?;
+        let guessed = || {
+            let guessed = self.guessed.borrow()[api as usize].clone();
+            guessed.filter(|held| held.holds(now_ms()))
+        };
+        let own = || self.told(api as usize).or_else(guessed);
+        let (held, secondary) = every.or_else(|| Some((own()?, false)))?;
         Some(Unread {
             wait: Some(Limit {
                 back: Some(held.until),
@@ -179,7 +194,31 @@ mod tests {
             sure: false,
             head: None,
             closed: None,
+            merged: false,
         }
+    }
+
+    #[test]
+    fn a_limit_without_a_time_holds_its_own_api_for_a_minute_in_memory_alone() {
+        let folder = tempfile::tempdir().expect("folder");
+        let file = folder.path().join("limits.json");
+        let next = std::thread::spawn(move || {
+            for back in [None, Some(now_ms() - 1)] {
+                let limits = Limits::open(file.clone());
+                let held = || [Api::Graph, Api::Rest].map(|api| limits.held(api).is_some());
+                let note = |api| limits.note(api, &told(back, false)).expect("noted");
+                note(Api::Graph);
+                assert_eq!((held(), limits.all_held()), ([true, false], false));
+                assert!(!gh::paused_on(Api::Graph), "no other reader waits for it");
+                note(Api::Rest);
+                assert!(limits.all_held());
+                let other = Limits::open(file.clone());
+                assert!(!file.exists() && other.held(Api::Graph).is_none());
+                crate::time::skew_clock(61_000);
+                assert_eq!(held(), [false; 2]);
+            }
+        });
+        next.join().expect("held");
     }
 
     #[test]
@@ -192,8 +231,6 @@ mod tests {
             noted.expect("saved");
         };
         let back = |api| limits.held(api).and_then(|held| held.wait?.back);
-        note(Api::Graph, None, false);
-        note(Api::Graph, Some(now_ms() - 1), false);
         limits.note(Api::Graph, &"HTTP 401".into()).expect("none");
         assert!(back(Api::Graph).is_none(), "no time to wait for");
         let soon = now_ms() + 100_000;

@@ -1,5 +1,5 @@
 use crate::time::{iso_string, now_ms, parse_ms};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 const PAUSE_MS: i64 = 15 * 60_000;
 /// How far the clock of this machine can be ahead of the one of GitHub.
@@ -10,11 +10,27 @@ pub const HORIZON_MS: i64 = 30 * 24 * 3_600_000;
 /// The least that GitHub asks to wait for under a secondary limit, when it gives no time.
 pub const SECONDARY_MS: i64 = 60_000;
 
+/// The two APIs, which each have a budget of their own.
+#[derive(Clone, Copy)]
+pub enum Api {
+    Graph,
+    Rest,
+}
+
 thread_local! {
     static PAUSED_UNTIL: Cell<i64> = const { Cell::new(0) };
     static RESETS_AT: Cell<i64> = const { Cell::new(0) };
     static SECONDARY_UNTIL: Cell<i64> = const { Cell::new(0) };
     static NO_CALL_UNTIL: Cell<i64> = const { Cell::new(0) };
+    /// For each API, when its hourly budget is back, if a secondary limit came with it used up.
+    static USED_UP_UNTIL: Cell<[i64; 2]> = const { Cell::new([0; 2]) };
+    static KEEPER: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+}
+
+/// Runs `keeper` each time a reader of GitHub that keeps no limit itself meets one, so that
+/// the time to wait outlives the daemon.
+pub fn kept_by(keeper: impl Fn() + 'static) {
+    KEEPER.set(Some(Box::new(keeper)));
 }
 
 /// When GitHub said that the hourly budget comes back.
@@ -47,8 +63,14 @@ fn pause_end(secondary: bool, told: Option<i64>) -> i64 {
     until.max(PAUSED_UNTIL.get())
 }
 
+/// Whether the background reads pause. GraphQL serves most of them.
 pub fn paused() -> bool {
-    PAUSED_UNTIL.get() > now_ms()
+    paused_on(Api::Graph)
+}
+
+/// The same for the ones that call `api` alone.
+pub fn paused_on(api: Api) -> bool {
+    PAUSED_UNTIL.get().max(USED_UP_UNTIL.get()[api as usize]) > now_ms()
 }
 
 /// Whether GitHub asked for no call at all, whoever heard it: unlike the end of an hourly
@@ -192,20 +214,34 @@ pub fn denied(error: &str) -> bool {
 
 pub fn checked(read: Result<String, String>, log: impl Fn(&str)) -> Result<String, String> {
     if let Err(error) = &read {
-        pause(error, None, log);
+        pause(error, None, None, log);
+        KEEPER.with_borrow(|keeper| {
+            if let Some(keeper) = keeper {
+                keeper();
+            }
+        });
     }
     read
 }
 
 /// Pauses the background reads when `error` is a limit of the account, until the time
-/// that `limit`, read from its headers, gives.
-pub fn pause(error: &str, limit: Option<Limit>, log: impl Fn(&str)) {
+/// that `limit`, read from its headers, gives. The hourly budget of
+/// `api`, when it is used up too, holds the reads of that one alone.
+pub fn pause(error: &str, api: Option<Api>, limit: Option<Limit>, log: impl Fn(&str)) {
     // A server that is out holds its own API alone.
     let account = limit.filter(|_| !said(error).contains("HTTP 5"));
     let secondary = account.map(|limit| limit.secondary);
     if let Some(secondary) = secondary.or_else(|| limited(error)) {
         let tripped = !paused();
         let until = pause_end(secondary, limit.and_then(|limit| limit.back));
+        if let Some((api, own)) = account.and_then(|limit| Some((api?, limit.own?))) {
+            let own = own.min(now_ms() + HORIZON_MS);
+            let held = |mut until: [i64; 2]| {
+                until[api as usize] = own.max(until[api as usize]);
+                until
+            };
+            USED_UP_UNTIL.set(held(USED_UP_UNTIL.get()));
+        }
         PAUSED_UNTIL.set(until);
         if tripped {
             log(&format!(
@@ -219,8 +255,9 @@ pub fn pause(error: &str, limit: Option<Limit>, log: impl Fn(&str)) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Limit, PAUSE_MS, PAUSED_UNTIL, RESET_MARGIN_MS, SECONDARY_MS, denied, headed, in_orgs,
-        limit, no_call_until, pause, resets_at, secondary, transient, unreachable,
+        Api, Limit, PAUSE_MS, PAUSED_UNTIL, RESET_MARGIN_MS, SECONDARY_MS, USED_UP_UNTIL, denied,
+        headed, in_orgs, limit, no_call_until, pause, paused, paused_on, resets_at, secondary,
+        transient, unreachable,
     };
     use crate::time::{iso_string, now_ms};
 
@@ -237,7 +274,7 @@ mod tests {
         let start = now_ms();
         let minutes = |count: i64| start + count * 60_000;
         let out = "gh failed: x\ngh: HTTP 503";
-        pause(out, of(Some(minutes(5)), false), |_| {});
+        pause(out, None, of(Some(minutes(5)), false), |_| {});
         assert_eq!(
             PAUSED_UNTIL.get(),
             0,
@@ -246,7 +283,7 @@ mod tests {
         // The reset that another read gave can be the one of the hour before.
         resets_at(&iso_string(minutes(2)));
         for (told, until) in [(10, 10), (40, 40), (20, 40)] {
-            pause(hourly, of(Some(minutes(told)), false), |_| {});
+            pause(hourly, None, of(Some(minutes(told)), false), |_| {});
             assert_eq!(PAUSED_UNTIL.get(), minutes(until));
         }
         // A limit that only its headers tell from a secondary one, whatever its words.
@@ -254,7 +291,7 @@ mod tests {
         let many = "gh failed: x\ngh: Too many requests (HTTP 429)";
         let reset = minutes(50) / 1000;
         let headers = format!("X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {reset}");
-        pause(many, limit(many, &headers), |_| {});
+        pause(many, None, limit(many, &headers), |_| {});
         assert_eq!(PAUSED_UNTIL.get(), reset * 1000 + RESET_MARGIN_MS);
         assert!(!secondary() && no_call_until().is_none());
 
@@ -262,12 +299,26 @@ mod tests {
         // than the least that GitHub asks of a call.
         let words = "gh failed: x\ngh: You have exceeded a secondary rate limit";
         PAUSED_UNTIL.set(0);
-        pause(words, None, |_| {});
+        pause(words, None, None, |_| {});
         let least = no_call_until().expect("no call");
         assert!((start + SECONDARY_MS..=now_ms() + SECONDARY_MS).contains(&least));
         assert!(PAUSED_UNTIL.get() >= start + PAUSE_MS);
-        pause(words, of(Some(minutes(30)), true), |_| {});
+        pause(words, None, of(Some(minutes(30)), true), |_| {});
         assert_eq!(no_call_until(), Some(minutes(30)));
+
+        // The hourly budget of the API that was asked is used up as well.
+        PAUSED_UNTIL.set(0);
+        let reset = minutes(45) / 1000;
+        let headers =
+            format!("Retry-After: 60\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {reset}");
+        let before = now_ms();
+        pause(words, Some(Api::Graph), limit(words, &headers), |_| {});
+        let all = PAUSED_UNTIL.get();
+        assert!((before + 60_000..=now_ms() + 60_000).contains(&all));
+        PAUSED_UNTIL.set(0);
+        assert!(paused() && !paused_on(Api::Rest));
+        assert_eq!(USED_UP_UNTIL.get(), [reset * 1000 + RESET_MARGIN_MS, 0]);
+        assert_eq!(no_call_until(), Some(minutes(30)), "it holds no other API");
     }
 
     #[test]

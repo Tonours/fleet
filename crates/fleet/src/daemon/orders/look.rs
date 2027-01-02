@@ -2,9 +2,9 @@
 //! itself is read from the local repository by commit, so no page is cut short.
 
 use super::Orders;
-use super::limits::Api;
+use super::limits::not_kept;
 use super::rest::Rest;
-use crate::daemon::gh::{self, Limit};
+use crate::daemon::gh::{self, Api, Limit};
 use crate::daemon::reviews::ORIGIN;
 use crate::daemon::threads::env_with_gh;
 use crate::exec::{ExecError, ExecOptions, exec_file};
@@ -17,7 +17,7 @@ use crate::time::{now_ms, parse_ms};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
@@ -298,6 +298,11 @@ impl Unread {
         }
     }
 
+    /// Whether no other try would change it: an answer, or a login that GitHub denies.
+    fn stands(&self) -> bool {
+        self.wait.is_none() && (self.sure || gh::denied(&self.why))
+    }
+
     /// What GitHub said, without the command that asked.
     pub(super) fn said(&self) -> String {
         let said = self
@@ -311,12 +316,12 @@ impl Unread {
     /// A fact that REST did not give: GraphQL can, once its limit ends. What GitHub
     /// denies to this login stays refused.
     pub(super) fn or_later(self) -> Self {
-        match self.wait {
-            None if !self.sure && !gh::denied(&self.why) => Self {
-                wait: Some(Limit::default()),
-                ..self
-            },
-            _ => self,
+        if self.wait.is_some() || self.stands() {
+            return self;
+        }
+        Self {
+            wait: Some(Limit::default()),
+            ..self
         }
     }
 
@@ -662,18 +667,28 @@ struct Lists {
 }
 
 impl Lists {
-    /// Adds the PRs of one branch. False once a limit makes the other reads vain.
+    /// Adds the PRs of one branch. False once a limit makes the other reads vain. It does not
+    /// hide what GitHub refused of another branch, which waiting does not mend.
     fn add(&mut self, order: &Order, branch: &String, prs: Result<Vec<Value>, Unread>) -> bool {
         match prs {
             Ok(prs) if order.branch.as_ref() == Some(branch) => self.now = prs,
             Ok(prs) => self.earlier.extend(prs),
             Err(why) => {
                 let limited = why.wait.is_some();
-                self.unread = Some(why);
+                if !self.unread.as_ref().is_some_and(Unread::stands) {
+                    self.unread = Some(why);
+                }
                 return !limited;
             }
         }
         true
+    }
+
+    /// The open PRs, by number.
+    fn open(&self) -> BTreeSet<Option<i64>> {
+        let all = self.now.iter().chain(&self.earlier);
+        let open = all.filter(|pr| pr["state"] == "OPEN");
+        open.map(|pr| pr["number"].as_i64()).collect()
     }
 
     /// Gives the PR of this `number` what its list leaves out.
@@ -1223,7 +1238,7 @@ impl Orders {
     /// Notes the limit behind an error of GitHub, when it is one.
     pub(super) fn met(&self, api: Api, unread: &Unread) {
         if let Err(error) = self.limits.note(api, unread) {
-            (self.log)(&format!("orders: the limit of GitHub is not kept: {error}"));
+            (self.log)(&not_kept(&error));
         }
     }
 
@@ -1252,7 +1267,7 @@ impl Orders {
         };
         let answer = answer.map_err(|why| {
             let wait = gh::limit(&why, gh::headed(&printed).0);
-            gh::pause(&why, wait, |line| (self.log)(line));
+            gh::pause(&why, Some(api), wait, |line| (self.log)(line));
             Unread { wait, ..why.into() }
         });
         let answer = answer.inspect_err(|unread| self.met(api, unread))?;
@@ -1439,15 +1454,14 @@ impl Orders {
         mut lists: Lists,
         pr: &Value,
     ) -> Result<Option<Told>, Unread> {
+        let merged = pr["state"] == "MERGED";
         // An open PR may not be the one that speaks: another branch is not read.
-        if pr["state"] != "MERGED"
-            && let Some(why) = lists.unread.take()
-        {
+        if !merged && let Some(why) = lists.unread.take() {
             return Err(why);
         }
+        let opened = lists.open();
         let (name, head) = (text(&pr["baseRefName"])?, text(&pr["headRefOid"])?);
         let open = pr["state"] == "OPEN";
-        let branch = text(&pr["headRefName"])?;
         let (commit, turns) = rest.commit(&head).await?;
         let base = rest.base(&name).await?;
         if base.is_null() && open {
@@ -1465,11 +1479,20 @@ impl Orders {
         }
         // The checks were asked by commit: only the PR says that it still is at it, and
         // only its base that nothing landed there meanwhile.
-        let now = own(&rest.prs(&branch).await?, &order.created_at)?;
-        let now = now.iter().find(|one| one["number"] == pr["number"]);
-        let same = ["state", "isDraft", "baseRefName", "headRefOid"]
+        // Another PR of the order can open or merge meanwhile, unless this one is merged.
+        let branch = text(&pr["headRefName"])?;
+        let mut now = Lists::default();
+        for one in &order.branches {
+            if !merged || *one == branch {
+                let prs = own(&rest.prs(one).await?, &order.created_at)?;
+                now.add(order, one, Ok(prs));
+            }
+        }
+        let spoken = speaks(&now.now, &now.earlier);
+        let same = ["number", "state", "isDraft", "baseRefName", "headRefOid"]
             .iter()
-            .all(|field| now.is_some_and(|now| now[field] == pr[field]))
+            .all(|field| spoken.is_some_and(|now| now[field] == pr[field]))
+            && (merged || now.open() == opened)
             && (!open || rest.at(&name).await? == tip);
         Ok(same.then_some(Told {
             found,

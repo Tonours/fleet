@@ -842,7 +842,7 @@ impl Proofs {
                     url
                 };
                 let (step, failed_steps, window) = extract_steps(&job);
-                if gh::paused() || self.threads.halted() {
+                if gh::paused_on(gh::Api::Rest) || self.threads.halted() {
                     return Ok(state("unavailable"));
                 }
                 let Some(gh_bin) = self.gh.as_deref() else {

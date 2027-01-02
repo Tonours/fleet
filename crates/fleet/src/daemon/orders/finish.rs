@@ -6,14 +6,14 @@ use super::look::{Pull, Unread};
 use super::{Orders, drive, pending};
 use crate::daemon::socket::CallResult;
 use crate::storage::db::{
-    EventChanges, EventKind, NewEvent, ORDER_SUBJECT, OrderPhase, StorageError,
+    EventChanges, EventKind, NewEvent, ORDER_SUBJECT, Order, OrderPhase, StorageError,
 };
 use crate::time::{iso_string, now_ms};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-const ID: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id}}}";
+const ID: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id headRefOid isDraft}}}";
 const OPEN: &str = "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id isDraft}}}";
 /// How long GitHub may take to show the commit an update made.
 const SHOWN_IN: Duration = Duration::from_secs(600);
@@ -91,7 +91,7 @@ impl Orders {
             return Ok(false);
         };
         let ran = if ready {
-            self.open_pr(id, binary, (owner, name), pull.number).await
+            self.open_pr(&order, binary, (owner, name), &pull).await
         } else {
             let place = format!("repos/{owner}/{name}/pulls/{}/update-branch", pull.number);
             let head = format!("expected_head_sha={}", pull.head);
@@ -139,23 +139,28 @@ impl Orders {
     /// limit ends.
     async fn open_pr(
         &self,
-        order: &str,
+        order: &Order,
         gh: &str,
         (owner, name): (&str, &str),
-        number: i64,
+        pull: &Pull,
     ) -> Result<(), Unread> {
         let [number, owner, name] = [
-            format!("number={number}"),
+            format!("number={}", pull.number),
             format!("owner={owner}"),
             format!("name={name}"),
         ];
         let fields = ["-F", &number, "-f", &owner, "-f", &name];
         let found = self.ask(gh, ID, &fields).await?;
-        let id = found["data"]["repository"]["pullRequest"]["id"].as_str();
+        let found = &found["data"]["repository"]["pullRequest"];
+        let id = found["id"].as_str();
         let id = id.ok_or("GitHub gave no id of the PR")?;
-        // Its agent can have handed over another version while GitHub answered.
-        if self.waits(order).map_err(|error| error.to_string())? {
-            return Err(Unread::later("a submission waits for GitHub".into()));
+        // Each step of an order moves it: its agent can have handed over another version
+        // while GitHub answered, taken or not, which the next sweep judges.
+        let now = self.storage.order(&order.id);
+        let now = now.map_err(|error| error.to_string())?;
+        let same = found["headRefOid"] == *pull.head && found["isDraft"] == true;
+        if now.as_ref() != Some(order) || !same {
+            return Err(Unread::later("the order moved meanwhile".into()));
         }
         let told = self.ask(gh, OPEN, &["-f", &format!("id={id}")]).await?;
         let pull = &told["data"]["markPullRequestReadyForReview"]["pullRequest"];

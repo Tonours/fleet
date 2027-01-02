@@ -2,18 +2,11 @@
 //! that time only makes the wait longer: orders make none, whoever asks.
 
 use super::look::Unread;
-use crate::daemon::gh::{self, HORIZON_MS, Limit, SECONDARY_MS};
+use crate::daemon::gh::{self, Api, HORIZON_MS, Limit, SECONDARY_MS};
 use crate::time::now_ms;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::path::PathBuf;
-
-/// The two APIs, which each have a budget of their own.
-#[derive(Clone, Copy)]
-pub(super) enum Api {
-    Graph,
-    Rest,
-}
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Held {
@@ -31,6 +24,10 @@ impl Held {
 type Slots = [Option<Held>; 3];
 
 const EVERY: usize = 2;
+
+pub(super) fn not_kept(error: &std::io::Error) -> String {
+    format!("orders: the limit of GitHub is not kept: {error}")
+}
 
 /// Kept in a file, which is read once: a restart does not shorten them. A second daemon
 /// never runs on the same folder, whose socket refuses it.
@@ -90,20 +87,38 @@ impl Limits {
         std::fs::rename(new, &self.file)
     }
 
-    /// Why `api` is not asked now, if it is not. A secondary limit that another reader of
-    /// GitHub met holds here too.
-    pub fn held(&self, api: Api) -> Option<Unread> {
+    fn told(&self, at: usize) -> Option<Held> {
         let now = now_ms();
-        let slots = self.slots.borrow();
-        let told = |at: usize| slots[at].clone().filter(|held| held.holds(now));
-        let heard = gh::no_call_until().map(|until| Held {
+        self.slots.borrow()[at]
+            .clone()
+            .filter(|held| held.holds(now))
+    }
+
+    /// Keeps the time of a secondary limit that another reader of GitHub met.
+    pub fn hear(&self) -> std::io::Result<()> {
+        let Some(until) = gh::no_call_until() else {
+            return Ok(());
+        };
+        // The one that came with words is named when both end at once.
+        if self.told(EVERY).is_some_and(|held| held.until >= until) {
+            return Ok(());
+        }
+        self.slots.borrow_mut()[EVERY] = Some(Held {
             until,
             why: "gh: a secondary rate limit, which another read of GitHub met".into(),
         });
-        // The one that came with words is named when both end at once.
-        let every = heard.into_iter().chain(told(EVERY));
-        let every = every.max_by_key(|held| held.until).map(|held| (held, true));
-        let (held, secondary) = every.or_else(|| Some((told(api as usize)?, false)))?;
+        self.save()
+    }
+
+    /// Whether GitHub wants no call at all now, whoever heard it.
+    pub fn no_call(&self) -> bool {
+        self.told(EVERY).is_some()
+    }
+
+    /// Why `api` is not asked now, if it is not.
+    pub fn held(&self, api: Api) -> Option<Unread> {
+        let every = self.told(EVERY).map(|held| (held, true));
+        let (held, secondary) = every.or_else(|| Some((self.told(api as usize)?, false)))?;
         Some(Unread {
             wait: Some(Limit {
                 back: Some(held.until),
@@ -118,8 +133,9 @@ impl Limits {
 #[cfg(test)]
 mod tests {
     use super::{Api, HORIZON_MS, Limits, now_ms};
-    use crate::daemon::gh::Limit;
+    use crate::daemon::gh::{self, Limit};
     use crate::daemon::orders::look::Unread;
+    use std::rc::Rc;
 
     fn told(back: Option<i64>, secondary: bool) -> Unread {
         Unread {
@@ -200,5 +216,25 @@ mod tests {
             let back = |api| limits.held(api).and_then(|held| held.wait?.back);
             assert_eq!((back(Api::Graph), back(Api::Rest)), (Some(own), None));
         }
+    }
+
+    #[test]
+    fn a_limit_that_another_reader_met_is_kept_before_any_order_asks() {
+        let folder = tempfile::tempdir().expect("folder");
+        let file = folder.path().join("orders/limits.json");
+        let limits = Rc::new(Limits::open(file.clone()));
+        let kept = Rc::clone(&limits);
+        gh::kept_by(move || kept.hear().expect("saved"));
+        let words = "gh failed: x\ngh: You have exceeded a secondary rate limit";
+        let _ = gh::checked(Err(words.into()), |_| {});
+        let until = gh::no_call_until();
+        // The next daemon heard nothing itself.
+        let next = std::thread::spawn(move || {
+            let limits = Limits::open(file);
+            assert!(gh::no_call_until().is_none() && limits.no_call());
+            let back = |api| limits.held(api).and_then(|held| held.wait?.back);
+            [back(Api::Graph), back(Api::Rest)]
+        });
+        assert_eq!(next.join().expect("read"), [until, until]);
     }
 }

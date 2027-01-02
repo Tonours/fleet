@@ -4726,8 +4726,9 @@ fn out_of_draft(number: i64, draft: bool) -> String {
 }
 
 /// What GitHub answers when Fleet takes the PR `number` out of draft.
-fn opens(number: i64, exit: u8) -> [Value; 2] {
-    let id = json!({"data": {"repository": {"pullRequest": {"id": format!("PR_{number}")}}}});
+fn opens(line: &Line, number: i64, exit: u8) -> [Value; 2] {
+    let pull = json!({"id": format!("PR_{number}"), "headRefOid": line.head(), "isDraft": true});
+    let id = json!({"data": {"repository": {"pullRequest": pull}}});
     [
         json!({"argv": ["api", "graphql", "-F", format!("number={number}")], "stdout": id.to_string()}),
         json!({"argv": ["api", "graphql", "-f", format!("id=PR_{number}")], "stdout": out_of_draft(number, false), "exit": exit}),
@@ -4785,11 +4786,11 @@ fn fleet_brings_the_base_in_and_opens_the_pr_without_its_agent() {
         // As GitHub leaves the branch, then the PR.
         git(&line.dir, &["fetch", "--quiet", "origin", "main"]);
         git(&line.dir, &["merge", "--quiet", "--no-edit", "FETCH_HEAD"]);
-        github(&line, line.pull(|_| {}), &opens(7, 1));
+        github(&line, line.pull(|_| {}), &opens(&line, 7, 1));
         orders.sweep().await.expect("sweep");
         let next = show(&orders, &line.id)["next"].clone();
         assert_eq!(next["who"], "fleet", "nobody merges a draft: {next}");
-        github(&line, line.pull(|_| {}), &opens(7, 0));
+        github(&line, line.pull(|_| {}), &opens(&line, 7, 0));
         line.gh.forget_calls();
         for _ in 0..2 {
             orders.sweep().await.expect("sweep");
@@ -4803,7 +4804,7 @@ fn fleet_brings_the_base_in_and_opens_the_pr_without_its_agent() {
 
         // Another PR takes its place on the same commit.
         let other = line.pull(|pull| pull["number"] = json!(8));
-        github(&line, other, &opens(8, 0));
+        github(&line, other, &opens(&line, 8, 0));
         line.gh.forget_calls();
         orders.sweep().await.expect("sweep");
         assert_eq!(writes(&line), ["ready 8"]);
@@ -4818,7 +4819,7 @@ fn a_contested_pr_moves_only_once_its_owner_decided() {
         line.made.commit("other");
         let hold = made.contest(&["logic"]).await["hold"].clone();
         let update = json!({"argv": ["api", "-X", "PUT"], "stdout": "{}", "exit": 0});
-        let [id, ready] = opens(7, 0);
+        let [id, ready] = opens(line, 7, 0);
         github(line, line.pull(|_| {}), &[update, id, ready]);
         for _ in 0..3 {
             made.sweep().await;
@@ -4988,7 +4989,7 @@ fn an_order_waits_since_its_record_left_it_to_its_owner() {
         let look = async |pull: Value, opens: u8| {
             skew_clock(60_000);
             let update = json!({"argv": ["api", "-X", "PUT"], "stdout": "{}"});
-            let [id, opened] = self::opens(7, opens);
+            let [id, opened] = self::opens(&line, 7, opens);
             github(&line, pull, &[update, id, opened]);
             orders.sweep().await.expect("sweep");
             waits_since(&orders)
@@ -9446,7 +9447,7 @@ fn fleet_opens_no_pr_during_a_secondary_limit_that_another_order_met() {
 
             line.answer(&[line.pull(|_| {})]);
             let read = line.gh.state()["stdout"].clone();
-            let [id, ready] = opens(7, 0);
+            let [id, ready] = opens(&line, 7, 0);
             // Each order reads the PRs of its own branch.
             let branch = format!("branch={}", line.branch);
             let graph = json!({"argv": ["api", "graphql", "-f", branch], "stdout": read});
@@ -9500,7 +9501,7 @@ fn a_limit_on_the_last_steps_is_waited_for_as_long_as_github_says() {
                 .storage
                 .set_thread_state(&thread, ThreadState::Sleeping, &ThreadFields::default())
                 .expect("asleep");
-            let [id, opened] = opens(7, 0);
+            let [id, opened] = opens(&line, 7, 0);
             let (act, done) = if ready {
                 (vec!["api", "graphql", "-f", "id=PR_7"], opened)
             } else {
@@ -9861,7 +9862,7 @@ fn a_pr_is_out_of_draft_only_once_github_says_so() {
         let line = Line::new(PROVEN).await;
         line.hand_plan();
         let orders = line.orders();
-        let [id, opened] = opens(7, 0);
+        let [id, opened] = opens(&line, 7, 0);
         let none = json!({"data": {"markPullRequestReadyForReview": null}}).to_string();
         let other = out_of_draft(8, false);
         for said in ["{}".into(), none, other, out_of_draft(7, true)] {
@@ -9906,7 +9907,7 @@ fn new_words_for_the_same_change_wait_even_when_the_old_ones_were_taken() {
         assert_eq!(show(&orders, &line.id)["phase"], "ready");
         line.keeps(&orders, "second").await;
         let writes_of = |line: &Line| {
-            github(line, line.pull(|_| {}), &opens(7, 0));
+            github(line, line.pull(|_| {}), &opens(line, 7, 0));
             line.gh.forget_calls();
         };
         writes_of(&line);
@@ -10201,7 +10202,7 @@ fn a_clean_review_gives_nothing_while_newer_words_wait() {
         let made = Reviewed::on(READ_ALONE, None).await;
         let line = &made.line;
         let acts = || {
-            github(line, line.pull(|_| {}), &opens(7, 0));
+            github(line, line.pull(|_| {}), &opens(line, 7, 0));
             line.gh.forget_calls();
         };
         made.reports("logic", Some(&report(&[], "")));
@@ -10240,7 +10241,7 @@ fn fleet_opens_no_pr_while_words_wait_even_ones_kept_as_it_was_about_to() {
             if !meanwhile {
                 line.keeps(&orders, "first").await;
             }
-            let [mut id, opened] = opens(7, 0);
+            let [mut id, opened] = opens(&line, 7, 0);
             line.answer(&[line.pull(|_| {})]);
             let read = line.gh.state()["stdout"].clone();
             let mut read = json!({"argv": ["api", "graphql"], "stdout": read});
@@ -10263,11 +10264,149 @@ fn fleet_opens_no_pr_while_words_wait_even_ones_kept_as_it_was_about_to() {
             assert!(writes(&line).is_empty(), "{:?}", writes(&line));
 
             skew_clock(2 * MINUTE);
-            github(&line, line.pull(|_| {}), &opens(7, 0));
+            github(&line, line.pull(|_| {}), &opens(&line, 7, 0));
             orders.sweep().await.expect("sweep");
             assert_eq!(line.facts("submit").len(), 1);
             assert_eq!(writes(&line), ["ready 7"], "meanwhile {meanwhile}");
         }
+    });
+}
+
+#[test]
+fn fleet_opens_no_pr_that_moved_since_it_was_judged() {
+    run(async {
+        for what in ["taken", "pushed", "opened"] {
+            let line = Line::new(PROVEN).await;
+            line.hand_plan();
+            let orders = line.orders();
+            let [mut id, opened] = opens(&line, 7, 0);
+            line.answer(&[line.pull(|_| {})]);
+            let read = line.gh.state()["stdout"].clone();
+            let old = json!({"argv": ["api", "graphql"], "stdout": read, "once": true});
+            let told = |head: &str, draft: bool| {
+                let pull = json!({"id": "PR_7", "headRefOid": head, "isDraft": draft});
+                json!({"data": {"repository": {"pullRequest": pull}}}).to_string()
+            };
+            match what {
+                "pushed" => id["stdout"] = json!(told("other", true)),
+                "opened" => id["stdout"] = json!(told(&line.head(), false)),
+                _ => line.holds(&mut id),
+            }
+            if what == "taken" {
+                // Another version, whose required check still runs.
+                line.commit("second.txt");
+                let next = line.pull(|pull| set_runs(pull, runs(&[("test", 15, "")])));
+                line.answer(&[next]);
+            }
+            let read = line.gh.state()["stdout"].clone();
+            let new = json!({"argv": ["api", "graphql"], "stdout": read});
+            line.gh.set(&json!({"routes": [id, opened, old, new]}));
+            line.gh.forget_calls();
+            if what == "taken" {
+                let hand = line.meanwhile(line.hand(&orders, "second"));
+                let (swept, told) = tokio::join!(orders.sweep(), hand);
+                swept.expect("sweep");
+                told.expect("taken");
+                assert_eq!(line.facts("submit").len(), 1);
+                assert!(line.facts("pending").is_empty());
+            } else {
+                orders.sweep().await.expect("sweep");
+            }
+            assert_eq!(show(&orders, &line.id)["pull"]["head"], line.head());
+            assert!(writes(&line).is_empty(), "{what}: {:?}", writes(&line));
+            assert!(line.facts("opened").is_empty(), "{what}");
+        }
+    });
+}
+
+/// What REST says of an order that left a branch behind, whose PRs are `earlier`.
+fn with_earlier(line: &Line, earlier: &Value) -> Rest {
+    let mut rest = line.rest();
+    let (path, _) = rest[0].clone();
+    let own = line.branch.replace('/', "%2F");
+    rest.insert(1, (path.replace(&own, "feat%2Fother"), earlier.clone()));
+    rest
+}
+
+#[test]
+fn a_pr_that_takes_the_place_of_the_one_rest_reads_is_seen_by_the_same_look() {
+    run(async {
+        for what in ["same branch", "earlier branch", "earlier merged"] {
+            skew_clock(16 * MINUTE);
+            let line = Line::new(PROVEN).await;
+            line.hand_plan();
+            let storage = &line.env.storage;
+            storage
+                .add_order_branch(&line.id, "feat/other")
+                .expect("branch");
+            let mut rest = with_earlier(&line, &json!([]));
+            let run = &mut rest_of(&mut rest, "check-runs")["check_runs"][0];
+            (run["status"], run["conclusion"]) = (json!("queued"), json!(null));
+            let first = rest[0].1[0].clone();
+            let mut second = first.clone();
+            second["number"] = json!(8);
+            let at = usize::from(what != "same branch");
+            if at == 1 {
+                second["head"]["ref"] = json!("feat/other");
+            }
+            if what == "earlier merged" {
+                second["state"] = json!("closed");
+                second["merged_at"] = json!("2999-01-02T00:00:00Z");
+                second["merge_commit_sha"] = json!(line.squash());
+            }
+            let mut routes = rest_routes(&rest);
+            let mut before = routes[at].clone();
+            before["once"] = json!(true);
+            rest[at].1 = if at == 0 {
+                json!([second, first])
+            } else {
+                json!([second])
+            };
+            routes[at] = rest_routes(&rest)[at].clone();
+            routes.insert(0, before);
+            routes.insert(0, limited(&["api", "graphql"], now_ms() + 10 * MINUTE));
+            line.gh.set(&json!({ "routes": routes }));
+            let orders = line.orders();
+            orders.sweep().await.expect("sweep");
+            let shown = show(&orders, &line.id);
+            let number = if what == "earlier branch" { 7 } else { 8 };
+            assert_eq!(shown["pull"]["number"], number, "{what}: {shown}");
+            if what == "earlier merged" {
+                assert_eq!(shown["pull"]["state"], "MERGED", "{shown}");
+            } else {
+                assert_eq!(shown["pull"]["open"], 2, "{what}: {shown}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_limit_on_one_branch_hides_no_refusal_of_another() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        let storage = &line.env.storage;
+        storage
+            .add_order_branch(&line.id, "feat/other")
+            .expect("branch");
+        let order = storage.order(&line.id).expect("read").expect("an order");
+        let own_first = order.branches[0] == line.branch;
+        let mut routes = rest_routes(&with_earlier(&line, &json!([])));
+        let (gone, quota) = if own_first { (0, 1) } else { (1, 0) };
+        routes[gone]["stderr"] = json!("gh: Not Found (HTTP 404)");
+        routes[gone]["exit"] = json!(1);
+        let path = routes[quota]["argv"][1]
+            .as_str()
+            .expect("a path")
+            .to_string();
+        let reset = now_ms() + 10 * MINUTE;
+        routes[quota] = limited(&["api", &path], reset);
+        routes.insert(0, limited(&["api", "graphql"], reset));
+        line.gh.set(&json!({ "routes": routes }));
+        let told = line.hand(&line.orders(), "all pass").await;
+        let error = told.expect_err("refused");
+        assert!(error.message().contains("HTTP 404"), "{}", error.message());
+        assert!(line.facts("pending").is_empty());
     });
 }
 

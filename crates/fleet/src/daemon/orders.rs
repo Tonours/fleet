@@ -424,7 +424,7 @@ pub struct Orders {
     /// How many of these looks ended another way than the one before.
     turns: Cell<u64>,
     /// When GitHub can be asked again.
-    limits: limits::Limits,
+    limits: Rc<limits::Limits>,
     /// How many submissions agents made, and the last one on record for each order.
     said: Cell<u64>,
     last_said: RefCell<HashMap<String, u64>>,
@@ -456,12 +456,19 @@ impl Orders {
         claude_home: &str,
         tools: OrderTools,
     ) -> Self {
+        let limits = Rc::new(limits::Limits::open(tools.data.join("github-limits.json")));
+        let (kept, log) = (Rc::downgrade(&limits), Rc::clone(&tools.log));
+        super::gh::kept_by(move || {
+            if let Some(Err(error)) = kept.upgrade().map(|limits| limits.hear()) {
+                log(&limits::not_kept(&error));
+            }
+        });
         Self {
             gh: tools.gh,
             git: tools.git,
             log: tools.log,
             stopping: tools.stopping,
-            limits: limits::Limits::open(tools.data.join("github-limits.json")),
+            limits,
             said: Cell::default(),
             last_said: RefCell::default(),
             // The reviewer and git run in other folders.
@@ -719,7 +726,8 @@ impl Orders {
         // while GraphQL is over its limit.
         let waits =
             |order: &Order| [OrderPhase::Checking, OrderPhase::Ready].contains(&order.phase);
-        self.look_over(waits, super::gh::paused).await?;
+        self.look_over(waits, || super::gh::paused_on(super::gh::Api::Rest))
+            .await?;
         self.tell()
     }
 

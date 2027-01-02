@@ -153,7 +153,12 @@ impl Proofs {
         timeout_ms: u64,
         max_bytes: usize,
     ) -> Result<Value, Option<String>> {
-        if gh::paused() || self.threads.halted() || timeout_ms == 0 {
+        let api = if path == "graphql" {
+            gh::Api::Graph
+        } else {
+            gh::Api::Rest
+        };
+        if gh::paused_on(api) || self.threads.halted() || timeout_ms == 0 {
             return Err(None);
         }
         let mut args = vec!["api".into(), path.into(), "--method".into(), method.into()];

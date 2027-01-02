@@ -146,7 +146,9 @@
   --measure: 37.5rem; /* a line of about eighty characters */
   --line: min(36rem, 62ch); /* about eighty characters too, in the font of the Mac and in a wider one */
   --answers: 47.5rem; /* a question and its answers */
-  --column: clamp(1.5rem, 3.2vw, 3rem); /* on both sides of a column */
+  --column: 2rem; /* on both sides of a page */
+  --right: 24.5rem; /* the column at the right of a page: the Chief, or who holds the work */
+  --chief: var(--right);
   /* A scroll bar that takes room stops a pinned head short of its edge: its line goes on beside it. */
   --head-line: linear-gradient(var(--border), var(--border)) 0 calc(3.5rem - 1px) / 100% 1px no-repeat;
   /* The bars that Android draws over the page. A computer has none. */
@@ -155,16 +157,31 @@
   /* On both sides of what is read, and of the lines under the bar. One page stands in the middle. */
   --inset: max(1.5rem, calc((100vw - var(--measure)) / 2));
 }
-@media (min-width: 75rem) {
-  :root { --inset: var(--column) }
+@media (width < 77.5rem) {
+  :root { --column: 1.625rem; --right: 20rem }
 }
-@media (width <= 32.5rem) {
-  :root { --inset: 1.25rem }
+@media (min-width: 112.5rem) {
+  :root { --right: 28.75rem }
+}
+@media (max-height: 35rem) {
+  :root { --column: max(1.125rem, env(safe-area-inset-left), env(safe-area-inset-right)) }
+}
+@media (max-height: 35rem) and (width < 62.5rem) {
+  :root { --right: clamp(18.75rem, 35.5vw, 20.625rem) }
+}
+/* The title of a full day keeps its one line: a second one would move the question that waits. */
+@media (width < 65rem) {
+  :root { --chief: clamp(18.75rem, 7rem + 20vw, 20rem) }
+}
+@media (width < 40rem) {
+  :root { --column: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) }
+}
+@media (min-width: 75rem), (width <= 32.5rem) {
+  :root { --inset: var(--column) }
 }
 /* The bar goes from one side of the window to the other, whatever stands beside it. The lines over the day do too. */
 #bar, :is([data-part=late], #notices):has(~ [data-part=split] [data-day]) {
   --inset: var(--column);
-  @variant phone { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) }
 }
 /* A large screen is read from further away: everything is one eighth larger. The rules that wait for
    a width of the window do not move with it, the ones that wait for a width of their container do. */
@@ -944,7 +961,6 @@
       grid-template-rows: minmax(0, 1fr) auto;
       > #main-pane { --inset: var(--column); grid-area: 2 / 1; container-type: inline-size; border-top: 1px solid var(--border); overflow: visible }
       > #main-pane > main { overflow: visible }
-      @variant phone { > #main-pane { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) } }
     }
   }
   [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-day][data-chief][data-exchange]) {
@@ -956,17 +972,12 @@
     @variant under {
       grid-template-rows: minmax(0, 1fr);
       > #main-pane { --inset: var(--column); grid-area: 1 / 1; container-type: size; border-top-width: 0 }
-      @variant phone { > #main-pane { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) } }
     }
   }
   [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-day][data-chief]) {
     @variant beside {
-      grid-template-columns: minmax(0, 1fr) clamp(18.75rem, 7rem + 20vw, 24rem);
+      grid-template-columns: minmax(0, 1fr) var(--chief);
       > #main-pane { --inset: 1.25rem; grid-area: 1 / 2; border-left: 1px solid var(--border) }
-      @media (min-width: 75rem) {
-        grid-template-columns: minmax(0, 1fr) clamp(24rem, 26vw, 34rem);
-        > #main-pane { --inset: 1.5rem }
-      }
     }
   }
   /* What was just done, and what takes it back (`undo.tsx`), over the page and at its foot: under a dialog, over the page of an agent. */
@@ -1068,7 +1079,7 @@
       > #main-pane > main { overflow: visible }
     }
     @variant beside {
-      grid-template-columns: minmax(0, 1fr) clamp(18.75rem, 7rem + 20vw, 24rem);
+      grid-template-columns: minmax(0, 1fr) var(--chief);
       > #main-pane {
         display: flex;
         grid-area: 1 / 2;
@@ -1091,7 +1102,6 @@
     @variant under {
       --inset: var(--column);
       border-top: 1px solid var(--border);
-      @variant phone { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) }
     }
     @variant beside {
       --inset: 1.25rem;
@@ -1122,7 +1132,7 @@
       > #main-pane[data-layer=under-foot] > main { overflow: visible }
     }
     @variant beside {
-      grid-template-columns: minmax(0, 1fr) clamp(18.75rem, 7rem + 20vw, 24rem);
+      grid-template-columns: minmax(0, 1fr) var(--chief);
       > #day-pane[data-layer=under] { grid-area: 1 / 1 }
       > #main-pane[data-layer=under-foot] {
         display: flex !important;
@@ -1580,7 +1590,7 @@
     --inset: var(--column);
     --foot: -2.5rem;
     padding-block: 1.625rem 2.5rem;
-    @variant phone { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)); --foot: -2rem; padding-block: 0.75rem 2rem }
+    @variant phone { --foot: -2rem; padding-block: 0.75rem 2rem }
     header > .fact { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem }
     /* The tools that a bar under a finger has no room for stand beside the hour. */
     header > .fact:has(> [data-part=tools]) { align-items: center }
@@ -1657,7 +1667,8 @@
   /* It waited when the hand came, and keeps its place under it. What became of it is in ink, to be read there. */
   [data-part=works] :is([data-left] > .work, p[data-left]), [data-part=lead][data-left] > * { opacity: 0.55 }
   [data-left] > .work .fact { color: var(--foreground) }
-  :is([data-group=going], [data-group=halted]) ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); column-gap: 1.25rem }
+  /* Four to a line at most. */
+  :is([data-group=going], [data-group=halted]) ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(min(100%, 18rem), (100% - 7.5rem) / 4), 1fr)); column-gap: 1.25rem }
   [data-part=ghost] {
     display: grid;
     gap: 0.875rem;
@@ -1835,7 +1846,7 @@
     padding-block: 1.625rem 0;
     font-size: 0.875rem;
     line-height: 1.25rem;
-    @variant phone { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)); padding-block: 1rem 0 }
+    @variant phone { padding-block: 1rem 0 }
     > :last-child { padding-bottom: 2rem }
     [data-part=sends]:not(:empty) {
       padding-block: 0.75rem;
@@ -1875,7 +1886,7 @@
     container: new-work / inline-size;
     --inset: var(--column);
     padding-block: 1.625rem 0;
-    @variant phone { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)); padding-block: 1rem 0 }
+    @variant phone { padding-block: 1rem 0 }
     @variant thin { padding-top: 0.25rem }
     > [data-part=begin] {
       max-width: 44rem;
@@ -1884,7 +1895,6 @@
   }
   [data-part=outage] {
     --inset: var(--column);
-    @variant phone { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) }
   }
 
   /* The page of a new work. Its request has no box: the line under it is where one writes. */
@@ -1975,7 +1985,7 @@
 @layer components {
   [data-part=sheet] {
     container: sheet / size;
-    --inset: 2rem;
+    --inset: var(--column);
     /* What stays over the page covers its rows (`still.ts`), and what stays under it too: what `Tab` reaches comes short of both. */
     --covers: calc(max(var(--steps, 0px), var(--who, 0px)) + 0.25rem);
     --top: var(--covers);
@@ -1985,10 +1995,8 @@
     color: var(--foreground);
     /* Under the room of its scroll bar is the ground of what stands at the right. */
     @variant beside { &:has(.order-margin) { background: linear-gradient(90deg, var(--background) calc(100% - 4rem), var(--surface-subtle) 0) } }
-    @media (width < 77.5rem) { --inset: 1.625rem }
     @variant under { --covers: calc(var(--steps, 0px) + 0.25rem); &[data-talk] { --covers: calc(var(--who, 0px) + 0.25rem) } }
-    @media (max-height: 35rem) { --inset: max(1.125rem, env(safe-area-inset-left), env(safe-area-inset-right)); @variant beside { --covers: calc(var(--steps, 0px) + 0.25rem) } }
-    @media (width < 40rem) { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) }
+    @media (max-height: 35rem) { @variant beside { --covers: calc(var(--steps, 0px) + 0.25rem) } }
     /* A focus and its caret are brought into view without their own margins: nothing is held back for what stays in place. */
     &:has(:is(.order-foot, [data-part=levels]):focus-within) { --end: 0px }
     &:has(:is(.order-steps, .order-who):focus-within) { --top: 0px }
@@ -2016,10 +2024,7 @@
     min-height: 100%;
     @variant beside {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 24.5rem;
-      @media (width < 77.5rem) { grid-template-columns: minmax(0, 1fr) 20rem }
-      @media (min-width: 112.5rem) { grid-template-columns: minmax(0, 1fr) 28.75rem }
-      @media (max-height: 35rem) and (width < 62.5rem) { grid-template-columns: minmax(0, 1fr) clamp(18.75rem, 35.5vw, 20.625rem) }
+      grid-template-columns: minmax(0, 1fr) var(--right);
     }
     @variant under { display: flex; flex-direction: column; padding: 0.75rem var(--inset) 0 }
   }
@@ -3057,10 +3062,9 @@
       --accent: var(--rail);
       order: 5;
       .order-one:has(> .order-sheet > .undo) & { margin-top: 0 }
-      padding: 0.625rem max(1rem, env(safe-area-inset-left), env(safe-area-inset-right));
+      padding-block: 0.625rem;
       border-top: 1px solid var(--border);
       &::before { display: none }
-      > [data-part=call] { --inset: 1rem }
     }
     @media (max-height: 35rem) { padding-block: 0.5rem; border-top: 1px solid var(--border); &::before { display: none } }
   }
@@ -3084,7 +3088,7 @@
   /* An act stays on one line. Without the room for it, that it leads to GitHub is heard, and its arrow shows it. */
   [data-part=does] [data-part=where] {
     @container does (width < 17rem) { @apply sr-only }
-    [data-pen] & { @container does (width < 20.5rem) { @apply sr-only } }
+    [data-pen] & { @container does (width < 20rem) { @apply sr-only } }
   }
   [data-part=does][data-folds] > [data-variant] { min-height: 3rem; [data-pen] > &:first-child { width: 3rem } }
   /* An inline order question stays flush left; beside its margin, the foot belongs to the right column alone. */

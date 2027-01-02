@@ -2,14 +2,11 @@
 //! that time only makes the wait longer: orders make none, whoever asks.
 
 use super::look::Unread;
-use crate::daemon::gh::{HORIZON_MS, Limit};
+use crate::daemon::gh::{self, HORIZON_MS, Limit, SECONDARY_MS};
 use crate::time::now_ms;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::path::PathBuf;
-
-/// How long a secondary limit lasts when GitHub does not say.
-const SECONDARY_MS: i64 = 60_000;
 
 /// The two APIs, which each have a budget of their own.
 #[derive(Clone, Copy)]
@@ -35,7 +32,8 @@ type Slots = [Option<Held>; 3];
 
 const EVERY: usize = 2;
 
-/// Kept in a file: another daemon makes no call that this one would not.
+/// Kept in a file, which is read once: a restart does not shorten them. A second daemon
+/// never runs on the same folder, whose socket refuses it.
 pub(super) struct Limits {
     slots: RefCell<Slots>,
     file: PathBuf,
@@ -92,23 +90,27 @@ impl Limits {
         std::fs::rename(new, &self.file)
     }
 
-    /// Why `api` is not asked now, if it is not.
+    /// Why `api` is not asked now, if it is not. A secondary limit that another reader of
+    /// GitHub met holds here too.
     pub fn held(&self, api: Api) -> Option<Unread> {
         let now = now_ms();
         let slots = self.slots.borrow();
-        [EVERY, api as usize].into_iter().find_map(|at| {
-            let held = slots[at].as_ref()?;
-            held.holds(now).then(|| Unread {
-                why: held.why.clone(),
-                wait: Some(Limit {
-                    back: Some(held.until),
-                    secondary: at == EVERY,
-                    own: None,
-                }),
-                sure: false,
-                head: None,
-                closed: None,
-            })
+        let told = |at: usize| slots[at].clone().filter(|held| held.holds(now));
+        let heard = gh::no_call_until().map(|until| Held {
+            until,
+            why: "gh: a secondary rate limit, which another read of GitHub met".into(),
+        });
+        // The one that came with words is named when both end at once.
+        let every = heard.into_iter().chain(told(EVERY));
+        let every = every.max_by_key(|held| held.until).map(|held| (held, true));
+        let (held, secondary) = every.or_else(|| Some((told(api as usize)?, false)))?;
+        Some(Unread {
+            wait: Some(Limit {
+                back: Some(held.until),
+                secondary,
+                own: None,
+            }),
+            ..held.why.into()
         })
     }
 }

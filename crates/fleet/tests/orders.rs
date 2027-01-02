@@ -8226,8 +8226,9 @@ fn a_change_handed_over_while_github_is_limited_goes_on_by_itself() {
         assert!(shown["submission"].is_null());
         assert_eq!(state_of(&shown, "checks.local"), "declared");
         assert_eq!(line.facts("submit")[0]["checks"], "all pass");
+        // Two for the submission, and the look of the sweep: the pause is over too.
         let asked = line.gh.calls().len();
-        assert!(asked <= 2, "{asked} calls");
+        assert!(asked <= 3, "{asked} calls");
         orders.sweep().await.expect("sweep");
         assert_eq!(line.facts("submit").len(), 1);
         assert!(line.dropped().is_empty());
@@ -8998,8 +8999,8 @@ fn the_last_submission_counts_whichever_is_read_first() {
             line.hand_plan();
             line.answer(&[line.pull(|_| {})]);
             let read = line.gh.state()["stdout"].clone();
-            let answered = Path::new(&line.env.dir).join("second-answered");
-            let slow = json!({"argv": ["api"], "stdout": read, "awaits": answered, "once": true});
+            let mut slow = json!({"argv": ["api"], "stdout": read, "once": true});
+            line.holds(&mut slow);
             let next = if limits {
                 limited(&["api"], now_ms() + MINUTE)
             } else {
@@ -9007,15 +9008,9 @@ fn the_last_submission_counts_whichever_is_read_first() {
             };
             line.gh.set(&json!({"routes": [slow, next]}));
             let orders = line.orders();
-            let second = async {
-                // The first call took the route that is there once.
-                while line.gh.state()["routes"][1].is_object() {
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
-                line.hand(&orders, "second").await.expect("taken");
-                std::fs::write(&answered, "").expect("let the first read end");
-            };
-            let (first, _) = tokio::join!(line.hand(&orders, "first"), second);
+            let second = line.meanwhile(line.hand(&orders, "second"));
+            let (first, second) = tokio::join!(line.hand(&orders, "first"), second);
+            second.expect("taken");
             let error = first.expect_err("an earlier one");
             assert!(
                 error
@@ -9052,9 +9047,15 @@ fn what_rest_denies_or_shows_closed_is_refused_at_once() {
         // GitHub answers with the new branch for the old name of one.
         let renamed = |rest: &mut Rest| rest_of(rest, "/branches/main")["name"] = json!("trunk");
         let unnamed = |rest: &mut Rest| rest_of(rest, "/branches/main")["name"] = json!(null);
+        let both = |rest: &mut Rest| {
+            closed(rest);
+            renamed(rest);
+        };
         for (part, stderr, change, why) in [
             ("no path", "", &renamed as Change, Some("is gone")),
             ("no path", "", &unnamed, None),
+            ("no path", "", &both, Some("PR #7 is closed")),
+            ("/branches/main", gone, &closed, Some("PR #7 is closed")),
             ("check-runs", sso, &same, Some("SAML")),
             ("acme/web", gone, &same, Some("HTTP 404")),
             ("/pulls?", gone, &same, Some("HTTP 404")),
@@ -10135,7 +10136,15 @@ fn a_red_check_of_the_commit_before_a_push_wakes_nobody_while_words_wait() {
         }
         assert!(wakes(&line.env).is_empty(), "{:?}", wakes(&line.env));
         assert!(line.facts("dropped").is_empty());
-        // The same on the commit that the words are of.
+        // On the commit that the words are of, one that did not fail asks for no other.
+        for ran in [&[("test", 15, "SKIPPED")][..], &[("lint", 15, "FAILURE")]] {
+            line.answer(&[line.pull(|pull| set_runs(pull, runs(ran)))]);
+            for _ in 0..3 {
+                made.asleep(|shown| state_of(shown, "checks.required") == "missing")
+                    .await;
+            }
+            assert!(wakes(&line.env).is_empty(), "{:?}", wakes(&line.env));
+        }
         line.answer(&[red(&now)]);
         made.asleep(|_| wakes(&line.env).len() == 1).await;
     });
@@ -10183,6 +10192,109 @@ fn a_review_takes_no_older_words_than_the_ones_that_wait_or_were_given_back() {
         assert_eq!(shown["next"]["who"], "agent");
         assert_eq!(made.calls().len(), rounds);
         assert_eq!(made.answer("better").await["hold"], asked);
+    });
+}
+
+#[test]
+fn a_clean_review_gives_nothing_while_newer_words_wait() {
+    run(async {
+        let made = Reviewed::on(READ_ALONE, None).await;
+        let line = &made.line;
+        let acts = || {
+            github(line, line.pull(|_| {}), &opens(7, 0));
+            line.gh.forget_calls();
+        };
+        made.reports("logic", Some(&report(&[], "")));
+        line.answer(&[line.pull(|_| {})]);
+        line.hand(&made.orders, "first").await.expect("taken");
+        let shown = made.settled().await;
+        assert_eq!(state_of(&shown, "review.logic"), "given", "{shown}");
+        let rounds = made.calls().len();
+        line.gh.set(&json!({"stderr": LIMITED, "exit": 1}));
+        let said = json!({"checks": "second", "spec": "as asked", "findings": "none"});
+        let kept = made.orders.submit(&line.thread(), Some(&said)).await;
+        assert_eq!(kept.expect("kept")["submission"]["state"], "pending");
+        acts();
+        let shown = made.sweep().await;
+        assert_eq!(state_of(&shown, "review.logic"), "waiting", "{shown}");
+        assert_ne!(shown["phase"], "ready");
+        assert!(writes(line).is_empty(), "{:?}", writes(line));
+
+        skew_clock(2 * MINUTE);
+        acts();
+        let shown = made.sweep().await;
+        assert_eq!(line.facts("submit").len(), 2);
+        assert_eq!(state_of(&shown, "review.logic"), "given", "{shown}");
+        assert_eq!(writes(line), ["ready 7"]);
+        assert_eq!(made.calls().len(), rounds, "it is the same change");
+    });
+}
+
+#[test]
+fn fleet_opens_no_pr_while_words_wait_even_ones_kept_as_it_was_about_to() {
+    run(async {
+        for meanwhile in [false, true] {
+            let line = Line::new(PROVEN).await;
+            line.hand_plan();
+            let orders = line.orders();
+            if !meanwhile {
+                line.keeps(&orders, "first").await;
+            }
+            let [mut id, opened] = opens(7, 0);
+            line.answer(&[line.pull(|_| {})]);
+            let read = line.gh.state()["stdout"].clone();
+            let mut read = json!({"argv": ["api", "graphql"], "stdout": read});
+            if meanwhile {
+                read["once"] = json!(true);
+                line.holds(&mut id);
+            }
+            let none = limited(&["api"], now_ms() + MINUTE);
+            line.gh.set(&json!({"routes": [id, opened, read, none]}));
+            line.gh.forget_calls();
+            if meanwhile {
+                let hand = line.meanwhile(line.hand(&orders, "first"));
+                let (swept, told) = tokio::join!(orders.sweep(), hand);
+                swept.expect("sweep");
+                assert_eq!(told.expect("kept")["submission"]["state"], "pending");
+            } else {
+                orders.sweep().await.expect("sweep");
+            }
+            assert_eq!(line.facts("pending").len(), 1);
+            assert!(writes(&line).is_empty(), "{:?}", writes(&line));
+
+            skew_clock(2 * MINUTE);
+            github(&line, line.pull(|_| {}), &opens(7, 0));
+            orders.sweep().await.expect("sweep");
+            assert_eq!(line.facts("submit").len(), 1);
+            assert_eq!(writes(&line), ["ready 7"], "meanwhile {meanwhile}");
+        }
+    });
+}
+
+#[test]
+fn a_secondary_limit_that_another_reader_met_holds_every_call_of_an_order() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        let orders = line.orders();
+        line.keeps(&orders, "first").await;
+        line.answer(&[line.pull(|_| {})]);
+        line.gh.forget_calls();
+        skew_clock(MINUTE - 10_000);
+        let said = "gh failed: x\ngh: You have exceeded a secondary rate limit.";
+        let _ = fleet::daemon::gh::checked(Err(said.into()), |_| {});
+        skew_clock(MINUTE / 2);
+        orders.sweep().await.expect("sweep");
+        orders.sweep_soon().await.expect("sweep");
+        assert_eq!(line.asked(), (0, 0));
+        assert_eq!(line.facts("pending").len(), 1, "no try was made");
+        let shown = line.hand(&orders, "second").await.expect("kept");
+        assert_eq!(shown["submission"]["state"], "pending");
+        assert_eq!(line.asked(), (0, 0));
+        // The background reads still pause, and GitHub asks for no more than this.
+        skew_clock(MINUTE + 1_000);
+        orders.sweep_soon().await.expect("sweep");
+        assert_eq!(line.facts("submit")[0]["checks"], "second");
     });
 }
 

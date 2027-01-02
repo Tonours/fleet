@@ -4,7 +4,7 @@
 
 use super::look::Unread;
 use super::{Orders, drive, plan_digest, seen};
-use crate::daemon::gh::{HORIZON_MS, Limit};
+use crate::daemon::gh::{self, HORIZON_MS, Limit};
 use crate::daemon::socket::{CallError, CallResult};
 use crate::storage::db::{Order, OrderFact, Storage, StorageError};
 use crate::time::{iso_string, now_ms, parse_ms};
@@ -176,7 +176,8 @@ impl Orders {
                 continue;
             };
             let next = kept.body["next"].as_str().and_then(parse_ms);
-            if next.is_some_and(|next| next > now_ms()) {
+            // A try that cannot be made is none: it would put the next one off.
+            if next.is_some_and(|next| next > now_ms()) || gh::no_call_until().is_some() {
                 continue;
             }
             // The one before took time: Fleet can have been paused or stopped.

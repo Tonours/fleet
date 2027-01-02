@@ -3,9 +3,11 @@
 
 use super::judge::BASE;
 use super::look::{Pull, Unread};
-use super::{Orders, drive};
+use super::{Orders, drive, pending};
 use crate::daemon::socket::CallResult;
-use crate::storage::db::{EventChanges, EventKind, NewEvent, ORDER_SUBJECT, OrderPhase};
+use crate::storage::db::{
+    EventChanges, EventKind, NewEvent, ORDER_SUBJECT, OrderPhase, StorageError,
+};
 use crate::time::{iso_string, now_ms};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -77,6 +79,10 @@ impl Orders {
         {
             return Ok(!ready && known.shows_soon());
         }
+        // What its agent handed over last is not judged yet.
+        if self.waits(id)? {
+            return Ok(false);
+        }
         // The owner can have paused Fleet since the sweep began.
         if self.storage.paused()? || (self.stopping)() {
             return Ok(true);
@@ -85,7 +91,7 @@ impl Orders {
             return Ok(false);
         };
         let ran = if ready {
-            self.open_pr(binary, (owner, name), pull.number).await
+            self.open_pr(id, binary, (owner, name), pull.number).await
         } else {
             let place = format!("repos/{owner}/{name}/pulls/{}/update-branch", pull.number);
             let head = format!("expected_head_sha={}", pull.head);
@@ -124,10 +130,16 @@ impl Orders {
         Ok(done)
     }
 
+    /// Whether the last submission of the order still waits for GitHub.
+    fn waits(&self, id: &str) -> Result<bool, StorageError> {
+        Ok(pending::kept(&self.storage.order_facts(id)?).is_some())
+    }
+
     /// Takes a PR out of draft, as `gh pr ready` does, whose failure does not say when a
     /// limit ends.
     async fn open_pr(
         &self,
+        order: &str,
         gh: &str,
         (owner, name): (&str, &str),
         number: i64,
@@ -141,6 +153,10 @@ impl Orders {
         let found = self.ask(gh, ID, &fields).await?;
         let id = found["data"]["repository"]["pullRequest"]["id"].as_str();
         let id = id.ok_or("GitHub gave no id of the PR")?;
+        // Its agent can have handed over another version while GitHub answered.
+        if self.waits(order).map_err(|error| error.to_string())? {
+            return Err(Unread::later("a submission waits for GitHub".into()));
+        }
         let told = self.ask(gh, OPEN, &["-f", &format!("id={id}")]).await?;
         let pull = &told["data"]["markPullRequestReadyForReview"]["pullRequest"];
         if pull["id"] != id || pull["isDraft"] != false {

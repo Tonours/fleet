@@ -407,7 +407,8 @@ fn axis_of(name: &str) -> Option<Axis> {
 fn standing(turn: Turn, facts: &[OrderFact], pull: &Pull) -> (Standing, Option<String>) {
     match turn {
         Turn::Agent(why) => waits(facts).unwrap_or((Standing::Missing, Some(why))),
-        Turn::Read => (Standing::Given, None),
+        // What waits can be of a commit that GitHub does not show yet.
+        Turn::Read => waits(facts).unwrap_or((Standing::Given, None)),
         Turn::Declared(said) => (Standing::Declared, Some(said)),
         Turn::Stuck(_, why) | Turn::Contested { why, .. } => (Standing::Missing, Some(why)),
         Turn::Due { round, .. } => (

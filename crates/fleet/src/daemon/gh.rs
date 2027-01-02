@@ -7,11 +7,14 @@ const RESET_MARGIN_MS: i64 = 5_000;
 /// The longest that Fleet waits, far over what GitHub asks for: a header that makes no
 /// sense does not stop it for good.
 pub const HORIZON_MS: i64 = 30 * 24 * 3_600_000;
+/// The least that GitHub asks to wait for under a secondary limit, when it gives no time.
+pub const SECONDARY_MS: i64 = 60_000;
 
 thread_local! {
     static PAUSED_UNTIL: Cell<i64> = const { Cell::new(0) };
     static RESETS_AT: Cell<i64> = const { Cell::new(0) };
     static SECONDARY_UNTIL: Cell<i64> = const { Cell::new(0) };
+    static NO_CALL_UNTIL: Cell<i64> = const { Cell::new(0) };
 }
 
 /// When GitHub said that the hourly budget comes back.
@@ -21,23 +24,27 @@ pub fn resets_at(iso: &str) {
     }
 }
 
-/// A fixed while, or less when the hourly budget is back before it. A secondary
-/// limit ends at `told`, when GitHub said it. Nothing shortens one that holds already.
+/// The time that GitHub `told` with the limit. Without one, a fixed while, or less when
+/// the hourly budget is back before it. Nothing shortens a pause that holds already.
 fn pause_end(secondary: bool, told: Option<i64>) -> i64 {
     let now = now_ms();
     let longest = now + PAUSE_MS;
-    if secondary {
-        let until = told.map_or(longest, |told| told.min(now + HORIZON_MS));
+    let told = told.map(|told| told.min(now + HORIZON_MS));
+    let until = if secondary {
+        let least = told.unwrap_or(now + SECONDARY_MS);
+        NO_CALL_UNTIL.set(least.max(NO_CALL_UNTIL.get()));
+        let until = told.unwrap_or(longest);
         SECONDARY_UNTIL.set(until.max(SECONDARY_UNTIL.get()));
-        return SECONDARY_UNTIL.get().max(PAUSED_UNTIL.get());
-    }
-    let back = RESETS_AT.get() + RESET_MARGIN_MS;
-    let until = if back > now {
-        back.min(longest)
+        until
     } else {
-        longest
+        let back = told.unwrap_or(RESETS_AT.get() + RESET_MARGIN_MS);
+        match told {
+            _ if back <= now => longest,
+            Some(back) => back,
+            None => back.min(longest),
+        }
     };
-    until.max(SECONDARY_UNTIL.get())
+    until.max(PAUSED_UNTIL.get())
 }
 
 pub fn paused() -> bool {
@@ -48,6 +55,12 @@ pub fn paused() -> bool {
 /// budget, it holds for both APIs.
 pub fn secondary() -> bool {
     SECONDARY_UNTIL.get() > now_ms()
+}
+
+/// Until when GitHub wants no call at all, whoever heard it: the time it gave, or the least
+/// that it asks for. The pause of the background reads can last longer.
+pub fn no_call_until() -> Option<i64> {
+    Some(NO_CALL_UNTIL.get()).filter(|until| *until > now_ms())
 }
 
 pub use crate::config::in_orgs;
@@ -190,7 +203,7 @@ pub fn pause(error: &str, limit: Option<Limit>, log: impl Fn(&str)) {
     let every = limit.filter(|limit| limit.secondary);
     if let Some(secondary) = every.map(|_| true).or_else(|| limited(error)) {
         let tripped = !paused();
-        let until = pause_end(secondary, every.and_then(|limit| limit.back));
+        let until = pause_end(secondary, limit.and_then(|limit| limit.back));
         PAUSED_UNTIL.set(until);
         if tripped {
             log(&format!(
@@ -203,7 +216,50 @@ pub fn pause(error: &str, limit: Option<Limit>, log: impl Fn(&str)) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Limit, denied, headed, in_orgs, limit, transient, unreachable};
+    use super::{
+        Limit, PAUSE_MS, PAUSED_UNTIL, SECONDARY_MS, denied, headed, in_orgs, limit, no_call_until,
+        pause, resets_at, secondary, transient, unreachable,
+    };
+    use crate::time::{iso_string, now_ms};
+
+    #[test]
+    fn a_pause_lasts_as_long_as_github_says_and_the_limit_of_one_api_holds_no_other() {
+        let hourly = "gh failed: x\ngh: API rate limit exceeded for user ID 1.";
+        let of = |back, secondary| {
+            Some(Limit {
+                back,
+                secondary,
+                own: None,
+            })
+        };
+        let start = now_ms();
+        let minutes = |count: i64| start + count * 60_000;
+        let out = "gh failed: x\ngh: HTTP 503";
+        pause(out, of(Some(minutes(5)), false), |_| {});
+        assert_eq!(
+            PAUSED_UNTIL.get(),
+            0,
+            "a server that is out holds itself alone"
+        );
+        // The reset that another read gave can be the one of the hour before.
+        resets_at(&iso_string(minutes(2)));
+        for (told, until) in [(10, 10), (40, 40), (20, 40)] {
+            pause(hourly, of(Some(minutes(told)), false), |_| {});
+            assert_eq!(PAUSED_UNTIL.get(), minutes(until));
+        }
+        assert!(!secondary() && no_call_until().is_none());
+
+        // A reader that saw no header knows no time: background reads wait for longer
+        // than the least that GitHub asks of a call.
+        let words = "gh failed: x\ngh: You have exceeded a secondary rate limit";
+        PAUSED_UNTIL.set(0);
+        pause(words, None, |_| {});
+        let least = no_call_until().expect("no call");
+        assert!((start + SECONDARY_MS..=now_ms() + SECONDARY_MS).contains(&least));
+        assert!(PAUSED_UNTIL.get() >= start + PAUSE_MS);
+        pause(words, of(Some(minutes(30)), true), |_| {});
+        assert_eq!(no_call_until(), Some(minutes(30)));
+    }
 
     #[test]
     fn a_limit_ends_when_the_headers_of_github_say() {

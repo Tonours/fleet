@@ -13,7 +13,8 @@ const ACTIONS: &str = "github-actions";
 /// others too, such as a workflow that answers a comment: one of these must not pass
 /// for a check of the same name. Nor does a job started by hand count, a failed one that
 /// shares its name included: the rollup of `vercel/next.js` at `0f0e9e5657bd` leaves out
-/// the one of run 51074516035.
+/// the one of run 51074516035. A called workflow needs no entry: its jobs belong to the
+/// run of the one that calls it, under the event of that one.
 const COUNTED: [&str; 5] = [
     "merge_group",
     "pull_request",

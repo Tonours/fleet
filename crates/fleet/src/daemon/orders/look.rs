@@ -1428,7 +1428,7 @@ impl Orders {
             }));
         };
         let read = self.rest_pr(rest, order, lists, &pr).await;
-        read.map_err(|unread| seen_pr(&pr, unread))
+        read.map_err(|unread| seen_pr(&pr, unread.or_later()))
     }
 
     /// The rest of what is needed of `pr`, none when it moved meanwhile.

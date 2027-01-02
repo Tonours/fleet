@@ -6,7 +6,7 @@ use crate::board::{
     render::clean,
 };
 use crate::json::sha256_hex;
-use crate::storage::db::{HistoryKey, JournalWindow, Storage};
+use crate::storage::db::{DispatchRecord, HistoryKey, JournalWindow, Storage};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -210,16 +210,18 @@ pub(super) struct BoardData {
     pub github_orgs: Vec<String>,
     pub decisions: Value,
     pub records: Vec<crate::storage::db::ThreadRecord>,
+    pub dispatches: Vec<DispatchRecord>,
     pub relations: std::rc::Rc<crate::storage::db::board_rows::ThreadLinks>,
 }
 pub(super) fn attach(
     storage: &Storage,
     raw: Value,
     request: Option<&Window>,
+    include_elsewhere: bool,
     data: BoardData,
 ) -> CallResult<Value> {
     let Some(w) = request else { return Ok(raw) };
-    let projection = project(&raw)?;
+    let projection = project(&raw, include_elsewhere)?;
     attach_projection(storage, raw, w, projection, data)
 }
 
@@ -229,8 +231,11 @@ pub(super) struct Projection {
     more: usize,
 }
 
-pub(super) fn project(raw: &Value) -> CallResult<Projection> {
-    let snapshot = Snapshot::deserialize(raw).map_err(|e| CallError::other(e.to_string()))?;
+pub(super) fn project(raw: &Value, include_elsewhere: bool) -> CallResult<Projection> {
+    let mut snapshot = Snapshot::deserialize(raw).map_err(|e| CallError::other(e.to_string()))?;
+    if include_elsewhere {
+        snapshot.adopt_for_desktop();
+    }
     let shared = board_json(&snapshot, None).map_err(CallError::other)?;
     let now = crate::time::parse_ms(&snapshot.at).unwrap_or_default();
     Ok(Projection {
@@ -238,6 +243,19 @@ pub(super) fn project(raw: &Value) -> CallResult<Projection> {
         now,
         more: snapshot.needs_you.questions.more,
     })
+}
+
+fn remote_generation(dispatch: &DispatchRecord) -> String {
+    sha256_hex(
+        &json!([
+            "remote",
+            dispatch.id,
+            dispatch.created_at,
+            dispatch.project,
+            dispatch.thread,
+        ])
+        .to_string(),
+    )
 }
 
 pub(super) fn attach_projection(
@@ -249,6 +267,7 @@ pub(super) fn attach_projection(
         github_orgs,
         decisions,
         records,
+        dispatches,
         relations,
     }: BoardData,
 ) -> CallResult<Value> {
@@ -265,6 +284,19 @@ pub(super) fn attach_projection(
     let mut others = taken(&mut shared["others"]);
     let stages = taken(&mut shared["stages"]);
     let threads: BTreeMap<_, _> = records.iter().map(|t| (t.id.as_str(), t)).collect();
+    let mut remote_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for dispatch in &dispatches {
+        if let Some(id) = dispatch.thread.as_deref() {
+            *remote_counts.entry(id).or_insert(0) += 1;
+        }
+    }
+    let remote_dispatches: BTreeMap<&str, &DispatchRecord> = dispatches
+        .iter()
+        .filter_map(|dispatch| {
+            let id = dispatch.thread.as_deref()?;
+            (remote_counts.get(id).copied() == Some(1)).then_some((id, dispatch))
+        })
+        .collect();
     let root_of = |id: &str| {
         threads
             .get(id)
@@ -277,6 +309,7 @@ pub(super) fn attach_projection(
     let ids: Vec<_> = topics
         .iter()
         .flat_map(|t| t["members"].as_array().into_iter().flatten())
+        .filter(|m| m["remote"] != true)
         .filter_map(|m| m["id"].as_str())
         .collect();
     let roots: Vec<_> = topics
@@ -312,17 +345,28 @@ pub(super) fn attach_projection(
             .and_then(root_of);
         let family_success = root.and_then(|id| families.get(id));
         for member in &mut members {
+            let is_remote = member["remote"] == true;
             if let Some(id) = member["id"].as_str() {
                 feed["links"][id] = json!({"id":topic["workId"],"incomplete":false});
-                let result = results.get(id);
-                let work = activities.get(id);
-                if let Some(&thread) = threads.get(id) {
-                    use super::conversation::agent;
-                    member["generation"] = json!(agent::generation(thread));
-                    member["privateRoot"] = json!(agent::private_root(thread));
+                if is_remote {
+                    if let Some(&dispatch) = remote_dispatches.get(id) {
+                        member["generation"] = json!(remote_generation(dispatch));
+                    }
+                    member["privateRoot"] = Value::Null;
+                    member["session"] = Value::Null;
+                    member["work"] = Value::Null;
+                    member["success"] = Value::Null;
+                } else {
+                    let result = results.get(id);
+                    let work = activities.get(id);
+                    if let Some(&thread) = threads.get(id) {
+                        use super::conversation::agent;
+                        member["generation"] = json!(agent::generation(thread));
+                        member["privateRoot"] = json!(agent::private_root(thread));
+                    }
+                    member["work"] = json!(work);
+                    member["success"] = json!(result);
                 }
-                member["work"] = json!(work);
-                member["success"] = json!(result);
             }
         }
         let root = json!(root);
@@ -543,10 +587,12 @@ fn desktop_keeps_mission_links_and_pid_without_cli_details() {
         &db,
         board,
         Some(&Window::default()),
+        false,
         BoardData {
             github_orgs: vec!["Acme".into()],
             decisions,
             records: vec![thread.clone()],
+            dispatches: Vec::new(),
             relations: rows.links,
         },
     )
@@ -589,4 +635,163 @@ fn desktop_keeps_mission_links_and_pid_without_cli_details() {
     assert_eq!(mission["success"]["label"], "Tests");
     assert_eq!(mission["members"][0]["work"]["phase"], "tests");
     assert_eq!(mission["members"][0]["base"], "Answer question");
+}
+
+#[test]
+fn desktop_handles_gone_stale_and_non_owner_placed_views() {
+    use crate::storage::db::{NewDispatch, ThreadKind, ThreadState};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fleet.db");
+    let db = crate::database::open_storage(&path).unwrap();
+    for (id, slug, thread) in [
+        ("d-gone", "gone-work", "t-gone"),
+        ("d-stale", "stale-work", "t-stale"),
+    ] {
+        db.record_dispatch(&NewDispatch {
+            id: id.into(),
+            project: "p1".into(),
+            slug: slug.into(),
+            kind: ThreadKind::Thread,
+            machine: "box-z".into(),
+            ssh: "ssh-box-z".into(),
+            fleet: "epoch-box-z".into(),
+            repo: "acme/web".into(),
+            branch: Some(format!("feat/{slug}")),
+        })
+        .unwrap();
+        db.dispatch_started(id, thread, ThreadState::Working, None)
+            .unwrap();
+    }
+    let dispatches = db.open_dispatches().unwrap();
+    let rows = db.board_rows(&[]).unwrap();
+    let (topics, decisions) = super::decisions::question_views(&db, Some(20), 100).unwrap();
+    let page = json!({"items":[],"more":0});
+    let base_board = json!({
+        "at": "2026-01-02T00:00:00Z",
+        "timezone": "UTC",
+        "paused": false,
+        "daemon": {"pid": 42, "rssBytes": 0},
+        "needsYou": {
+            "questions": topics,
+            "kept": page,
+            "unknown": page,
+            "proposals": page,
+            "blocked": page,
+            "trust": page
+        },
+        "panes": [],
+        "agents": [],
+        "sources": [],
+        "threads": page,
+        "scheduledTasks": [],
+        "decided": [],
+        "oneShots": page,
+        "brief": null
+    });
+    let mut with_elsewhere = base_board.clone();
+    with_elsewhere["elsewhere"] = json!([
+        {
+            "thread": "t-gone",
+            "project": "p1",
+            "slug": "gone-work",
+            "machine": "box-z",
+            "state": "working",
+            "error": null,
+            "readAt": "2026-01-02T00:00:00Z",
+            "stale": false,
+            "dispatch": "d-gone",
+            "kind": "thread",
+            "branch": "feat/gone-work",
+            "view": {"is": "gone", "at": "2026-01-02T00:00:00Z", "stale": false, "thread": null}
+        },
+        {
+            "thread": "t-stale",
+            "project": "p1",
+            "slug": "stale-work",
+            "machine": "box-z",
+            "state": "working",
+            "error": null,
+            "readAt": "2026-01-01T23:00:00Z",
+            "stale": true,
+            "dispatch": "d-stale",
+            "kind": "thread",
+            "branch": "feat/stale-work",
+            "view": {
+                "is": "shown",
+                "at": "2026-01-01T23:00:00Z",
+                "stale": true,
+                "thread": {
+                    "id": "t-stale",
+                    "state": "working",
+                    "open": true,
+                    "pane": "working",
+                    "error": null,
+                    "resolution": null,
+                    "kept": null,
+                    "pr": null,
+                    "note": "cached note",
+                    "noteAt": "2026-01-01T23:00:00Z",
+                    "wake": null,
+                    "checks": null,
+                    "review": null,
+                    "questions": []
+                }
+            }
+        }
+    ]);
+
+    let owner = attach(
+        &db,
+        with_elsewhere.clone(),
+        Some(&Window::default()),
+        true,
+        BoardData {
+            github_orgs: Vec::new(),
+            decisions: decisions.clone(),
+            records: Vec::new(),
+            dispatches,
+            relations: Rc::clone(&rows.links),
+        },
+    )
+    .unwrap();
+    let missions = owner["desktop"]["missions"].as_array().unwrap();
+    assert_eq!(missions.len(), 1);
+    assert_eq!(missions[0]["id"], "thread:t-stale");
+    assert_eq!(missions[0]["members"][0]["remote"], true);
+    assert_eq!(missions[0]["members"][0]["note"], "cached note");
+    assert_eq!(missions[0]["members"][0]["pane"]["state"], "working");
+
+    let non_owner_with = attach(
+        &db,
+        with_elsewhere,
+        Some(&Window::default()),
+        false,
+        BoardData {
+            github_orgs: Vec::new(),
+            decisions: decisions.clone(),
+            records: Vec::new(),
+            dispatches: Vec::new(),
+            relations: Rc::clone(&rows.links),
+        },
+    )
+    .unwrap();
+    let non_owner_without = attach(
+        &db,
+        base_board,
+        Some(&Window::default()),
+        false,
+        BoardData {
+            github_orgs: Vec::new(),
+            decisions,
+            records: Vec::new(),
+            dispatches: Vec::new(),
+            relations: rows.links,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_string(&non_owner_with).unwrap(),
+        serde_json::to_string(&non_owner_without).unwrap()
+    );
 }

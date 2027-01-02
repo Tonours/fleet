@@ -798,6 +798,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
     }
     {
         let deps = Rc::clone(&board_deps);
+        let hub = Rc::clone(&dispatcher);
         let chief = config.agents.iter().find(|a| a.name == INTERLOCUTOR);
         let message_capability =
             super::conversation::default_message_capability(chief, &config.profiles);
@@ -805,16 +806,17 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             "desktop-snapshot".into(),
             async_method(Access::Any, move |params, ctx| {
                 let deps = Rc::clone(&deps);
+                let hub = Rc::clone(&hub);
                 let message_capability = message_capability.clone();
                 async move {
-                    super::exchange::owner_or_session(
-                        &deps.storage,
-                        &(ctx.caller)(),
-                        "desktop-snapshot",
-                    )?;
+                    let caller = (ctx.caller)();
+                    super::exchange::owner_or_session(&deps.storage, &caller, "desktop-snapshot")?;
                     let window = super::desktop::window(params.as_ref(), true)?;
-                    let mut snap = super::board::snapshot_with_window(&deps, Some(window)).await?;
-                    super::board::withhold_arguments(&deps.storage, &(ctx.caller)(), &mut snap)?;
+                    let elsewhere =
+                        matches!(caller, Caller::Owner).then(|| hub.elsewhere_views(now_ms()));
+                    let mut snap =
+                        super::board::snapshot_with_window(&deps, Some(window), elsewhere).await?;
+                    super::board::withhold_arguments(&deps.storage, &caller, &mut snap)?;
                     if let Some(desktop) = snap.get_mut("desktop").and_then(Value::as_object_mut) {
                         desktop.insert("chiefActions".into(), json!(message_capability.available));
                         desktop.insert("messageCapability".into(), json!(message_capability));

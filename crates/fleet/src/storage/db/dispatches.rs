@@ -43,6 +43,7 @@ pub struct DispatchRecord {
     pub thread_state: Option<ThreadState>,
     pub error: Option<String>,
     pub read_at: Option<String>,
+    pub branch: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -78,6 +79,7 @@ fn dispatch_row(row: &Row<'_>) -> rusqlite::Result<DispatchRecord> {
         thread_state: row.get("thread_state")?,
         error: row.get("error")?,
         read_at: row.get("read_at")?,
+        branch: row.get("branch")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
     })
